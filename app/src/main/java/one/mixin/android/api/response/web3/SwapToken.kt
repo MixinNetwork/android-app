@@ -6,6 +6,7 @@ import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import one.mixin.android.Constants
 import one.mixin.android.util.assetListComparator
+import one.mixin.android.util.sortAssetSearchResults
 import java.math.BigDecimal
 
 @Suppress("EqualsOrHashCode")
@@ -107,15 +108,22 @@ interface Swappable : Parcelable {
     fun getUnique(): String
 }
 
-fun List<SwapToken>.sortByKeywordAndBalance(query: String? = null): List<SwapToken> =
+fun List<SwapToken>.sortByKeywordAndBalance(): List<SwapToken> =
     sortedWith(
         assetListComparator(
-            query = query,
-            symbol = { it.symbol },
             balance = { it.balanceValue },
             price = { it.priceValue },
             level = { it.level },
             name = { it.name },
             chainName = { it.chain.name },
         ),
+    )
+
+fun List<SwapToken>.sortSearchResults(): List<SwapToken> =
+    sortAssetSearchResults(
+        balance = { it.balanceValue },
+        price = { it.priceValue },
+        level = { it.level },
+        name = { it.name },
+        chainName = { it.chain.name },
     )

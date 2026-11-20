@@ -41,6 +41,7 @@ import one.mixin.android.R
 import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
+import one.mixin.android.api.response.web3.sortSearchResults
 import one.mixin.android.databinding.FragmentAssetListBottomSheetBinding
 import one.mixin.android.db.web3.vo.isWeb3TransferSupported
 import one.mixin.android.extension.appCompatActionBarHeight
@@ -399,7 +400,13 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
 
             adapter.isSearch = true
             val total = search(s, assetList, inMixin())
-            adapter.tokens = ArrayList(total.sortByKeywordAndBalance(s))
+            adapter.tokens = ArrayList(
+                if (s.isBlank()) {
+                    total.sortByKeywordAndBalance()
+                } else {
+                    total.sortSearchResults()
+                },
+            )
             if (!isAdded) {
                 return@launch
             }
@@ -451,9 +458,8 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         val filterLocal = localTokens.filter { token ->
             (inMixin() || isWeb3TransferSupported(token.chain.chainId)) &&
                 (token.name.containsIgnoreCase(s) ||
-                    token.symbol.containsIgnoreCase(s) ||
-                    token.chain.name.containsIgnoreCase(s))
-        }
+                    token.symbol.containsIgnoreCase(s))
+        }.sortByKeywordAndBalance()
         val remoteList = handleMixinResponse(
             invokeNetwork = { swapViewModel.searchTokens(s, inMixin) },
             successBlock = { resp ->

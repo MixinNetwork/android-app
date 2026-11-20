@@ -158,7 +158,7 @@ interface Web3TokenDao : BaseDao<Web3Token> {
         WHERE t.wallet_id = :walletId 
         AND (t.symbol LIKE '%' || :query || '%' $ESCAPE_SUFFIX OR t.name LIKE '%' || :query || '%' $ESCAPE_SUFFIX)
         AND (t.level >= 10 OR (t.level < 10 AND (te.hidden IS NULL OR te.hidden = 0)))
-        ORDER BY CASE WHEN t.symbol LIKE :query $ESCAPE_SUFFIX THEN 1 ELSE 0 END DESC, t.amount * t.price_usd DESC, t.level DESC, cast(t.amount AS REAL) DESC, cast(t.price_usd AS REAL) DESC, t.name ASC, c.name ASC
+        ORDER BY t.amount * t.price_usd DESC, t.level DESC, cast(t.amount AS REAL) DESC, cast(t.price_usd AS REAL) DESC, t.name ASC, c.name ASC
         """,
     )
     suspend fun fuzzySearchAsset(

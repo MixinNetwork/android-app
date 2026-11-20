@@ -4,6 +4,7 @@ import one.mixin.android.Constants
 import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
+import one.mixin.android.api.response.web3.sortSearchResults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -111,14 +112,20 @@ class SwapTokenSearchFilterTest {
     }
 
     @Test
-    fun searchSortsExactSymbolThenValueThenLevel() {
-        val exact = token("exact", "chain").copy(symbol = "USDT", level = 10)
-        val owned = token("owned", "chain").copy(symbol = "USDTX", balance = "2", price = "10", level = 10)
-        val good = token("good", "chain").copy(symbol = "USDTX", level = 12)
-        val unknown = token("unknown", "chain").copy(symbol = "USDTX", level = 10)
+    fun defaultListSortsValueThenLevelAndSearchKeepsRemoteOrderAfterValued() {
+        val remoteFirst = token("remote-first", "chain").copy(symbol = "USDTX", price = "1", level = 10)
+        val ownedHigh = token("owned-high", "chain").copy(symbol = "USDTX", balance = "2", price = "10", level = 10)
+        val ownedLow = token("owned-low", "chain").copy(symbol = "USDT", balance = "1", price = "1", level = 12)
+        val remoteSecond = token("remote-second", "chain").copy(symbol = "USDT", price = "100", level = 12)
 
-        assertEquals(listOf(exact, owned, good, unknown), listOf(unknown, good, owned, exact).sortByKeywordAndBalance("usdt"))
-        assertEquals(listOf(owned, good, exact, unknown), listOf(unknown, exact, good, owned).sortByKeywordAndBalance())
+        assertEquals(
+            listOf(ownedHigh, ownedLow, remoteSecond, remoteFirst),
+            listOf(remoteFirst, remoteSecond, ownedLow, ownedHigh).sortByKeywordAndBalance(),
+        )
+        assertEquals(
+            listOf(ownedHigh, ownedLow, remoteFirst, remoteSecond),
+            listOf(remoteFirst, ownedLow, remoteSecond, ownedHigh).sortSearchResults(),
+        )
     }
 
     private fun token(assetId: String, chainId: String) =

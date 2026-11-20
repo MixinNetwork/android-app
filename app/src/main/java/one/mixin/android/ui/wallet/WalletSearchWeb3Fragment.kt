@@ -32,6 +32,7 @@ import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.home.web3.adapter.SearchWeb3Adapter
 import one.mixin.android.ui.home.web3.adapter.Web3SearchCallback
 import one.mixin.android.util.assetListComparator
+import one.mixin.android.util.sortAssetSearchResults
 import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
 
@@ -140,7 +141,7 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             }
             val tokens = withContext(Dispatchers.IO) {
                 val allTokens = viewModel.web3TokensExcludeHidden(walletId!!).value ?: emptyList()
-                allTokens.sortByQuery("")
+                allTokens.sortByDefaultOrder()
             }
             
 
@@ -188,9 +189,8 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             val localTokens = withContext(Dispatchers.IO) {
                 viewModel.web3TokensExcludeHidden(walletId!!).value?.filter { token ->
                     token.name.contains(query, ignoreCase = true) ||
-                        token.symbol.contains(query, ignoreCase = true) ||
-                        token.chainName?.contains(query, ignoreCase = true) == true
-                }?.sortByQuery(query) ?: emptyList()
+                        token.symbol.contains(query, ignoreCase = true)
+                }?.sortByDefaultOrder() ?: emptyList()
             }
 
             searchAdapter.submitList(localTokens)
@@ -248,7 +248,7 @@ class WalletSearchWeb3Fragment : BaseFragment() {
                 }
                 val combinedList = (remoteWeb3Tokens + localTokens.filter { local ->
                     remoteWeb3Tokens.none { it.assetId == local.assetId }
-                }).sortByQuery(query)
+                }).sortSearchResults()
 
                 searchAdapter.submitList(combinedList)
                 binding.rvVa.displayedChild = POS_SEARCH
@@ -268,17 +268,24 @@ class WalletSearchWeb3Fragment : BaseFragment() {
         }
     }
 
-    private fun List<Web3TokenItem>.sortByQuery(query: String) =
+    private fun List<Web3TokenItem>.sortByDefaultOrder() =
         sortedWith(
             assetListComparator(
-                query = query,
-                symbol = { it.symbol },
                 balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
                 price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
                 level = { it.level },
                 name = { it.name },
                 chainName = { it.chainName.orEmpty() },
             ),
+        )
+
+    private fun List<Web3TokenItem>.sortSearchResults() =
+        sortAssetSearchResults(
+            balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
+            price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
+            level = { it.level },
+            name = { it.name },
+            chainName = { it.chainName.orEmpty() },
         )
 
     private val callback =

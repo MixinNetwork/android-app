@@ -51,6 +51,7 @@ import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.MixinBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.components.RecentTokens
 import one.mixin.android.util.assetListComparator
+import one.mixin.android.util.sortAssetSearchResults
 import one.mixin.android.util.viewBinding
 import one.mixin.android.widget.BottomSheet
 import timber.log.Timber
@@ -364,22 +365,31 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 defaultAssets.toMutableList()
 
             val total = search(s, assetList)
-            adapter.tokens = ArrayList(total.filter {
-                it.name.containsIgnoreCase(s) || 
-                it.symbol.containsIgnoreCase(s) || 
-                (it.chainName?.containsIgnoreCase(s) ?: false) ||
-                it.getChainDisplayName().containsIgnoreCase(s)
-            }.sortedWith(
-                assetListComparator(
-                    query = s,
-                    symbol = { it.symbol },
-                    balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
-                    price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
-                    level = { it.level },
-                    name = { it.name },
-                    chainName = { it.chainName.orEmpty() },
-                ),
-            ))
+            val filtered = total.filter {
+                it.name.containsIgnoreCase(s) ||
+                    it.symbol.containsIgnoreCase(s)
+            }
+            adapter.tokens = ArrayList(
+                if (s.isBlank()) {
+                    filtered.sortedWith(
+                        assetListComparator(
+                            balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
+                            price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
+                            level = { it.level },
+                            name = { it.name },
+                            chainName = { it.chainName.orEmpty() },
+                        ),
+                    )
+                } else {
+                    filtered.sortAssetSearchResults(
+                        balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
+                        price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
+                        level = { it.level },
+                        name = { it.name },
+                        chainName = { it.chainName.orEmpty() },
+                    )
+                },
+            )
             if (!isAdded) {
                 return@launch
             }
@@ -412,27 +422,27 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)
         }.mapNotNull { item ->
             bottomViewModel.web3TokenItemById(walletId ?: "", item.assetId).let { local ->
-                if (local != null) {
-                    local.takeIf { it.level >= Constants.AssetLevel.UNKNOWN || it.hidden != true }
+                if (local != null && local.hidden == true && local.level < Constants.AssetLevel.UNKNOWN) {
+                    null
                 } else {
                     Web3TokenItem(
                         walletId = walletId ?: "",
                         assetId = item.assetId,
                         chainId = item.chainId,
                         name = item.name,
-                        assetKey = item.assetKey ?: "",
+                        assetKey = item.assetKey ?: local?.assetKey ?: "",
                         symbol = item.symbol,
                         iconUrl = item.iconUrl,
-                        precision = item.precision,
+                        precision = local?.precision ?: item.precision,
                         kernelAssetId = "",
-                        balance = item.balance,
+                        balance = local?.balance ?: item.balance,
                         priceUsd = item.priceUsd,
                         changeUsd = item.changeUsd,
-                        chainIcon = item.chainIconUrl,
-                        chainName = item.chainName,
-                        chainSymbol = item.chainSymbol,
-                        hidden = item.hidden,
-                        level = item.level ?: Constants.AssetLevel.UNKNOWN
+                        chainIcon = item.chainIconUrl ?: local?.chainIcon,
+                        chainName = item.chainName ?: local?.chainName,
+                        chainSymbol = item.chainSymbol ?: local?.chainSymbol,
+                        hidden = local?.hidden ?: item.hidden,
+                        level = item.level ?: local?.level ?: Constants.AssetLevel.UNKNOWN,
                     )
                 }
             }
@@ -440,13 +450,10 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
 
         binding.pb.isVisible = false
 
-        return localTokens.plus(
-            remoteAssets.filterNot { r ->
-                localTokens.any { l ->
-                    l.chainId == r.chainId && l.assetId == r.assetId
-                }
-            }).sortedByDescending {
-            (it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO).multiply(it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+        return remoteAssets + localTokens.filterNot { local ->
+            remoteAssets.any { remote ->
+                remote.chainId == local.chainId && remote.assetId == local.assetId
+            }
         }
     }
 

@@ -144,7 +144,7 @@ interface TokenDao : BaseDao<Token> {
         """$PREFIX_ASSET_ITEM 
         WHERE $NOT_PRIMITIVE_ASSET AND (a1.symbol LIKE '%' || :symbol || '%' $ESCAPE_SUFFIX OR a1.name LIKE '%' || :name || '%' $ESCAPE_SUFFIX)
         AND (COALESCE(a1.level, 11) >= 10 OR ae.hidden IS NULL OR NOT ae.hidden)
-        ORDER BY CASE WHEN a1.symbol LIKE :symbol $ESCAPE_SUFFIX THEN 1 ELSE 0 END DESC, COALESCE(ae.balance * a1.price_usd, 0) DESC, COALESCE(a1.level, 11) DESC, COALESCE(cast(ae.balance AS REAL), 0) DESC, cast(a1.price_usd AS REAL) DESC, a1.name ASC, c.name ASC
+        $POSTFIX_ASSET_ITEM
         """,
     )
     suspend fun fuzzySearchAssetIgnoreAmount(
