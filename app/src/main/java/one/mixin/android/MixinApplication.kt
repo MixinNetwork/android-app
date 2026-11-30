@@ -60,6 +60,7 @@ import one.mixin.android.job.BlazeMessageService
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.session.resolveCurrentUserScopeManager
 import one.mixin.android.session.Session
+import androidx.fragment.app.FragmentActivity
 import one.mixin.android.ui.PipVideoView
 import one.mixin.android.ui.auth.AppAuthActivity
 import one.mixin.android.ui.auth.AppAuthManager
@@ -68,6 +69,7 @@ import one.mixin.android.ui.conversation.location.useOpenStreetMap
 import one.mixin.android.ui.landing.InitializeActivity
 import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.media.pager.MediaPagerActivity
+import one.mixin.android.ui.media.pager.overlay.MediaViewerOverlay
 import one.mixin.android.ui.player.FloatingPlayer
 import one.mixin.android.ui.player.MusicActivity
 import one.mixin.android.ui.player.MusicService
@@ -283,6 +285,7 @@ open class MixinApplication :
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        PipVideoView.onDisplayChanged()
         val activity = topActivity
         if (activity != null) {
             refreshFloating(activity, true)
@@ -485,6 +488,17 @@ open class MixinApplication :
         topActivity = activity
         activityInForeground = true
         refreshFloating(activity, false)
+        resumePendingPip(activity)
+    }
+
+    private fun resumePendingPip(activity: Activity?) {
+        if (activity !is FragmentActivity || activity is AppAuthActivity || activity is CallActivity) return
+        activity.window.decorView.post {
+            if (activity !in resumedActivities || appAuth.isLocked || activity.isFinishing || activity.isDestroyed) return@post
+            PipVideoView.consumePendingExpandRequest()?.let { request ->
+                MediaViewerOverlay.showFromPip(activity, request.source, request.thumbLocation)
+            }
+        }
     }
 
     override fun onActivityPaused(activity: Activity) {
@@ -509,6 +523,9 @@ open class MixinApplication :
             contextWrapper.baseContext = this@MixinApplication
         }
         appAuth.onActivityStopped(activity)
+        if (activity is AppAuthActivity) {
+            resumePendingPip(topActivity)
+        }
     }
 
     override fun onActivitySaveInstanceState(
@@ -528,7 +545,7 @@ open class MixinApplication :
         activity: Activity,
         recreate: Boolean,
     ) {
-        if (activity is MediaPagerActivity || activity is CallActivity || activity is MusicActivity || activity is WebActivity || activity is AppAuthActivity) {
+        if (activity is MediaPagerActivity || MediaViewerOverlay.isShowing(activity) || activity is CallActivity || activity is MusicActivity || activity is WebActivity || activity is AppAuthActivity) {
             FloatingWebClip.getInstance(activity.isNightMode()).hide()
             FloatingPlayer.getInstance(activity.isNightMode()).hide()
         } else if (activity !is LandingActivity && activity !is InitializeActivity) {
