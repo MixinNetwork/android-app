@@ -2,6 +2,7 @@ package one.mixin.android.ui.wallet
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.View.GONE
@@ -27,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.Constants
@@ -86,7 +88,7 @@ import one.mixin.android.ui.wallet.home.calculateWalletHomeTokenFiat
 import one.mixin.android.ui.wallet.home.formatWalletHomeBtcTotal
 import one.mixin.android.ui.wallet.home.getWalletHomeBannerCache
 import one.mixin.android.ui.wallet.home.getWalletHomeCache
-import one.mixin.android.ui.wallet.home.parseBatchTickersPriceUsd
+import one.mixin.android.ui.wallet.home.mapBatchTickersPriceUsd
 import one.mixin.android.ui.wallet.home.putWalletHomeCache
 import one.mixin.android.ui.wallet.home.putWalletHomeBannerCache
 import one.mixin.android.ui.wallet.home.WalletHomeImportKeyAction
@@ -96,6 +98,8 @@ import one.mixin.android.ui.wallet.home.walletHomePendingTransactionIndicator
 import one.mixin.android.ui.wallet.home.walletHomeWatchIndicator
 import one.mixin.android.ui.wallet.home.walletHomeCacheKey
 import one.mixin.android.ui.wallet.home.walletHomeImportKeyAction
+import one.mixin.android.ui.wallet.home.TODAY_PNL_DEBOUNCE_MS
+import one.mixin.android.ui.wallet.home.TODAY_PNL_MIN_REFRESH_INTERVAL_MS
 import one.mixin.android.ui.wallet.home.todayMidnightDateKey
 import one.mixin.android.ui.wallet.home.walletHomeTodayPrices
 import one.mixin.android.ui.wallet.home.withDynamicBanners
@@ -148,6 +152,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     private var midnightPricesUsd: Map<String, BigDecimal> = emptyMap()
     private var holdingsForTodayPnl: List<WalletHomeHolding> = emptyList()
     private var todayPnlDateKey: String? = null
+    private var lastTodayPnlRefreshAtMs: Long = 0L
     private var todayPnlJob: Job? = null
     private var recentTransactions: List<Web3TransactionItem> = emptyList()
     private var isWatchWallet: Boolean = false
@@ -185,6 +190,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
                 holdingsForTodayPnl = emptyList()
                 midnightPricesUsd = emptyMap()
                 todayPnlDateKey = null
+                lastTodayPnlRefreshAtMs = 0L
                 field = value
                 walletHomeDataState = WalletHomeDataState.EMPTY
                 dynamicBanners = emptyList()
@@ -452,7 +458,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         tokensLiveData.observe(viewLifecycleOwner, observer)
         tokenSummaryLiveData.observe(viewLifecycleOwner) {
             tokenSummary = it
-            refreshTodayPnl()
+            refreshTodayPnl(debounceMs = TODAY_PNL_DEBOUNCE_MS)
             walletHomeDataState = WalletHomeDataState.DATABASE
             isLoading = false
             renderHome()
@@ -593,24 +599,36 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         }
     }
 
-    private fun refreshTodayPnl(onlyIfDateChanged: Boolean = false) {
+    private fun refreshTodayPnl(
+        onlyIfDateChanged: Boolean = false,
+        debounceMs: Long = 0L,
+    ) {
         if (view == null) return
         val requestWalletId = walletId
         if (requestWalletId.isEmpty()) return
         val now = Instant.now()
         val zoneId = ZoneId.systemDefault()
         val dateKey = todayMidnightDateKey(now, zoneId)
-        val hasMissingPrice = holdingsForTodayPnl.any { it.assetId !in midnightPricesUsd }
-        if (onlyIfDateChanged && dateKey == todayPnlDateKey && !hasMissingPrice) return
-        if (dateKey != todayPnlDateKey) {
+        val dateChanged = dateKey != todayPnlDateKey
+        val elapsedMs = SystemClock.elapsedRealtime()
+        if (onlyIfDateChanged && !dateChanged) {
+            val hasMissingPrice = holdingsForTodayPnl.any { it.assetId !in midnightPricesUsd }
+            if (!hasMissingPrice || elapsedMs - lastTodayPnlRefreshAtMs < TODAY_PNL_MIN_REFRESH_INTERVAL_MS) return
+        }
+        val effectiveDebounceMs = if (dateChanged || todayPnlDateKey == null) 0L else debounceMs
+        if (dateChanged) {
             todayPnlDateKey = dateKey
+            lastTodayPnlRefreshAtMs = 0L
             if (midnightPricesUsd.isNotEmpty()) {
                 midnightPricesUsd = emptyMap()
                 renderHome()
             }
         }
+        lastTodayPnlRefreshAtMs = elapsedMs
         todayPnlJob?.cancel()
         todayPnlJob = viewLifecycleOwner.lifecycleScope.launch {
+            if (effectiveDebounceMs > 0L) delay(effectiveDebounceMs)
+            Timber.d("TodayPnl classic refresh walletId=%s dateKey=%s onlyIfDateChanged=%s", requestWalletId, dateKey, onlyIfDateChanged)
             walletHomeTodayPrices(
                 prefs = defaultSharedPreferences,
                 now = now,
@@ -622,7 +640,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
                 },
                 fetchTickersPriceUsd = { ids, offset ->
                     val response = web3ViewModel.tickers(ids, offset)
-                    if (response.isSuccess) parseBatchTickersPriceUsd(response.data) else emptyMap()
+                    if (response.isSuccess) mapBatchTickersPriceUsd(ids, response.data) else emptyMap()
                 },
             ).collect { (holdings, prices) ->
                 if (dateKey != todayMidnightDateKey()) {

@@ -1,10 +1,6 @@
 package one.mixin.android.ui.wallet.home
 
 import android.content.SharedPreferences
-import com.google.gson.JsonArray
-import com.google.gson.JsonElement
-import com.google.gson.JsonObject
-import com.google.gson.JsonPrimitive
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +9,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import one.mixin.android.util.GsonHelper
+import one.mixin.android.vo.Ticker
+import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
@@ -50,23 +48,16 @@ internal fun todayMidnightDateKey(now: Instant = Instant.now(), zoneId: ZoneId =
 internal fun todayMidnightIsoOffset(now: Instant = Instant.now(), zoneId: ZoneId = ZoneId.systemDefault()): String =
     DateTimeFormatter.ISO_INSTANT.format(now.atZone(zoneId).toLocalDate().atStartOfDay(zoneId).toInstant())
 
-internal fun parseBatchTickersPriceUsd(data: JsonElement?): Map<String, String> {
-    fun price(value: JsonElement?): String? = (value as? JsonPrimitive)?.takeIf { it.isString || it.isNumber }?.asString
-    fun assetId(value: JsonElement?): String? = (value as? JsonPrimitive)?.takeIf { it.isString }?.asString?.takeIf { it.isNotBlank() }
-
-    return buildMap {
-        when (data) {
-            is JsonArray -> for (element in data) {
-                val ticker = element as? JsonObject ?: continue
-                val id = assetId(ticker["asset_id"]) ?: assetId(ticker["asset"]) ?: continue
-                put(id, price(ticker["price_usd"]) ?: continue)
+internal fun mapBatchTickersPriceUsd(
+    requestedAssetIds: List<String>,
+    tickers: List<Ticker>?,
+): Map<String, String> {
+    if (tickers == null || tickers.size != requestedAssetIds.size) return emptyMap()
+    return buildMap(requestedAssetIds.size) {
+        requestedAssetIds.forEachIndexed { index, id ->
+            if (id.isNotBlank()) {
+                put(id, tickers[index].priceUsd)
             }
-            is JsonObject -> for ((id, value) in data.entrySet()) {
-                if (id.isBlank()) continue
-                val rawPrice = if (value is JsonObject) value["price_usd"] else value
-                put(id, price(rawPrice) ?: continue)
-            }
-            else -> Unit
         }
     }
 }
@@ -75,6 +66,9 @@ private data class MidnightPriceCachePayload(
     @SerializedName("dateKey") val dateKey: String,
     @SerializedName("pricesUsd") val pricesUsd: Map<String, String>,
 )
+
+internal const val TODAY_PNL_DEBOUNCE_MS = 300L
+internal const val TODAY_PNL_MIN_REFRESH_INTERVAL_MS = 10_000L
 
 internal object WalletHomeMidnightPriceCache {
     private const val PREF_KEY = "pref_wallet_home_midnight_prices"
@@ -132,25 +126,30 @@ internal object WalletHomeMidnightPriceCache {
             if (missing.isEmpty()) return@withLock day.prices.toMap()
             val offset = todayMidnightIsoOffset(now, zoneId)
             val cachedCount = day.prices.size
+            Timber.d("TodayPnl fetch missing=%d cached=%d dateKey=%s offset=%s", missing.size, cachedCount, day.key, offset)
             try {
                 for (chunk in missing.chunked(BATCH_SIZE)) {
                     val prices = try {
                         fetchTickersPriceUsd(chunk, offset)
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        Timber.w(e, "TodayPnl batch fetch failed chunkSize=%d", chunk.size)
                         chunk.forEach { day.failedAt[it] = now }
                         continue
                     }
+                    var added = 0
                     for (id in chunk) {
                         val price = prices[id]?.toBigDecimalOrNull()
                         if (price != null && price.signum() > 0) {
                             day.prices[id] = price
                             day.failedAt.remove(id)
+                            added++
                         } else {
                             day.failedAt[id] = now
                         }
                     }
+                    Timber.d("TodayPnl batch result chunkSize=%d added=%d totalCached=%d", chunk.size, added, day.prices.size)
                 }
             } finally {
                 synchronized(this) {

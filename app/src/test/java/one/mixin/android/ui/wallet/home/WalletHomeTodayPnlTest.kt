@@ -3,13 +3,13 @@ package one.mixin.android.ui.wallet.home
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
-import com.google.gson.JsonParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import one.mixin.android.vo.Ticker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -77,29 +77,14 @@ class WalletHomeTodayPnlTest {
     }
 
     @Test
-    fun parsesTickerArrayWithAssetIdOrAsset() {
-        val data = JsonParser.parseString(
-            """[{"asset_id":"a","asset":"unused","price_usd":"1.00"},{"asset":"b","price_usd":2},{"asset_id":" ","asset":"c","price_usd":"3"}]""",
+    fun mapsPositionalBatchTickersByRequestOrder() {
+        val tickers = listOf(
+            Ticker(priceUsd = "72.09", priceBtc = "0.0012"),
+            Ticker(priceUsd = "0", priceBtc = "0"),
         )
-        assertEquals(mapOf("a" to "1.00", "b" to "2", "c" to "3"), parseBatchTickersPriceUsd(data))
-    }
-
-    @Test
-    fun parsesTickerMapWithNestedOrPrimitivePrices() {
-        val data = JsonParser.parseString("""{"a":{"price_usd":"1.00"},"b":2.5,"c":"3"}""")
-        assertEquals(mapOf("a" to "1.00", "b" to "2.5", "c" to "3"), parseBatchTickersPriceUsd(data))
-    }
-
-    @Test
-    fun ignoresMissingAndMalformedTickers() {
-        assertEquals(emptyMap<String, String>(), parseBatchTickersPriceUsd(null))
-        for (json in listOf(
-            "null", "false",
-            """[null,1,{},[],{"asset_id":2,"price_usd":"1"},{"asset":"a","price_usd":[]},{"asset_id":" ","price_usd":1}]""",
-            """{"a":null,"b":[],"c":true,"d":{},"e":{"price_usd":{}}," ":"1"}""",
-        )) {
-            assertEquals(emptyMap<String, String>(), parseBatchTickersPriceUsd(JsonParser.parseString(json)))
-        }
+        assertEquals(mapOf("a" to "72.09", "b" to "0"), mapBatchTickersPriceUsd(listOf("a", "b"), tickers))
+        assertEquals(emptyMap<String, String>(), mapBatchTickersPriceUsd(listOf("a", "b"), null))
+        assertEquals(emptyMap<String, String>(), mapBatchTickersPriceUsd(listOf("a", "b"), tickers.take(1)))
     }
 
     @Test

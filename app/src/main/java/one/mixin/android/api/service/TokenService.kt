@@ -1,6 +1,5 @@
 package one.mixin.android.api.service
 
-import com.google.gson.JsonElement
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.request.TickersRequest
 import one.mixin.android.api.request.TransferRequest
@@ -104,7 +103,7 @@ interface TokenService {
     @POST("network/tickers")
     suspend fun tickers(
         @Body request: TickersRequest,
-    ): MixinResponse<JsonElement>
+    ): MixinResponse<List<Ticker>>
 
     @GET("network/chains")
     suspend fun getChains(): MixinResponse<List<Chain>>
