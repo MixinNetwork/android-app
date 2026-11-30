@@ -26,12 +26,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.createCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 
 class CandleChartStateTest {
     @Test
@@ -69,6 +71,109 @@ class CandleChartStateTest {
 
         assertEquals(29, state.selectedIndex)
         assertEquals(2.0, state.candles[state.selectedIndex!!].close, 0.0)
+    }
+
+    @Test
+    fun zoomInCrossesThresholdAndMapsVisibleCountToFinerTimeFrame() {
+        val state = CandleChartState().apply {
+            plotWidthPx = 300f
+            updateCandles(timedCandles(count = 120, stepSeconds = 4 * 3600L), "4h")
+        }
+        var requestedDelta = 0
+        val switched = state.zoomWithTimeFrame(
+            factor = 2.5f,
+            anchorX = 150f,
+            uptimeMillis = 1000L,
+            onTimeFrameStep = { delta ->
+                requestedDelta = delta
+                true
+            },
+        )
+
+        assertEquals(-1, switched)
+        assertEquals(-1, requestedDelta)
+
+        // Switch to 1h candles: visible duration (~12 * 4h = 48h) maps to ~48 1h candles.
+        state.updateCandles(timedCandles(count = 200, stepSeconds = 3600L), "1h")
+        assertEquals("1h", state.timeFrame)
+        assertTrue(state.visibleCount >= ZOOM_IN_SWITCH_THRESHOLD + 4f)
+        assertEquals(48f, state.visibleCount, 1f)
+    }
+
+    @Test
+    fun zoomOutCrossesThresholdAndRespectsCooldown() {
+        val state = CandleChartState().apply {
+            plotWidthPx = 300f
+            updateCandles(timedCandles(count = 150, stepSeconds = 3600L), "1h")
+        }
+        val firstSwitch = state.zoomWithTimeFrame(
+            factor = 0.25f,
+            anchorX = 150f,
+            uptimeMillis = 1000L,
+            onTimeFrameStep = { delta -> delta == 1 },
+        )
+        assertEquals(1, firstSwitch)
+
+        // Within cooldown, another zoom past threshold must not trigger a second switch.
+        state.updateCandles(timedCandles(count = 150, stepSeconds = 4 * 3600L), "4h")
+        val secondSwitch = state.zoomWithTimeFrame(
+            factor = 0.2f,
+            anchorX = 150f,
+            uptimeMillis = 1000L + TIMEFRAME_SWITCH_COOLDOWN_MS - 10L,
+            onTimeFrameStep = { true },
+        )
+        assertEquals(0, secondSwitch)
+    }
+
+    @Test
+    fun timeFrameSwitchPreservesAnchorTimestampWhenNotFollowingLatest() {
+        val baseSeconds = 1_700_000_000L
+        val state = CandleChartState().apply {
+            plotWidthPx = 300f
+            updateCandles(timedCandles(count = 100, stepSeconds = 4 * 3600L, startSeconds = baseSeconds), "4h")
+        }
+        // Scroll away from latest so followLatest becomes false.
+        state.scrollByPx(200f)
+        val anchorX = 150f
+        val anchorIdxBefore = state.indexAt(anchorX)!!
+        val anchorTsBefore = state.candles[anchorIdxBefore].timestamp
+
+        val switched = state.zoomWithTimeFrame(
+            factor = 2.5f,
+            anchorX = anchorX,
+            uptimeMillis = 1000L,
+            onTimeFrameStep = { true },
+        )
+        assertEquals(-1, switched)
+
+        state.updateCandles(timedCandles(count = 400, stepSeconds = 3600L, startSeconds = baseSeconds), "1h")
+        val anchorIdxAfter = state.indexAt(anchorX)!!
+        val anchorTsAfter = state.candles[anchorIdxAfter].timestamp
+        assertTrue(abs(anchorTsAfter - anchorTsBefore) <= 4 * 3600L)
+    }
+
+    @Test
+    fun rollingNumberHelpersParseAndLocateChangedSuffix() {
+        assertEquals(BigDecimal("3481.60"), parseRollingNumber("$3,481.60"))
+        assertEquals(BigDecimal("-1.77"), parseRollingNumber("-1.77%"))
+        assertNull(parseRollingNumber("--"))
+        assertEquals(8, findChangedSuffixStart("$3,481.60", "$3,481.68"))
+        assertEquals(7, findChangedSuffixStart("$3,481.60", "$3,481.48"))
+        assertEquals(9, findChangedSuffixStart("$3,481.60", "$3,481.60"))
+    }
+
+    private fun timedCandles(
+        count: Int,
+        stepSeconds: Long,
+        startSeconds: Long = 1_700_000_000L,
+    ): List<ChartCandle> = List(count) { i ->
+        ChartCandle(
+            timestamp = startSeconds + i * stepSeconds,
+            open = 100.0,
+            high = 105.0,
+            low = 95.0,
+            close = 102.0,
+        )
     }
 
     @Test
