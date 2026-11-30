@@ -19,80 +19,33 @@ class PendingReferralStorePostSignUpTest {
     }
 
     @Test
-    fun getForPostSignUp_requiresSignUpMarker() {
+    fun get_returnsCodeWithoutSignUpMarkerWithinSevenDays() {
         PendingReferralStore.save(context, "crmlsv", signUpAt)
-        assertNull(PendingReferralStore.getForPostSignUp(context, signUpAt))
+        assertEquals("CRMLSV", PendingReferralStore.get(context, signUpAt + 2 * 24 * 60 * minute))
     }
 
     @Test
-    fun getForPostSignUp_returnsCodeOnFirstHomeSessionAfterSignUp() {
-        PendingReferralStore.save(context, "crmlsv", signUpAt)
-        PendingReferralStore.markSignUpCompleted(context)
-        assertEquals("CRMLSV", PendingReferralStore.getForPostSignUp(context, signUpAt + 2 * 24 * 60 * minute))
-    }
-
-    @Test
-    fun getForPostSignUp_returnsLateCodeInSameSession() {
-        PendingReferralStore.markSignUpCompleted(context)
-        assertNull(PendingReferralStore.getForPostSignUp(context, signUpAt))
-        PendingReferralStore.save(context, "crmlsv", signUpAt + minute)
-        assertEquals("CRMLSV", PendingReferralStore.getForPostSignUp(context, signUpAt + minute))
-    }
-
-    @Test
-    fun getForPostSignUp_doesNotReturnCodeInLaterSession() {
-        PendingReferralStore.save(context, "crmlsv", signUpAt)
-        PendingReferralStore.markSignUpCompleted(context)
-        assertEquals("CRMLSV", PendingReferralStore.getForPostSignUp(context, signUpAt))
-        PendingReferralStore.endPostSignUpSessionForTest()
-        PendingReferralStore.save(context, "other1", signUpAt + minute)
-        assertNull(PendingReferralStore.getForPostSignUp(context, signUpAt + minute))
-    }
-
-    @Test
-    fun getForPostSignUp_returnsNullWhenPendingCodeExpired() {
-        val expiredAt = signUpAt + 7L * 24 * 60 * minute + minute
-        PendingReferralStore.save(context, "crmlsv", signUpAt)
-        PendingReferralStore.markSignUpCompleted(context)
-        assertNull(PendingReferralStore.getForPostSignUp(context, expiredAt))
-    }
-
-    @Test
-    fun getForPostSignUp_keepsSessionActiveForLateCodeAfterExpiredCode() {
+    fun get_returnsNullAndClearsFlowWhenPendingCodeExpired() {
         val expiredAt = signUpAt + 7L * 24 * 60 * minute + minute
         PendingReferralStore.save(context, "oldcod", signUpAt)
-        PendingReferralStore.markSignUpCompleted(context)
-        assertNull(PendingReferralStore.getForPostSignUp(context, expiredAt))
+        assertNull(PendingReferralStore.get(context, expiredAt))
         assertNull(PendingReferralStore.pendingCodeFlow.value)
 
-        PendingReferralStore.save(context, "newcod", expiredAt + minute)
-        assertEquals("NEWCOD", PendingReferralStore.getForPostSignUp(context, expiredAt + minute))
-    }
-
-    @Test
-    fun get_expiryPreservesPendingSignUpMarker() {
-        val expiredAt = signUpAt + 7L * 24 * 60 * minute + minute
-        PendingReferralStore.save(context, "oldcod", signUpAt)
-        PendingReferralStore.markSignUpCompleted(context)
-        assertNull(PendingReferralStore.get(context, expiredAt))
-
         PendingReferralStore.save(context, "fresh1", expiredAt + minute)
-        assertEquals("FRESH1", PendingReferralStore.getForPostSignUp(context, expiredAt + minute))
+        assertEquals("FRESH1", PendingReferralStore.get(context, expiredAt + minute))
     }
 
     @Test
-    fun clear_removesPendingCodeAndSignUpMarker() {
+    fun clear_removesPendingCode() {
         PendingReferralStore.save(context, "crmlsv", signUpAt)
-        PendingReferralStore.markSignUpCompleted(context)
         PendingReferralStore.clear(context)
         assertNull(PendingReferralStore.get(context, signUpAt))
-        assertNull(PendingReferralStore.getForPostSignUp(context, signUpAt))
+        assertNull(PendingReferralStore.pendingCodeFlow.value)
     }
 
     @Test
     fun invitedUserHasNoCodeToShowAndCachedCodeIsCleared() {
         PendingReferralStore.save(context, "first1")
-        PendingReferralStore.markSignUpCompleted(context)
 
         assertNull(PendingReferralStore.getAfterInvitedCheck(context, true))
         assertNull(PendingReferralStore.get(context))
@@ -100,16 +53,20 @@ class PendingReferralStorePostSignUpTest {
     }
 
     @Test
-    fun uninvitedOrUnknownUserGetsLatestCodeToShowAndKeepsItCached() {
-        for (hasBeenInvited in listOf(false, null)) {
-            PendingReferralStore.save(context, "first1")
-            PendingReferralStore.markSignUpCompleted(context)
-            assertEquals("FIRST1", PendingReferralStore.getForPostSignUp(context))
-            PendingReferralStore.save(context, "second")
+    fun uninvitedUserGetsLatestCodeToShowAndKeepsItCached() {
+        PendingReferralStore.save(context, "first1")
+        PendingReferralStore.save(context, "second")
 
-            assertEquals("SECOND", PendingReferralStore.getAfterInvitedCheck(context, hasBeenInvited))
-            assertEquals("SECOND", PendingReferralStore.get(context))
-        }
+        assertEquals("SECOND", PendingReferralStore.getAfterInvitedCheck(context, false))
+        assertEquals("SECOND", PendingReferralStore.get(context))
+    }
+
+    @Test
+    fun failedInvitedCheckDoesNotShowAndKeepsCodeCachedForRetry() {
+        PendingReferralStore.save(context, "first1")
+
+        assertNull(PendingReferralStore.getAfterInvitedCheck(context, null))
+        assertEquals("FIRST1", PendingReferralStore.get(context))
     }
 
     private class InMemoryPrefsContext : ContextWrapper(null) {

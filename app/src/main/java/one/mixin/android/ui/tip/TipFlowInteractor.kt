@@ -19,7 +19,6 @@ import one.mixin.android.Constants.INTERVAL_10_MINS
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.R
 import one.mixin.android.api.handleMixinResponse
-import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.api.request.RegisterRequest
 import one.mixin.android.api.request.web3.WalletRequest
 import one.mixin.android.api.response.TipConfig
@@ -99,23 +98,6 @@ internal fun resolveClassicUtxoBackfillPlan(
         derivationIndex = derivationIndex,
         missingChainIds = requiredChainIds - chainIds.toSet(),
     )
-}
-
-internal fun shouldMarkPostSignUpReferral(
-    tipType: TipType,
-    shouldOpenMainActivity: Boolean,
-): Boolean = shouldOpenMainActivity && tipType == TipType.Create
-
-internal fun persistSafeRegisteredAccount(
-    account: Account,
-    shouldMarkPostSignUpReferral: Boolean,
-    markSignUpCompleted: () -> Unit,
-    storeAccount: (Account) -> Unit,
-) {
-    if (account.hasSafe && shouldMarkPostSignUpReferral) {
-        markSignUpCompleted()
-    }
-    storeAccount(account)
 }
 
 @ActivityRetainedScoped
@@ -326,9 +308,6 @@ class TipFlowInteractor @Inject internal constructor(
             }
         }
         if (shouldOpenMainActivity) {
-            if (shouldMarkPostSignUpReferral(tipBundle.tipType, shouldOpenMainActivity)) {
-                PendingReferralStore.markSignUpCompleted(context)
-            }
             if (!openNextAfterPin(context, tipBundle.tipType == TipType.Create, pin)) {
                 val reason = context.getString(R.string.Save_failure)
                 tipBundle.pin = null
@@ -517,17 +496,11 @@ class TipFlowInteractor @Inject internal constructor(
         onStepChanged: (TipStep) -> Unit,
         onShowMessage: (String) -> Unit,
     ): Boolean {
-        val markPostSignUpReferral = shouldMarkPostSignUpReferral(tipBundle.tipType, shouldOpenMainActivity)
         onStepChanged(Processing.Registering)
         val meResp = accountService.getMeSuspend()
         if (meResp.isSuccess) {
             val account = requireNotNull(meResp.data) { "required account can not be null" }
-            persistSafeRegisteredAccount(
-                account = account,
-                shouldMarkPostSignUpReferral = markPostSignUpReferral,
-                markSignUpCompleted = { PendingReferralStore.markSignUpCompleted(context) },
-                storeAccount = Session::storeAccount,
-            )
+            Session.storeAccount(account)
             if (account.hasSafe) {
                 if (hasPendingImportMnemonicInMemory()) {
                     markPendingImportMnemonic(context)
@@ -575,12 +548,7 @@ class TipFlowInteractor @Inject internal constructor(
         val registerResp = utxoService.registerPublicKey(registerRequest)
         if (registerResp.isSuccess) {
             val account = requireNotNull(registerResp.data) { "required account can not be null" }
-            persistSafeRegisteredAccount(
-                account = account,
-                shouldMarkPostSignUpReferral = markPostSignUpReferral,
-                markSignUpCompleted = { PendingReferralStore.markSignUpCompleted(context) },
-                storeAccount = Session::storeAccount,
-            )
+            Session.storeAccount(account)
             if (hasPendingImportMnemonicInMemory()) {
                 markPendingImportMnemonic(context)
             }

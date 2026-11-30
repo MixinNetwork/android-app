@@ -658,7 +658,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     private fun maybeShowPendingReferral() {
         if (!canShowPendingReferral() || pendingReferralCheckJob?.isActive == true) return
 
-        PendingReferralStore.getForPostSignUp(this) ?: return
+        PendingReferralStore.get(this) ?: return
         pendingReferralCheckJob = lifecycleScope.launch {
             try {
                 val hasBeenInvited = withContext(Dispatchers.IO) {

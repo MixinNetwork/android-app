@@ -100,6 +100,9 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     @SuppressLint("RestrictedApi")
     override fun setupDialog(dialog: Dialog, style: Int) {
         super.setupDialog(dialog, R.style.MixinBottomSheet)
+        if (isPostSignUp) {
+            isCancelable = false
+        }
         dialog.window?.let { window ->
             SystemUIManager.lightUI(
                 window,
