@@ -125,7 +125,7 @@ fun AllAlertPage(coins: Set<CoinItem>?, openFilter: () -> Unit, pop: () -> Unit,
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(
                 modifier = Modifier
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = 10.dp)
                     .fillMaxSize()
             ) {
                 itemsIndexed(
@@ -133,9 +133,6 @@ fun AllAlertPage(coins: Set<CoinItem>?, openFilter: () -> Unit, pop: () -> Unit,
                     key = { _, group -> group.coinId },
                     contentType = { _, _ -> "alert_group" },
                 ) { index, group ->
-                    if (index != 0) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                    }
                     AlertGroupItem(group, index == 0, onEdit = onEdit)
                 }
             }
