@@ -57,6 +57,7 @@ import one.mixin.android.ui.home.web3.components.ActionButton
 import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.util.ErrorHandler.Companion.errorHandler
 import one.mixin.android.util.SystemUIManager
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.getMixinErrorStringByCode
 import one.mixin.android.widget.bottomSheetHeight
 
@@ -89,11 +90,19 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     var onDismissCallback: (() -> Unit)? = null
 
     private var navigatedToPreview = false
+    private var hasReportedEnd = false
 
     private val isPostSignUp: Boolean
         get() = arguments?.getBoolean(ARG_IS_POST_SIGN_UP, false) == true
 
     private val viewModel: BottomSheetViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            AnalyticsTracker.trackReferralInput()
+        }
+    }
 
     override fun getTheme() = R.style.AppTheme_Dialog
 
@@ -321,8 +330,14 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
 
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
-        if (isPostSignUp && !navigatedToPreview && activity?.isChangingConfigurations != true) {
-            context?.let(PendingReferralStore::clear)
+        if (!navigatedToPreview && activity?.isChangingConfigurations != true) {
+            if (isPostSignUp) {
+                context?.let(PendingReferralStore::clear)
+            }
+            if (!hasReportedEnd) {
+                hasReportedEnd = true
+                AnalyticsTracker.trackReferralEnd(AnalyticsTracker.ReferralEndStatus.CANCEL)
+            }
         }
     }
 

@@ -25,6 +25,7 @@ import one.mixin.android.ui.home.MainActivity
 import one.mixin.android.ui.oldwallet.OldTransferFragment
 import one.mixin.android.ui.transfer.TransferActivity
 import one.mixin.android.ui.web.WebActivity
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.web3.convertWcLink
 import timber.log.Timber
 
@@ -130,6 +131,7 @@ class UrlInterpreterActivity : BaseActivity() {
     private fun interpretIntent(uri: Uri) {
         when (uri.host) {
             REFERRALS -> {
+                AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.URL)
                 InputReferralBottomSheetDialogFragment.newInstance(uri.pathSegments.first()).showNow(supportFragmentManager, InputReferralBottomSheetDialogFragment.TAG)
             }
             USER, APPS -> uri.checkUserOrApp(this, supportFragmentManager, lifecycleScope)
@@ -172,6 +174,7 @@ class UrlInterpreterActivity : BaseActivity() {
             MIXIN -> {
                 val path = uri.pathSegments.first()
                 if (path.equals(REFERRALS,true)) {
+                    AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.URL)
                     InputReferralBottomSheetDialogFragment.newInstance(uri.pathSegments.last()).showNow(supportFragmentManager, InputReferralBottomSheetDialogFragment.TAG)
                 } else if (path.equals(BUY, true)) {
                     MainActivity.showWallet(this, buy = true)

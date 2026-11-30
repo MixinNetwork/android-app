@@ -669,6 +669,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                     return@launch
                 }
                 val latestCode = PendingReferralStore.getAfterInvitedCheck(this@MainActivity, hasBeenInvited) ?: return@launch
+                AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.SIGNUP)
                 InputReferralBottomSheetDialogFragment
                     .newInstance(defaultValue = latestCode, isPostSignUp = true)
                     .showNow(supportFragmentManager, InputReferralBottomSheetDialogFragment.TAG)

@@ -60,6 +60,7 @@ import one.mixin.android.ui.wallet.ItemUserContent
 import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.SystemUIManager
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.getMixinErrorStringByCode
 import one.mixin.android.vo.User
 import one.mixin.android.widget.bottomSheetHeight
@@ -118,6 +119,14 @@ class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDial
 
     private var step by mutableStateOf(Step.Pending)
     private var errorInfo by mutableStateOf<String?>(null)
+    private var hasReportedEnd = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            AnalyticsTracker.trackReferralPreview()
+        }
+    }
 
     @Composable
     override fun ComposeContent() {
@@ -329,8 +338,20 @@ class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDial
 
     override fun onDismiss(dialog: android.content.DialogInterface) {
         super.onDismiss(dialog)
-        if (shouldClearPending && activity?.isChangingConfigurations != true) {
-            context?.let(PendingReferralStore::clear)
+        if (activity?.isChangingConfigurations != true) {
+            if (shouldClearPending) {
+                context?.let(PendingReferralStore::clear)
+            }
+            if (!hasReportedEnd) {
+                hasReportedEnd = true
+                AnalyticsTracker.trackReferralEnd(
+                    when (step) {
+                        Step.Done -> AnalyticsTracker.ReferralEndStatus.SUCCESS
+                        Step.Error -> AnalyticsTracker.ReferralEndStatus.ERROR
+                        Step.Pending, Step.Sending, Step.Retry -> AnalyticsTracker.ReferralEndStatus.CANCEL
+                    },
+                )
+            }
         }
         if (step == Step.Done) {
             onDoneAction?.invoke()
