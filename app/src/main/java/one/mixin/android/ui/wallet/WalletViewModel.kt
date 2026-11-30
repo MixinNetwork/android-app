@@ -353,6 +353,8 @@ internal constructor(
         offset: String?,
     ) = tokenRepository.ticker(assetId, offset)
 
+    suspend fun tickers(assetIds: List<String>, offset: String) = tokenRepository.tickers(assetIds, offset)
+
     suspend fun ticker(tickerRequest: RouteTickerRequest): MixinResponse<RouteTickerResponse> =
         tokenRepository.ticker(tickerRequest)
 

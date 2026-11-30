@@ -86,6 +86,7 @@ import one.mixin.android.ui.wallet.home.calculateWalletHomeTokenFiat
 import one.mixin.android.ui.wallet.home.formatWalletHomeBtcTotal
 import one.mixin.android.ui.wallet.home.getWalletHomeBannerCache
 import one.mixin.android.ui.wallet.home.getWalletHomeCache
+import one.mixin.android.ui.wallet.home.parseBatchTickersPriceUsd
 import one.mixin.android.ui.wallet.home.putWalletHomeCache
 import one.mixin.android.ui.wallet.home.putWalletHomeBannerCache
 import one.mixin.android.ui.wallet.home.WalletHomeImportKeyAction
@@ -498,6 +499,9 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         mainThread {
             if (_binding == null) return@mainThread
             if (walletHomeDataState != WalletHomeDataState.DATABASE) return@mainThread
+            if (todayPnlDateKey != null && todayPnlDateKey != todayMidnightDateKey()) {
+                refreshTodayPnl()
+            }
             if (assets.isNotEmpty() || recentTransactions.isNotEmpty()) {
                 isLoading = false
             }
@@ -596,7 +600,8 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         val now = Instant.now()
         val zoneId = ZoneId.systemDefault()
         val dateKey = todayMidnightDateKey(now, zoneId)
-        if (onlyIfDateChanged && dateKey == todayPnlDateKey) return
+        val hasMissingPrice = holdingsForTodayPnl.any { it.assetId !in midnightPricesUsd }
+        if (onlyIfDateChanged && dateKey == todayPnlDateKey && !hasMissingPrice) return
         if (dateKey != todayPnlDateKey) {
             todayPnlDateKey = dateKey
             if (midnightPricesUsd.isNotEmpty()) {
@@ -615,8 +620,9 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
                         if (token.hidden == true) null else WalletHomeHolding.from(token.assetId, token.balance, token.priceUsd)
                     }
                 },
-                fetchTickerPriceUsd = { id, offset ->
-                    web3ViewModel.ticker(id, offset).takeIf { it.isSuccess }?.data?.priceUsd
+                fetchTickersPriceUsd = { ids, offset ->
+                    val response = web3ViewModel.tickers(ids, offset)
+                    if (response.isSuccess) parseBatchTickersPriceUsd(response.data) else emptyMap()
                 },
             ).collect { (holdings, prices) ->
                 if (dateKey != todayMidnightDateKey()) {

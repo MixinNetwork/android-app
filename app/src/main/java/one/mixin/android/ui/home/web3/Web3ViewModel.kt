@@ -367,6 +367,8 @@ class Web3ViewModel @Inject constructor(
 
     suspend fun ticker(assetId: String, offset: String?) = tokenRepository.ticker(assetId, offset)
 
+    suspend fun tickers(assetIds: List<String>, offset: String) = tokenRepository.tickers(assetIds, offset)
+
     fun collectibles(sortOrder: SortOrder): LiveData<List<SafeCollectible>> =
         tokenRepository.collectibles(sortOrder)
 

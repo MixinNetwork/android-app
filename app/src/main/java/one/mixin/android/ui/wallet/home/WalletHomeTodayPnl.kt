@@ -1,23 +1,23 @@
 package one.mixin.android.ui.wallet.home
 
 import android.content.SharedPreferences
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import com.google.gson.annotations.SerializedName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import one.mixin.android.util.GsonHelper
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -50,6 +50,27 @@ internal fun todayMidnightDateKey(now: Instant = Instant.now(), zoneId: ZoneId =
 internal fun todayMidnightIsoOffset(now: Instant = Instant.now(), zoneId: ZoneId = ZoneId.systemDefault()): String =
     DateTimeFormatter.ISO_INSTANT.format(now.atZone(zoneId).toLocalDate().atStartOfDay(zoneId).toInstant())
 
+internal fun parseBatchTickersPriceUsd(data: JsonElement?): Map<String, String> {
+    fun price(value: JsonElement?): String? = (value as? JsonPrimitive)?.takeIf { it.isString || it.isNumber }?.asString
+    fun assetId(value: JsonElement?): String? = (value as? JsonPrimitive)?.takeIf { it.isString }?.asString?.takeIf { it.isNotBlank() }
+
+    return buildMap {
+        when (data) {
+            is JsonArray -> for (element in data) {
+                val ticker = element as? JsonObject ?: continue
+                val id = assetId(ticker["asset_id"]) ?: assetId(ticker["asset"]) ?: continue
+                put(id, price(ticker["price_usd"]) ?: continue)
+            }
+            is JsonObject -> for ((id, value) in data.entrySet()) {
+                if (id.isBlank()) continue
+                val rawPrice = if (value is JsonObject) value["price_usd"] else value
+                put(id, price(rawPrice) ?: continue)
+            }
+            else -> Unit
+        }
+    }
+}
+
 private data class MidnightPriceCachePayload(
     @SerializedName("dateKey") val dateKey: String,
     @SerializedName("pricesUsd") val pricesUsd: Map<String, String>,
@@ -57,10 +78,13 @@ private data class MidnightPriceCachePayload(
 
 internal object WalletHomeMidnightPriceCache {
     private const val PREF_KEY = "pref_wallet_home_midnight_prices"
-    private val permits = Semaphore(4)
+    private const val BATCH_SIZE = 100
+    private val RETRY_COOLDOWN: Duration = Duration.ofSeconds(60)
+
     private class Day(val prefs: SharedPreferences, val key: String) {
         val prices = ConcurrentHashMap<String, BigDecimal>()
-        val locks = ConcurrentHashMap<String, Mutex>()
+        val failedAt = ConcurrentHashMap<String, Instant>()
+        val fetchMutex = Mutex()
 
         fun persist() {
             val payload = MidnightPriceCachePayload(key, prices.mapValues { it.value.toPlainString() })
@@ -96,37 +120,45 @@ internal object WalletHomeMidnightPriceCache {
         assetIds: Collection<String>,
         now: Instant = Instant.now(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-        fetchTickerPriceUsd: suspend (assetId: String, offset: String) -> String?,
+        fetchTickersPriceUsd: suspend (assetIds: List<String>, offset: String) -> Map<String, String>,
     ): Map<String, BigDecimal> {
         val day = day(prefs, todayMidnightDateKey(now, zoneId))
-        val offset = todayMidnightIsoOffset(now, zoneId)
-        val missing = assetIds.distinct().filter { it.isNotBlank() && it !in day.prices.keys }
-        try {
-            coroutineScope {
-                missing.map { id ->
-                    async {
-                        day.locks.computeIfAbsent(id) { Mutex() }.withLock {
-                            if (day.prices.containsKey(id)) return@withLock
-                            val price = permits.withPermit {
-                                try {
-                                    fetchTickerPriceUsd(id, offset)?.toBigDecimalOrNull()
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    null
-                                }
-                            }
-                            if (price != null && price.signum() > 0) day.prices[id] = price
+        return day.fetchMutex.withLock {
+            val missing = assetIds.distinct().filter { id ->
+                if (id.isBlank() || id in day.prices.keys) return@filter false
+                val lastFailed = day.failedAt[id] ?: return@filter true
+                !Duration.between(lastFailed, now).abs().let { it < RETRY_COOLDOWN }
+            }
+            if (missing.isEmpty()) return@withLock day.prices.toMap()
+            val offset = todayMidnightIsoOffset(now, zoneId)
+            val cachedCount = day.prices.size
+            try {
+                for (chunk in missing.chunked(BATCH_SIZE)) {
+                    val prices = try {
+                        fetchTickersPriceUsd(chunk, offset)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        chunk.forEach { day.failedAt[it] = now }
+                        continue
+                    }
+                    for (id in chunk) {
+                        val price = prices[id]?.toBigDecimalOrNull()
+                        if (price != null && price.signum() > 0) {
+                            day.prices[id] = price
+                            day.failedAt.remove(id)
+                        } else {
+                            day.failedAt[id] = now
                         }
                     }
-                }.awaitAll()
+                }
+            } finally {
+                synchronized(this) {
+                    if (day === activeDay && day.prices.size > cachedCount) day.persist()
+                }
             }
-        } finally {
-            synchronized(this) {
-                if (day === activeDay && missing.any(day.prices::containsKey)) day.persist()
-            }
+            day.prices.toMap()
         }
-        return day.prices.toMap()
     }
 }
 
@@ -135,14 +167,14 @@ internal fun walletHomeTodayPrices(
     now: Instant,
     zoneId: ZoneId,
     loadHoldings: suspend () -> List<WalletHomeHolding>,
-    fetchTickerPriceUsd: suspend (String, String) -> String?,
+    fetchTickersPriceUsd: suspend (List<String>, String) -> Map<String, String>,
 ) = flow {
     val holdings = loadHoldings()
     val cached = WalletHomeMidnightPriceCache.getCachedPrices(prefs, todayMidnightDateKey(now, zoneId))
     emit(holdings to cached)
     val missing = holdings.map { it.assetId }.filterNot(cached::containsKey)
     if (missing.isNotEmpty()) {
-        val prices = WalletHomeMidnightPriceCache.fetchMissingPrices(prefs, missing, now, zoneId, fetchTickerPriceUsd)
+        val prices = WalletHomeMidnightPriceCache.fetchMissingPrices(prefs, missing, now, zoneId, fetchTickersPriceUsd)
         if (prices != cached) emit(holdings to prices)
     }
 }.flowOn(Dispatchers.IO)

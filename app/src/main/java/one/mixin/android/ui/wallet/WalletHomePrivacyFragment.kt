@@ -98,6 +98,7 @@ import one.mixin.android.ui.wallet.home.getWalletHomeBannerCache
 import one.mixin.android.ui.wallet.home.getWalletHomeCashAccountCache
 import one.mixin.android.ui.wallet.home.getWalletHomeCacheState
 import one.mixin.android.ui.wallet.home.getLegacyWalletHomeCashAccountCache
+import one.mixin.android.ui.wallet.home.parseBatchTickersPriceUsd
 import one.mixin.android.ui.wallet.home.positionMarginUsdTotal
 import one.mixin.android.ui.wallet.home.putWalletHomeBannerCache
 import one.mixin.android.ui.wallet.home.putWalletHomeCashAccountCache
@@ -413,6 +414,9 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
 
     private fun renderHome() {
         if (_binding == null) return
+        if (todayPnlDateKey != null && todayPnlDateKey != todayMidnightDateKey()) {
+            refreshTodayPnl()
+        }
         if (assets.isNotEmpty() || recentSnapshots.isNotEmpty() || topMovers.isNotEmpty() || positions.isNotEmpty()) {
             isLoading = false
         }
@@ -548,7 +552,8 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         val now = Instant.now()
         val zoneId = ZoneId.systemDefault()
         val dateKey = todayMidnightDateKey(now, zoneId)
-        if (onlyIfDateChanged && dateKey == todayPnlDateKey) return
+        val hasMissingPrice = holdingsForTodayPnl.any { it.assetId !in midnightPricesUsd }
+        if (onlyIfDateChanged && dateKey == todayPnlDateKey && !hasMissingPrice) return
         if (dateKey != todayPnlDateKey) {
             todayPnlDateKey = dateKey
             if (midnightPricesUsd.isNotEmpty()) {
@@ -567,8 +572,9 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
                         if (token.hidden == true) null else WalletHomeHolding.from(token.assetId, token.balance, token.priceUsd)
                     }
                 },
-                fetchTickerPriceUsd = { id, offset ->
-                    walletViewModel.ticker(id, offset).takeIf { it.isSuccess }?.data?.priceUsd
+                fetchTickersPriceUsd = { ids, offset ->
+                    val response = walletViewModel.tickers(ids, offset)
+                    if (response.isSuccess) parseBatchTickersPriceUsd(response.data) else emptyMap()
                 },
             ).collect { (holdings, prices) ->
                 if (dateKey != todayMidnightDateKey()) {
