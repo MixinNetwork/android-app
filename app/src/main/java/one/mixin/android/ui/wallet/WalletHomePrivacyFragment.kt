@@ -79,6 +79,7 @@ import one.mixin.android.ui.home.web3.trade.perps.topMoversPreview
 import one.mixin.android.ui.wallet.home.WalletHomeBuilder
 import one.mixin.android.ui.wallet.home.WalletHomeCallbacks
 import one.mixin.android.ui.wallet.home.WalletHomeDataState
+import one.mixin.android.ui.wallet.home.WalletHomeHolding
 import one.mixin.android.ui.wallet.home.WalletHomePage
 import one.mixin.android.ui.wallet.home.WalletHomePositionSummary
 import one.mixin.android.ui.wallet.home.WalletHomeSection
@@ -89,6 +90,7 @@ import one.mixin.android.ui.wallet.home.WalletHomeCashAccount
 import one.mixin.android.ui.wallet.home.WalletHomeType
 import one.mixin.android.ui.wallet.home.WalletHomeEarnAccount
 import one.mixin.android.ui.wallet.home.calculateWalletHomeBtcTotal
+import one.mixin.android.ui.wallet.home.calculateWalletHomeTodayPnl
 import one.mixin.android.ui.wallet.home.calculateWalletHomeTokenFiat
 import one.mixin.android.ui.wallet.home.calculateWalletHomeTotalFiat
 import one.mixin.android.ui.wallet.home.formatWalletHomeBtcTotal
@@ -105,6 +107,8 @@ import one.mixin.android.ui.wallet.home.toWalletHomePendingIndicator
 import one.mixin.android.ui.wallet.home.walletHomeCashBalanceUsd
 import one.mixin.android.ui.wallet.home.walletHomeCacheKey
 import one.mixin.android.ui.wallet.home.withCashAccount
+import one.mixin.android.ui.wallet.home.todayMidnightDateKey
+import one.mixin.android.ui.wallet.home.walletHomeTodayPrices
 import one.mixin.android.ui.wallet.home.withDynamicBanners
 import one.mixin.android.ui.wallet.home.withEarnAccounts
 import one.mixin.android.ui.wallet.home.toWalletHomeEarnAccounts
@@ -132,6 +136,8 @@ import one.mixin.android.widget.calcPercent
 import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Instant
+import java.time.ZoneId
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -155,6 +161,10 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     private var assets: List<TokenItem> = listOf()
     private var collectibles: List<SafeCollectible> = emptyList()
     private var tokenSummary = WalletHomeTokenSummary()
+    private var midnightPricesUsd: Map<String, BigDecimal> = emptyMap()
+    private var holdingsForTodayPnl: List<WalletHomeHolding> = emptyList()
+    private var todayPnlDateKey: String? = null
+    private var todayPnlJob: Job? = null
     private var recentSnapshots: List<SnapshotItem> = emptyList()
     private var positions: List<PerpsPositionItem> = emptyList()
     private var topMovers: List<PerpsMarket> = emptyList()
@@ -345,6 +355,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
 
         walletViewModel.walletHomeTokenSummary().observe(viewLifecycleOwner) {
             tokenSummary = it
+            refreshTodayPnl()
             walletHomeDataState = WalletHomeDataState.DATABASE
             isLoading = false
             renderHome()
@@ -389,6 +400,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             .autoDispose(destroyScope)
             .subscribe { _ ->
                 assetsAdapter.notifyDataSetChanged()
+                renderHome()
             }
 
         val swap = defaultSharedPreferences.getBoolean(PREF_HAS_USED_SWAP, true)
@@ -474,6 +486,13 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             fiatTotal = totalFiat.numberFormat2(),
             tokenFiatTotal = tokenFiat.numberFormat2(),
             btcTotal = formatWalletHomeBtcTotal(totalBtc),
+            todayPnl = calculateWalletHomeTodayPnl(
+                holdings = holdingsForTodayPnl,
+                midnightPricesUsd = midnightPricesUsd,
+                fiatRate = fiatRate,
+                fiatSymbol = Fiats.getSymbol(),
+                stableUsd = positions.positionMarginUsdTotal() + walletHomeCashBalanceUsd(cashAccount) + earnUsd,
+            ),
             fiatSymbol = Fiats.getSymbol(),
             privacyTokens = assets.take(WalletHomeSection.PREVIEW_LIMIT),
             collectibles = collectibles.take(WalletHomeSection.PREVIEW_LIMIT),
@@ -521,6 +540,45 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             totalAsTv.text = state.btcTotal
             totalTv.text = state.fiatTotal
             symbol.text = state.fiatSymbol
+        }
+    }
+
+    private fun refreshTodayPnl(onlyIfDateChanged: Boolean = false) {
+        if (view == null) return
+        val now = Instant.now()
+        val zoneId = ZoneId.systemDefault()
+        val dateKey = todayMidnightDateKey(now, zoneId)
+        if (onlyIfDateChanged && dateKey == todayPnlDateKey) return
+        if (dateKey != todayPnlDateKey) {
+            todayPnlDateKey = dateKey
+            if (midnightPricesUsd.isNotEmpty()) {
+                midnightPricesUsd = emptyMap()
+                renderHome()
+            }
+        }
+        todayPnlJob?.cancel()
+        todayPnlJob = viewLifecycleOwner.lifecycleScope.launch {
+            walletHomeTodayPrices(
+                prefs = defaultSharedPreferences,
+                now = now,
+                zoneId = zoneId,
+                loadHoldings = {
+                    walletViewModel.allAssetItems().mapNotNull { token ->
+                        if (token.hidden == true) null else WalletHomeHolding.from(token.assetId, token.balance, token.priceUsd)
+                    }
+                },
+                fetchTickerPriceUsd = { id, offset ->
+                    walletViewModel.ticker(id, offset).takeIf { it.isSuccess }?.data?.priceUsd
+                },
+            ).collect { (holdings, prices) ->
+                if (dateKey != todayMidnightDateKey()) {
+                    refreshTodayPnl()
+                } else {
+                    holdingsForTodayPnl = holdings
+                    midnightPricesUsd = prices
+                    renderHome()
+                }
+            }
         }
     }
 
@@ -954,6 +1012,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
 
     override fun onResume() {
         super.onResume()
+        refreshTodayPnl(onlyIfDateChanged = true)
         renderHome()
         _walletId.value = Session.getAccountId().orEmpty()
         startPerpsPositionsRefresh()
@@ -974,6 +1033,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
         if (!hidden) {
+            refreshTodayPnl(onlyIfDateChanged = true)
             if (requireContext().isCompactWindow()) {
                 _walletId.value = Session.getAccountId().orEmpty()
                 startPerpsPositionsRefresh()
@@ -991,6 +1051,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     }
 
     fun update() {
+        refreshTodayPnl(onlyIfDateChanged = true)
         _walletId.value = Session.getAccountId().orEmpty()
         startPerpsPositionsRefresh()
     }

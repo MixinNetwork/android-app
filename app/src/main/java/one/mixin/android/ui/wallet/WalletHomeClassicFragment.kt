@@ -73,6 +73,7 @@ import one.mixin.android.ui.home.web3.trade.SwapActivity
 import one.mixin.android.ui.wallet.home.WalletHomeBuilder
 import one.mixin.android.ui.wallet.home.WalletHomeCallbacks
 import one.mixin.android.ui.wallet.home.WalletHomeDataState
+import one.mixin.android.ui.wallet.home.WalletHomeHolding
 import one.mixin.android.ui.wallet.home.WalletHomePage
 import one.mixin.android.ui.wallet.home.WalletHomeSection
 import one.mixin.android.ui.wallet.home.WalletHomeState
@@ -80,6 +81,7 @@ import one.mixin.android.ui.wallet.home.WalletHomeBalanceHandoff
 import one.mixin.android.ui.wallet.home.WalletHomeBalanceSnapshot
 import one.mixin.android.ui.wallet.home.WalletHomeType
 import one.mixin.android.ui.wallet.home.calculateWalletHomeBtcTotal
+import one.mixin.android.ui.wallet.home.calculateWalletHomeTodayPnl
 import one.mixin.android.ui.wallet.home.calculateWalletHomeTokenFiat
 import one.mixin.android.ui.wallet.home.formatWalletHomeBtcTotal
 import one.mixin.android.ui.wallet.home.getWalletHomeBannerCache
@@ -93,6 +95,8 @@ import one.mixin.android.ui.wallet.home.walletHomePendingTransactionIndicator
 import one.mixin.android.ui.wallet.home.walletHomeWatchIndicator
 import one.mixin.android.ui.wallet.home.walletHomeCacheKey
 import one.mixin.android.ui.wallet.home.walletHomeImportKeyAction
+import one.mixin.android.ui.wallet.home.todayMidnightDateKey
+import one.mixin.android.ui.wallet.home.walletHomeTodayPrices
 import one.mixin.android.ui.wallet.home.withDynamicBanners
 import one.mixin.android.ui.wallet.adapter.WalletWeb3TokenAdapter
 import one.mixin.android.util.analytics.AnalyticsTracker
@@ -117,6 +121,8 @@ import one.mixin.android.widget.calcPercent
 import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Instant
+import java.time.ZoneId
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -138,6 +144,10 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     private val web3ViewModel by viewModels<Web3ViewModel>()
     private var assets: List<Web3TokenItem> = listOf()
     private var tokenSummary = WalletHomeTokenSummary()
+    private var midnightPricesUsd: Map<String, BigDecimal> = emptyMap()
+    private var holdingsForTodayPnl: List<WalletHomeHolding> = emptyList()
+    private var todayPnlDateKey: String? = null
+    private var todayPnlJob: Job? = null
     private var recentTransactions: List<Web3TransactionItem> = emptyList()
     private var isWatchWallet: Boolean = false
     private var importKeyAction: WalletHomeImportKeyAction? = null
@@ -170,6 +180,10 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     var walletId: String = ""
         set(value) {
             if (value != field) {
+                todayPnlJob?.cancel()
+                holdingsForTodayPnl = emptyList()
+                midnightPricesUsd = emptyMap()
+                todayPnlDateKey = null
                 field = value
                 walletHomeDataState = WalletHomeDataState.EMPTY
                 dynamicBanners = emptyList()
@@ -437,6 +451,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         tokensLiveData.observe(viewLifecycleOwner, observer)
         tokenSummaryLiveData.observe(viewLifecycleOwner) {
             tokenSummary = it
+            refreshTodayPnl()
             walletHomeDataState = WalletHomeDataState.DATABASE
             isLoading = false
             renderHome()
@@ -451,6 +466,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             .autoDispose(destroyScope)
             .subscribe { _ ->
                 assetsAdapter.notifyDataSetChanged()
+                renderHome()
             }
 
         renderHome()
@@ -532,6 +548,13 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             fiatTotal = totalFiat.numberFormat2(),
             tokenFiatTotal = totalFiat.numberFormat2(),
             btcTotal = formatWalletHomeBtcTotal(totalBtc),
+            todayPnl = calculateWalletHomeTodayPnl(
+                holdings = holdingsForTodayPnl,
+                midnightPricesUsd = midnightPricesUsd,
+                fiatRate = fiatRate,
+                fiatSymbol = Fiats.getSymbol(),
+            ),
+            quoteColorReversed = defaultSharedPreferences.getBoolean(Constants.Account.PREF_QUOTE_COLOR, false),
             fiatSymbol = Fiats.getSymbol(),
             web3Tokens = assets.take(WalletHomeSection.PREVIEW_LIMIT),
             web3Transactions = recentTransactions.take(WalletHomeSection.PREVIEW_LIMIT),
@@ -563,6 +586,47 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             totalAsTv.text = state.btcTotal
             totalTv.text = state.fiatTotal
             symbol.text = state.fiatSymbol
+        }
+    }
+
+    private fun refreshTodayPnl(onlyIfDateChanged: Boolean = false) {
+        if (view == null) return
+        val requestWalletId = walletId
+        if (requestWalletId.isEmpty()) return
+        val now = Instant.now()
+        val zoneId = ZoneId.systemDefault()
+        val dateKey = todayMidnightDateKey(now, zoneId)
+        if (onlyIfDateChanged && dateKey == todayPnlDateKey) return
+        if (dateKey != todayPnlDateKey) {
+            todayPnlDateKey = dateKey
+            if (midnightPricesUsd.isNotEmpty()) {
+                midnightPricesUsd = emptyMap()
+                renderHome()
+            }
+        }
+        todayPnlJob?.cancel()
+        todayPnlJob = viewLifecycleOwner.lifecycleScope.launch {
+            walletHomeTodayPrices(
+                prefs = defaultSharedPreferences,
+                now = now,
+                zoneId = zoneId,
+                loadHoldings = {
+                    web3ViewModel.findWeb3TokenItems(requestWalletId).mapNotNull { token ->
+                        if (token.hidden == true) null else WalletHomeHolding.from(token.assetId, token.balance, token.priceUsd)
+                    }
+                },
+                fetchTickerPriceUsd = { id, offset ->
+                    web3ViewModel.ticker(id, offset).takeIf { it.isSuccess }?.data?.priceUsd
+                },
+            ).collect { (holdings, prices) ->
+                if (dateKey != todayMidnightDateKey()) {
+                    refreshTodayPnl()
+                } else {
+                    holdingsForTodayPnl = holdings
+                    midnightPricesUsd = prices
+                    renderHome()
+                }
+            }
         }
     }
 
@@ -949,6 +1013,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     }
 
     fun update() {
+        refreshTodayPnl(onlyIfDateChanged = true)
         if (walletId.isEmpty().not()) {
             jobManager.addJobInBackground(RefreshWeb3TransactionsJob(walletId))
         }
@@ -959,6 +1024,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
 
     override fun onResume() {
         super.onResume()
+        refreshTodayPnl(onlyIfDateChanged = true)
         jobManager.addJobInBackground(RefreshSingleWalletJob(Web3Signer.currentWalletId))
         if (walletId.isNotEmpty()) {
             lifecycleScope.launch {
@@ -982,6 +1048,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
+        if (!hidden) refreshTodayPnl(onlyIfDateChanged = true)
         if (requireContext().isCompactWindow() && !hidden) {
             jobManager.addJobInBackground(RefreshSingleWalletJob(Web3Signer.currentWalletId))
             refreshWalletHomeBanners()
