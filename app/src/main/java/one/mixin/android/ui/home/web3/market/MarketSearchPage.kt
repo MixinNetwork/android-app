@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
@@ -59,6 +61,7 @@ import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.perps.PerpsMarket
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.ui.common.compose.rememberSyncedTextFieldState
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.numberFormatCompact
 import one.mixin.android.extension.defaultSharedPreferences
@@ -319,16 +322,9 @@ internal fun MarketSearchBar(
     placeholder: String = stringResource(R.string.Search),
     placeholderColor: Color = MixinAppTheme.colors.textAssist,
 ) {
+    val textFieldState = rememberSyncedTextFieldState(query, onQueryChanged)
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
-    var textFieldValue by remember {
-        mutableStateOf(TextFieldValue(text = query, selection = TextRange(query.length)))
-    }
-    LaunchedEffect(query) {
-        if (textFieldValue.text != query) {
-            textFieldValue = TextFieldValue(text = query, selection = TextRange(query.length))
-        }
-    }
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
         keyboardController?.show()
@@ -341,13 +337,7 @@ internal fun MarketSearchBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicTextField(
-            value = textFieldValue,
-            onValueChange = { updated ->
-                textFieldValue = updated
-                if (updated.text != query) {
-                    onQueryChanged(updated.text)
-                }
-            },
+            state = textFieldState,
             modifier = Modifier
                 .weight(1f)
                 .height(40.dp)
@@ -359,9 +349,9 @@ internal fun MarketSearchBar(
                 color = MixinAppTheme.colors.textPrimary,
                 fontSize = 14.sp,
             ),
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(MixinAppTheme.colors.accent),
-            decorationBox = { innerTextField ->
+            decorator = { innerTextField ->
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -377,7 +367,7 @@ internal fun MarketSearchBar(
                         modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (textFieldValue.text.isEmpty()) {
+                        if (textFieldState.text.isEmpty()) {
                             Text(
                                 text = placeholder,
                                 color = placeholderColor,
@@ -386,9 +376,9 @@ internal fun MarketSearchBar(
                         }
                         innerTextField()
                     }
-                    if (textFieldValue.text.isNotEmpty()) {
+                    if (textFieldState.text.isNotEmpty()) {
                         IconButton(
-                            onClick = { onQueryChanged("") },
+                            onClick = { textFieldState.clearText() },
                             modifier = Modifier.size(24.dp),
                         ) {
                             Icon(
