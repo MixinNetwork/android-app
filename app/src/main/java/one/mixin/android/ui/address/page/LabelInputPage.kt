@@ -111,7 +111,7 @@ fun LabelInputPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Column(modifier = Modifier.imePadding()) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -241,7 +241,7 @@ fun LabelInputPage(
                         color = if (label.isNullOrBlank()) MixinAppTheme.colors.textAssist else Color.White,
                     )
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
         }

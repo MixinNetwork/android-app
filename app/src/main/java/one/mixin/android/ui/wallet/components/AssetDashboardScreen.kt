@@ -172,9 +172,12 @@ fun AssetDashboardScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 10.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = stringResource(R.string.Wallets),
                     fontSize = 18.sp,
@@ -283,7 +286,7 @@ fun AssetDashboardScreen(
                     selectedCategory = it
                 }
             )
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -294,7 +297,7 @@ fun AssetDashboardScreen(
             ) {
                 if (showTotalAssetsCard) {
                     TotalAssetsCard(selectedCategory = selectedCategory)
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 if (selectedCategory == "import" && !hasImportedWallets) {
@@ -407,7 +410,7 @@ fun AssetDashboardScreen(
                             prefs.edit { putBoolean(KEY_HIDE_SAFE_WALLET_INFO, true) }
                         }
                     )
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
         }
@@ -558,7 +561,7 @@ fun WalletEmptyGuideCard(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Row(
             modifier = Modifier
@@ -869,7 +872,7 @@ fun UpgradeSafeCard(
                 modifier = Modifier.size(48.dp)
             )
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Row(
             modifier = Modifier
@@ -882,6 +885,7 @@ fun UpgradeSafeCard(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
                     .clickable { onUpgradeClick() }
                     .padding(6.dp),
                 contentAlignment = Alignment.Center
@@ -894,7 +898,6 @@ fun UpgradeSafeCard(
                     color = MixinAppTheme.colors.accent,
                     modifier = Modifier
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(bottomStart = 16.dp, topStart = 16.dp))
                 )
                 Spacer(modifier = Modifier.width(4.dp))
 
@@ -910,6 +913,7 @@ fun UpgradeSafeCard(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
                     .clickable { onLearnMoreClick() }
                     .padding(6.dp),
                 contentAlignment = Alignment.Center
@@ -921,7 +925,6 @@ fun UpgradeSafeCard(
                     color = MixinAppTheme.colors.textPrimary,
                     modifier = Modifier
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
                 )
 
                 Icon(
@@ -973,11 +976,12 @@ fun CreateSafeCard(
                 modifier = Modifier.size(48.dp)
             )
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
                 .background(
                     color = MixinAppTheme.colors.accent,
                     shape = RoundedCornerShape(16.dp)
