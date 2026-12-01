@@ -145,7 +145,12 @@ class InscriptionActivity : BaseActivity() {
         SystemUIManager.fullScreen(window)
         binding = ActivityInscriptionBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        val qrcode = "$INSCRIPTION$inscriptionHash".generateQRCode(dpToPx(110f), 0).first
+        val qrcode = "$INSCRIPTION$inscriptionHash".generateQRCode(
+            qrSize = dpToPx(110f),
+            padding = dpToPx(5f),
+            innerPadding = dpToPx(24f),
+            minModulePx = 8,
+        ).first
         binding.compose.setContent {
             InscriptionPage(inscriptionHash, { finish() }, { inscriptionState ->
                 showBottom(inscriptionState)

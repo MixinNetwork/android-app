@@ -19,6 +19,7 @@ import com.google.zxing.ReaderException
 import com.google.zxing.Result
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.multi.qrcode.QRCodeMultiReader
 import com.google.zxing.qrcode.QRCodeReader
 import one.mixin.android.crypto.Base64
 import timber.log.Timber
@@ -30,6 +31,7 @@ import java.util.EnumMap
 import java.util.EnumSet
 import androidx.core.graphics.scale
 import androidx.core.graphics.createBitmap
+import kotlin.math.max
 
 fun Bitmap.toBytes(): ByteArray {
     ByteArrayOutputStream().use { stream ->
@@ -79,7 +81,28 @@ fun Bitmap.decodeQR(): String? {
     } else {
         this
     }
-    
+    try {
+        decodeQRBitmap(bitmap)?.let { return it }
+        val maxSide = max(bitmap.width, bitmap.height)
+        if (maxSide > 1024) {
+            val scaled = bitmap.scaleDown(1024)
+            try {
+                return decodeQRBitmap(scaled)
+            } finally {
+                if (scaled !== bitmap) {
+                    scaled.recycle()
+                }
+            }
+        }
+        return null
+    } finally {
+        if (bitmap !== this) {
+            bitmap.recycle()
+        }
+    }
+}
+
+private fun decodeQRBitmap(bitmap: Bitmap): String? {
     val width = bitmap.width
     val height = bitmap.height
     val pixels = IntArray(width * height)
@@ -88,43 +111,68 @@ fun Bitmap.decodeQR(): String? {
 }
 
 private fun decodeLuminanceSource(source: LuminanceSource): String? {
-    val binaryBitmap = BinaryBitmap(GlobalHistogramBinarizer(source))
-    val reader = QRCodeReader()
     val hints = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java)
     hints[DecodeHintType.TRY_HARDER] = true
-    hints[DecodeHintType.POSSIBLE_FORMATS] = EnumSet.allOf(BarcodeFormat::class.java)
+    hints[DecodeHintType.POSSIBLE_FORMATS] = EnumSet.of(BarcodeFormat.QR_CODE)
 
-    val results = ArrayList<Result>(1)
-    var readException: ReaderException? = null
+    val multiReader = QRCodeMultiReader()
+    val hybridBitmap = BinaryBitmap(HybridBinarizer(source))
+    try {
+        val multiResults = multiReader.decodeMultiple(hybridBitmap, hints)
+        pickPrimaryQrResult(multiResults)?.let { return it.text }
+    } catch (_: ReaderException) {
+    }
+
+    val globalBitmap = BinaryBitmap(GlobalHistogramBinarizer(source))
+    try {
+        val multiResults = multiReader.decodeMultiple(globalBitmap, hints)
+        pickPrimaryQrResult(multiResults)?.let { return it.text }
+    } catch (_: ReaderException) {
+    }
+
+    val reader = QRCodeReader()
     try {
         val hintsPure = EnumMap(hints)
         hintsPure[DecodeHintType.PURE_BARCODE] = true
-        val theResult = reader.decode(binaryBitmap, hintsPure)
-        if (theResult != null) {
-            results.add(theResult)
-        }
-    } catch (e: ReaderException) {
-        readException = e
+        reader.decode(globalBitmap, hintsPure)?.let { return it.text }
+    } catch (_: ReaderException) {
     }
 
-    if (results.isEmpty()) {
-        try {
-            val hybridBitmap = BinaryBitmap(HybridBinarizer(source))
-            val theResult = reader.decode(hybridBitmap, hints)
-            if (theResult != null) {
-                results.add(theResult)
+    try {
+        reader.decode(hybridBitmap, hints)?.let { return it.text }
+    } catch (_: ReaderException) {
+    }
+
+    try {
+        reader.decode(globalBitmap, hints)?.let { return it.text }
+    } catch (_: ReaderException) {
+    }
+
+    return null
+}
+
+private fun pickPrimaryQrResult(results: Array<Result>?): Result? {
+    if (results.isNullOrEmpty()) return null
+    if (results.size == 1) return results[0]
+    return results.maxByOrNull { result ->
+        val points = result.resultPoints
+        if (points.isNullOrEmpty()) {
+            0f
+        } else {
+            var minX = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxY = -Float.MAX_VALUE
+            for (point in points) {
+                if (point == null) continue
+                if (point.x < minX) minX = point.x
+                if (point.x > maxX) maxX = point.x
+                if (point.y < minY) minY = point.y
+                if (point.y > maxY) maxY = point.y
             }
-        } catch (e: ReaderException) {
-            readException = e
+            if (maxX > minX && maxY > minY) (maxX - minX) * (maxY - minY) else 0f
         }
     }
-
-    if (results.isEmpty()) {
-        readException?.printStackTrace()
-        return null
-    }
-
-    return results[0].text
 }
 
 fun Bitmap.scaleUp(minSize: Int): Bitmap {

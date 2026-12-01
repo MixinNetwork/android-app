@@ -38,13 +38,13 @@ import one.mixin.android.extension.generateQRCode
 import one.mixin.android.extension.getClipboardManager
 import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.getPublicDownloadPath
+import one.mixin.android.extension.isLightningUrl
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.round
 import one.mixin.android.extension.supportsS
 import one.mixin.android.extension.toast
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseActivity
-import one.mixin.android.ui.common.roundQrBackground
 import one.mixin.android.ui.web.getScreenshot
 import one.mixin.android.ui.web.refreshScreenshot
 import one.mixin.android.vo.User
@@ -146,7 +146,6 @@ class DepositShareActivity : BaseActivity() {
             })
         }
         binding.iconFl.round(6.dp)
-        binding.qr.post { binding.qr.round(4.dp) }
         binding.content.updateLayoutParams<MarginLayoutParams> {
             topMargin = 20.dp
         }
@@ -172,9 +171,15 @@ class DepositShareActivity : BaseActivity() {
         }
         Session.getAccount()?.identityNumber.let {
             val qrSize = 78.dp
-            val qrPadding = 8.dp
-            val qrCode = SHARE_QR_URL.generateQRCode(qrSize, qrPadding, outputSize = qrSize).first
-                .roundQrBackground(qrPadding, 6.dp.toFloat())
+            val qrPadding = 6.dp
+            val qrCode = SHARE_QR_URL.generateQRCode(
+                qrSize = qrSize,
+                padding = qrPadding,
+                innerPadding = 16.dp,
+                outputSize = qrSize,
+                cornerRadius = 6.dp.toFloat(),
+                minModulePx = 10,
+            ).first
             binding.qr.setImageBitmap(qrCode)
         }
         applyFadeInAnimation(binding.root)
@@ -189,7 +194,14 @@ class DepositShareActivity : BaseActivity() {
             binding.subTitleTv.text = getString(R.string.contact_mixin_id, u?.identityNumber ?: "")
             binding.containerLl.isVisible = false
             (amountUrl ?: address)?.let { addr ->
-                val qrCode = addr.generateQRCode(200.dp, innerPadding = 20.dp, padding = 0).first
+                val qrContent = if (addr.isLightningUrl()) addr.uppercase() else addr
+                val qrCode = qrContent.generateQRCode(
+                    qrSize = 196.dp,
+                    padding = 8.dp,
+                    innerPadding = 45.dp,
+                    cornerRadius = 8.dp.toFloat(),
+                    minModulePx = 8,
+                ).first
                 binding.qrCode.setImageBitmap(qrCode)
                 binding.icon.bg.loadImage(u?.avatarUrl, R.drawable.ic_avatar_place_holder)
                 binding.icon.bg.borderWidth = 2.dp
@@ -208,7 +220,19 @@ class DepositShareActivity : BaseActivity() {
             binding.titleTv.text = getString(R.string.Deposit_to_Mixin, tokenSymbol ?: "")
             binding.subTitleTv.text = getString(R.string.Deposit_to_Mixin_sub, tokenSymbol ?: "")
             (amountUrl ?: address)?.let { addr ->
-                val qrCode = addr.generateQRCode(200.dp, innerPadding = 32.dp, padding = 0).first
+                val qrContent =
+                    if (token?.chainId == Constants.ChainId.LIGHTNING_NETWORK_CHAIN_ID || addr.isLightningUrl()) {
+                        addr.uppercase()
+                    } else {
+                        addr
+                    }
+                val qrCode = qrContent.generateQRCode(
+                    qrSize = 196.dp,
+                    padding = 8.dp,
+                    innerPadding = 45.dp,
+                    cornerRadius = 8.dp.toFloat(),
+                    minModulePx = 8,
+                ).first
                 binding.qrCode.setImageBitmap(qrCode)
                 binding.icon.bg.loadImage(tokenIconUrl)
                 binding.icon.badge.loadImage(tokenChainUrl, R.drawable.ic_avatar_place_holder)

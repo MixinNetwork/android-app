@@ -54,10 +54,10 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.extension.clickVibrate
 import one.mixin.android.extension.generateQRCode
+import one.mixin.android.extension.isLightningUrl
 import one.mixin.android.extension.tickVibrate
 import one.mixin.android.pay.generateDepositUri
 import one.mixin.android.session.Session
-import one.mixin.android.ui.common.roundQrBackground
 import one.mixin.android.ui.home.web3.components.ActionButton
 import one.mixin.android.util.getChainName
 import one.mixin.android.vo.safe.TokenItem
@@ -354,31 +354,18 @@ fun InputAmountScreen(
 }
 
 // Helper function to generate QR code bitmap from deposit URI
-private fun generateQrCodeBitmap(
-    assetId: String,
-    chainId: String,
-    assetKey: String?,
-    address: String?,
-    amount: String,
-    precision: Int? = null
-): Bitmap {
-    val depositUri = generateDepositUri(
-        assetId = assetId,
-        chainId = chainId,
-        assetKey = assetKey,
-        address = address,
-        amount = amount.split(" ").first(),
-        precision = precision
-    )
-    return (depositUri ?: address.orEmpty()).generateInputAmountQrCode()
-}
-
 private fun String.generateInputAmountQrCode(): Bitmap {
     val qrSize = 200.dip
     val qrPadding = 8.dip
-    return generateQRCode(qrSize, qrPadding, outputSize = qrSize)
-        .first
-        .roundQrBackground(qrPadding, 6.dip.toFloat())
+    val qrContent = if (isLightningUrl()) uppercase() else this
+    return qrContent.generateQRCode(
+        qrSize = qrSize,
+        padding = qrPadding,
+        innerPadding = 44.dip,
+        outputSize = qrSize,
+        cornerRadius = 6.dip.toFloat(),
+        minModulePx = 8,
+    ).first
 }
 
 @Composable
@@ -502,6 +489,9 @@ fun InputAmountPreviewScreen(
             }
             Spacer(modifier = Modifier.height(20.dp))
 
+            val qrBitmap = remember(finalDepositUri) {
+                finalDepositUri.takeIf { it.isNotEmpty() }?.generateInputAmountQrCode()?.asImageBitmap()
+            }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.padding(bottom = 40.dp)
@@ -513,19 +503,14 @@ fun InputAmountPreviewScreen(
                         .background(Color.White),
                     contentAlignment = Alignment.Center
                 ) {
-                    Image(
-                        bitmap = invoiceUri?.generateInputAmountQrCode()?.asImageBitmap() ?: generateQrCodeBitmap(
-                            assetId = tokenAssetId,
-                            chainId = tokenChainId,
-                            assetKey = tokenAssetKey,
-                            address = address,
-                            amount = primaryAmount,
-                            precision = tokenPrecision
-                        ).asImageBitmap(),
-                        contentDescription = "QR Code",
-                        modifier = Modifier
-                            .fillMaxSize()
-                    )
+                    qrBitmap?.let { bitmap ->
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = "QR Code",
+                            modifier = Modifier
+                                .fillMaxSize()
+                        )
+                    }
                 }
 
                 // Token icon in the center

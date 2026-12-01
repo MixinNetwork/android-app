@@ -68,7 +68,6 @@ import one.mixin.android.ui.common.applyReferralTitleTypeface
 import one.mixin.android.ui.common.buildReferralDescription
 import one.mixin.android.ui.common.drawShareBitmap
 import one.mixin.android.ui.common.isZeroPercent
-import one.mixin.android.ui.common.roundQrBackground
 import one.mixin.android.ui.common.share.ShareMessageBottomSheetDialogFragment
 import one.mixin.android.ui.home.market.Market
 import one.mixin.android.ui.home.web3.trade.CandleChart
@@ -224,10 +223,16 @@ class MarketShareBottomFragment : MixinComposeBottomSheetDialogFragment() {
                     referralRepository.fetchDefaultReferralShareInfoOrNull(logLabel = "market share")
                 }
                 val qrCode = withContext(Dispatchers.Default) {
-                    val qrPadding = 8.dp
+                    val qrPadding = 5.dp
                     val qrSize = 72.dp
-                    currentQrUrl().generateQRCode(qrSize, qrPadding, outputSize = qrSize).first
-                        .roundQrBackground(qrPadding, 6.dp.toFloat())
+                    currentQrUrl().generateQRCode(
+                        qrSize = qrSize,
+                        padding = qrPadding,
+                        innerPadding = 16.dp,
+                        outputSize = qrSize,
+                        cornerRadius = 6.dp.toFloat(),
+                        minModulePx = 10,
+                    ).first
                 }
                 bindFooter(qrCode)
                 bindMixinContact()

@@ -228,7 +228,7 @@ class EditFragment : VisionFragment() {
                 val visionImage = InputImage.fromBitmap(bitmap, 0)
                 scanner.process(visionImage)
                     .addOnSuccessListener { result ->
-                        val content = result.firstOrNull()?.rawValue
+                        val content = pickPrimaryBarcodeValue(result)
                         if (!content.isNullOrBlank()) {
                             lifecycleScope.launch innerLaunch@{
                                 if (viewDestroyed()) return@innerLaunch
@@ -239,12 +239,16 @@ class EditFragment : VisionFragment() {
                                 }
                             }
                         } else {
-                            lifecycleScope.launch innerLaunch@{
-                                if (viewDestroyed()) return@innerLaunch
-                                if (fromScan) {
-                                    showNoResultDialog()
-                                }
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                if (viewDestroyed()) return@launch
+                                decodeWithZxing(bitmap)
                             }
+                        }
+                    }
+                    .addOnFailureListener {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            if (viewDestroyed()) return@launch
+                            decodeWithZxing(bitmap)
                         }
                     }
             } catch (e: Exception) {

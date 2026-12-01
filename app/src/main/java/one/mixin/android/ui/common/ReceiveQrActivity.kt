@@ -151,7 +151,13 @@ class ReceiveQrActivity : BaseActivity() {
                 qr.doOnPreDraw {
                     Observable.create<Pair<Bitmap, Int>> { e ->
                         val code = "${Constants.Scheme.HTTPS_PAY}/${user.userId}"
-                        val r = code.generateQRCode(qrFl.measuredWidth, innerPadding = 48.dp)
+                        val r = code.generateQRCode(
+                            qrSize = qrFl.measuredWidth,
+                            padding = 16.dp,
+                            cornerRadius = 12.dp.toFloat(),
+                            innerRatio = 0.24f,
+                            maxInnerPadding = 72.dp,
+                        )
                         e.onNext(r)
                     }.subscribeOn(Schedulers.io())
                         .observeOn(AndroidSchedulers.mainThread())

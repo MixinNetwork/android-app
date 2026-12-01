@@ -412,7 +412,13 @@ class TransferActivity : BaseActivity() {
                                                             .run {
                                                                 "$DEVICE_TRANSFER?data=$this"
                                                             }
-                                                            .generateQRCode(240.dp).first
+                                                            .generateQRCode(
+                                                                qrSize = 240.dp,
+                                                                padding = 16.dp,
+                                                                innerPadding = 32.dp,
+                                                                cornerRadius = 8.dp.toFloat(),
+                                                                minModulePx = 8,
+                                                            ).first
                                                     binding.qr.setImageBitmap(qrCode)
                                                     binding.qrFl.fadeIn()
                                                     binding.initLl.isVisible = false
@@ -564,7 +570,13 @@ class TransferActivity : BaseActivity() {
                                             .run {
                                                 "$DEVICE_TRANSFER?data=$this"
                                             }
-                                            .generateQRCode(240.dp).first
+                                            .generateQRCode(
+                                                qrSize = 240.dp,
+                                                padding = 16.dp,
+                                                innerPadding = 32.dp,
+                                                cornerRadius = 8.dp.toFloat(),
+                                                minModulePx = 8,
+                                            ).first
                                     binding.qr.setImageBitmap(qrCode)
                                     binding.qrFl.fadeIn()
                                     binding.initLl.isVisible = false
