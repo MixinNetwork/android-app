@@ -649,6 +649,48 @@ class QrCodeScanRoundTripTest {
         canvas.drawCircle(badgeCx, badgeCy, badgeRadius * 0.8f, innerPaint)
     }
 
+    @Test
+    fun extremeAspectRatioImageDoesNotCrashScaleDownOrDecode() {
+        val strip = Bitmap.createBitmap(4096, 3, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+        }
+        try {
+            val scaled = strip.scaleDown(1024)
+            try {
+                assertEquals(1024, scaled.width)
+                assertEquals(1, scaled.height)
+            } finally {
+                if (scaled !== strip) {
+                    scaled.recycle()
+                }
+            }
+            assertEquals(null, strip.decodeQR())
+        } finally {
+            strip.recycle()
+        }
+    }
+
+    @Test
+    fun oversizedImageStillDecodesQrSafely() {
+        val solLnbcAddress = "Lnbc" + "1".repeat(39)
+        val qr = solLnbcAddress.generateQRCode(
+            qrSize = 600,
+            padding = 24,
+            innerPadding = 0,
+            minModulePx = 8,
+        ).first
+        val huge = Bitmap.createBitmap(3000, 3000, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+        }
+        try {
+            Canvas(huge).drawBitmap(qr, 1200f, 1200f, null)
+            assertEquals(solLnbcAddress, huge.decodeQR())
+        } finally {
+            qr.recycle()
+            huge.recycle()
+        }
+    }
+
     private fun compressJpeg(bitmap: Bitmap, quality: Int): Bitmap {
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)

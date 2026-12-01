@@ -54,7 +54,6 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.extension.clickVibrate
 import one.mixin.android.extension.generateQRCode
-import one.mixin.android.extension.isLightningUrl
 import one.mixin.android.extension.tickVibrate
 import one.mixin.android.pay.generateDepositUri
 import one.mixin.android.session.Session
@@ -354,10 +353,10 @@ fun InputAmountScreen(
 }
 
 // Helper function to generate QR code bitmap from deposit URI
-private fun String.generateInputAmountQrCode(): Bitmap {
+private fun String.generateInputAmountQrCode(isLightning: Boolean): Bitmap {
     val qrSize = 200.dip
     val qrPadding = 8.dip
-    val qrContent = if (isLightningUrl()) uppercase() else this
+    val qrContent = if (isLightning) uppercase() else this
     return qrContent.generateQRCode(
         qrSize = qrSize,
         padding = qrPadding,
@@ -489,8 +488,9 @@ fun InputAmountPreviewScreen(
             }
             Spacer(modifier = Modifier.height(20.dp))
 
-            val qrBitmap = remember(finalDepositUri) {
-                finalDepositUri.takeIf { it.isNotEmpty() }?.generateInputAmountQrCode()?.asImageBitmap()
+            val isLightning = tokenChainId == ChainId.LIGHTNING_NETWORK_CHAIN_ID
+            val qrBitmap = remember(finalDepositUri, isLightning) {
+                finalDepositUri.takeIf { it.isNotEmpty() }?.generateInputAmountQrCode(isLightning)?.asImageBitmap()
             }
             Box(
                 contentAlignment = Alignment.Center,

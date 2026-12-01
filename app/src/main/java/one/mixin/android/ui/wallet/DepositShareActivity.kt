@@ -38,7 +38,6 @@ import one.mixin.android.extension.generateQRCode
 import one.mixin.android.extension.getClipboardManager
 import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.getPublicDownloadPath
-import one.mixin.android.extension.isLightningUrl
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.round
 import one.mixin.android.extension.supportsS
@@ -194,8 +193,7 @@ class DepositShareActivity : BaseActivity() {
             binding.subTitleTv.text = getString(R.string.contact_mixin_id, u?.identityNumber ?: "")
             binding.containerLl.isVisible = false
             (amountUrl ?: address)?.let { addr ->
-                val qrContent = if (addr.isLightningUrl()) addr.uppercase() else addr
-                val qrCode = qrContent.generateQRCode(
+                val qrCode = addr.generateQRCode(
                     qrSize = 196.dp,
                     padding = 8.dp,
                     innerPadding = 45.dp,
@@ -221,7 +219,7 @@ class DepositShareActivity : BaseActivity() {
             binding.subTitleTv.text = getString(R.string.Deposit_to_Mixin_sub, tokenSymbol ?: "")
             (amountUrl ?: address)?.let { addr ->
                 val qrContent =
-                    if (token?.chainId == Constants.ChainId.LIGHTNING_NETWORK_CHAIN_ID || addr.isLightningUrl()) {
+                    if (token?.chainId == Constants.ChainId.LIGHTNING_NETWORK_CHAIN_ID) {
                         addr.uppercase()
                     } else {
                         addr

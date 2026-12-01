@@ -74,30 +74,44 @@ fun Bitmap.save(file: File) {
     }
 }
 
+private const val MAX_QR_DECODE_DIMENSION = 2048
+private const val RETRY_QR_DECODE_DIMENSION = 1024
+
 fun Bitmap.decodeQR(): String? {
+    if (width <= 0 || height <= 0) return null
     // Check if the bitmap is hardware accelerated and convert it to a software bitmap if needed
-    val bitmap = if (config == Bitmap.Config.HARDWARE) {
+    val softwareBitmap = if (config == Bitmap.Config.HARDWARE) {
         copy(Bitmap.Config.ARGB_8888, false)
     } else {
         this
     }
+    var workingBitmap: Bitmap? = null
     try {
-        decodeQRBitmap(bitmap)?.let { return it }
-        val maxSide = max(bitmap.width, bitmap.height)
-        if (maxSide > 1024) {
-            val scaled = bitmap.scaleDown(1024)
+        workingBitmap =
+            if (max(softwareBitmap.width, softwareBitmap.height) > MAX_QR_DECODE_DIMENSION) {
+                softwareBitmap.scaleDown(MAX_QR_DECODE_DIMENSION)
+            } else {
+                softwareBitmap
+            }
+        decodeQRBitmap(workingBitmap)?.let { return it }
+        val maxSide = max(workingBitmap.width, workingBitmap.height)
+        if (maxSide > RETRY_QR_DECODE_DIMENSION) {
+            val scaled = workingBitmap.scaleDown(RETRY_QR_DECODE_DIMENSION)
             try {
                 return decodeQRBitmap(scaled)
             } finally {
-                if (scaled !== bitmap) {
+                if (scaled !== workingBitmap && scaled !== softwareBitmap && scaled !== this) {
                     scaled.recycle()
                 }
             }
         }
         return null
     } finally {
-        if (bitmap !== this) {
-            bitmap.recycle()
+        if (workingBitmap != null && workingBitmap !== softwareBitmap && workingBitmap !== this) {
+            workingBitmap.recycle()
+        }
+        if (softwareBitmap !== this) {
+            softwareBitmap.recycle()
         }
     }
 }
@@ -184,11 +198,13 @@ fun Bitmap.scaleUp(minSize: Int): Bitmap {
 }
 
 fun Bitmap.scaleDown(maxSize: Int): Bitmap {
-    if (maxSize <= 0 || (width <= maxSize && height <= maxSize)) return this
+    if (maxSize <= 0 || width <= 0 || height <= 0 || (width <= maxSize && height <= maxSize)) return this
 
     val large = if (width > height) width else height
     val ratio = large / maxSize.toFloat()
-    return this.scale((width / ratio).toInt(), (height / ratio).toInt())
+    val targetWidth = (width / ratio).toInt().coerceAtLeast(1)
+    val targetHeight = (height / ratio).toInt().coerceAtLeast(1)
+    return this.scale(targetWidth, targetHeight)
 }
 
 fun Bitmap.base64Encode(format: Bitmap.CompressFormat = Bitmap.CompressFormat.JPEG): String? {
