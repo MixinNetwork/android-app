@@ -293,14 +293,7 @@ fun PerpetualContent(
                     openPositionsPreview.forEach { position ->
                         OpenPositionItem(
                             position = position,
-                            onClick = {
-                                val targetMarket = markets.firstOrNull { it.marketId == position.marketId }
-                                if (targetMarket != null) {
-                                    onMarketItemClick(targetMarket)
-                                } else {
-                                    onOpenPositionClick(position)
-                                }
-                            }
+                            onClick = { onOpenPositionClick(position) }
                         )
                     }
 
