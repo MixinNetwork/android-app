@@ -64,7 +64,8 @@
                     android:id="@+id/qr"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:scaleType="centerCrop"
+                    android:adjustViewBounds="true"
+                    android:scaleType="fitCenter"
                     android:layout_gravity="center"
                     tools:ignore="ContentDescription" />
 
