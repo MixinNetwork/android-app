@@ -1897,9 +1897,9 @@ class WebFragment : BaseFragment() {
             // Inject on every page start, including pages reached through
             // shouldOverrideUrlLoading (which sets `redirect`), e.g. a link
             // tapped in the page; each navigation starts a fresh JS context.
+            (view as? MixinWebView)?.startWalletPage(url)
             if (inject) {
                 val walletView = view as MixinWebView
-                walletView.startWalletPage(url)
                 view.evaluateJavascript(jsInjectorClient.loadProviderJs(view.context), null)
                 view.evaluateJavascript(jsInjectorClient.initJs(view.context, walletView.walletSession.wallet?.addresses?.evm.orEmpty()), null)
             }

@@ -73,6 +73,7 @@ import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 object WalletConnectV2 : WalletConnect() {
     const val TAG = "WalletConnectV2"
@@ -364,8 +365,7 @@ object WalletConnectV2 : WalletConnect() {
                 sessionNamespaces,
             )
 
-        waitActionCheckError { latch ->
-            var errMsg: String? = null
+        waitActionCheckError { latch, fail ->
             WalletKit.approveSession(approveParams, onSuccess = {
                 getListOfActiveSessions().singleOrNull { it.pairingTopic == topic && it.topic !in previousTopics }?.let {
                     sessionGuard.settleSession(topic, it.topic, eligible.walletId)
@@ -374,11 +374,10 @@ object WalletConnectV2 : WalletConnect() {
                 latch.countDown()
             }, onError = { error ->
                 sessionGuard.clearProposal(topic)
-                errMsg = "$TAG approveSession error: $error"
+                val errMsg = "$TAG approveSession error: $error"
                 Timber.d(errMsg)
-                latch.countDown()
+                fail(errMsg)
             })
-            errMsg
         }
     }
 
@@ -739,17 +738,15 @@ object WalletConnectV2 : WalletConnect() {
                     ),
             )
 
-        waitActionCheckError { latch ->
-            var errMsg: String? = null
+        waitActionCheckError { latch, fail ->
             WalletKit.respondSessionRequest(response, {
                 Timber.d("$TAG approveRequest success topic=${sessionRequest.topic} requestId=${sessionRequest.request.id}")
                 latch.countDown()
             }) { error ->
-                errMsg = "$TAG approveSessionRequest error: $error"
+                val errMsg = "$TAG approveSessionRequest error: $error"
                 Timber.d(errMsg)
-                latch.countDown()
+                fail(errMsg)
             }
-            errMsg
         }
     }
 
@@ -993,17 +990,6 @@ object WalletConnectV2 : WalletConnect() {
         ).getOrThrow()
     }
 
-    private fun waitActionCheckError(action: (CountDownLatch) -> String?) {
-        val latch = CountDownLatch(1)
-        val errMsg = action.invoke(latch)
-        try {
-            latch.await(30, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            throw WalletConnectException(0, e.toString())
-        }
-        errMsg?.let { throw WalletConnectException(0, it) }
-    }
-
     fun Wallet.Model.SessionProposal.getNamespaceProposal(): Wallet.Model.Namespace.Proposal? =
         this.requiredNamespaces["solana"] ?: this.optionalNamespaces["solana"] ?: this.requiredNamespaces.values.firstOrNull() ?: this.optionalNamespaces.values.firstOrNull()
 
@@ -1011,4 +997,23 @@ object WalletConnectV2 : WalletConnect() {
         (this.requiredNamespaces.values + this.optionalNamespaces.values)
             .flatMap { it.chains ?: emptyList() }
             .toSet()
+}
+
+internal fun waitActionCheckError(
+    timeoutSeconds: Long = 30L,
+    action: (CountDownLatch, (String) -> Unit) -> Unit,
+) {
+    val latch = CountDownLatch(1)
+    val error = AtomicReference<String?>()
+    action(latch) { message ->
+        error.compareAndSet(null, message)
+        latch.countDown()
+    }
+    val completed = try {
+        latch.await(timeoutSeconds, TimeUnit.SECONDS)
+    } catch (e: InterruptedException) {
+        throw WalletConnectException(0, e.toString())
+    }
+    error.get()?.let { throw WalletConnectException(0, it) }
+    if (!completed) throw WalletConnectException(0, "WalletConnect request timed out")
 }

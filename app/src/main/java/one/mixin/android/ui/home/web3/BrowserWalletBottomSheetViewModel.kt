@@ -39,15 +39,11 @@ class BrowserWalletBottomSheetViewModel
             context: Context,
             pin: String,
             chainId: String,
-            expectedWalletId: String?,
+            expectedWalletId: String,
         ): ByteArray {
             val result = tip.getOrRecoverTipPriv(context, pin)
             val spendKey = tip.getSpendPrivFromEncryptedSalt(tip.getMnemonicFromEncryptedPreferences(context), tip.getEncryptedSalt(context), pin, result.getOrThrow())
-            val privateKey = if (expectedWalletId != null) {
-                Web3Signer.withSigningWallet(expectedWalletId) {
-                    CryptoWalletHelper.getWeb3PrivateKey(context, spendKey, chainId)
-                }
-            } else {
+            val privateKey = Web3Signer.withSigningWallet(expectedWalletId) {
                 CryptoWalletHelper.getWeb3PrivateKey(context, spendKey, chainId)
             }
             return requireNotNull(privateKey) { "Failed to get private key" }
