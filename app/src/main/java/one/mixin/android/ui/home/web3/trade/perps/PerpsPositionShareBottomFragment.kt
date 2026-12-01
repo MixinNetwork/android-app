@@ -60,7 +60,6 @@ import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
 import one.mixin.android.ui.common.drawShareBitmap
 import one.mixin.android.ui.common.applyReferralTitleTypeface
 import one.mixin.android.ui.common.isZeroPercent
-import one.mixin.android.ui.common.roundQrBackground
 import one.mixin.android.ui.common.share.ShareMessageBottomSheetDialogFragment
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.viewBinding
@@ -732,10 +731,16 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
             } else {
                 bindDefaultPosterFooter(itemBinding)
             }
-            val qrPadding = 8.dp
+            val qrPadding = 5.dp
             val qrSize = 72.dp
-            val qrCode = currentQrUrl().generateQRCode(qrSize, qrPadding, outputSize = qrSize).first
-                .roundQrBackground(qrPadding, 6.dp.toFloat())
+            val qrCode = currentQrUrl().generateQRCode(
+                qrSize = qrSize,
+                padding = qrPadding,
+                innerPadding = 16.dp,
+                outputSize = qrSize,
+                cornerRadius = 6.dp.toFloat(),
+                minModulePx = 10,
+            ).first
             itemBinding.qr.setImageBitmap(qrCode)
         }
     }
