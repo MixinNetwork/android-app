@@ -535,10 +535,12 @@ private fun PerpsTpSlContent(
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 16.dp, bottom = 12.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoilImage(
@@ -604,7 +606,7 @@ private fun PerpsTpSlContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Column(
                 modifier = Modifier
@@ -746,7 +748,7 @@ private fun PerpsTpSlContent(
             }
 
             if (showInfoCard) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 PerpsTpSlGuideCard(
                     guideType = if (isTakeProfit) {
@@ -779,7 +781,7 @@ private fun PerpsTpSlContent(
                 .fillMaxWidth()
                 .background(surfaceColor)
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp, top = 12.dp)
+                .padding(bottom = 16.dp, top = 12.dp)
                 .imePadding(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {

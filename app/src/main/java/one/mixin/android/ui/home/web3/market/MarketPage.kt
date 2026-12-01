@@ -118,7 +118,7 @@ fun MarketPage(
             onEntryClick = onEntryClick,
             header = {
                 if (state.banners.isNotEmpty() || state.selectedTopTab == MarketTopTab.INDICATOR) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
                 if (state.banners.isNotEmpty()) {
                     key(state.selectedTopTab) {
@@ -128,11 +128,11 @@ fun MarketPage(
                             onActionClick = onBannerActionClick,
                             onBannerClose = onBannerClose,
                             bordered = true,
-                            horizontalPadding = 12.dp,
+                            horizontalPadding = 10.dp,
                         )
                     }
                     if (state.selectedTopTab == MarketTopTab.INDICATOR) {
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             },
@@ -210,8 +210,8 @@ private fun TopTabs(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(
             items = tabs,
@@ -241,7 +241,7 @@ private fun SubTabs(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = if (topTab == MarketTopTab.STOCK) 12.dp else 6.dp, end = 20.dp),
+        contentPadding = PaddingValues(start = if (topTab == MarketTopTab.STOCK) 10.dp else 6.dp, end = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -504,7 +504,7 @@ private fun MarketRecommendations(
     val recommendationIds = recommendations.map(MarketListEntry::stableId)
     var selectedIds by remember(recommendationIds) { mutableStateOf(recommendationIds.toSet()) }
     Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         recommendations.chunked(2).forEach { row ->
@@ -540,7 +540,7 @@ private fun MarketRecommendations(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 20.dp),
+                    .padding(top = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             MixinButton(
@@ -719,8 +719,8 @@ private fun IndicatorPage(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MarketOverviewCard(
                     indicator = indicator,
@@ -747,7 +747,7 @@ private fun MarketOverviewCard(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
             IndicatorMetric(
                 title = stringResource(R.string.Global_Market_Cap),
@@ -829,7 +829,7 @@ private fun BitcoinDominanceCard(indicator: GlobalMarket) {
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
             Text(
                 text = stringResource(R.string.Bitcoin_Dominance),

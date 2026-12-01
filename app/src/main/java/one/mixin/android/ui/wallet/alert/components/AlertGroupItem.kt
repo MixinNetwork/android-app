@@ -3,7 +3,6 @@ package one.mixin.android.ui.wallet.alert.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -57,19 +55,16 @@ fun AlertGroupItem(alertGroup: AlertGroup, initiallyExpanded: Boolean, onEdit: (
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp)
                 .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 16.dp, bottom = 16.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { expand = !expand },
+                        .clickable { expand = !expand }
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CoilImage(
@@ -102,8 +97,7 @@ fun AlertGroupItem(alertGroup: AlertGroup, initiallyExpanded: Boolean, onEdit: (
                     Icon(
                         modifier = Modifier
                             .graphicsLayer { rotationZ = rotationState.value }
-                            .wrapContentSize()
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { expand = !expand },
+                            .wrapContentSize(),
                         painter = painterResource(id = R.drawable.ic_alert_arrow_down),
                         contentDescription = null,
                         tint = Color.Unspecified,
@@ -118,8 +112,8 @@ fun AlertGroupItem(alertGroup: AlertGroup, initiallyExpanded: Boolean, onEdit: (
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                     ) {
-                        Spacer(modifier = Modifier.height(16.dp))
                         alerts.forEachIndexed { index, alert ->
                             if (index != 0) {
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -130,7 +124,7 @@ fun AlertGroupItem(alertGroup: AlertGroup, initiallyExpanded: Boolean, onEdit: (
                 }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
