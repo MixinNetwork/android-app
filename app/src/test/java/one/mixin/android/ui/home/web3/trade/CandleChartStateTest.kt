@@ -162,6 +162,13 @@ class CandleChartStateTest {
         assertEquals(9, findChangedSuffixStart("$3,481.60", "$3,481.60"))
     }
 
+    @Test
+    fun nicePriceStepAndTicksProduceCleanAxisIntervals() {
+        assertEquals(100.0, nicePriceStep(350.0, 4), 1e-6)
+        assertEquals(20.0, nicePriceStep(90.0, 4), 1e-6)
+        assertEquals(listOf(3400.0, 3420.0, 3440.0, 3460.0, 3480.0), nicePriceTicks(3395.0, 3490.0, 20.0))
+    }
+
     private fun timedCandles(
         count: Int,
         stepSeconds: Long,

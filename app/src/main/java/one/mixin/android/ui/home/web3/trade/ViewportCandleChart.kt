@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -74,8 +75,11 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToLong
 import androidx.compose.runtime.SideEffect
 import one.mixin.android.widget.isExpandedSheetScreen
 
@@ -85,7 +89,9 @@ private const val MAX_VISIBLE_CANDLES = 200f
 internal const val ZOOM_IN_SWITCH_THRESHOLD = 14f
 internal const val ZOOM_OUT_SWITCH_THRESHOLD = 90f
 internal const val TIMEFRAME_SWITCH_COOLDOWN_MS = 280L
-private const val TIMEFRAME_TRANSITION_DURATION_MS = 180
+private const val TIMEFRAME_TRANSITION_DURATION_MS = 200
+private const val AXIS_STEP_TRANSITION_DURATION_MS = 220
+private const val LATEST_PRICE_ANIMATION_DURATION_MS = 180
 private val LARGE_SCREEN_CANDLE_SPACING = 10.dp
 
 // Empty slots kept to the right of the latest candle, in candle widths.
@@ -129,7 +135,8 @@ private data class CandleTransitionSnapshot(
     val candles: List<ChartCandle>,
     val visibleCount: Float,
     val end: Float,
-    val range: PriceRange,
+    val periodMs: Long,
+    val pivotX: Float,
 )
 
 private fun candleTimestampMillis(timestamp: Long): Long =
@@ -162,6 +169,8 @@ internal class CandleChartState {
     private var spacingApplied = false
     private var pendingAnchor: PendingTimeFrameAnchor? = null
     private var lastTimeFrameSwitchMillis = Long.MIN_VALUE
+    internal var lastZoomAnchorX: Float? = null
+        private set
 
     private val maxEnd get() = candles.size + RIGHT_PADDING_CANDLES
     private val minEnd get() = min(visibleCount, maxEnd)
@@ -344,6 +353,7 @@ internal class CandleChartState {
         )
         return if (onTimeFrameStep(delta)) {
             lastTimeFrameSwitchMillis = uptimeMillis
+            lastZoomAnchorX = anchorX
             delta
         } else {
             pendingAnchor = null
@@ -449,30 +459,41 @@ internal fun ViewportCandleChart(
     val state = remember { CandleChartState() }
     val expandedScreen = context.isExpandedSheetScreen()
     val priceRange = remember { PriceRangeAnimator() }
+    val axisStepAnimator = remember { PriceAxisStepAnimator() }
+    val latestPriceAnimator = remember { LatestPriceAnimator() }
     var previousSnapshot by remember { mutableStateOf<CandleTransitionSnapshot?>(null) }
     val transitionProgress = remember { Animatable(1f) }
+    var transitionJob by remember { mutableStateOf<Job?>(null) }
     val onRequestTimeFrameStepState = rememberUpdatedState(onRequestTimeFrameStep)
 
     LaunchedEffect(items, marketPriceText, timeFrame) {
         val livePrice = marketPriceText?.toDoubleOrNull()
         val switchingTimeFrame = state.candles.isNotEmpty() && state.timeFrame.isNotEmpty() && state.timeFrame != timeFrame
         if (switchingTimeFrame) {
+            val oldPeriod = timeFrameMillis(state.timeFrame) ?: 0L
             previousSnapshot = CandleTransitionSnapshot(
                 candles = state.candles,
                 visibleCount = state.visibleCount,
                 end = state.end,
-                range = priceRange.value,
+                periodMs = oldPeriod,
+                pivotX = (state.lastZoomAnchorX ?: state.plotWidthPx).coerceIn(0f, state.plotWidthPx),
             )
-            transitionProgress.snapTo(0f)
+            transitionJob?.cancel()
+            transitionJob = scope.launch {
+                try {
+                    transitionProgress.snapTo(0f)
+                    transitionProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = TIMEFRAME_TRANSITION_DURATION_MS, easing = FastOutSlowInEasing),
+                    )
+                } finally {
+                    if (transitionProgress.value >= 0.99f) {
+                        previousSnapshot = null
+                    }
+                }
+            }
         }
         state.updateCandles(items.toChartCandles().withLivePrice(livePrice, timeFrame), timeFrame)
-        if (switchingTimeFrame) {
-            transitionProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = TIMEFRAME_TRANSITION_DURATION_MS, easing = FastOutSlowInEasing),
-            )
-            previousSnapshot = null
-        }
     }
 
     val candles = state.candles
@@ -488,12 +509,22 @@ internal fun ViewportCandleChart(
 
     // Scroll and zoom state is only read in the draw phase and snapshotFlow, so dragging redraws without recomposing.
     val latestPriceState = rememberUpdatedState(latestPrice)
+    if (!latestPriceAnimator.initialized) {
+        latestPriceAnimator.snapTo(latestPrice)
+    }
+    LaunchedEffect(latestPrice) {
+        latestPriceAnimator.animateTo(latestPrice)
+    }
     if (!priceRange.initialized) {
         priceRange.snapTo(Snapshot.withoutReadObservation { visiblePriceRange(candles, state.visibleIndices(), latestPrice) })
     }
     LaunchedEffect(state) {
         snapshotFlow { visiblePriceRange(state.candles, state.visibleIndices(), latestPriceState.value) to state.isScrolling }
             .collectLatest { (target, hold) -> priceRange.animateTo(target, hold) }
+    }
+    LaunchedEffect(priceRange) {
+        snapshotFlow { nicePriceStep(priceRange.value.max - priceRange.value.min, GRID_LINE_COUNT) }
+            .collectLatest { step -> axisStepAnimator.animateTo(step) }
     }
     // Size the axis from all candles so scrolling never changes the plot width (and candle width).
     val axisTexts = remember(candles, latestPriceText, priceDecimals) {
@@ -564,12 +595,13 @@ internal fun ViewportCandleChart(
                 range = priceRange.value,
                 timeFrame = timeFrame,
                 priceDecimals = priceDecimals,
-                latestPrice = latestPrice,
+                latestPrice = latestPriceAnimator.value,
                 latestPriceText = latestPriceText,
                 colors = colors,
                 labels = labels,
                 textMeasurer = textMeasurer,
                 labelStyle = labelStyle,
+                axisStepAnimator = axisStepAnimator,
                 previousSnapshot = previousSnapshot,
                 transitionProgress = transitionProgress.value,
             )
@@ -654,6 +686,90 @@ private fun lerp(from: PriceRange, to: PriceRange, fraction: Float): PriceRange 
     min = from.min + (to.min - from.min) * fraction,
     max = from.max + (to.max - from.max) * fraction,
 )
+
+@Stable
+private class LatestPriceAnimator {
+    private var from = 0.0
+    private var to = 0.0
+    private val progress = Animatable(1f)
+    var initialized = false
+        private set
+
+    val value: Double get() = from + (to - from) * progress.value
+
+    fun snapTo(target: Double) {
+        from = target
+        to = target
+        initialized = true
+    }
+
+    suspend fun animateTo(target: Double) {
+        if (!initialized) {
+            snapTo(target)
+            return
+        }
+        if (target == to) return
+        from = value
+        to = target
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(durationMillis = LATEST_PRICE_ANIMATION_DURATION_MS, easing = FastOutSlowInEasing))
+    }
+}
+
+@Stable
+private class PriceAxisStepAnimator {
+    var currentStep by mutableStateOf(0.0)
+        private set
+    var previousStep by mutableStateOf<Double?>(null)
+        private set
+    private val progress = Animatable(1f)
+
+    val transitionProgress: Float get() = progress.value
+
+    suspend fun animateTo(step: Double) {
+        if (step <= 0.0 || step == currentStep) return
+        if (currentStep <= 0.0) {
+            currentStep = step
+            previousStep = null
+            progress.snapTo(1f)
+            return
+        }
+        previousStep = currentStep
+        currentStep = step
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(durationMillis = AXIS_STEP_TRANSITION_DURATION_MS, easing = FastOutSlowInEasing))
+        previousStep = null
+    }
+}
+
+internal fun nicePriceStep(span: Double, targetLines: Int = GRID_LINE_COUNT): Double {
+    if (!span.isFinite() || span <= 0.0) return 1.0
+    val rawStep = span / max(1, targetLines).toDouble()
+    val magnitude = 10.0.pow(floor(log10(rawStep)))
+    val normalized = rawStep / magnitude
+    val niceNormalized = when {
+        normalized <= 1.25 -> 1.0
+        normalized <= 2.25 -> 2.0
+        normalized <= 3.5 -> 2.5
+        normalized <= 7.0 -> 5.0
+        else -> 10.0
+    }
+    return niceNormalized * magnitude
+}
+
+internal fun nicePriceTicks(minPrice: Double, maxPrice: Double, step: Double): List<Double> {
+    if (!step.isFinite() || step <= 0.0 || maxPrice <= minPrice) return emptyList()
+    val firstIndex = ceil(minPrice / step).toLong()
+    val lastIndex = floor(maxPrice / step).toLong()
+    if (lastIndex < firstIndex || lastIndex - firstIndex > 20L) return emptyList()
+    return (firstIndex..lastIndex).map { it * step }
+}
+
+private fun isMultipleOfStep(value: Double, step: Double): Boolean {
+    if (step <= 0.0) return false
+    val ratio = value / step
+    return abs(ratio - ratio.roundToLong()) < 1e-4
+}
 
 private enum class GestureMode { Cancelled, Drag, Pinch, Select }
 
@@ -846,6 +962,7 @@ private fun DrawScope.drawChart(
     labels: CandleLabels,
     textMeasurer: TextMeasurer,
     labelStyle: TextStyle,
+    axisStepAnimator: PriceAxisStepAnimator,
     previousSnapshot: CandleTransitionSnapshot? = null,
     transitionProgress: Float = 1f,
 ) {
@@ -856,72 +973,140 @@ private fun DrawScope.drawChart(
     val plotHeight = plotBottom - plotTop
     val axisTextX = plotWidth + 8.dp.toPx()
     val priceSpan = range.max - range.min
+    if (priceSpan <= 0.0) return
     fun yOf(price: Double): Float = plotBottom - ((price - range.min) / priceSpan * plotHeight).toFloat()
 
-    // Current price line and tag, drawn first so the grid labels can avoid the tag.
+    // Current price line and pill tag, computed first so nearby axis labels fade cleanly behind it.
     val latestColor = if (latestPrice >= candles.last().open) colors.up else colors.down
     val latestY = yOf(latestPrice)
     val showLatest = latestY in plotTop..plotBottom
-    val latestTextColor = if (latestPrice >= candles.last().open) colors.upText else colors.downText
-    val latestLayout = textMeasurer.measure(latestPriceText, labelStyle.copy(color = latestTextColor))
+    val latestLayout = textMeasurer.measure(latestPriceText, labelStyle.copy(color = Color.White))
     val tagPadH = 6.dp.toPx()
     val tagPadV = 2.dp.toPx()
     val latestTagHeight = latestLayout.size.height + tagPadV * 2
 
-    // Grid lines with price labels on the right.
+    // Sliding nice-step grid lines and right-side price labels.
     val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
-    for (i in 0 until GRID_LINE_COUNT) {
-        val fraction = i.toFloat() / (GRID_LINE_COUNT - 1)
-        val y = plotTop + plotHeight * fraction
-        drawLine(colors.grid, Offset(0f, y), Offset(plotWidth, y), strokeWidth = 1.dp.toPx(), pathEffect = dash)
-        val price = range.max - priceSpan * fraction
+    val edgeFadePx = 14.dp.toPx()
+    val currentStep = axisStepAnimator.currentStep.takeIf { it > 0.0 } ?: nicePriceStep(priceSpan, GRID_LINE_COUNT)
+    val previousStep = axisStepAnimator.previousStep
+    val stepProgress = axisStepAnimator.transitionProgress.coerceIn(0f, 1f)
+
+    fun drawTick(price: Double, baseAlpha: Float) {
+        if (baseAlpha <= 0.01f) return
+        val y = yOf(price)
+        if (y < plotTop || y > plotBottom) return
+        val distToEdge = min(y - plotTop, plotBottom - y)
+        val edgeAlpha = (distToEdge / edgeFadePx).coerceIn(0f, 1f)
+        val lineAlpha = baseAlpha * edgeAlpha
+        if (lineAlpha <= 0.01f) return
+
+        drawLine(
+            color = colors.grid.copy(alpha = colors.grid.alpha * lineAlpha),
+            start = Offset(0f, y),
+            end = Offset(plotWidth, y),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = dash,
+        )
+
         val layout = textMeasurer.measure(formatPrice(price, priceDecimals), labelStyle)
         val labelHeight = layout.size.height.toFloat()
-        var labelY = y
+        if (y - labelHeight / 2 < 0f || y + labelHeight / 2 > size.height) return
+        var textAlpha = lineAlpha
         if (showLatest) {
-            // Nudge the label off the current price tag instead of hiding it.
             val minGap = (latestTagHeight + labelHeight) / 2 + 2.dp.toPx()
-            if (abs(labelY - latestY) < minGap) {
-                labelY = if (labelY < latestY) latestY - minGap else latestY + minGap
+            val dist = abs(y - latestY)
+            if (dist < minGap) {
+                textAlpha *= (dist / minGap).coerceIn(0f, 1f) * 0.25f
             }
         }
-        if (labelY - labelHeight / 2 < 0f || labelY + labelHeight / 2 > size.height) continue
-        drawText(layout, topLeft = Offset(axisTextX, labelY - labelHeight / 2))
+        if (textAlpha <= 0.02f) return
+        val tickLayout = if (textAlpha >= 0.99f) {
+            layout
+        } else {
+            textMeasurer.measure(
+                formatPrice(price, priceDecimals),
+                labelStyle.copy(color = labelStyle.color.copy(alpha = labelStyle.color.alpha * textAlpha)),
+            )
+        }
+        drawText(tickLayout, topLeft = Offset(axisTextX, y - labelHeight / 2))
     }
 
-    // Candles.
+    if (previousStep != null && stepProgress < 1f) {
+        for (tick in nicePriceTicks(range.min, range.max, previousStep)) {
+            if (!isMultipleOfStep(tick, currentStep)) {
+                drawTick(tick, 1f - stepProgress)
+            }
+        }
+    }
+    for (tick in nicePriceTicks(range.min, range.max, currentStep)) {
+        val alpha = if (previousStep != null && stepProgress < 1f && !isMultipleOfStep(tick, previousStep)) {
+            stepProgress
+        } else {
+            1f
+        }
+        drawTick(tick, alpha)
+    }
+
+    // Candles with merge/split horizontal morph when switching timeframes.
     val visible = state.visibleIndices()
     val currentAlpha = transitionProgress.coerceIn(0f, 1f)
     clipRect(left = 0f, top = plotTop, right = plotWidth, bottom = plotBottom) {
         if (previousSnapshot != null && currentAlpha < 1f) {
+            val newPeriodMs = timeFrameMillis(timeFrame) ?: 0L
+            val zoomingIn = newPeriodMs > 0L && previousSnapshot.periodMs > 0L && newPeriodMs < previousSnapshot.periodMs
+            val oldScaleX = if (zoomingIn) 1f + 0.25f * currentAlpha else 1f - 0.20f * currentAlpha
+            val newScaleX = if (zoomingIn) 0.84f + 0.16f * currentAlpha else 1.18f - 0.18f * currentAlpha
+            val oldAlpha = ((1f - currentAlpha * 2.2f).coerceIn(0f, 1f)) * 0.35f
+            val newAlpha = (currentAlpha * 1.4f).coerceIn(0f, 1f)
+            val pivot = Offset(previousSnapshot.pivotX.coerceIn(0f, plotWidth), 0f)
+
+            if (oldAlpha > 0.01f) {
+                scale(scaleX = oldScaleX, scaleY = 1f, pivot = pivot) {
+                    drawCandleSeries(
+                        candles = previousSnapshot.candles,
+                        visibleCount = previousSnapshot.visibleCount,
+                        end = previousSnapshot.end,
+                        plotWidth = plotWidth,
+                        plotBottom = plotBottom,
+                        plotHeight = plotHeight,
+                        range = range,
+                        colors = colors,
+                        alpha = oldAlpha,
+                    )
+                }
+            }
+            scale(scaleX = newScaleX, scaleY = 1f, pivot = pivot) {
+                drawCandleSeries(
+                    candles = candles,
+                    visibleCount = state.visibleCount,
+                    end = state.end,
+                    plotWidth = plotWidth,
+                    plotBottom = plotBottom,
+                    plotHeight = plotHeight,
+                    range = range,
+                    colors = colors,
+                    alpha = newAlpha,
+                )
+            }
+        } else {
             drawCandleSeries(
-                candles = previousSnapshot.candles,
-                visibleCount = previousSnapshot.visibleCount,
-                end = previousSnapshot.end,
+                candles = candles,
+                visibleCount = state.visibleCount,
+                end = state.end,
                 plotWidth = plotWidth,
                 plotBottom = plotBottom,
                 plotHeight = plotHeight,
-                range = previousSnapshot.range,
+                range = range,
                 colors = colors,
-                alpha = (1f - currentAlpha) * 0.45f,
+                alpha = 1f,
             )
         }
-        drawCandleSeries(
-            candles = candles,
-            visibleCount = state.visibleCount,
-            end = state.end,
-            plotWidth = plotWidth,
-            plotBottom = plotBottom,
-            plotHeight = plotHeight,
-            range = range,
-            colors = colors,
-            alpha = currentAlpha,
-        )
     }
 
     if (showLatest) {
-        drawLine(latestColor.copy(alpha = 0.5f), Offset(0f, latestY), Offset(plotWidth, latestY), strokeWidth = 1.dp.toPx())
-        drawTag(latestLayout, Offset(axisTextX - tagPadH, latestY - latestTagHeight / 2), tagPadH, tagPadV, latestColor.copy(alpha = 0.12f))
+        drawLine(latestColor.copy(alpha = 0.6f), Offset(0f, latestY), Offset(plotWidth, latestY), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+        drawTag(latestLayout, Offset(axisTextX - tagPadH, latestY - latestTagHeight / 2), tagPadH, tagPadV, latestColor)
     }
 
     // First and last visible times.
