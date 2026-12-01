@@ -32,9 +32,7 @@ class WalletConnectSigningWalletGuardTest {
     @Before
     fun setUp() {
         WalletConnect.resetTestHooks()
-        Web3Signer.resetTestHooks()
         WalletConnectTIP.clear()
-        Web3Signer.walletConnectSyncHandler = { _, _, _ -> }
         WalletConnect.localPrivateKeyPresenceProvider = { false }
         runBlocking {
             Web3Signer.applyWalletForTest("", WalletCategory.CLASSIC.value, false, emptyList())
@@ -48,7 +46,6 @@ class WalletConnectSigningWalletGuardTest {
             Web3Signer.applyWalletForTest("", WalletCategory.CLASSIC.value, false, emptyList())
         }
         WalletConnect.resetTestHooks()
-        Web3Signer.resetTestHooks()
     }
 
     private fun sampleAddresses(
@@ -314,12 +311,7 @@ class WalletConnectSigningWalletGuardTest {
     }
 
     @Test
-    fun switchingFromEligibleToIneligibleWalletDisconnectsSessionsAndClearsAddresses() {
-        val syncEvents = mutableListOf<Pair<Boolean, WalletConnectAddresses>>()
-        Web3Signer.walletConnectSyncHandler = { eligible, _, addresses ->
-            syncEvents.add(eligible to addresses)
-        }
-
+    fun switchingToIneligibleWalletClearsAddressesAndKeepsSessionBindings() {
         val persistedBindings = mutableMapOf<String, String>()
         val guard =
             WalletConnectSessionGuard(
@@ -346,62 +338,19 @@ class WalletConnectSigningWalletGuardTest {
             )
         }
 
-        assertEquals(2, syncEvents.size)
-        assertTrue(syncEvents[0].first)
-        assertFalse(syncEvents[1].first)
-        assertEquals(WalletConnectAddresses("", "", ""), syncEvents[1].second)
         assertEquals(WalletConnectAddresses("", "", ""), Web3Signer.currentWalletConnectAddresses())
         assertEquals("", Web3Signer.address)
-
-        val disconnectedTopics = mutableListOf<String>()
-        var updatedCount = 0
-        val activeSessions =
-            listOf(
-                "session-1" to
-                    mapOf(
-                        "eip155" to
-                            Wallet.Model.Namespace.Session(
-                                chains = listOf(Chain.Ethereum.chainId),
-                                accounts = listOf("${Chain.Ethereum.chainId}:evm-addr-1"),
-                                methods = emptyList(),
-                                events = emptyList(),
-                            ),
-                    ),
-            )
-
-        guard.handleWalletSwitch(
-            precheck = WalletConnect.checkCurrentSigningWallet(),
-            activeSessions = activeSessions,
-            disconnectSession = { topic -> disconnectedTopics.add(topic) },
-            updateSession = { _, _ ->
-                updatedCount++
-                true
-            },
-        )
-
-        assertEquals(listOf("session-1"), disconnectedTopics)
-        assertEquals(0, updatedCount)
-        assertNull(guard.getSessionWalletId("session-1"))
-        assertTrue(persistedBindings.isEmpty())
+        assertEquals("classic-1", guard.getSessionWalletId("session-1"))
+        assertEquals(mapOf("session-1" to "classic-1"), persistedBindings)
     }
 
     @Test
-    fun switchingFromIneligibleToEligibleWalletUpdatesAddressesAndRebindsSession() {
-        val syncWalletIds = mutableListOf<Pair<Boolean, String>>()
-        Web3Signer.walletConnectSyncHandler = { eligible, walletId, _ ->
-            syncWalletIds.add(eligible to walletId)
-        }
-
+    fun sessionsBoundToDifferentWalletsStayIndependentAcrossWalletSwitches() {
         val guard = WalletConnectSessionGuard()
-        guard.bindSession("session-1", "classic-1")
+        guard.bindSession("session-a", "classic-1")
+        guard.bindSession("session-b", "classic-2")
 
         runBlocking {
-            Web3Signer.applyWalletForTest(
-                walletId = "watch-1",
-                category = WalletCategory.WATCH_ADDRESS.value,
-                hasLocalPrivateKey = false,
-                addresses = sampleAddresses("watch-1"),
-            )
             Web3Signer.applyWalletForTest(
                 walletId = "classic-2",
                 category = WalletCategory.CLASSIC.value,
@@ -410,42 +359,36 @@ class WalletConnectSigningWalletGuardTest {
             )
         }
 
-        assertEquals(listOf(false to "watch-1", true to "classic-2"), syncWalletIds)
-        assertTrue(Web3Signer.isSigningEligible)
-        assertEquals("evm-addr-2", Web3Signer.evmAddress)
-        assertEquals("sol-addr-2", Web3Signer.solanaAddress)
-        assertEquals("btc-addr-2", Web3Signer.btcAddress)
-
-        val updatedTopics = mutableListOf<String>()
-        val updatedAccounts = mutableListOf<List<String>>()
-        val activeSessions =
-            listOf(
-                "session-1" to
-                    mapOf(
-                        "eip155" to
-                            Wallet.Model.Namespace.Session(
-                                chains = listOf(Chain.Ethereum.chainId),
-                                accounts = listOf("${Chain.Ethereum.chainId}:evm-addr-1"),
-                                methods = emptyList(),
-                                events = emptyList(),
-                            ),
+        assertEquals("classic-1", guard.getSessionWalletId("session-a"))
+        assertEquals("classic-2", guard.getSessionWalletId("session-b"))
+        val precheck = WalletConnect.checkCurrentSigningWallet()
+        val sessionANamespaces =
+            mapOf(
+                "eip155" to
+                    Wallet.Model.Namespace.Session(
+                        chains = listOf(Chain.Ethereum.chainId),
+                        accounts = listOf("${Chain.Ethereum.chainId}:evm-addr-1"),
+                        methods = emptyList(),
+                        events = emptyList(),
                     ),
             )
-
-        guard.handleWalletSwitch(
-            precheck = WalletConnect.checkCurrentSigningWallet(),
-            activeSessions = activeSessions,
-            disconnectSession = { },
-            updateSession = { topic, updated ->
-                updatedTopics.add(topic)
-                updatedAccounts.add(updated.getValue("eip155").accounts)
-                true
-            },
+        val sessionBNamespaces =
+            mapOf(
+                "eip155" to
+                    Wallet.Model.Namespace.Session(
+                        chains = listOf(Chain.Ethereum.chainId),
+                        accounts = listOf("${Chain.Ethereum.chainId}:evm-addr-2"),
+                        methods = emptyList(),
+                        events = emptyList(),
+                    ),
+            )
+        assertTrue(
+            guard.validateRequest("session-a", Chain.Ethereum.chainId, precheck, sessionANamespaces) is SessionRequestGuardResult.Rejected,
         )
-
-        assertEquals(listOf("session-1"), updatedTopics)
-        assertEquals(listOf(listOf("${Chain.Ethereum.chainId}:evm-addr-2")), updatedAccounts)
-        assertEquals("classic-2", guard.getSessionWalletId("session-1"))
+        assertEquals(
+            SessionRequestGuardResult.Allowed("classic-2", "evm-addr-2"),
+            guard.validateRequest("session-b", Chain.Ethereum.chainId, precheck, sessionBNamespaces),
+        )
     }
 
     @Test

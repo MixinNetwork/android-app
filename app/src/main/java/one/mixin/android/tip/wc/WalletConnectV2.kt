@@ -37,7 +37,6 @@ import one.mixin.android.tip.wc.internal.WcBitcoinSignedTransfer
 import one.mixin.android.tip.wc.internal.WcSignature
 import one.mixin.android.tip.wc.internal.WcSolanaMessage
 import one.mixin.android.tip.wc.internal.WcSolanaTransaction
-import one.mixin.android.tip.wc.internal.buildUpdatedNamespaces
 import one.mixin.android.tip.wc.internal.ethTransactionSerializer
 import one.mixin.android.tip.wc.internal.getSupportedNamespaces
 import one.mixin.android.tip.wc.internal.supportChainList
@@ -270,7 +269,14 @@ object WalletConnectV2 : WalletConnect() {
                     verifyContext: Wallet.Model.VerifyContext,
                 ) {
                     Timber.d("$TAG onSessionRequest summary topic=${sessionRequest.topic} requestId=${sessionRequest.request.id} method=${sessionRequest.request.method} chainId=${sessionRequest.chainId}")
-                    val guardResult = validateSessionRequestForCurrentWallet(sessionRequest)
+                    val sessionWalletId = getSessionWalletId(sessionRequest.topic)
+                    // Sessions bound to another wallet are validated after the request sheet switches to that wallet.
+                    val guardResult =
+                        if (!sessionWalletId.isNullOrBlank() && sessionWalletId != Web3Signer.currentWalletId) {
+                            null
+                        } else {
+                            validateSessionRequestForCurrentWallet(sessionRequest)
+                        }
                     if (guardResult is SessionRequestGuardResult.Rejected) {
                         Timber.w("$TAG onSessionRequest rejected topic=${sessionRequest.topic} failure=${guardResult.failure} reason=${guardResult.reason}")
                         rejectRequest(guardResult.message, sessionRequest, CODE_SIGNING_BLOCKED)
@@ -731,73 +737,6 @@ object WalletConnectV2 : WalletConnect() {
         }
     }
 
-    fun disconnectAllSessions() {
-        val sessions = getListOfActiveSessions()
-        sessions.forEach { session ->
-            disconnect(session.topic)
-        }
-        sessionGuard.clearAll()
-        WalletConnectTIP.clear()
-        RxBus.publish(WCChangeEvent())
-    }
-
-    fun switchAccount(
-        addresses: WalletConnectAddresses = currentWalletConnectAddresses(),
-        walletId: String = Web3Signer.currentWalletId,
-    ) {
-        val sessions = getListOfActiveSessions()
-        val precheck =
-            if (walletId.isBlank() || !Web3Signer.isSigningEligible) {
-                checkCurrentSigningWallet()
-            } else {
-                SigningWalletPrecheck.Eligible(walletId, Web3Signer.currentWalletCategory, addresses)
-            }
-        if (sessions.isEmpty()) {
-            if (precheck !is SigningWalletPrecheck.Eligible) {
-                sessionGuard.clearAll()
-                WalletConnectTIP.clear()
-            }
-            return
-        }
-        sessionGuard.handleWalletSwitch(
-            precheck = precheck,
-            activeSessions = sessions.map { it.topic to it.namespaces },
-            disconnectSession = { topic -> disconnect(topic) },
-            updateSession = { topic, newNamespaces ->
-                updateSessionSync(topic, newNamespaces)
-            },
-        )
-        RxBus.publish(WCChangeEvent())
-    }
-
-    private fun updateSessionSync(
-        topic: String,
-        namespaces: Map<String, Wallet.Model.Namespace.Session>,
-    ): Boolean {
-        val updateParams =
-            Wallet.Params.SessionUpdate(
-                sessionTopic = topic,
-                namespaces = namespaces,
-            )
-        val latch = CountDownLatch(1)
-        var success = false
-        WalletKit.updateSession(
-            updateParams,
-            onSuccess = {
-                Timber.d("$TAG session updated successfully topic=$topic")
-                success = true
-                latch.countDown()
-            },
-            onError = { error ->
-                Timber.e("$TAG session update error topic=$topic error=$error")
-                success = false
-                latch.countDown()
-            },
-        )
-        runCatching { latch.await(30, TimeUnit.SECONDS) }
-        return success
-    }
-
     fun approveRequestInternal(
         result: String,
         sessionRequest: Wallet.Model.SessionRequest,
@@ -1086,7 +1025,4 @@ object WalletConnectV2 : WalletConnect() {
         (this.requiredNamespaces.values + this.optionalNamespaces.values)
             .flatMap { it.chains ?: emptyList() }
             .toSet()
-
-    private fun currentWalletConnectAddresses(): WalletConnectAddresses =
-        Web3Signer.currentWalletConnectAddresses()
 }

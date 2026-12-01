@@ -21,7 +21,6 @@ import one.mixin.android.tip.wc.internal.WCEthereumSignMessage
 import one.mixin.android.tip.wc.internal.WalletConnectAddresses
 import one.mixin.android.tip.wc.internal.WalletConnectException
 import one.mixin.android.tip.wc.internal.accountForChainId
-import one.mixin.android.tip.wc.internal.buildUpdatedNamespaces
 import one.mixin.android.vo.WalletCategory
 import one.mixin.android.web3.eip712SigningChain
 import one.mixin.android.web3.hashEip712Message
@@ -216,34 +215,7 @@ internal class WalletConnectSessionGuard(
             chainId = chainId,
             sessionNamespaces = sessionNamespaces,
         )
-
-    fun handleWalletSwitch(
-        precheck: SigningWalletPrecheck,
-        activeSessions: List<Pair<String, Map<String, Wallet.Model.Namespace.Session>>>,
-        disconnectSession: (String) -> Unit,
-        updateSession: (String, Map<String, Wallet.Model.Namespace.Session>) -> Boolean,
-    ) {
-        if (precheck !is SigningWalletPrecheck.Eligible || !precheck.addresses.hasAnyAddress()) {
-            activeSessions.forEach { (topic, _) ->
-                disconnectSession(topic)
-            }
-            clearAll()
-            return
-        }
-        activeSessions.forEach { (topic, namespaces) ->
-            val updated = buildUpdatedNamespaces(namespaces, precheck.addresses)
-            if (updated == null || !updateSession(topic, updated)) {
-                disconnectSession(topic)
-                removeSession(topic)
-            } else {
-                bindSession(topic, precheck.walletId)
-            }
-        }
-    }
 }
-
-private fun WalletConnectAddresses.hasAnyAddress(): Boolean =
-    evm.isNotBlank() || solana.isNotBlank() || bitcoin.isNotBlank()
 
 abstract class WalletConnect {
     internal data class ConnectDispatcher(

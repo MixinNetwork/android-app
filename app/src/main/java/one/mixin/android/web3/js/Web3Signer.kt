@@ -23,7 +23,6 @@ import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.putString
 import one.mixin.android.extension.toHex
 import one.mixin.android.tip.wc.WalletConnect
-import one.mixin.android.tip.wc.WalletConnectV2
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.TipGas
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
@@ -100,24 +99,6 @@ object Web3Signer {
 
     private const val TAG = "Web3Signer"
     private val walletSelectionMutex = Mutex()
-
-    internal var walletConnectSyncHandler: (eligible: Boolean, walletId: String, addresses: WalletConnectAddresses) -> Unit =
-        defaultWalletConnectSyncHandler()
-
-    private fun defaultWalletConnectSyncHandler(): (Boolean, String, WalletConnectAddresses) -> Unit =
-        { eligible, walletId, addresses ->
-            if (WalletConnect.isEnabled()) {
-                if (eligible) {
-                    WalletConnectV2.switchAccount(addresses, walletId)
-                } else {
-                    WalletConnectV2.disconnectAllSessions()
-                }
-            }
-        }
-
-    internal fun resetTestHooks() {
-        walletConnectSyncHandler = defaultWalletConnectSyncHandler()
-    }
 
     private fun sharedPrefsOrNull(): SharedPreferences? =
         runCatching { MixinApplication.appContext.defaultSharedPreferences }.getOrNull()
@@ -414,12 +395,6 @@ object Web3Signer {
             address = ""
             path = ""
         }
-
-        walletConnectSyncHandler(
-            isSigningEligible,
-            currentWalletId,
-            currentWalletConnectAddresses(),
-        )
     }
 
     fun switchChain(switchChain: SwitchChain): Result<String> {

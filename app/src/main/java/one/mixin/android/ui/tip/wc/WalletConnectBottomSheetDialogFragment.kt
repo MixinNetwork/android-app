@@ -354,6 +354,10 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 return@launch
             }
 
+            if (requestType == RequestType.SessionRequest && version == WalletConnect.Version.V2) {
+                switchToSessionWalletIfNeeded(topic)
+            }
+
             val wallet = viewModel.findWalletById(Web3Signer.currentWalletId)
             val precheck = WalletConnect.evaluateSigningWallet(wallet, Web3Signer.currentWalletConnectAddresses())
 
@@ -491,6 +495,34 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 }
             }
         }
+
+    // Each dApp session keeps its own wallet, so signing switches to the wallet bound to the session.
+    private suspend fun switchToSessionWalletIfNeeded(topic: String) {
+        val sessionWalletId = WalletConnectV2.getSessionWalletId(topic)
+        if (sessionWalletId.isNullOrBlank() || sessionWalletId == Web3Signer.currentWalletId) return
+        val switched =
+            withContext(Dispatchers.IO) {
+                val sessionWallet = viewModel.findWalletById(sessionWalletId) ?: return@withContext false
+                val rawAddresses = viewModel.getAddresses(sessionWalletId)
+                val precheck = WalletConnect.evaluateSigningWallet(sessionWallet, rawAddresses.toWalletConnectAddresses())
+                if (precheck !is SigningWalletPrecheck.Eligible) return@withContext false
+                Web3Signer.setWallet(
+                    sessionWallet.id,
+                    sessionWallet.category,
+                    sessionWallet.hasLocalPrivateKey,
+                ) { queryWalletId ->
+                    if (queryWalletId == sessionWallet.id) rawAddresses else emptyList()
+                }
+                defaultSharedPreferences.putString(
+                    Constants.Account.PREF_USED_WALLET,
+                    walletDestinationToJson(walletDestinationForWallet(sessionWallet.id, sessionWallet.category)),
+                )
+                true
+            }
+        if (switched) {
+            reloadWebViewInClips()
+        }
+    }
 
     private fun stopEstimatedGasRefresh(reason: String) {
         estimateGasJob?.let {
