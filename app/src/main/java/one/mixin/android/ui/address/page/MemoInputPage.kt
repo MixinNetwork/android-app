@@ -125,7 +125,7 @@ fun MemoInputPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Column(modifier = Modifier.imePadding()) {
                 if (networkName == null) {
@@ -286,7 +286,7 @@ fun MemoInputPage(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

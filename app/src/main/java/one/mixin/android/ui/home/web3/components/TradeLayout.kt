@@ -37,7 +37,7 @@ fun TradeLayout(
             Modifier
                 .wrapContentHeight()
                 .wrapContentWidth()
-                .padding(horizontal = 20.dp, vertical = margin),
+                .padding(horizontal = 10.dp, vertical = margin),
     ) { measurables, constraints ->
         val marginPx = margin.roundToPx()
         val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)

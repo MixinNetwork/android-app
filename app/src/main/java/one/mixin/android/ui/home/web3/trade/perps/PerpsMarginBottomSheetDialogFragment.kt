@@ -525,7 +525,7 @@ private fun PerpsMarginContent(
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 16.dp),
         ) {
             val entryPrice = formatPerpsPrice(position.entryPrice, priceScale)
             val currentPrice = formatPerpsPrice(
@@ -533,7 +533,12 @@ private fun PerpsMarginContent(
                 priceScale,
             )
             val subtitle = stringResource(R.string.auto_close_subtitle_after_open, entryPrice, currentPrice)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 CoilImage(
                     model = position.iconUrl,
                     placeholder = R.drawable.ic_avatar_place_holder,
@@ -629,7 +634,7 @@ private fun PerpsMarginActions(
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp),
         ) {
             MixinButton(
                 onClick = onCancel,
@@ -727,7 +732,7 @@ internal fun PerpsReductionInput(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-            .padding(start = 16.dp, top = 36.dp, end = 16.dp, bottom = 20.dp),
+            .padding(start = 16.dp, top = 36.dp, end = 16.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(title, color = MixinAppTheme.colors.textRemarks, fontSize = 12.sp, lineHeight = 16.sp)
