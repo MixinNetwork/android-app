@@ -173,13 +173,13 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         TipGas(currentChain.chainId, gasLimit, maxFeePerGas, maxPriorityFeePerGas)
     }
     private val currentChain by lazy {
-        token?.getChainFromName() ?: signMessage.transactionChain ?: typedDataChain ?: Web3Signer.currentChain
+        token?.getChainFromName() ?: typedDataChain ?: signMessage.transactionChain ?: Web3Signer.currentChain
     }
     // Typed data is signed for its domain's chain, which the page shows;
     // null for other messages, or typed data that names no supported chain.
     private val typedDataChain by lazy {
         if (signMessage.type != JsSignMessage.TYPE_TYPED_MESSAGE) return@lazy null
-        runCatching { eip712SigningChain(requireNotNull(signMessage.data), Web3Signer.currentChain, "") }.getOrNull()
+        runCatching { eip712SigningChain(requireNotNull(signMessage.data), signMessage.transactionChain ?: Web3Signer.currentChain, "") }.getOrNull()
     }
     private val utxoChainId: String
         get() = signMessage.utxoChainId?.takeIf { it in Constants.Web3UtxoChainIds }
@@ -209,7 +209,12 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         token = requireArguments().getParcelableCompat(ARGS_TOKEN, Web3TokenItem::class.java)
         amount = requireArguments().getString(ARGS_AMOUNT)
         tipGas = initialTipGas
-        initialWalletId = token?.walletId?.takeIf { it.isNotBlank() } ?: Web3Signer.currentWalletId
+        initialWalletId = signMessage.walletId ?: token?.walletId?.takeIf { it.isNotBlank() } ?: Web3Signer.currentWalletId
+        if (signMessage.walletId != null && initialWalletId != Web3Signer.currentWalletId) {
+            settleError(WalletErrorCode.UNAUTHORIZED, getString(R.string.Data_error))
+            dismiss()
+            return
+        }
         lifecycleScope.launch {
             val errorMsg = validateSigningWallet()
             if (errorMsg != null && isAdded) {
@@ -227,7 +232,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         }
         if (signMessage.type == JsSignMessage.TYPE_TYPED_MESSAGE) {
             try {
-                eip712SigningChain(requireNotNull(signMessage.data), Web3Signer.currentChain, getString(R.string.eip712_invalid_chain_id))
+                eip712SigningChain(requireNotNull(signMessage.data), signMessage.transactionChain ?: Web3Signer.currentChain, getString(R.string.eip712_invalid_chain_id))
             } catch (e: Exception) {
                 val message = getString(R.string.eip712_invalid_chain_id)
                 settleError(WalletErrorCode.INTERNAL_ERROR, message)
@@ -239,7 +244,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         if (address.isBlank()) {
             lifecycleScope.launch {
                 address = when {
-                    signMessage.type == JsSignMessage.TYPE_MESSAGE -> Web3Signer.address
+                    signMessage.type == JsSignMessage.TYPE_MESSAGE -> if (currentChain == Chain.Solana) Web3Signer.solanaAddress else Web3Signer.evmAddress
                     signMessage.isEvmMessage() -> Web3Signer.evmAddress
                     signMessage.isSolMessage() -> Web3Signer.solanaAddress
                     signMessage.isUtxoMessage() -> if (utxoChainId == Constants.ChainId.PEARL_CHAIN_ID) Web3Signer.pearlAddress else Web3Signer.btcAddress
@@ -473,7 +478,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 if (signMessage.type == JsSignMessage.TYPE_UTXO_TRANSACTION) {
                     val rawHex = signMessage.data ?: throw IllegalArgumentException("empty UTXO transaction hex")
                     val chainId = utxoChainId
-                    val priv = viewModel.getWeb3Priv(requireContext(), pin, chainId)
+                    val priv = viewModel.getWeb3Priv(requireContext(), pin, chainId, signMessage.walletId)
                     val fromAddress = UtxoTransactionSigner.address(priv, chainId)
                     val localUtxos: List<WalletOutput> = if (signMessage.isSpeedUp || signMessage.isCancelTx) {
                         viewModel.outputsByAddressForSigning(fromAddress, chainId)
@@ -486,7 +491,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     settleSuccess("")
                 } else if (signMessage.type == JsSignMessage.TYPE_TRANSACTION) {
                     val transaction = requireNotNull(signMessage.wcEthereumTransaction)
-                    val priv = viewModel.getWeb3Priv(requireContext(), pin, currentChain.assetId)
+                    val priv = viewModel.getWeb3Priv(requireContext(), pin, currentChain.assetId, signMessage.walletId)
                     val pair = Web3Signer.ethSignTransaction(priv, transaction, tipGas!!, chain = currentChain) { address ->
                         val nonce = rpc.nonceAt(currentChain.assetId, address) ?: throw IllegalArgumentException("failed to get nonce")
                         return@ethSignTransaction nonce
@@ -497,25 +502,25 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     viewModel.postRawTx(hex, currentChain.getWeb3ChainId(), pair.second, toAddress, token?.assetId, if (isFeeWaived) "free" else null)
                     settleSuccess(hash)
                 } else if (signMessage.type == JsSignMessage.TYPE_RAW_TRANSACTION) {
-                    val priv = viewModel.getWeb3Priv(requireContext(), pin, Web3Signer.currentChain.assetId)
+                    val priv = viewModel.getWeb3Priv(requireContext(), pin, currentChain.assetId, signMessage.walletId)
                     val tx = Web3Signer.signSolanaTransaction(priv, requireNotNull(solanaTx) { "required solana tx can not be null" }) {
                         val blockhash = rpc.getLatestBlockhash() ?: throw IllegalArgumentException("failed to get blockhash")
                         return@signSolanaTransaction blockhash
                     }
                     step = Step.Sending
-                    val sig = tx.signatureFor(Web3Signer.solanaAddress)
+                    val sig = tx.signatureFor(address)
                     val rawTx = tx.serialize().base64Encode()
                     if (tx.allSignerSigned() && (signMessage.solanaTxSource != SolanaTxSource.Web || signMessage.broadcast)) {
-                        viewModel.postRawTx(rawTx, Constants.ChainId.Solana, Web3Signer.solanaAddress, toAddress, token?.assetId, if (isFeeWaived) "free" else null)
+                        viewModel.postRawTx(rawTx, Constants.ChainId.Solana, address, toAddress, token?.assetId, if (isFeeWaived) "free" else null)
                         onTxhash?.invoke(tx.signatures.first(), rawTx)
                     }
                     settleSuccess(sig)
                 } else if (signMessage.type == JsSignMessage.TYPE_TYPED_MESSAGE || signMessage.type == JsSignMessage.TYPE_MESSAGE || signMessage.type == JsSignMessage.TYPE_PERSONAL_MESSAGE) {
-                    val priv = viewModel.getWeb3Priv(requireContext(), pin, Web3Signer.currentChain.assetId)
-                    val hex = Web3Signer.signMessage(priv, requireNotNull(signMessage.data), signMessage.type)
+                    val priv = viewModel.getWeb3Priv(requireContext(), pin, currentChain.assetId, signMessage.walletId)
+                    val hex = Web3Signer.signMessage(priv, requireNotNull(signMessage.data), signMessage.type, currentChain)
                     settleSuccess(hex)
                 } else if (signMessage.type == JsSignMessage.TYPE_SIGN_IN) {
-                    val priv = viewModel.getWeb3Priv(requireContext(), pin, Web3Signer.currentChain.assetId)
+                    val priv = viewModel.getWeb3Priv(requireContext(), pin, currentChain.assetId, signMessage.walletId)
                     val output = Web3Signer.solanaSignIn(priv, solanaSignInInput!!)
                     settleSuccess(output)
                 } else {
@@ -601,15 +606,16 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
 
     private fun isAccountUnavailable(): Boolean =
         when {
-            signMessage.type == JsSignMessage.TYPE_MESSAGE -> Web3Signer.address.isBlank()
-            signMessage.isSolMessage() || (signMessage.isGaslessTransfer() && currentChain == Chain.Solana) -> Web3Signer.solanaAddress.isBlank()
-            signMessage.isEvmMessage() || (signMessage.isGaslessTransfer() && currentChain != Chain.Solana) -> Web3Signer.evmAddress.isBlank()
+            signMessage.type == JsSignMessage.TYPE_MESSAGE || signMessage.isGaslessTransfer() ->
+                if (currentChain == Chain.Solana) Web3Signer.solanaAddress.isBlank() else Web3Signer.evmAddress.isBlank()
+            signMessage.isSolMessage() -> Web3Signer.solanaAddress.isBlank()
+            signMessage.isEvmMessage() -> Web3Signer.evmAddress.isBlank()
             else -> false
         }
 
     private fun settleSuccess(result: String) {
         settleRequest(
-            "mixinwallet.${Web3Signer.currentNetwork}.sendResponse(${signMessage.callbackId}, ${JSONObject.quote(result)});",
+            "mixinwallet.${signMessage.network}.sendResponse(${signMessage.callbackId}, ${JSONObject.quote(result)});",
         )
     }
 
@@ -618,7 +624,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         message: String,
     ) {
         settleRequest(
-            "mixinwallet.${Web3Signer.currentNetwork}.sendError(${signMessage.callbackId}, {code: $code, message: ${JSONObject.quote(message)}});",
+            "mixinwallet.${signMessage.network}.sendError(${signMessage.callbackId}, {code: $code, message: ${JSONObject.quote(message)}});",
         )
     }
 

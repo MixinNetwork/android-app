@@ -50,6 +50,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.extension.composeDp
 import one.mixin.android.tip.wc.WalletConnect
+import one.mixin.android.tip.wc.WalletConnectTIP
 import one.mixin.android.tip.wc.WalletConnectV2.getProposalChainIds
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.ui.home.web3.components.ActionBottom
@@ -67,6 +68,7 @@ fun SessionProposalPage(
     topic: String,
     sessionProposal: Wallet.Model.SessionProposal?,
     errorInfo: String?,
+    tipRequest: WalletConnectTIP? = null,
     selectedWalletId: String = Web3Signer.currentWalletId,
     isSigningBlocked: Boolean = false,
     isEligibilityChecked: Boolean = true,
@@ -87,7 +89,7 @@ fun SessionProposalPage(
         if (isSigningBlocked && sessionProposal == null) {
             null
         } else {
-            viewModel.getSessionProposalUI(version, chain, sessionProposal)
+            viewModel.getSessionProposalUI(version, chain, sessionProposal, tipRequest)
         }
     if (!isSigningBlocked && sessionProposalUI == null) {
         Loading()

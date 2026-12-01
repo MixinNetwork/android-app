@@ -47,6 +47,7 @@ import one.mixin.android.util.encodeToBase58String
 import one.mixin.android.extension.toHex
 import one.mixin.android.util.reportException
 import one.mixin.android.web3.send.BtcTransactionBuilder
+import one.mixin.android.web3.js.InjectedWalletSession
 import one.mixin.android.web3.js.Web3Signer
 import one.mixin.android.web3.eip712SigningChain
 import org.bitcoinj.base.BitcoinNetwork
@@ -272,7 +273,7 @@ object WalletConnectV2 : WalletConnect() {
                     val sessionWalletId = getSessionWalletId(sessionRequest.topic)
                     // Sessions bound to another wallet are validated after the request sheet switches to that wallet.
                     val guardResult =
-                        if (!sessionWalletId.isNullOrBlank() && sessionWalletId != Web3Signer.currentWalletId) {
+                        if (sessionWalletId == null || sessionWalletId != Web3Signer.currentWalletId) {
                             null
                         } else {
                             validateSessionRequestForCurrentWallet(sessionRequest)
@@ -288,17 +289,14 @@ object WalletConnectV2 : WalletConnect() {
                         }
                         return
                     }
-                    RxBus.publish(WCEvent.V2(Version.V2, RequestType.SessionRequest, sessionRequest.topic))
+                    RxBus.publish(WCEvent.V2(Version.V2, RequestType.SessionRequest, sessionRequest.topic, requestId = sessionRequest.request.id))
                 }
 
                 override fun onSessionSettleResponse(settleSessionResponse: Wallet.Model.SettledSessionResponse) {
                     Timber.d("$TAG onSessionSettleResponse $settleSessionResponse")
                     if (settleSessionResponse is Wallet.Model.SettledSessionResponse.Result) {
                         val settledSession = settleSessionResponse.session
-                        val walletId = sessionGuard.consumeApprovedOrProposalWalletId(settledSession.pairingTopic)
-                        if (walletId != null) {
-                            sessionGuard.bindSession(settledSession.topic, walletId)
-                        }
+                        sessionGuard.settleSession(settledSession.pairingTopic, settledSession.topic)
                         RxBus.publish(WCChangeEvent())
                     }
                 }
@@ -357,8 +355,8 @@ object WalletConnectV2 : WalletConnect() {
             throw WalletConnectException(CODE_SIGNING_BLOCKED, "Wallet has no supported address")
         }
         val previousTopics = getListOfActiveSessions().map { it.topic }.toSet()
-        sessionGuard.markProposalApproved(topic, eligible.walletId)
         val sessionNamespaces = WalletKit.generateApprovedNamespaces(sessionProposal, supportedNamespaces)
+        sessionGuard.markProposalApproved(topic, eligible.walletId)
         Timber.d("$TAG approveSession topic=$topic namespaces=${sessionNamespaces.keys}")
         val approveParams: Wallet.Params.SessionApprove =
             Wallet.Params.SessionApprove(
@@ -369,12 +367,10 @@ object WalletConnectV2 : WalletConnect() {
         waitActionCheckError { latch ->
             var errMsg: String? = null
             WalletKit.approveSession(approveParams, onSuccess = {
-                getListOfActiveSessions()
-                    .filter { it.pairingTopic == topic || it.topic !in previousTopics }
-                    .forEach { session ->
-                        sessionGuard.bindSession(session.topic, eligible.walletId)
-                    }
-                RxBus.publish(WCChangeEvent())
+                getListOfActiveSessions().singleOrNull { it.pairingTopic == topic && it.topic !in previousTopics }?.let {
+                    sessionGuard.settleSession(topic, it.topic, eligible.walletId)
+                    RxBus.publish(WCChangeEvent())
+                }
                 latch.countDown()
             }, onError = { error ->
                 sessionGuard.clearProposal(topic)
@@ -437,27 +433,11 @@ object WalletConnectV2 : WalletConnect() {
 
     fun getSessionWalletId(topic: String): String? = sessionGuard.getSessionWalletId(topic)
 
-    suspend fun getConnectedWalletIds(
-        resolveWalletIdByAddress: (suspend (String) -> String?)? = null,
-    ): Set<String> {
-        val sessions = getListOfActiveSessions()
-        return resolveActiveConnectedWalletIds(
-            sessions =
-                sessions.map { session ->
-                    ActiveSessionWalletSnapshot(
-                        boundWalletId = getSessionWalletId(session.topic),
-                        accountAddresses =
-                            session.namespaces.values
-                                .flatMap { it.accounts }
-                                .mapNotNull { account ->
-                                    account.substringAfterLast(':', "").takeIf { it.isNotBlank() }
-                                },
-                    )
-                },
-            fallbackWalletId = Web3Signer.currentWalletId,
-            resolveWalletIdByAddress = resolveWalletIdByAddress,
-        )
-    }
+    suspend fun resolveSessionWalletId(session: Wallet.Model.Session, walletIdsForAccount: suspend (String) -> Set<String>): String? =
+        sessionGuard.resolveSessionWalletId(session.topic, session.namespaces.values.flatMap { it.accounts }, walletIdsForAccount)
+
+    suspend fun getConnectedWalletIds(walletIdsForAccount: suspend (String) -> Set<String>): Set<String> =
+        getListOfActiveSessions().mapNotNull { resolveSessionWalletId(it, walletIdsForAccount) }.toSet() + InjectedWalletSession.connectedWalletIds()
 
     fun validateSessionRequestForCurrentWallet(
         sessionRequest: Wallet.Model.SessionRequest,
@@ -476,11 +456,17 @@ object WalletConnectV2 : WalletConnect() {
                 checkCurrentSigningWallet()
             }
         val activeSession = getListOfActiveSessions().firstOrNull { it.topic == sessionRequest.topic }
+        if (activeSession == null || activeSession.namespaces.isEmpty()) {
+            return SessionRequestGuardResult.Rejected(
+                failure = SessionRequestGuardFailure.STALE_WALLET_SESSION,
+                message = "Session has no approved accounts",
+            )
+        }
         return sessionGuard.validateRequest(
             topic = sessionRequest.topic,
             chainId = sessionRequest.chainId,
             precheck = precheck,
-            sessionNamespaces = activeSession?.namespaces ?: emptyMap(),
+            sessionNamespaces = activeSession.namespaces,
         )
     }
 
@@ -556,6 +542,7 @@ object WalletConnectV2 : WalletConnect() {
                 }
                 Method.SolanaSignMessage.name -> {
                     val message = gson.fromJson<WcSolanaMessage>(request.request.params)
+                    require(message.pubkey == localAddress) { "Signing address does not match the session account" }
                     WCSignData.V2SignData(request.request.id, message, request)
                 }
                 Method.BtcGetAccountAddresses.name -> {
@@ -597,10 +584,9 @@ object WalletConnectV2 : WalletConnect() {
         getBitcoinOutputs: suspend (String) -> List<WalletOutput> = { emptyList() },
         estimateBitcoinFee: suspend (String) -> WcBitcoinFeeEstimate? = { null },
     ): Any? {
-        val sessionRequest = getSessionRequest(topic)
+        val sessionRequest = getSessionRequest(topic, signData.requestId)
         if (sessionRequest == null) {
-            Timber.e("$TAG approveRequest sessionRequest is null")
-            return null
+            throw WalletConnectException(CODE_SIGNING_BLOCKED, "The reviewed request is no longer pending")
         }
         val guardResult = validateSessionRequestForCurrentWallet(sessionRequest)
         if (guardResult is SessionRequestGuardResult.Rejected) {
@@ -708,10 +694,10 @@ object WalletConnectV2 : WalletConnect() {
         }
     }
 
-    fun getSessionRequest(topic: String): Wallet.Model.SessionRequest? {
+    fun getSessionRequest(topic: String, requestId: Long? = null): Wallet.Model.SessionRequest? {
         return try {
             val requests = WalletKit.getPendingListOfSessionRequests(topic)
-            val request = requests.firstOrNull()
+            val request = requests.firstOrNull { requestId == null || it.request.id == requestId }
             Timber.d("$TAG getSessionRequest topic=$topic pending=${requests.size} requestId=${request?.request?.id} method=${request?.request?.method} chainId=${request?.chainId}")
             request
         } catch (e: IllegalStateException) {

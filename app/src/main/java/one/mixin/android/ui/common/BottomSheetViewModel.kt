@@ -1867,6 +1867,8 @@ class BottomSheetViewModel
             web3Repository.getPerpsMarket(marketId)
         }
 
+        suspend fun selectDappWallet(walletId: String) = web3Repository.selectDappWallet(walletId)
+
         suspend fun findWalletById(walletId: String) =
             withContext(Dispatchers.IO) {
                 if (walletId.isBlank()) null else web3Repository.findWalletById(walletId)

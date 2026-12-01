@@ -39,7 +39,7 @@ import one.mixin.android.extension.dp
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.putLong
-import one.mixin.android.extension.putString
+import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.withArgs
@@ -78,13 +78,10 @@ import one.mixin.android.ui.preview.TextPreviewActivity
 import one.mixin.android.ui.tip.wc.compose.Loading
 import one.mixin.android.ui.tip.wc.sessionproposal.SessionProposalPage
 import one.mixin.android.ui.tip.wc.sessionproposal.WalletConnectWalletSelectBottomSheetDialogFragment
-import one.mixin.android.ui.tip.wc.sessionproposal.toWalletConnectAddresses
+import one.mixin.android.tip.wc.internal.toWalletConnectAddresses
 import one.mixin.android.ui.tip.wc.sessionrequest.SessionRequestPage
 import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.ui.wallet.CrossWalletFeeFreeBottomSheetDialogFragment
-import one.mixin.android.ui.wallet.components.walletDestinationForWallet
-import one.mixin.android.ui.wallet.components.walletDestinationToJson
-import one.mixin.android.ui.web.reloadWebViewInClips
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.reportException
@@ -111,15 +108,21 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         const val ARGS_VERSION = "args_version"
         const val ARGS_TOPIC = "args_topic"
         private const val ARGS_BLOCKED_MESSAGE = "args_blocked_message"
+        private const val ARGS_TIP_REQUEST = "args_tip_request"
+        private const val ARGS_REQUEST_ID = "args_request_id"
 
         fun newInstance(
             requestType: RequestType,
             version: WalletConnect.Version,
             topic: String? = null,
+            tipRequest: WalletConnectTIP? = null,
+            requestId: Long? = null,
         ) = WalletConnectBottomSheetDialogFragment().withArgs {
             putInt(ARGS_REQUEST_TYPE, requestType.ordinal)
             putInt(ARGS_VERSION, version.ordinal)
             topic?.let { putString(ARGS_TOPIC, it) }
+            tipRequest?.let { putParcelable(ARGS_TIP_REQUEST, it) }
+            requestId?.let { putLong(ARGS_REQUEST_ID, it) }
         }
 
         fun newBlockedInstance(blockedMessage: String) =
@@ -153,6 +156,8 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     private val requestType by lazy { RequestType.entries[requireArguments().getInt(ARGS_REQUEST_TYPE)] }
     private val version by lazy { WalletConnect.Version.entries[requireArguments().getInt(ARGS_VERSION)] }
     private val topic: String by lazy { requireArguments().getString(ARGS_TOPIC) ?: "" }
+    private val tipRequest by lazy { arguments?.getParcelableCompat(ARGS_TIP_REQUEST, WalletConnectTIP::class.java) }
+    private val requestId by lazy { arguments?.takeIf { it.containsKey(ARGS_REQUEST_ID) }?.getLong(ARGS_REQUEST_ID) }
     private val initialBlockedMessage: String? by lazy { arguments?.getString(ARGS_BLOCKED_MESSAGE) }
 
     var step by mutableStateOf(Step.Input)
@@ -192,6 +197,7 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     topic,
                     sessionProposal,
                     errorInfo,
+                    tipRequest = tipRequest,
                     selectedWalletId = selectedWalletId,
                     isSigningBlocked = isSigningBlocked,
                     isEligibilityChecked = isEligibilityChecked,
@@ -203,6 +209,10 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
             }
 
             RequestType.SessionRequest -> {
+                if (!isEligibilityChecked) {
+                    Loading()
+                    return
+                }
                 val gson =
                     GsonBuilder()
                         .serializeNulls()
@@ -214,12 +224,13 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     account,
                     step,
                     chain,
-                    topic,
                     sessionRequest,
                     signData,
                     asset,
                     tipGas,
                     errorInfo,
+                    walletId = initialWalletId,
+                    tipRequest = tipRequest,
                     onFreeClick = {
                         CrossWalletFeeFreeBottomSheetDialogFragment
                             .newInstance()
@@ -355,7 +366,23 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
             }
 
             if (requestType == RequestType.SessionRequest && version == WalletConnect.Version.V2) {
-                switchToSessionWalletIfNeeded(topic)
+                val req = viewModel.getV2SessionRequest(topic, requestId)
+                if (req == null) {
+                    processCompleted = true
+                    dismiss()
+                    return@launch
+                }
+                val boundWalletId = viewModel.resolveSessionWalletId(topic)
+                val target = boundWalletId?.let { viewModel.selectDappWallet(it) }
+                if (target !is SigningWalletPrecheck.Eligible) {
+                    val message = (target as? SigningWalletPrecheck.Blocked)?.localizedMessage(requireContext()) ?: getString(R.string.connect_wallet_failed)
+                    WalletConnectV2.rejectRequest(message, req, WalletConnect.CODE_SIGNING_BLOCKED)
+                    processCompleted = true
+                    toast(message)
+                    dismiss()
+                    return@launch
+                }
+                sessionRequest = req
             }
 
             val wallet = viewModel.findWalletById(Web3Signer.currentWalletId)
@@ -401,7 +428,7 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 RequestType.SessionRequest -> {
                     if (version == WalletConnect.Version.TIP) {
                         if (precheck !is SigningWalletPrecheck.Eligible ||
-                            (WalletConnectTIP.walletId != null && WalletConnectTIP.walletId != precheck.walletId)
+                            tipRequest?.walletId != precheck.walletId
                         ) {
                             processCompleted = true
                             onRejectAction?.invoke()
@@ -416,12 +443,7 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                         }
                         initialWalletId = precheck.walletId
                     } else {
-                        val req = viewModel.getV2SessionRequest(topic)
-                        if (req == null) {
-                            processCompleted = true
-                            dismiss()
-                            return@launch
-                        }
+                        val req = requireNotNull(sessionRequest)
                         val guardResult = WalletConnectV2.validateSessionRequestForCurrentWallet(req, wallet)
                         if (guardResult is SessionRequestGuardResult.Rejected) {
                             WalletConnectV2.rejectRequest(guardResult.message, req, WalletConnect.CODE_SIGNING_BLOCKED)
@@ -496,34 +518,6 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
             }
         }
 
-    // Each dApp session keeps its own wallet, so signing switches to the wallet bound to the session.
-    private suspend fun switchToSessionWalletIfNeeded(topic: String) {
-        val sessionWalletId = WalletConnectV2.getSessionWalletId(topic)
-        if (sessionWalletId.isNullOrBlank() || sessionWalletId == Web3Signer.currentWalletId) return
-        val switched =
-            withContext(Dispatchers.IO) {
-                val sessionWallet = viewModel.findWalletById(sessionWalletId) ?: return@withContext false
-                val rawAddresses = viewModel.getAddresses(sessionWalletId)
-                val precheck = WalletConnect.evaluateSigningWallet(sessionWallet, rawAddresses.toWalletConnectAddresses())
-                if (precheck !is SigningWalletPrecheck.Eligible) return@withContext false
-                Web3Signer.setWallet(
-                    sessionWallet.id,
-                    sessionWallet.category,
-                    sessionWallet.hasLocalPrivateKey,
-                ) { queryWalletId ->
-                    if (queryWalletId == sessionWallet.id) rawAddresses else emptyList()
-                }
-                defaultSharedPreferences.putString(
-                    Constants.Account.PREF_USED_WALLET,
-                    walletDestinationToJson(walletDestinationForWallet(sessionWallet.id, sessionWallet.category)),
-                )
-                true
-            }
-        if (switched) {
-            reloadWebViewInClips()
-        }
-    }
-
     private fun stopEstimatedGasRefresh(reason: String) {
         estimateGasJob?.let {
             Timber.d("$TAG estimateGas stop topic=$topic requestId=${sessionRequest?.request?.id} step=$step reason=$reason")
@@ -597,7 +591,7 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                                 when (requestType) {
                                     RequestType.SessionProposal -> if (topic.isNotBlank()) WalletConnectV2.rejectSession(topic)
                                     RequestType.SessionRequest -> {
-                                        val req = sessionRequest ?: viewModel.getV2SessionRequest(topic)
+                                        val req = sessionRequest ?: viewModel.getV2SessionRequest(topic, requestId)
                                         if (req != null) {
                                             WalletConnectV2.rejectRequest("Unauthorized wallet", req, WalletConnect.CODE_SIGNING_BLOCKED)
                                         }
@@ -617,7 +611,7 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                             }
                         }
                         if (version == WalletConnect.Version.V2 && requestType == RequestType.SessionRequest) {
-                            val req = sessionRequest ?: viewModel.getV2SessionRequest(topic)
+                            val req = sessionRequest ?: viewModel.getV2SessionRequest(topic, requestId)
                             val guardResult = if (req == null) null else WalletConnectV2.validateSessionRequestForCurrentWallet(req, wallet)
                             if (guardResult !is SessionRequestGuardResult.Allowed) {
                                 val msg = (guardResult as? SessionRequestGuardResult.Rejected)?.message ?: "Unauthorized session"
@@ -634,48 +628,19 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                             if (version == WalletConnect.Version.V2 && requestType == RequestType.SessionProposal) {
                                 viewModel.verifyPin(requireContext(), pin)
                                 val targetWalletId = selectedWalletId.ifBlank { Web3Signer.currentWalletId }
-                                var switchedWallet = false
                                 if (targetWalletId.isNotBlank() && targetWalletId != Web3Signer.currentWalletId) {
-                                    val targetWallet = viewModel.findWalletById(targetWalletId)
-                                    val targetRawAddresses = viewModel.getAddresses(targetWalletId)
-                                    val targetPrecheck =
-                                        WalletConnect.evaluateSigningWallet(
-                                            targetWallet,
-                                            targetRawAddresses.toWalletConnectAddresses(),
-                                        )
-                                    if (targetWallet == null || targetPrecheck !is SigningWalletPrecheck.Eligible) {
+                                    val targetPrecheck = viewModel.selectDappWallet(targetWalletId)
+                                    if (targetPrecheck is SigningWalletPrecheck.Blocked) {
                                         if (topic.isNotBlank()) WalletConnectV2.rejectSession(topic)
                                         processCompleted = true
-                                        return@withContext if (targetPrecheck is SigningWalletPrecheck.Blocked) {
-                                            targetPrecheck.localizedMessage(requireContext())
-                                        } else {
-                                            getString(R.string.connect_wallet_failed)
-                                        }
+                                        return@withContext targetPrecheck.localizedMessage(requireContext())
                                     }
-                                    Web3Signer.setWallet(
-                                        targetWallet.id,
-                                        targetWallet.category,
-                                        targetWallet.hasLocalPrivateKey,
-                                    ) { queryWalletId ->
-                                        if (queryWalletId == targetWallet.id) targetRawAddresses else emptyList()
-                                    }
-                                    defaultSharedPreferences.putString(
-                                        Constants.Account.PREF_USED_WALLET,
-                                        walletDestinationToJson(walletDestinationForWallet(targetWallet.id, targetWallet.category)),
-                                    )
-                                    WalletConnectV2.rebindProposal(topic, targetWallet.id)
-                                    initialWalletId = targetWallet.id
-                                    switchedWallet = true
+                                    WalletConnectV2.rebindProposal(topic, targetWalletId)
+                                    initialWalletId = targetWalletId
                                 }
-                                val approveResult = approveWithPriv(ByteArray(0))
-                                if (switchedWallet) {
-                                    withContext(Dispatchers.Main) {
-                                        reloadWebViewInClips()
-                                    }
-                                }
-                                approveResult
+                                approveWithPriv(ByteArray(0))
                             } else {
-                                val privateKey = viewModel.getWeb3Priv(requireContext(), pin, chain.assetId)
+                                val privateKey = viewModel.getWeb3Priv(requireContext(), pin, chain.assetId, initialWalletId)
                                 approveWithPriv(privateKey)
                             }
                         }
@@ -775,7 +740,9 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                         WalletConnectV2.rejectSession(topic)
                     }
                     RequestType.SessionRequest -> {
-                        WalletConnectV2.rejectRequest(topic = topic)
+                        (sessionRequest ?: WalletConnectV2.getSessionRequest(topic, requestId))?.let {
+                            WalletConnectV2.rejectRequest(request = it)
+                        }
                     }
                     RequestType.Pay -> {}
                 }
@@ -944,7 +911,7 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 }
             } else if (requestType == RequestType.SessionRequest) {
                 if (version == WalletConnect.Version.V2) {
-                    val req = sessionRequest ?: viewModel.getV2SessionRequest(topic)
+                    val req = sessionRequest ?: viewModel.getV2SessionRequest(topic, requestId)
                     val guardResult = if (req == null) null else WalletConnectV2.validateSessionRequestForCurrentWallet(req, wallet)
                     if (walletChanged || guardResult !is SessionRequestGuardResult.Allowed) {
                         val msg =
@@ -964,7 +931,7 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 } else if (version == WalletConnect.Version.TIP) {
                     if (precheck !is SigningWalletPrecheck.Eligible ||
                         walletChanged ||
-                        (WalletConnectTIP.walletId != null && WalletConnectTIP.walletId != precheck.walletId)
+                        tipRequest?.walletId != precheck.walletId
                     ) {
                         val msg =
                             if (precheck is SigningWalletPrecheck.Blocked) {
@@ -1000,10 +967,12 @@ fun showWalletConnectBottomSheetDialogFragment(
     requestType: RequestType,
     version: WalletConnect.Version,
     topic: String?,
+    tipRequest: WalletConnectTIP? = null,
+    requestId: Long? = null,
     onReject: (() -> Unit)? = null,
     callback: (suspend (ByteArray) -> Unit)? = null,
 ) {
-    val wcBottomSheet = WalletConnectBottomSheetDialogFragment.newInstance(requestType, version, topic)
+    val wcBottomSheet = WalletConnectBottomSheetDialogFragment.newInstance(requestType, version, topic, tipRequest, requestId)
     callback?.let {
         wcBottomSheet.setOnPinComplete { pin ->
             val result = tip.getOrRecoverTipPriv(fragmentActivity, pin)

@@ -32,7 +32,6 @@ class WalletConnectSigningWalletGuardTest {
     @Before
     fun setUp() {
         WalletConnect.resetTestHooks()
-        WalletConnectTIP.clear()
         WalletConnect.localPrivateKeyPresenceProvider = { false }
         runBlocking {
             Web3Signer.applyWalletForTest("", WalletCategory.CLASSIC.value, false, emptyList())
@@ -41,7 +40,6 @@ class WalletConnectSigningWalletGuardTest {
 
     @After
     fun tearDown() {
-        WalletConnectTIP.clear()
         runBlocking {
             Web3Signer.applyWalletForTest("", WalletCategory.CLASSIC.value, false, emptyList())
         }
@@ -385,10 +383,33 @@ class WalletConnectSigningWalletGuardTest {
         assertTrue(
             guard.validateRequest("session-a", Chain.Ethereum.chainId, precheck, sessionANamespaces) is SessionRequestGuardResult.Rejected,
         )
+        assertTrue(
+            guard.validateRequest("session-b", Chain.Arbitrum.chainId, precheck, sessionBNamespaces) is SessionRequestGuardResult.Rejected,
+        )
         assertEquals(
             SessionRequestGuardResult.Allowed("classic-2", "evm-addr-2"),
             guard.validateRequest("session-b", Chain.Ethereum.chainId, precheck, sessionBNamespaces),
         )
+    }
+
+    @Test
+    fun settlementBindsOnlyItsApprovedPairingAndPreservesExistingSessions() {
+        var persisted = emptyMap<String, String>()
+        val guard = WalletConnectSessionGuard(saveBindings = { persisted = it })
+        guard.markProposalApproved("pair-a", "wallet-a")
+        guard.markProposalApproved("pair-b", "wallet-b")
+        guard.settleSession("pair-b", "session-b")
+        guard.settleSession("pair-a", "session-a")
+        guard.markProposalApproved("pair-a", "wallet-c")
+        guard.settleSession("pair-a", "session-a")
+        guard.settleSession("pair-a", "session-c")
+        guard.bindProposal("unapproved", "wallet-d")
+        guard.settleSession("unapproved", "session-d")
+        val restored = WalletConnectSessionGuard(loadBindings = { persisted })
+        assertEquals("wallet-a", restored.getSessionWalletId("session-a"))
+        assertEquals("wallet-b", restored.getSessionWalletId("session-b"))
+        assertEquals("wallet-c", restored.getSessionWalletId("session-c"))
+        assertNull(restored.getSessionWalletId("session-d"))
     }
 
     @Test
@@ -600,11 +621,9 @@ class WalletConnectSigningWalletGuardTest {
             assertTrue(errors.single().error.throwable is WalletConnectSigningBlockedException)
 
             // 2. TIP entry point blocks proposal & sign request UI
-            WalletConnectTIP.clear()
-            WalletConnectTIP.peer = samplePeer
-            WalletConnectTIP.signData = WalletConnect.WCSignData.TIPSignData("test-sign-data")
-            assertNull(WalletConnectTIP.getSessionProposalUI())
-            assertNull(WalletConnectTIP.getSessionRequestUI())
+            val tipRequest = WalletConnectTIP(walletId, samplePeer, "test-sign-data")
+            assertNull(tipRequest.getSessionProposalUI())
+            assertNull(tipRequest.getSessionRequestUI())
 
             // 3. Session guard rejects approval & requests
             guard.bindProposal("pair-$walletId", walletId)
@@ -627,12 +646,9 @@ class WalletConnectSigningWalletGuardTest {
                 addresses = sampleAddresses("classic-1"),
             )
         }
-        WalletConnectTIP.clear()
-        WalletConnectTIP.peer = samplePeer
-        WalletConnectTIP.signData = WalletConnect.WCSignData.TIPSignData("test-sign-data")
-        WalletConnectTIP.walletId = "classic-1"
-        assertNotNull(WalletConnectTIP.getSessionProposalUI())
-        assertNotNull(WalletConnectTIP.getSessionRequestUI())
+        val tipRequest = WalletConnectTIP("classic-1", samplePeer, "test-sign-data")
+        assertNotNull(tipRequest.getSessionProposalUI())
+        assertNotNull(tipRequest.getSessionRequestUI())
 
         runBlocking {
             Web3Signer.applyWalletForTest(
@@ -642,8 +658,8 @@ class WalletConnectSigningWalletGuardTest {
                 addresses = sampleAddresses("classic-2", evm = "evm-addr-2"),
             )
         }
-        assertNull(WalletConnectTIP.getSessionProposalUI())
-        assertNull(WalletConnectTIP.getSessionRequestUI())
+        assertNull(tipRequest.getSessionProposalUI())
+        assertNull(tipRequest.getSessionRequestUI())
     }
 
     @Test
@@ -675,7 +691,8 @@ class WalletConnectSigningWalletGuardTest {
         guard.bindProposal("pair-select", "imported-1")
         assertTrue(guard.canApproveProposal("pair-select", WalletConnect.checkCurrentSigningWallet()))
         guard.markProposalApproved("pair-select", "imported-1")
-        assertEquals("imported-1", guard.consumeApprovedOrProposalWalletId("pair-select"))
+        guard.settleSession("pair-select", "session-selected")
+        assertEquals("imported-1", guard.getSessionWalletId("session-selected"))
 
         val rows =
             buildWalletChainAddressRows(
@@ -683,51 +700,22 @@ class WalletConnectSigningWalletGuardTest {
                 proposalChainIds = setOf("eip155:1", Chain.Solana.chainId),
             )
         assertEquals(listOf("evm-imported", "sol-imported"), rows.map { it.address })
-        runBlocking {
-            assertEquals(
-                emptySet<String>(),
-                resolveActiveConnectedWalletIds(
-                    sessions = emptyList(),
-                    fallbackWalletId = "imported-1",
-                ),
-            )
-            assertEquals(
-                setOf("classic-1"),
-                resolveActiveConnectedWalletIds(
-                    sessions = listOf(ActiveSessionWalletSnapshot(boundWalletId = "classic-1")),
-                    fallbackWalletId = "imported-1",
-                ),
-            )
-            assertEquals(
-                setOf("imported-1"),
-                resolveActiveConnectedWalletIds(
-                    sessions =
-                        listOf(
-                            ActiveSessionWalletSnapshot(
-                                boundWalletId = null,
-                                accountAddresses = listOf("0xabc"),
-                            ),
-                        ),
-                    fallbackWalletId = "classic-1",
-                    resolveWalletIdByAddress = { address ->
-                        if (address == "0xabc") "imported-1" else null
-                    },
-                ),
-            )
-            assertEquals(
-                setOf("classic-1"),
-                resolveActiveConnectedWalletIds(
-                    sessions =
-                        listOf(
-                            ActiveSessionWalletSnapshot(
-                                boundWalletId = null,
-                                accountAddresses = listOf("0xunknown"),
-                            ),
-                        ),
-                    fallbackWalletId = "classic-1",
-                    resolveWalletIdByAddress = { null },
-                ),
-            )
-        }
+    }
+
+    @Test
+    fun legacyConnectionsRequireOneWalletOwningAllApprovedAccounts() = runBlocking {
+        val guard = WalletConnectSessionGuard()
+        val owners = mapOf(
+            "eip155:1:evm" to setOf("a", "b"),
+            "${Chain.Solana.chainId}:sol" to setOf("b"),
+            "${Chain.Bitcoin.chainId}:btc" to setOf("c"),
+        )
+        val lookup: suspend (String) -> Set<String> = { owners[it].orEmpty() }
+        assertEquals("b", guard.resolveSessionWalletId("legacy", owners.keys.take(2), lookup))
+        assertEquals("b", guard.resolveSessionWalletId("legacy", emptyList()) { error("Binding was lost") })
+        assertNull(guard.resolveSessionWalletId("ambiguous", listOf("eip155:1:evm"), lookup))
+        assertNull(guard.resolveSessionWalletId("mixed", owners.keys.toList(), lookup))
+        assertNull(guard.resolveSessionWalletId("unknown", listOf("eip155:1:missing"), lookup))
+        assertNull(guard.resolveSessionWalletId("empty", emptyList(), lookup))
     }
 }

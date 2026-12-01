@@ -41,19 +41,13 @@ class AssetDistributionViewModel @Inject constructor(
                 it
             }
             _wallets.value = wallets.sortedByDescending { it.value }
-            _connectedWalletIds.value =
-                WalletConnectV2.getConnectedWalletIds { destination ->
-                    web3Repository.getWalletByDestination(destination)?.id
-                }
+            _connectedWalletIds.value = WalletConnectV2.getConnectedWalletIds(web3Repository::walletIdsForDappAccount)
         }
     }
 
     fun refreshConnectedWalletIds() {
         viewModelScope.launch(Dispatchers.IO) {
-            _connectedWalletIds.value =
-                WalletConnectV2.getConnectedWalletIds { destination ->
-                    web3Repository.getWalletByDestination(destination)?.id
-                }
+            _connectedWalletIds.value = WalletConnectV2.getConnectedWalletIds(web3Repository::walletIdsForDappAccount)
         }
     }
 

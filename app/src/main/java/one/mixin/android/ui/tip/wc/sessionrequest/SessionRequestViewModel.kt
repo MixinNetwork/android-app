@@ -15,11 +15,9 @@ import one.mixin.android.repository.TokenRepository
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.tip.wc.WalletConnect
 import one.mixin.android.tip.wc.WalletConnectTIP
-import one.mixin.android.tip.wc.WalletConnectV2
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.WCEthereumSignMessage
 import one.mixin.android.ui.tip.wc.sessionproposal.PeerUI
-import one.mixin.android.web3.js.Web3Signer
 import org.web3j.utils.Numeric
 import javax.inject.Inject
 
@@ -30,30 +28,13 @@ class SessionRequestViewModel
         val web3Repository: Web3Repository,
         val tokenRepository: TokenRepository
     ) : ViewModel() {
-        private var account: String = ""
-            get() {
-                return Web3Signer.address
-            }
-
-
-        fun rejectRequest(
-            version: WalletConnect.Version,
-            topic: String,
-            msg: String? = null,
-        ) {
-            when (version) {
-                WalletConnect.Version.V2 -> {
-                    WalletConnectV2.rejectRequest(msg, topic)
-                }
-                WalletConnect.Version.TIP -> {}
-            }
-        }
-
         fun getSessionRequestUI(
             version: WalletConnect.Version,
             chain: Chain,
+            account: String,
             signData: WalletConnect.WCSignData.V2SignData<*>?,
             sessionRequest: Wallet.Model.SessionRequest?,
+            tipRequest: WalletConnectTIP?,
         ): SessionRequestUI<*>? {
             when (version) {
                 WalletConnect.Version.V2 -> {
@@ -75,7 +56,7 @@ class SessionRequestViewModel
                     )
                 }
                 WalletConnect.Version.TIP -> {
-                    return WalletConnectTIP.getSessionRequestUI()
+                    return tipRequest?.getSessionRequestUI()
                 }
             }
         }

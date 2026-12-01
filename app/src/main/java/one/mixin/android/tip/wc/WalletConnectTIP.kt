@@ -1,49 +1,38 @@
 package one.mixin.android.tip.wc
 
+import android.os.Parcelable
+import kotlinx.parcelize.Parcelize
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.ui.tip.wc.sessionproposal.PeerUI
 import one.mixin.android.ui.tip.wc.sessionproposal.SessionProposalUI
 import one.mixin.android.ui.tip.wc.sessionrequest.SessionRequestUI
 
-object WalletConnectTIP : WalletConnect() {
-    const val TAG = "WalletConnectTIP"
-
-    var peer: PeerUI? = null
-
-    var signData: WCSignData.TIPSignData? = null
-
-    var walletId: String? = null
-
-    fun clear() {
-        peer = null
-        signData = null
-        walletId = null
+@Parcelize
+data class WalletConnectTIP(val walletId: String, val peer: PeerUI, val message: String? = null) : Parcelable {
+    companion object {
+        const val TAG = "WalletConnectTIP"
     }
 
     fun getSessionProposalUI(): SessionProposalUI? {
         if (!isCurrentWalletValid()) return null
-        val p = peer ?: return null
         return SessionProposalUI(
-            peer = p,
+            peer = peer,
             chain = Chain.Ethereum,
         )
     }
 
     fun getSessionRequestUI(): SessionRequestUI<String?>? {
         if (!isCurrentWalletValid()) return null
-        val p = peer ?: return null
         return SessionRequestUI(
-            peerUI = p,
+            peerUI = peer,
             requestId = 0L,
-            data = signData?.signMessage,
+            data = message,
             chain = Chain.Ethereum,
         )
     }
 
     private fun isCurrentWalletValid(): Boolean {
-        val precheck = checkCurrentSigningWallet()
-        if (precheck !is SigningWalletPrecheck.Eligible) return false
-        val boundWalletId = walletId
-        return boundWalletId == null || boundWalletId == precheck.walletId
+        val precheck = WalletConnect.checkCurrentSigningWallet()
+        return precheck is SigningWalletPrecheck.Eligible && walletId == precheck.walletId
     }
 }

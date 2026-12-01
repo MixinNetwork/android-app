@@ -165,16 +165,16 @@ internal class WalletConnectSessionGuard(
         approvedProposalWalletIds[pairingTopic] = walletId
     }
 
-    fun consumeApprovedOrProposalWalletId(pairingTopic: String): String? {
-        if (pairingTopic.isBlank()) return null
-        return approvedProposalWalletIds.remove(pairingTopic) ?: proposalWalletIds.remove(pairingTopic)
+    fun settleSession(pairingTopic: String, sessionTopic: String, expectedWalletId: String? = null) {
+        if (sessionTopic.isBlank() || getSessionWalletId(sessionTopic) != null) return
+        val walletId = expectedWalletId ?: approvedProposalWalletIds[pairingTopic] ?: return
+        if (approvedProposalWalletIds.remove(pairingTopic, walletId)) bindSession(sessionTopic, walletId)
     }
 
     fun bindSession(sessionTopic: String, walletId: String) {
         if (sessionTopic.isBlank() || walletId.isBlank()) return
         ensureLoaded()
-        if (sessionWalletIds[sessionTopic] != walletId) {
-            sessionWalletIds[sessionTopic] = walletId
+        if (sessionWalletIds.putIfAbsent(sessionTopic, walletId) == null) {
             persistSessions()
         }
     }
@@ -191,6 +191,23 @@ internal class WalletConnectSessionGuard(
         if (sessionTopic.isBlank()) return null
         ensureLoaded()
         return sessionWalletIds[sessionTopic]
+    }
+
+    suspend fun resolveSessionWalletId(
+        topic: String,
+        accounts: List<String>,
+        walletIdsForAccount: suspend (String) -> Set<String>,
+    ): String? {
+        getSessionWalletId(topic)?.let { return it }
+        var candidates: Set<String>? = null
+        for (account in accounts.distinct()) {
+            val matches = walletIdsForAccount(account)
+            candidates = candidates?.intersect(matches) ?: matches
+            if (candidates.isEmpty()) return null
+        }
+        val owner = candidates?.singleOrNull() ?: return null
+        bindSession(topic, owner)
+        return getSessionWalletId(topic)
     }
 
     fun clearAll() {
@@ -381,22 +398,20 @@ abstract class WalletConnect {
                     sessionNamespaces.values
                         .flatMap { it.accounts }
                         .filter { it.startsWith(prefix) }
-                if (matchingChainAccounts.isNotEmpty()) {
-                    val matchesCurrentAddress =
-                        matchingChainAccounts.any { account ->
-                            val accountAddress = account.removePrefix(prefix)
-                            if (targetChainId.startsWith("eip155:")) {
-                                accountAddress.equals(chainAddress, ignoreCase = true)
-                            } else {
-                                accountAddress == chainAddress
-                            }
+                val matchesCurrentAddress =
+                    matchingChainAccounts.any { account ->
+                        val accountAddress = account.removePrefix(prefix)
+                        if (targetChainId.startsWith("eip155:")) {
+                            accountAddress.equals(chainAddress, ignoreCase = true)
+                        } else {
+                            accountAddress == chainAddress
                         }
-                    if (!matchesCurrentAddress) {
-                        return SessionRequestGuardResult.Rejected(
-                            failure = SessionRequestGuardFailure.STALE_WALLET_SESSION,
-                            message = "Session account does not match the current wallet",
-                        )
                     }
+                if (!matchesCurrentAddress) {
+                    return SessionRequestGuardResult.Rejected(
+                        failure = SessionRequestGuardFailure.STALE_WALLET_SESSION,
+                        message = "Session has no matching account for $targetChainId",
+                    )
                 }
             }
             return SessionRequestGuardResult.Allowed(
@@ -504,9 +519,6 @@ abstract class WalletConnect {
             var solanaFee: BigDecimal? = null,
         ) : WCSignData<T>(requestId, signMessage)
 
-        data class TIPSignData(
-            override val signMessage: String,
-        ) : WCSignData<String>(0L, signMessage)
     }
 
     private fun buildOkHttpClient(): OkHttpClient {
@@ -554,46 +566,5 @@ abstract class WalletConnect {
         Timber.d("$TAG error $msg")
         msgAction?.invoke(msg)
         throw WalletConnectException(error.code, error.message)
-    }
-}
-
-internal data class ActiveSessionWalletSnapshot(
-    val boundWalletId: String?,
-    val accountAddresses: List<String> = emptyList(),
-)
-
-/**
- * 解析当前存在活跃 WalletConnect 会话的钱包 ID 集合。
- * 优先使用已记录的会话绑定，若为空则按会话账户地址回查钱包，最后才回退到当前签名钱包。
- */
-internal suspend fun resolveActiveConnectedWalletIds(
-    sessions: List<ActiveSessionWalletSnapshot>,
-    fallbackWalletId: String,
-    resolveWalletIdByAddress: (suspend (String) -> String?)? = null,
-): Set<String> {
-    if (sessions.isEmpty()) return emptySet()
-    return buildSet {
-        sessions.forEach { session ->
-            val boundId = session.boundWalletId?.takeIf { it.isNotBlank() }
-            if (boundId != null) {
-                add(boundId)
-                return@forEach
-            }
-            var resolvedByAddress: String? = null
-            if (resolveWalletIdByAddress != null) {
-                for (address in session.accountAddresses.distinct()) {
-                    val matched = resolveWalletIdByAddress(address)?.takeIf { it.isNotBlank() }
-                    if (matched != null) {
-                        resolvedByAddress = matched
-                        break
-                    }
-                }
-            }
-            if (resolvedByAddress != null) {
-                add(resolvedByAddress)
-            } else if (fallbackWalletId.isNotBlank()) {
-                add(fallbackWalletId)
-            }
-        }
     }
 }

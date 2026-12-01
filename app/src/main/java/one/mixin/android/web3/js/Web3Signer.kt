@@ -10,6 +10,7 @@ import one.mixin.android.Constants.ChainId.BITCOIN_CHAIN_ID
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
+import one.mixin.android.RxBus
 import one.mixin.android.api.response.web3.EthGaslessTxPayload
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.db.property.PropertyHelper
@@ -22,12 +23,17 @@ import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.putString
 import one.mixin.android.extension.toHex
+import one.mixin.android.tip.wc.SigningWalletPrecheck
+import one.mixin.android.tip.wc.WCChangeEvent
 import one.mixin.android.tip.wc.WalletConnect
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.TipGas
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
 import one.mixin.android.tip.wc.internal.WalletConnectAddresses
 import one.mixin.android.tip.wc.internal.evmChainList
+import one.mixin.android.tip.wc.internal.toWalletConnectAddresses
+import one.mixin.android.ui.wallet.components.walletDestinationForWallet
+import one.mixin.android.ui.wallet.components.walletDestinationToJson
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.decodeBase58
 import one.mixin.android.util.encodeToBase58String
@@ -286,6 +292,29 @@ object Web3Signer {
 
     suspend fun currentWalletIdSnapshot(): String = walletSelectionMutex.withLock { currentWalletId }
 
+    internal suspend fun selectDappWallet(wallet: WalletItem, addresses: List<Web3Address>, preferences: SharedPreferences) {
+        walletSelectionMutex.withLock {
+            if (currentWalletId != wallet.id || currentWalletCategory != wallet.category || !isSigningEligible ||
+                currentWalletConnectAddresses() != addresses.toWalletConnectAddresses()
+            ) {
+                setWalletLocked(wallet.id, wallet.category, wallet.hasLocalPrivateKey, { addresses }, persistToStorage = true)
+            }
+            val destination = walletDestinationToJson(walletDestinationForWallet(wallet.id, wallet.category))
+            if (preferences.getString(Constants.Account.PREF_USED_WALLET, null) != destination) {
+                preferences.putString(Constants.Account.PREF_USED_WALLET, destination)
+                RxBus.publish(WCChangeEvent(selectedWalletId = wallet.id))
+            }
+        }
+    }
+
+    suspend fun <T> withSigningWallet(walletId: String, action: () -> T): T =
+        walletSelectionMutex.withLock {
+            check(currentWalletId == walletId && WalletConnect.checkCurrentSigningWallet() is SigningWalletPrecheck.Eligible) {
+                "The signing wallet changed or can no longer sign"
+            }
+            action()
+        }
+
     suspend fun setWalletIfCurrent(
         expectedWalletId: String,
         walletId: String,
@@ -352,13 +381,13 @@ object Web3Signer {
         queryAddress: (String) -> List<Web3Address>,
         persistToStorage: Boolean,
     ) {
-        currentWalletId = walletId
-        currentWalletCategory = category
-        this.hasLocalPrivateKey = walletId.isNotBlank() && isWalletConnectSigningEligible(category, hasLocalPrivateKey)
         if (persistToStorage) {
             PropertyHelper.updateKeyValue(Keys.SELECTED_WEB3_WALLET_ID, walletId)
             PropertyHelper.updateKeyValue(Keys.CURRENT_WALLET_CATEGORY, category)
         }
+        currentWalletId = walletId
+        currentWalletCategory = category
+        this.hasLocalPrivateKey = walletId.isNotBlank() && isWalletConnectSigningEligible(category, hasLocalPrivateKey)
         updateAddressesAndPaths(walletId, queryAddress)
         if (persistToStorage) {
             persist()
@@ -543,11 +572,12 @@ object Web3Signer {
         priv: ByteArray,
         message: String,
         type: Int,
+        chain: Chain = currentChain,
     ): String {
-        return if (currentChain == Chain.Solana && type != JsSignMessage.TYPE_TYPED_MESSAGE) {
+        return if (chain == Chain.Solana && type != JsSignMessage.TYPE_TYPED_MESSAGE) {
             signSolanaMessage(priv, message)
         } else {
-            signEthMessage(priv, message, type)
+            signEthMessage(priv, message, type, chain)
         }
     }
 
@@ -555,6 +585,7 @@ object Web3Signer {
         priv: ByteArray,
         message: String,
         type: Int,
+        chain: Chain = currentChain,
     ): String {
         val keyPair = ECKeyPair.create(priv)
         val signature =
@@ -562,7 +593,7 @@ object Web3Signer {
                 JsSignMessage.TYPE_GASLESS_TRANSFER ->
                     Sign.signMessage(Numeric.hexStringToByteArray(message), keyPair, false)
                 JsSignMessage.TYPE_TYPED_MESSAGE -> {
-                    eip712SigningChain(message, currentChain, MixinApplication.appContext.getString(R.string.eip712_invalid_chain_id))
+                    eip712SigningChain(message, chain, MixinApplication.appContext.getString(R.string.eip712_invalid_chain_id))
                     Sign.signMessage(hashEip712Message(message), keyPair, false)
                 }
                 else -> Sign.signPrefixedMessage(Numeric.hexStringToByteArray(message), keyPair)

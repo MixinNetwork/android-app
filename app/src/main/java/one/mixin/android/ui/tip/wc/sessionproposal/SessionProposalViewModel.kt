@@ -6,11 +6,9 @@ import com.reown.walletkit.client.Wallet
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import one.mixin.android.Constants
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.db.web3.vo.WalletItem
-import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.db.web3.vo.isSigningEligible
 import one.mixin.android.repository.TokenRepository
 import one.mixin.android.repository.Web3Repository
@@ -20,6 +18,7 @@ import one.mixin.android.tip.wc.WalletConnectV2
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.WalletConnectAddresses
 import one.mixin.android.tip.wc.internal.getSupportedNamespaces
+import one.mixin.android.tip.wc.internal.toWalletConnectAddresses
 import one.mixin.android.vo.safe.UnifiedAssetItem
 import one.mixin.android.web3.js.Web3Signer
 import java.math.BigDecimal
@@ -60,6 +59,7 @@ class SessionProposalViewModel
             version: WalletConnect.Version,
             chain: Chain,
             sessionProposal: Wallet.Model.SessionProposal?,
+            tipRequest: WalletConnectTIP?,
         ): SessionProposalUI? {
             when (version) {
                 WalletConnect.Version.V2 -> {
@@ -77,7 +77,7 @@ class SessionProposalViewModel
                     )
                 }
                 WalletConnect.Version.TIP -> {
-                    return WalletConnectTIP.getSessionProposalUI()
+                    return tipRequest?.getSessionProposalUI()
                 }
             }
         }
@@ -147,9 +147,7 @@ class SessionProposalViewModel
         }
 
         private suspend fun resolveConnectedWalletIds(): Set<String> =
-            WalletConnectV2.getConnectedWalletIds { destination ->
-                web3Repository.getWalletByDestination(destination)?.id
-            }
+            WalletConnectV2.getConnectedWalletIds(web3Repository::walletIdsForDappAccount)
 
         private fun isWalletCompatibleWithProposal(
             addresses: WalletConnectAddresses,
@@ -192,10 +190,3 @@ class SessionProposalViewModel
             }
         }
 }
-
-internal fun List<Web3Address>.toWalletConnectAddresses(): WalletConnectAddresses =
-    WalletConnectAddresses(
-        evm = firstOrNull { it.chainId in Constants.Web3ChainIds }?.destination.orEmpty(),
-        solana = firstOrNull { it.chainId == Constants.ChainId.SOLANA_CHAIN_ID }?.destination.orEmpty(),
-        bitcoin = firstOrNull { it.chainId == Constants.ChainId.BITCOIN_CHAIN_ID }?.destination.orEmpty(),
-    )

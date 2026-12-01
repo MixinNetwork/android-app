@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import dagger.hilt.android.AndroidEntryPoint
 import one.mixin.android.R
+import one.mixin.android.extension.getParcelableArrayListCompat
 import one.mixin.android.extension.getParcelableExtraCompat
 import one.mixin.android.tip.Tip
 import one.mixin.android.tip.wc.WCError
@@ -30,6 +31,7 @@ class WalletConnectActivity : BaseActivity() {
     lateinit var tip: Tip
 
     private var handlingConnectError = false
+    private val pendingIntents = ArrayDeque<Intent>()
 
     override fun getDefaultThemeId(): Int = R.style.AppTheme_Transparent
 
@@ -43,7 +45,28 @@ class WalletConnectActivity : BaseActivity() {
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         )
-        handleIntent(intent)
+        pendingIntents.addAll(savedInstanceState?.getParcelableArrayListCompat(PENDING_INTENTS, Intent::class.java).orEmpty())
+        if (savedInstanceState == null || (supportFragmentManager.fragments.isEmpty() && pendingIntents.isEmpty())) {
+            handleIntent(intent)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putParcelableArrayList(PENDING_INTENTS, ArrayList(pendingIntents))
+    }
+
+    override fun onResumeFragments() {
+        super.onResumeFragments()
+        showNextRequest()
+    }
+
+    private fun showNextRequest() {
+        if (isDestroyed || isFinishing || supportFragmentManager.isStateSaved || supportFragmentManager.fragments.isNotEmpty()) return
+        pendingIntents.removeFirstOrNull()?.let {
+            handlingConnectError = false
+            handleIntent(it)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -52,6 +75,10 @@ class WalletConnectActivity : BaseActivity() {
     }
 
     override fun finish() {
+        if (pendingIntents.isNotEmpty() && !isFinishing) {
+            window.decorView.post { showNextRequest() }
+            return
+        }
         super.finish()
         overridePendingTransition(R.anim.stay, R.anim.slide_out_bottom)
     }
@@ -59,26 +86,24 @@ class WalletConnectActivity : BaseActivity() {
     private fun handleIntent(intent: Intent) {
         val event = intent.getParcelableExtraCompat(ARGS_WC_EVENT, WCEvent::class.java)
         val error = intent.getParcelableExtraCompat(ARGS_WC_ERROR, WCError::class.java)
+        val wcBottom = supportFragmentManager.findFragmentByTag(WalletConnectBottomSheetDialogFragment.TAG) as? WalletConnectBottomSheetDialogFragment
+        if (supportFragmentManager.isStateSaved ||
+            (wcBottom == null && supportFragmentManager.fragments.isNotEmpty()) ||
+            (wcBottom != null && wcBottom.step != WalletConnectBottomSheetDialogFragment.Step.Connecting && wcBottom.step != WalletConnectBottomSheetDialogFragment.Step.Done)
+        ) {
+            if (event?.requestType != RequestType.Connect) pendingIntents.addLast(intent)
+            return
+        }
         if (event != null) {
             if (handlingConnectError && event.requestType == RequestType.Connect) {
                 return
             }
-            val wcBottom = supportFragmentManager.findFragmentByTag(WalletConnectBottomSheetDialogFragment.TAG) as? WalletConnectBottomSheetDialogFragment
-            if (wcBottom == null) {
-                handleWCEvent(event)
-            } else {
-                if (wcBottom.step == WalletConnectBottomSheetDialogFragment.Step.Connecting || wcBottom.step == WalletConnectBottomSheetDialogFragment.Step.Done) {
-                    wcBottom.dismiss()
-                    handleWCEvent(event)
-                } else {
-                    Timber.e("$TAG wcBottom step is ${wcBottom.step}, not done or connecting, skip this $event")
-                }
-            }
+            wcBottom?.dismiss()
+            handleWCEvent(event)
         } else {
             val throwable = error?.throwable
             if (throwable is WalletConnectSigningBlockedException) {
                 handlingConnectError = true
-                val wcBottom = supportFragmentManager.findFragmentByTag(WalletConnectBottomSheetDialogFragment.TAG) as? WalletConnectBottomSheetDialogFragment
                 if (wcBottom != null) {
                     if (wcBottom.isSigningBlocked) {
                         return
@@ -97,7 +122,6 @@ class WalletConnectActivity : BaseActivity() {
             if (error != null) {
                 handlingConnectError = true
             }
-            val wcBottom = supportFragmentManager.findFragmentByTag(WalletConnectBottomSheetDialogFragment.TAG) as? WalletConnectBottomSheetDialogFragment
             if (wcBottom != null) {
                 if (wcBottom.step != WalletConnectBottomSheetDialogFragment.Step.Connecting) {
                     return
@@ -153,6 +177,7 @@ class WalletConnectActivity : BaseActivity() {
                                     RequestType.SessionRequest,
                                     WalletConnect.Version.V2,
                                     event.topic,
+                                    event.requestId,
                                 )
                             }
                             else -> {}
@@ -170,6 +195,7 @@ class WalletConnectActivity : BaseActivity() {
         requestType: RequestType,
         @Suppress("SameParameterValue") version: WalletConnect.Version,
         topic: String?,
+        requestId: Long? = null,
     ) {
         showWalletConnectBottomSheetDialogFragment(
             tip,
@@ -177,11 +203,13 @@ class WalletConnectActivity : BaseActivity() {
             requestType,
             version,
             topic,
+            requestId = requestId,
         )
     }
 
     companion object {
         const val TAG = "WalletConnectActivity"
+        private const val PENDING_INTENTS = "pending_wc_intents"
         const val ARGS_WC_EVENT = "args_wc_event"
         const val ARGS_WC_ERROR = "args_wc_error"
 

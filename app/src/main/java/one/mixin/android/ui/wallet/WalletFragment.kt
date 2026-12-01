@@ -27,7 +27,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.RxBus
@@ -68,7 +67,6 @@ import one.mixin.android.ui.wallet.components.WalletDestinationTypeAdapter
 import one.mixin.android.ui.wallet.components.walletDestinationForWallet
 import one.mixin.android.ui.wallet.components.walletSelectionTarget
 import one.mixin.android.ui.web.WebActivity
-import one.mixin.android.ui.web.reloadWebViewInClips
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.vo.WalletCategory
@@ -364,10 +362,10 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
         RxBus.listen(WCChangeEvent::class.java)
             .observeOn(AndroidSchedulers.mainThread())
             .autoDispose(destroyScope)
-            .subscribe {
+            .subscribe { event ->
                 val currentDest = selectedWalletDestination ?: return@subscribe
-                if (currentDest is WalletDestination.Privacy) return@subscribe
                 val targetWalletId = Web3Signer.currentWalletId
+                if (currentDest is WalletDestination.Privacy && event.selectedWalletId != targetWalletId) return@subscribe
                 val targetCategory = Web3Signer.currentWalletCategory
                 if (targetWalletId.isNotBlank() && currentDest.walletSelectionTarget()?.walletId != targetWalletId) {
                     selectWalletDestination(walletDestinationForWallet(targetWalletId, targetCategory))
@@ -529,13 +527,6 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                     if (queryWalletId == target.walletId) addresses else emptyList()
                 }
             }
-            if (selectionVersion == walletSignerSelectionVersion.get()) {
-                withContext(Dispatchers.Main) {
-                    if (!viewDestroyed()) {
-                        reloadWebViewInClips()
-                    }
-                }
-            }
         }
     }
 
@@ -545,13 +536,6 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
             walletSignerMutex.withLock {
                 if (selectionVersion != walletSignerSelectionVersion.get()) return@withLock
                 Web3Signer.setWallet("", WalletCategory.CLASSIC.value, false) { emptyList() }
-            }
-            if (selectionVersion == walletSignerSelectionVersion.get()) {
-                withContext(Dispatchers.Main) {
-                    if (!viewDestroyed()) {
-                        reloadWebViewInClips()
-                    }
-                }
             }
         }
     }
