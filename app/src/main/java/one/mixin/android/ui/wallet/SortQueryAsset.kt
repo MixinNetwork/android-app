@@ -2,7 +2,6 @@ package one.mixin.android.ui.wallet
 
 import one.mixin.android.Constants
 import one.mixin.android.util.assetListComparator
-import one.mixin.android.util.sortAssetSearchResults
 import one.mixin.android.vo.safe.TokenItem
 import java.math.BigDecimal
 
@@ -20,20 +19,29 @@ fun sortQueryAsset(
     localAssets: List<TokenItem>?,
     remoteAssets: List<TokenItem>,
 ): List<TokenItem> {
-    val remoteIds = remoteAssets.mapTo(HashSet()) { it.assetId }
+    val localById = localAssets.orEmpty().associateBy { it.assetId }
+    val mergedRemote = remoteAssets
+        .distinctBy { it.assetId }
+        .map { remote ->
+            val local = localById[remote.assetId]
+            if (local != null) {
+                remote.copy(
+                    balance = local.balance,
+                    hidden = remote.hidden ?: local.hidden,
+                    level = remote.level ?: local.level,
+                )
+            } else {
+                remote
+            }
+        }
+    val remoteIds = mergedRemote.mapTo(HashSet()) { it.assetId }
     val localOnly = localAssets.orEmpty()
         .filterNot { it.assetId in remoteIds }
+        .distinctBy { it.assetId }
         .sortedWith(tokenItemDefaultComparator)
-    return (remoteAssets + localOnly)
+    return (mergedRemote + localOnly)
         .filter {
             it.primitiveAssetId.isNullOrEmpty() &&
                 ((it.level ?: Constants.AssetLevel.VERIFIED) >= Constants.AssetLevel.UNKNOWN || it.hidden != true)
         }
-        .sortAssetSearchResults(
-            balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
-            price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
-            level = { it.level },
-            name = { it.name },
-            chainName = { it.chainName.orEmpty() },
-        )
 }

@@ -41,7 +41,6 @@ import one.mixin.android.R
 import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
-import one.mixin.android.api.response.web3.sortSearchResults
 import one.mixin.android.databinding.FragmentAssetListBottomSheetBinding
 import one.mixin.android.db.web3.vo.isWeb3TransferSupported
 import one.mixin.android.extension.appCompatActionBarHeight
@@ -404,7 +403,7 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 if (s.isBlank()) {
                     total.sortByKeywordAndBalance()
                 } else {
-                    total.sortSearchResults()
+                    total
                 },
             )
             if (!isAdded) {

@@ -7,29 +7,39 @@ import org.junit.Test
 
 class SortQueryAssetTest {
     @Test
-    fun searchPrioritizesValuedTokensAndPreservesRemoteOrderForRemaining() {
-        val remoteFirst = tokenItem(assetId = "remote-1", symbol = "USDC", name = "USD Coin", priceUsd = "1", level = 10)
-        val remoteSecondValued = tokenItem(assetId = "remote-2", symbol = "USDC", name = "USD Coin Base", balance = "5", priceUsd = "1", level = 10)
-        val remoteThirdHigherLevel = tokenItem(assetId = "remote-3", symbol = "USD", name = "Alpha USD", priceUsd = "10", level = 12)
+    fun searchMergesRemoteAndLocalInOrderWithLocalBalances() {
+        val remoteA = tokenItem(assetId = "A", symbol = "USDA", name = "Remote A", priceUsd = "1", level = 10)
+        val remoteB = tokenItem(assetId = "B", symbol = "USDB", name = "Remote B", priceUsd = "2", level = 10)
+        val remoteC = tokenItem(assetId = "C", symbol = "USDC", name = "Remote C", priceUsd = "3", level = 12)
+        val localC = tokenItem(assetId = "C", symbol = "USDC", name = "Local C", balance = "10", priceUsd = "3", level = 11)
+        val localB = tokenItem(assetId = "B", symbol = "USDB", name = "Local B", balance = "5", priceUsd = "2", level = 10)
+        val localD = tokenItem(assetId = "D", symbol = "USDD", name = "Local D", balance = "20", priceUsd = "1", level = 12)
+
+        val result = sortQueryAsset(
+            query = "usd",
+            localAssets = listOf(localC, localB, localD),
+            remoteAssets = listOf(remoteA, remoteB, remoteC),
+        )
+
+        assertEquals(listOf("A", "B", "C", "D"), result.map { it.assetId })
+        assertEquals(listOf("Remote A", "Remote B", "Remote C", "Local D"), result.map { it.name })
+        assertEquals(listOf("0", "5", "10", "20"), result.map { it.balance })
+    }
+
+    @Test
+    fun localOnlySearchUsesDefaultListOrder() {
         val localValued = tokenItem(assetId = "local-valued", symbol = "USDT", name = "Tether", balance = "20", priceUsd = "1", level = 11)
         val localUnvaluedHigh = tokenItem(assetId = "local-unvalued-high", symbol = "USDX", name = "Zebra", priceUsd = "1", level = 12)
         val localUnvaluedLow = tokenItem(assetId = "local-unvalued-low", symbol = "USDY", name = "Alpha", priceUsd = "1", level = 10)
 
         val result = sortQueryAsset(
             query = "usd",
-            localAssets = listOf(localUnvaluedLow, localValued, localUnvaluedHigh),
-            remoteAssets = listOf(remoteFirst, remoteSecondValued, remoteThirdHigherLevel),
+            localAssets = listOf(localUnvaluedLow, localUnvaluedHigh, localValued),
+            remoteAssets = emptyList(),
         )
 
         assertEquals(
-            listOf(
-                "local-valued",
-                "remote-2",
-                "remote-1",
-                "remote-3",
-                "local-unvalued-high",
-                "local-unvalued-low",
-            ),
+            listOf("local-valued", "local-unvalued-high", "local-unvalued-low"),
             result.map { it.assetId },
         )
     }

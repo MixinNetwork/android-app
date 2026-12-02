@@ -36,10 +36,8 @@ import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.home.web3.market.MarketSearchFragment
 import one.mixin.android.util.analytics.AnalyticsTracker
-import one.mixin.android.util.sortAssetSearchResults
 import one.mixin.android.vo.safe.toWeb3TokenItem
 import timber.log.Timber
-import java.math.BigDecimal
 
 @AndroidEntryPoint
 class WalletSearchWeb3Fragment : BaseFragment() {
@@ -168,9 +166,9 @@ class WalletSearchWeb3Fragment : BaseFragment() {
                             level = tokenItem.level ?: t?.level ?: Constants.AssetLevel.UNKNOWN,
                         )
                     }
-                    (remoteWeb3Tokens + localTokens.filter { local ->
+                    remoteWeb3Tokens + localTokens.filter { local ->
                         remoteWeb3Tokens.none { it.assetId == local.assetId }
-                    }).sortSearchResults()
+                    }
                 }
                 val results = resultTokens.map { WalletSearchResult.Asset(it.toTokenItem()) }
                 state = state.copy(
@@ -187,15 +185,6 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             }
         }
     }
-
-    private fun List<Web3TokenItem>.sortSearchResults() =
-        sortAssetSearchResults(
-            balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
-            price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
-            level = { it.level },
-            name = { it.name },
-            chainName = { it.chainName.orEmpty() },
-        )
 
     private fun openResult(result: WalletSearchResult) {
         val assetId = (result as WalletSearchResult.Asset).token.assetId

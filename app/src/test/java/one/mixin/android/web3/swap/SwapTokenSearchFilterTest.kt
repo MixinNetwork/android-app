@@ -4,7 +4,6 @@ import one.mixin.android.Constants
 import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
-import one.mixin.android.api.response.web3.sortSearchResults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -112,19 +111,21 @@ class SwapTokenSearchFilterTest {
     }
 
     @Test
-    fun defaultListSortsValueThenLevelAndSearchKeepsRemoteOrderAfterValued() {
-        val remoteFirst = token("remote-first", "chain").copy(symbol = "USDTX", price = "1", level = 10)
-        val ownedHigh = token("owned-high", "chain").copy(symbol = "USDTX", balance = "2", price = "10", level = 10)
-        val ownedLow = token("owned-low", "chain").copy(symbol = "USDT", balance = "1", price = "1", level = 12)
-        val remoteSecond = token("remote-second", "chain").copy(symbol = "USDT", price = "100", level = 12)
+    fun defaultListSortsValueThenLevelAndSearchPreservesRemoteThenLocalOrder() {
+        val remoteA = token("A", "chain").copy(symbol = "USDA", price = "1", level = 10)
+        val remoteB = token("B", "chain").copy(symbol = "USDB", balance = "5", price = "1", level = 10)
+        val remoteC = token("C", "chain").copy(symbol = "USDC", balance = "10", price = "1", level = 12)
+        val localC = token("C", "chain").copy(symbol = "USDC", balance = "10", price = "1", level = 11)
+        val localB = token("B", "chain").copy(symbol = "USDB", balance = "5", price = "1", level = 10)
+        val localD = token("D", "chain").copy(symbol = "USDD", balance = "20", price = "1", level = 12)
 
         assertEquals(
-            listOf(ownedHigh, ownedLow, remoteSecond, remoteFirst),
-            listOf(remoteFirst, remoteSecond, ownedLow, ownedHigh).sortByKeywordAndBalance(),
+            listOf(localD, remoteC, remoteB, remoteA),
+            listOf(remoteA, remoteB, remoteC, localD).sortByKeywordAndBalance(),
         )
         assertEquals(
-            listOf(ownedHigh, ownedLow, remoteFirst, remoteSecond),
-            listOf(remoteFirst, ownedLow, remoteSecond, ownedHigh).sortSearchResults(),
+            listOf(remoteA, remoteB, remoteC, localD),
+            mergeSwapTokenSearchResults(listOf(localC, localB, localD), listOf(remoteA, remoteB, remoteC)),
         )
     }
 

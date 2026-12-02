@@ -51,7 +51,6 @@ import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.MixinBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.components.RecentTokens
 import one.mixin.android.util.assetListComparator
-import one.mixin.android.util.sortAssetSearchResults
 import one.mixin.android.util.viewBinding
 import one.mixin.android.widget.BottomSheet
 import timber.log.Timber
@@ -377,13 +376,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                         ),
                     )
                 } else {
-                    filtered.sortAssetSearchResults(
-                        balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
-                        price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
-                        level = { it.level },
-                        name = { it.name },
-                        chainName = { it.chainName.orEmpty() },
-                    )
+                    filtered
                 },
             )
             if (!isAdded) {

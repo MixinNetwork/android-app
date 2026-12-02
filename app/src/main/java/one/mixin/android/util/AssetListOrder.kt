@@ -16,22 +16,3 @@ fun <T> assetListComparator(
         .thenByDescending(price)
         .thenBy(name)
         .thenBy(chainName)
-
-fun <T> List<T>.sortAssetSearchResults(
-    balance: (T) -> BigDecimal,
-    price: (T) -> BigDecimal,
-    level: (T) -> Int?,
-    name: (T) -> String,
-    chainName: (T) -> String,
-): List<T> {
-    val (valued, unvalued) = partition { (balance(it) * price(it)).signum() > 0 }
-    return valued.sortedWith(
-        assetListComparator(
-            balance = balance,
-            price = price,
-            level = level,
-            name = name,
-            chainName = chainName,
-        ),
-    ) + unvalued
-}

@@ -6,7 +6,6 @@ import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import one.mixin.android.Constants
 import one.mixin.android.util.assetListComparator
-import one.mixin.android.util.sortAssetSearchResults
 import java.math.BigDecimal
 
 @Suppress("EqualsOrHashCode")
@@ -117,13 +116,4 @@ fun List<SwapToken>.sortByKeywordAndBalance(): List<SwapToken> =
             name = { it.name },
             chainName = { it.chain.name },
         ),
-    )
-
-fun List<SwapToken>.sortSearchResults(): List<SwapToken> =
-    sortAssetSearchResults(
-        balance = { it.balanceValue },
-        price = { it.priceValue },
-        level = { it.level },
-        name = { it.name },
-        chainName = { it.chain.name },
     )
