@@ -67,7 +67,11 @@ import one.mixin.android.ui.conversation.chathistory.holder.BaseViewHolder
 import one.mixin.android.ui.conversation.location.LocationActivity
 import one.mixin.android.ui.conversation.markdown.MarkdownActivity
 import one.mixin.android.ui.forward.ForwardActivity
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.media.pager.MediaPagerActivity
+import one.mixin.android.ui.media.pager.overlay.MediaThumbLocation
+import one.mixin.android.ui.media.pager.overlay.MediaViewerOverlay
+import one.mixin.android.ui.media.pager.overlay.createMediaThumbProvider
 import one.mixin.android.ui.media.pager.transcript.TranscriptMediaPagerActivity
 import one.mixin.android.ui.preview.TextPreviewActivity
 import one.mixin.android.ui.setting.WallpaperManager
@@ -103,6 +107,7 @@ import one.mixin.android.widget.buildBottomSheetView
 import timber.log.Timber
 import java.util.UUID
 import javax.inject.Inject
+import javax.inject.Provider
 
 @UnstableApi @AndroidEntryPoint
 class ChatHistoryActivity : BaseActivity() {
@@ -117,16 +122,29 @@ class ChatHistoryActivity : BaseActivity() {
     }
 
     @Inject
-    lateinit var userRepository: UserRepository
+    lateinit var userRepositoryProvider: Provider<UserRepository>
 
     @Inject
-    lateinit var conversationRepository: ConversationRepository
+    lateinit var conversationRepositoryProvider: Provider<ConversationRepository>
 
     @Inject
-    lateinit var messenger: SendMessageHelper
+    lateinit var messengerProvider: Provider<SendMessageHelper>
 
     @Inject
-    lateinit var jobManager: MixinJobManager
+    lateinit var jobManagerProvider: Provider<MixinJobManager>
+
+    private val userRepository: UserRepository
+        get() = userRepositoryProvider.get()
+
+    private val conversationRepository: ConversationRepository
+        get() = conversationRepositoryProvider.get()
+
+    private val messenger: SendMessageHelper
+        get() = messengerProvider.get()
+
+    private val jobManager: MixinJobManager
+        get() = jobManagerProvider.get()
+
     private val conversationId by lazy {
         requireNotNull(intent.getStringExtra(CONVERSATION_ID))
     }
@@ -149,7 +167,13 @@ class ChatHistoryActivity : BaseActivity() {
     private var firstLoad = true
 
     public override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        val hasAccount = Session.getAccount() != null
+        super.onCreate(if (hasAccount) savedInstanceState else null)
+        if (!hasAccount) {
+            LandingActivity.show(this)
+            finish()
+            return
+        }
         binding = ActivityChatHistoryBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.container.backgroundImage = WallpaperManager.getWallpaper(this@ChatHistoryActivity)
@@ -248,6 +272,10 @@ class ChatHistoryActivity : BaseActivity() {
     }
 
     override fun onStop() {
+        if (!::binding.isInitialized) {
+            super.onStop()
+            return
+        }
         binding.recyclerView.let { rv ->
             rv.children.forEach {
                 val vh = rv.getChildViewHolder(it)
@@ -372,21 +400,32 @@ class ChatHistoryActivity : BaseActivity() {
                 messageItem: ChatHistoryMessageItem,
                 view: View,
             ) {
+                val thumbProvider = binding.recyclerView.createMediaThumbProvider()
+                val initialThumb =
+                    thumbProvider.findThumbLocation(messageItem.messageId)
+                        ?: MediaThumbLocation.fromView(
+                            view = view,
+                            clipHost = binding.recyclerView,
+                            contentWidth = messageItem.mediaWidth ?: 0,
+                            contentHeight = messageItem.mediaHeight ?: 0,
+                        )
                 if (isTranscript) {
-                    TranscriptMediaPagerActivity.show(
-                        this@ChatHistoryActivity,
-                        view,
-                        transcriptId,
-                        messageItem.messageId,
+                    MediaViewerOverlay.showTranscript(
+                        activity = this@ChatHistoryActivity,
+                        transcriptId = transcriptId,
+                        messageId = messageItem.messageId,
+                        initialThumb = initialThumb,
+                        thumbProvider = thumbProvider,
                     )
                 } else {
-                    MediaPagerActivity.show(
-                        this@ChatHistoryActivity,
-                        view,
-                        messageItem.conversationId!!,
-                        messageItem.messageId,
-                        messageItem.toMessageItem(),
-                        MediaPagerActivity.MediaSource.ChatHistory,
+                    MediaViewerOverlay.showConversation(
+                        activity = this@ChatHistoryActivity,
+                        conversationId = messageItem.conversationId!!,
+                        messageId = messageItem.messageId,
+                        initialItem = messageItem.toMessageItem(),
+                        mediaSource = MediaPagerActivity.MediaSource.ChatHistory,
+                        initialThumb = initialThumb,
+                        thumbProvider = thumbProvider,
                     )
                 }
             }

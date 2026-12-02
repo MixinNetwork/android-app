@@ -34,6 +34,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
@@ -44,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,12 +65,10 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -119,8 +124,7 @@ class PerpsTpSlBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
         private const val ARGS_PRICE_SCALE = "args_price_scale"
         private const val ARGS_LIQUIDATION_PRICE = "args_liquidation_price"
         private const val ARGS_POSITION_QUANTITY = "args_position_quantity"
-        private const val ARGS_ESTIMATED_CLOSE_FEE = "args_estimated_close_fee"
-        private const val ARGS_FEE_REFERENCE_PRICE = "args_fee_reference_price"
+        private const val ARGS_FEE_RATE = "args_fee_rate"
 
         fun newInstance(
             mode: Mode,
@@ -134,10 +138,9 @@ class PerpsTpSlBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
             entryPrice: String? = null,
             marketId: String? = null,
             priceScale: Int,
-            liquidationPrice: String? = null,
+            liquidationPrice: BigDecimal,
             positionQuantity: String? = null,
-            estimatedCloseFee: String? = null,
-            feeReferencePrice: String? = null,
+            feeRate: String? = null,
         ): PerpsTpSlBottomSheetDialogFragment {
             return PerpsTpSlBottomSheetDialogFragment().withArgs {
                 putString(ARGS_MODE, mode.name)
@@ -151,10 +154,9 @@ class PerpsTpSlBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
                 putString(ARGS_ENTRY_PRICE, entryPrice)
                 putString(ARGS_MARKET_ID, marketId)
                 putInt(ARGS_PRICE_SCALE, priceScale)
-                putString(ARGS_LIQUIDATION_PRICE, liquidationPrice)
+                putString(ARGS_LIQUIDATION_PRICE, liquidationPrice.toString())
                 putString(ARGS_POSITION_QUANTITY, positionQuantity)
-                putString(ARGS_ESTIMATED_CLOSE_FEE, estimatedCloseFee)
-                putString(ARGS_FEE_REFERENCE_PRICE, feeReferencePrice)
+                putString(ARGS_FEE_RATE, feeRate)
             }
         }
     }
@@ -176,10 +178,9 @@ class PerpsTpSlBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
         require(args.containsKey(ARGS_PRICE_SCALE)) { "priceScale is required" }
         args.getInt(ARGS_PRICE_SCALE)
     }
-    private val liquidationPrice by lazy { requireArguments().getString(ARGS_LIQUIDATION_PRICE) }
+    private val liquidationPrice by lazy { resolveTpSlLiquidationBound(requireArguments().getString(ARGS_LIQUIDATION_PRICE)) }
     private val positionQuantity by lazy { requireArguments().getString(ARGS_POSITION_QUANTITY) }
-    private val estimatedCloseFee by lazy { requireArguments().getString(ARGS_ESTIMATED_CLOSE_FEE) }
-    private val feeReferencePrice by lazy { requireArguments().getString(ARGS_FEE_REFERENCE_PRICE) }
+    private val feeRate by lazy { requireArguments().getString(ARGS_FEE_RATE) }
 
     private var onApply: ((String?) -> Unit)? = null
 
@@ -223,6 +224,11 @@ class PerpsTpSlBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
 
     @Composable
     override fun ComposeContent() {
+        val bound = liquidationPrice
+        if (bound == null) {
+            LaunchedEffect(Unit) { dismiss() }
+            return
+        }
         MixinAppTheme {
             PerpsTpSlContent(
                 mode = mode,
@@ -236,10 +242,9 @@ class PerpsTpSlBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
                 entryPrice = entryPrice,
                 marketId = marketId,
                 priceScale = priceScale,
-                liquidationPrice = liquidationPrice,
+                liquidationBound = bound,
                 positionQuantity = positionQuantity,
-                estimatedCloseFee = estimatedCloseFee,
-                feeReferencePrice = feeReferencePrice,
+                feeRate = feeRate,
                 onCancel = { dismiss() },
                 onApply = { value ->
                     onApply?.invoke(value)
@@ -273,10 +278,9 @@ private fun PerpsTpSlContent(
     entryPrice: String,
     marketId: String,
     priceScale: Int,
-    liquidationPrice: String?,
+    liquidationBound: BigDecimal,
     positionQuantity: String?,
-    estimatedCloseFee: String?,
-    feeReferencePrice: String?,
+    feeRate: String?,
     onCancel: () -> Unit,
     onApply: (String?) -> Unit,
 ) {
@@ -285,20 +289,23 @@ private fun PerpsTpSlContent(
     val preferences = remember(context) { context.defaultSharedPreferences }
     val safePriceScale = remember(priceScale) { priceScale.coerceAtLeast(0) }
     var latestCurrentPrice by rememberSaveable(marketId, currentPrice) { mutableStateOf(currentPrice) }
+    var latestFeeRate by remember(marketId, feeRate) { mutableStateOf(feeRate) }
     LaunchedEffect(marketId) {
         if (marketId.isBlank()) return@LaunchedEffect
         while (isActive) {
             viewModel.loadMarketDetail(
                 marketId = marketId,
                 onSuccess = { market ->
-                    latestCurrentPrice = market.last.ifBlank { market.markPrice }.ifBlank { latestCurrentPrice }
+                    latestFeeRate = market.feeRate
+                    if (market.last.toBigDecimalOrNull()?.signum() == 1) {
+                        latestCurrentPrice = market.last
+                    }
                 },
                 onError = {},
             )
             delay(10_000)
         }
     }
-    val currentPriceValue = remember(latestCurrentPrice) { latestCurrentPrice.toBigDecimalOrNull() ?: BigDecimal.ZERO }
     val validationCurrentPrice = remember(latestCurrentPrice) {
         latestCurrentPrice.toBigDecimalOrNull()?.takeIf { it > BigDecimal.ZERO } ?: BigDecimal.ZERO
     }
@@ -311,8 +318,7 @@ private fun PerpsTpSlContent(
         marginAmount,
         positionQuantity,
         leverage,
-        estimatedCloseFee,
-        feeReferencePrice,
+        latestFeeRate,
     ) {
         resolveTpSlCalculationBasis(
             entryPrice = entryPrice,
@@ -320,17 +326,7 @@ private fun PerpsTpSlContent(
             marginAmount = marginAmount,
             positionQuantity = positionQuantity,
             leverage = leverage,
-            estimatedCloseFee = estimatedCloseFee,
-            feeReferencePrice = feeReferencePrice,
-        )
-    }
-    val liquidationBound = remember(liquidationPrice, entryPrice, latestCurrentPrice, leverage, isLong) {
-        resolveTpSlLiquidationBound(
-            serverLiquidationPrice = liquidationPrice,
-            entryPrice = entryPrice,
-            currentPrice = latestCurrentPrice,
-            leverage = leverage,
-            isLong = isLong,
+            feeRate = latestFeeRate,
         )
     }
     val storedInputType = remember(preferences) {
@@ -355,24 +351,80 @@ private fun PerpsTpSlContent(
     var inputType by rememberSaveable(initialPrice, mode.name) {
         mutableStateOf(defaultInputType)
     }
-    var priceFieldValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(textFieldValueAtEnd(normalizedInitialPrice))
-    }
-    var percentFieldValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(
-            textFieldValueAtEnd(
-                normalizePercentInput(
-                    derivePercentMagnitudeInput(
-                        priceInput = normalizedInitialPrice,
-                        calculationBasis = pnlBasis,
-                        isLong = isLong,
-                    )
-                )
+    val priceState = rememberTextFieldState(initialText = normalizedInitialPrice)
+    val percentState = rememberTextFieldState(
+        initialText = normalizePercentInput(
+            derivePercentMagnitudeInput(
+                priceInput = normalizedInitialPrice,
+                calculationBasis = pnlBasis,
+                isLong = isLong,
             )
         )
+    )
+
+    var percentInitialized by rememberSaveable(initialPrice, mode.name) {
+        mutableStateOf(normalizedInitialPrice.isBlank() || pnlBasis != null)
+    }
+    LaunchedEffect(pnlBasis, percentInitialized) {
+        if (!percentInitialized && pnlBasis != null) {
+            percentState.setTextAndPlaceCursorAtEnd(
+                normalizePercentInput(derivePercentMagnitudeInput(normalizedInitialPrice, pnlBasis, isLong))
+            )
+            isProfitPnl = normalizedInitialPrice.toBigDecimalOrNull()
+                ?.let { pnlBasis.pnlAt(it, isLong)?.signedPnl }
+                ?.let { it >= BigDecimal.ZERO }
+                ?: isTakeProfit
+            percentInitialized = true
+        }
     }
 
-    val percentMagnitudeInput = percentFieldValue.text
+    LaunchedEffect(percentState, inputType, pnlBasis, isLong, isProfitPnl, safePriceScale) {
+        if (inputType != InputType.PNL) return@LaunchedEffect
+        var isFirst = true
+        snapshotFlow { percentState.text.toString() }.collect { current ->
+            if (!isFirst) {
+                percentInitialized = true
+            }
+            isFirst = false
+            val derived = percentToPriceInput(
+                percentMagnitudeInput = current,
+                calculationBasis = pnlBasis,
+                isLong = isLong,
+                isProfit = isProfitPnl,
+                priceScale = safePriceScale,
+            )
+            if (priceState.text.toString() != derived) {
+                priceState.setTextAndPlaceCursorAtEnd(derived)
+            }
+        }
+    }
+
+    LaunchedEffect(priceState, inputType, pnlBasis, isLong, isTakeProfit) {
+        if (inputType != InputType.PRICE) return@LaunchedEffect
+        var isFirst = true
+        snapshotFlow { priceState.text.toString() }.collect { current ->
+            if (!isFirst) {
+                percentInitialized = true
+            }
+            isFirst = false
+            val derived = normalizePercentInput(
+                derivePercentMagnitudeInput(
+                    priceInput = current,
+                    calculationBasis = pnlBasis,
+                    isLong = isLong,
+                )
+            )
+            if (percentState.text.toString() != derived) {
+                percentState.setTextAndPlaceCursorAtEnd(derived)
+            }
+            isProfitPnl = current.toBigDecimalOrNull()
+                ?.let { pnlBasis?.pnlAt(it, isLong)?.signedPnl }
+                ?.let { it >= BigDecimal.ZERO }
+                ?: isTakeProfit
+        }
+    }
+
+    val percentMagnitudeInput = percentState.text.toString()
     val priceInput = if (inputType == InputType.PNL) {
         percentToPriceInput(
             percentMagnitudeInput = percentMagnitudeInput,
@@ -382,7 +434,7 @@ private fun PerpsTpSlContent(
             priceScale = safePriceScale,
         )
     } else {
-        priceFieldValue.text
+        priceState.text.toString()
     }
     val priceErrorText = validateTpSlPrice(
         rawValue = priceInput,
@@ -391,7 +443,6 @@ private fun PerpsTpSlContent(
         isLong = isLong,
         isTakeProfit = isTakeProfit,
         calculationBasis = pnlBasis,
-        priceScale = safePriceScale,
     )
     val percentErrorText = validateTpSlPercent(
         rawValue = percentMagnitudeInput,
@@ -404,7 +455,8 @@ private fun PerpsTpSlContent(
         priceScale = safePriceScale,
     )
     val errorText = if (inputType == InputType.PNL) percentErrorText else priceErrorText
-    val currentPriceText = formatPerpsPrice(currentPriceValue, safePriceScale)
+    val canApply = errorText == null && percentInitialized
+    val currentPriceText = if (validationCurrentPrice.signum() > 0) formatPerpsPrice(validationCurrentPrice, safePriceScale) else "--"
     val entryPriceText = remember(entryPriceValue) {
         entryPriceValue?.let { formatPerpsPrice(it, safePriceScale) }
     }
@@ -471,15 +523,15 @@ private fun PerpsTpSlContent(
     }
 
     fun selectInputType(newType: InputType) {
-        if (newType == inputType) return
+        if (newType == inputType || pnlBasis == null) return
         if (newType == InputType.PRICE) {
-            priceFieldValue = textFieldValueAtEnd(priceInput)
+            priceState.setTextAndPlaceCursorAtEnd(priceInput)
         } else {
-            percentFieldValue = textFieldValueAtEnd(
+            percentState.setTextAndPlaceCursorAtEnd(
                 normalizePercentInput(derivePercentMagnitudeInput(priceInput, pnlBasis, isLong))
             )
             isProfitPnl = priceInput.toBigDecimalOrNull()
-                ?.let { pnlBasis?.pnlAt(it, isLong)?.signedPnl }
+                ?.let { pnlBasis.pnlAt(it, isLong)?.signedPnl }
                 ?.let { it >= BigDecimal.ZERO }
                 ?: isTakeProfit
         }
@@ -500,10 +552,12 @@ private fun PerpsTpSlContent(
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 16.dp, bottom = 12.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CoilImage(
@@ -559,17 +613,19 @@ private fun PerpsTpSlContent(
                     modifier = Modifier.wrapContentSize(),
                     text = stringResource(R.string.PnL),
                     selected = inputType == InputType.PNL,
+                    enabled = pnlBasis != null,
                     onClick = { selectInputType(InputType.PNL) },
                 )
                 TpSlTypeChip(
                     modifier = Modifier.wrapContentSize(),
                     text = stringResource(R.string.limit_price),
                     selected = inputType == InputType.PRICE,
+                    enabled = pnlBasis != null,
                     onClick = { selectInputType(InputType.PRICE) },
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Column(
                 modifier = Modifier
@@ -602,8 +658,9 @@ private fun PerpsTpSlContent(
                             fontSize = 14.sp,
                             color = MixinAppTheme.colors.accent,
                             modifier = Modifier.clickable {
-                                percentFieldValue = textFieldValueAtEnd("")
-                                priceFieldValue = textFieldValueAtEnd("")
+                                percentInitialized = true
+                                percentState.clearText()
+                                priceState.clearText()
                                 isProfitPnl = isTakeProfit
                             },
                         )
@@ -625,45 +682,9 @@ private fun PerpsTpSlContent(
                         inputType = inputType,
                         mode = mode,
                         isProfit = isProfitPnl,
-                        percentFieldValue = percentFieldValue,
-                        priceFieldValue = priceFieldValue,
+                        percentState = percentState,
+                        priceState = priceState,
                         focusRequester = inputFocusRequester,
-                        onPercentFieldValueChange = { fieldValue ->
-                            val normalized = normalizePercentInput(fieldValue.text)
-                            percentFieldValue = fieldValue.copy(
-                                text = normalized,
-                                selection = TextRange(fieldValue.selection.end.coerceAtMost(normalized.length)),
-                            )
-                            priceFieldValue = textFieldValueAtEnd(
-                                percentToPriceInput(
-                                    percentMagnitudeInput = normalized,
-                                    calculationBasis = pnlBasis,
-                                    isLong = isLong,
-                                    isProfit = isProfitPnl,
-                                    priceScale = safePriceScale,
-                                )
-                            )
-                        },
-                        onPriceFieldValueChange = { fieldValue ->
-                            val normalized = normalizePriceInput(fieldValue.text, safePriceScale)
-                            priceFieldValue = fieldValue.copy(
-                                text = normalized,
-                                selection = TextRange(normalized.length),
-                            )
-                            percentFieldValue = textFieldValueAtEnd(
-                                normalizePercentInput(
-                                    derivePercentMagnitudeInput(
-                                        priceInput = normalized,
-                                        calculationBasis = pnlBasis,
-                                        isLong = isLong,
-                                    )
-                                )
-                            )
-                            isProfitPnl = normalized.toBigDecimalOrNull()
-                                ?.let { pnlBasis?.pnlAt(it, isLong)?.signedPnl }
-                                ?.let { it >= BigDecimal.ZERO }
-                                ?: isTakeProfit
-                        },
                         priceScale = safePriceScale,
                     )
                 }
@@ -681,10 +702,12 @@ private fun PerpsTpSlContent(
                             modifier = Modifier.wrapContentSize(),
                             text = "${if (mode == PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT) "+" else "-"}$option%",
                             selected = activePercentText == option && isProfitPnl == isTakeProfit,
+                            enabled = pnlBasis != null,
                             onClick = {
+                                percentInitialized = true
                                 isProfitPnl = isTakeProfit
-                                percentFieldValue = textFieldValueAtEnd(option)
-                                priceFieldValue = textFieldValueAtEnd(
+                                percentState.setTextAndPlaceCursorAtEnd(option)
+                                priceState.setTextAndPlaceCursorAtEnd(
                                     percentToPriceInput(
                                         percentMagnitudeInput = option,
                                         calculationBasis = pnlBasis,
@@ -747,7 +770,7 @@ private fun PerpsTpSlContent(
             }
 
             if (showInfoCard) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 PerpsTpSlGuideCard(
                     guideType = if (isTakeProfit) {
@@ -780,7 +803,7 @@ private fun PerpsTpSlContent(
                 .fillMaxWidth()
                 .background(surfaceColor)
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp, top = 12.dp)
+                .padding(bottom = 16.dp, top = 12.dp)
                 .imePadding(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -801,18 +824,18 @@ private fun PerpsTpSlContent(
             }
             MixinButton(
                 onClick = {
-                    if (errorText == null) {
+                    if (canApply) {
                         val value = priceInput.trim().takeIf { it.isNotEmpty() }
                         onApply(value)
                     }
                 },
-                enabled = errorText == null,
+                enabled = canApply,
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
                 shape = RoundedCornerShape(32.dp),
                 contentPadding = PaddingValues(vertical = 12.dp),
-                backgroundColor = if (errorText == null) {
+                backgroundColor = if (canApply) {
                     MixinAppTheme.colors.accent
                 } else {
                     MixinAppTheme.colors.backgroundGrayLight
@@ -821,7 +844,7 @@ private fun PerpsTpSlContent(
                 Text(
                     text = stringResource(R.string.Set),
                     fontSize = 16.sp,
-                    color = if (errorText == null) Color.White else MixinAppTheme.colors.textAssist,
+                    color = if (canApply) Color.White else MixinAppTheme.colors.textAssist,
                 )
             }
         }
@@ -833,6 +856,7 @@ private fun TpSlTypeChip(
     modifier: Modifier = Modifier,
     text: String,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     Box(
@@ -842,10 +866,10 @@ private fun TpSlTypeChip(
             .background(Color.Transparent)
             .border(
                 width = 1.dp,
-                color = if (selected) MixinAppTheme.colors.accent else MixinAppTheme.colors.borderColor,
+                color = if (!enabled) MixinAppTheme.colors.textAssist else if (selected) MixinAppTheme.colors.accent else MixinAppTheme.colors.borderColor,
                 shape = RoundedCornerShape(16.dp),
             )
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -855,7 +879,7 @@ private fun TpSlTypeChip(
             textAlign = TextAlign.Center,
             text = text,
             fontSize = 12.sp,
-            color = if (selected) MixinAppTheme.colors.accent else MixinAppTheme.colors.textPrimary,
+            color = if (!enabled) MixinAppTheme.colors.textAssist else if (selected) MixinAppTheme.colors.accent else MixinAppTheme.colors.textPrimary,
         )
     }
 }
@@ -865,6 +889,7 @@ private fun TpSlQuickChip(
     modifier: Modifier = Modifier,
     text: String,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     Box(
@@ -874,10 +899,10 @@ private fun TpSlQuickChip(
             .background(Color.Transparent)
             .border(
                 width = 1.dp,
-                color = if (selected) MixinAppTheme.colors.accent else MixinAppTheme.colors.borderColor,
+                color = if (!enabled) MixinAppTheme.colors.textAssist else if (selected) MixinAppTheme.colors.accent else MixinAppTheme.colors.borderColor,
                 shape = RoundedCornerShape(16.dp),
             )
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -887,7 +912,7 @@ private fun TpSlQuickChip(
             textAlign = TextAlign.Center,
             text = text,
             fontSize = 12.sp,
-            color = if (selected) MixinAppTheme.colors.accent else MixinAppTheme.colors.textPrimary,
+            color = if (!enabled) MixinAppTheme.colors.textAssist else if (selected) MixinAppTheme.colors.accent else MixinAppTheme.colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -899,10 +924,8 @@ private fun TpSlInputField(
     inputType: InputType,
     mode: PerpsTpSlBottomSheetDialogFragment.Mode,
     isProfit: Boolean = mode == PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT,
-    percentFieldValue: TextFieldValue,
-    priceFieldValue: TextFieldValue,
-    onPercentFieldValueChange: (TextFieldValue) -> Unit,
-    onPriceFieldValueChange: (TextFieldValue) -> Unit,
+    percentState: TextFieldState,
+    priceState: TextFieldState,
     focusRequester: FocusRequester,
     priceScale: Int,
 ) {
@@ -918,7 +941,7 @@ private fun TpSlInputField(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (percentFieldValue.text.isNotBlank()) {
+                if (percentState.text.isNotBlank()) {
                     Text(
                         text = if (isProfit) "+" else "-",
                         fontSize = 18.sp,
@@ -927,25 +950,31 @@ private fun TpSlInputField(
                     )
                 }
                 BasicTextField(
-                    value = percentFieldValue,
-                    onValueChange = onPercentFieldValueChange,
+                    state = percentState,
+                    inputTransformation = InputTransformation {
+                        val current = asCharSequence().toString()
+                        val normalized = normalizePercentInput(current)
+                        if (normalized != current) {
+                            replace(0, length, normalized)
+                        }
+                    },
                     modifier = Modifier
                         .focusRequester(focusRequester)
                         .widthIn(min = 1.dp),
                     keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     cursorBrush = SolidColor(MixinAppTheme.colors.accent),
                     textStyle = TextStyle(
                         color = MixinAppTheme.colors.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.W600,
                     ),
-                    decorationBox = { innerTextField ->
+                    decorator = { innerTextField ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box {
-                                if (percentFieldValue.text.isBlank()) {
+                                if (percentState.text.isBlank()) {
                                     Text(
                                         text = stringResource(
                                             if (mode == PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT) {
@@ -978,7 +1007,7 @@ private fun TpSlInputField(
                                     ) {
                                         innerTextField()
                                     }
-                                    if (percentFieldValue.text.isNotBlank()) {
+                                    if (percentState.text.isNotBlank()) {
                                         Text(
                                             text = "%",
                                             fontSize = 18.sp,
@@ -996,7 +1025,7 @@ private fun TpSlInputField(
 
         InputType.PRICE -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (priceFieldValue.text.isNotBlank()) {
+                if (priceState.text.isNotBlank()) {
                     Text(
                         text = PERPS_USD_SYMBOL,
                         fontSize = 18.sp,
@@ -1005,27 +1034,25 @@ private fun TpSlInputField(
                     )
                 }
                 BasicTextField(
-                    value = priceFieldValue,
-                    onValueChange = { newValue ->
-                        val normalized = normalizePriceInput(newValue.text, priceScale)
-                        onPriceFieldValueChange(
-                            newValue.copy(
-                                text = normalized,
-                                selection = TextRange(newValue.selection.end.coerceAtMost(normalized.length)),
-                            )
-                        )
+                    state = priceState,
+                    inputTransformation = InputTransformation {
+                        val current = asCharSequence().toString()
+                        val normalized = normalizePriceInput(current, priceScale)
+                        if (normalized != current) {
+                            replace(0, length, normalized)
+                        }
                     },
                     modifier = Modifier.focusRequester(focusRequester),
                     keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     cursorBrush = SolidColor(MixinAppTheme.colors.accent),
                     textStyle = TextStyle(
                         color = MixinAppTheme.colors.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.W600,
                     ),
-                    decorationBox = { innerTextField ->
-                        if (priceFieldValue.text.isBlank()) {
+                    decorator = { innerTextField ->
+                        if (priceState.text.isBlank()) {
                             Text(
                                 text = stringResource(R.string.price_reaches_dollar),
                                 fontSize = 18.sp,
@@ -1039,12 +1066,6 @@ private fun TpSlInputField(
         }
     }
 }
-
-private fun textFieldValueAtEnd(text: String): TextFieldValue =
-    TextFieldValue(
-        text = text,
-        selection = TextRange(text.length),
-    )
 
 private fun normalizeDecimalInput(value: String): String {
     val filtered = buildString {
@@ -1110,7 +1131,7 @@ private fun percentToPriceInput(
         basis = basis,
         percentMagnitudeInput = percentMagnitudeInput,
         isLong = isLong,
-        isTakeProfit = isProfit,
+        isProfit = isProfit,
         priceScale = priceScale,
     )
 }
@@ -1129,11 +1150,10 @@ private fun derivePercentMagnitudeInput(
 internal fun validateTpSlPrice(
     rawValue: String,
     currentPrice: BigDecimal,
-    liquidationBound: BigDecimal?,
+    liquidationBound: BigDecimal,
     isLong: Boolean,
     isTakeProfit: Boolean,
     calculationBasis: TpSlCalculationBasis?,
-    priceScale: Int,
 ): String? {
     val trimmed = rawValue.trim()
     if (trimmed.isEmpty()) {
@@ -1144,17 +1164,14 @@ internal fun validateTpSlPrice(
     if (price <= BigDecimal.ZERO) {
         return MixinApplicationHolder.getString(R.string.the_price_must_higher_than, "${PERPS_USD_SYMBOL}0")
     }
-    if (currentPrice <= BigDecimal.ZERO) {
-        return null
-    }
-    val takeProfitBound = (calculationBasis?.takeProfitPriceBound(currentPrice, isLong) ?: currentPrice)
-        .setScale(priceScale.coerceAtLeast(0), if (isLong) RoundingMode.DOWN else RoundingMode.UP)
+    if (currentPrice <= BigDecimal.ZERO) return MixinApplicationHolder.getString(R.string.Price_data_unavailable)
+    if (calculationBasis == null) return MixinApplicationHolder.getString(R.string.error_invalid_number)
     return when {
         isLong && isTakeProfit -> {
-            if (price <= takeProfitBound) {
+            if (price <= currentPrice) {
                 MixinApplicationHolder.getString(
                     R.string.the_price_must_higher_than,
-                    "$PERPS_USD_SYMBOL${takeProfitBound.stripTrailingZeros().toPlainString()}",
+                    "$PERPS_USD_SYMBOL${currentPrice.stripTrailingZeros().toPlainString()}",
                 )
             } else null
         }
@@ -1164,7 +1181,7 @@ internal fun validateTpSlPrice(
                     R.string.the_price_must_lower_than,
                     "$PERPS_USD_SYMBOL${currentPrice.stripTrailingZeros().toPlainString()}",
                 )
-                liquidationBound != null && !isStopBeyondLiquidation(price, liquidationBound, isLong = true) -> MixinApplicationHolder.getString(
+                price <= liquidationBound -> MixinApplicationHolder.getString(
                     R.string.the_price_must_higher_than,
                     "$PERPS_USD_SYMBOL${liquidationBound.stripTrailingZeros().toPlainString()}",
                 )
@@ -1172,13 +1189,12 @@ internal fun validateTpSlPrice(
             }
         }
         !isLong && isTakeProfit -> {
-            when {
-                price >= takeProfitBound -> MixinApplicationHolder.getString(
+            if (price >= currentPrice) {
+                MixinApplicationHolder.getString(
                     R.string.the_price_must_lower_than,
-                    "$PERPS_USD_SYMBOL${takeProfitBound.stripTrailingZeros().toPlainString()}",
+                    "$PERPS_USD_SYMBOL${currentPrice.stripTrailingZeros().toPlainString()}",
                 )
-                else -> null
-            }
+            } else null
         }
         else -> {
             // !isLong && !isTakeProfit (short stop loss)
@@ -1187,7 +1203,7 @@ internal fun validateTpSlPrice(
                     R.string.the_price_must_higher_than,
                     "$PERPS_USD_SYMBOL${currentPrice.stripTrailingZeros().toPlainString()}",
                 )
-                liquidationBound != null && !isStopBeyondLiquidation(price, liquidationBound, isLong = false) -> MixinApplicationHolder.getString(
+                price >= liquidationBound -> MixinApplicationHolder.getString(
                     R.string.the_price_must_lower_than,
                     "$PERPS_USD_SYMBOL${liquidationBound.stripTrailingZeros().toPlainString()}",
                 )
@@ -1201,7 +1217,7 @@ private fun validateTpSlPercent(
     rawValue: String,
     currentPrice: BigDecimal,
     calculationBasis: TpSlCalculationBasis?,
-    liquidationBound: BigDecimal?,
+    liquidationBound: BigDecimal,
     isLong: Boolean,
     mode: PerpsTpSlBottomSheetDialogFragment.Mode,
     isProfit: Boolean,
@@ -1237,7 +1253,6 @@ private fun validateTpSlPercent(
         isLong = isLong,
         isTakeProfit = mode == PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT,
         calculationBasis = basis,
-        priceScale = priceScale,
     )
 }
 
@@ -1306,20 +1321,14 @@ private fun TpSlInputFieldPreviewCase(
     percentText: String,
     priceText: String,
 ) {
-    var percentValue by remember {
-        mutableStateOf(TextFieldValue(percentText, TextRange(percentText.length)))
-    }
-    var priceValue by remember {
-        mutableStateOf(TextFieldValue(priceText, TextRange(priceText.length)))
-    }
+    val percentState = rememberTextFieldState(initialText = percentText)
+    val priceState = rememberTextFieldState(initialText = priceText)
     val focusRequester = remember { FocusRequester() }
     TpSlInputField(
         inputType = inputType,
         mode = mode,
-        percentFieldValue = percentValue,
-        priceFieldValue = priceValue,
-        onPercentFieldValueChange = { percentValue = it },
-        onPriceFieldValueChange = { priceValue = it },
+        percentState = percentState,
+        priceState = priceState,
         focusRequester = focusRequester,
         priceScale = 2,
     )

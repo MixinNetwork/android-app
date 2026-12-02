@@ -138,6 +138,7 @@ import one.mixin.android.tip.privateKeyToAddress
 import one.mixin.android.tip.wc.WalletConnect
 import one.mixin.android.tip.wc.WalletConnectTIP
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
+import one.mixin.android.tip.wc.internal.evmChainList
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.BottomSheetViewModel
 import one.mixin.android.ui.common.VerifyBottomSheetDialogFragment
@@ -240,25 +241,25 @@ class WebFragment : BaseFragment() {
 
     private val bottomViewModel by viewModels<BottomSheetViewModel>()
     private val url: String by lazy {
-        requireArguments().getString(URL)!!
+        arguments?.getString(URL).orEmpty()
     }
     private val conversationId: String? by lazy {
-        requireArguments().getString(CONVERSATION_ID)
+        arguments?.getString(CONVERSATION_ID)
     }
     private var app: App? = null
     private var supportPage = false
     private val appCard: AppCardData? by lazy {
-        requireArguments().getParcelableCompat(ARGS_APP_CARD, AppCardData::class.java)
+        arguments?.getParcelableCompat(ARGS_APP_CARD, AppCardData::class.java)
     }
     private val shareable: Boolean by lazy {
-        requireArguments().getBoolean(ARGS_SHAREABLE, true)
+        arguments?.getBoolean(ARGS_SHAREABLE, true) ?: true
     }
 
     private val injectable: Boolean by lazy {
-        requireArguments().getBoolean(ARGS_INJECTABLE, true)
+        arguments?.getBoolean(ARGS_INJECTABLE, true) ?: true
     }
     private val fixedTitle: String? by lazy {
-        requireArguments().getString(ARGS_FIXED_TITLE)
+        arguments?.getString(ARGS_FIXED_TITLE)
     }
 
     private var currentUrl: String? = null
@@ -268,9 +269,16 @@ class WebFragment : BaseFragment() {
     private var webAppInterface: WebAppInterface? = null
     private var index: Int = -1
 
-    fun resetIndex(index: Int) {
-        if (this.index == index) {
-            this.index = -1
+    fun resetIndex(removedIndex: Int) {
+        when {
+            this.index == removedIndex -> {
+                this.index = -1
+                arguments?.putInt(ARGS_INDEX, this.index)
+            }
+            this.index > removedIndex -> {
+                this.index -= 1
+                arguments?.putInt(ARGS_INDEX, this.index)
+            }
         }
     }
 
@@ -318,7 +326,7 @@ class WebFragment : BaseFragment() {
     }
 
     override fun onBackPressed(): Boolean {
-        if (webView.canGoBack()) {
+        if (::webView.isInitialized && webView.canGoBack()) {
             webView.goBack()
             return true
         }
@@ -379,7 +387,7 @@ class WebFragment : BaseFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        index = requireArguments().getInt(ARGS_INDEX, -1)
+        index = arguments?.getInt(ARGS_INDEX, -1) ?: -1
     }
 
     private var _binding: FragmentWebBinding? = null
@@ -401,6 +409,20 @@ class WebFragment : BaseFragment() {
         view: View,
         savedInstanceState: Bundle?,
     ) {
+        if (url.isBlank()) {
+            val webActivity = activity as? WebActivity
+            if (webActivity != null) {
+                webActivity.handleInvalidWebFragment(this)
+            } else {
+                parentFragmentManager.beginTransaction()
+                    .remove(this)
+                    .commitAllowingStateLoss()
+                if (parentFragmentManager.fragments.none { it != this }) {
+                    activity?.finish()
+                }
+            }
+            return
+        }
         if (activity is LandingActivity) {
             applySafeTopPadding(view)
         }
@@ -445,7 +467,7 @@ class WebFragment : BaseFragment() {
             ),
         )
 
-        app = requireArguments().getParcelableCompat(ARGS_APP, App::class.java)
+        app = arguments?.getParcelableCompat(ARGS_APP, App::class.java)
         supportPage = isSupportBotPage(app?.appId, url)
         if (supportPage) {
             showSupportHeader()
@@ -500,6 +522,7 @@ class WebFragment : BaseFragment() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var originalSystemUiVisibility = 0
+    private var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun initView() {
@@ -638,6 +661,7 @@ class WebFragment : BaseFragment() {
                     customView = view
                     customViewCallback = callback
                     originalSystemUiVisibility = requireActivity().window.decorView.systemUiVisibility
+                    originalOrientation = requireActivity().requestedOrientation
 
                     binding.customViewContainer.addView(view)
                     binding.customViewContainer.isVisible = true
@@ -654,7 +678,6 @@ class WebFragment : BaseFragment() {
                     requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                 }
 
-                @SuppressLint("SourceLockedOrientationActivity")
                 override fun onHideCustomView() {
                     if (customView == null) {
                         return
@@ -669,7 +692,7 @@ class WebFragment : BaseFragment() {
                     customView = null
 
                     requireActivity().window.decorView.systemUiVisibility = originalSystemUiVisibility
-                    requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    requireActivity().requestedOrientation = originalOrientation
 
                     customViewCallback?.onCustomViewHidden()
                     customViewCallback = null
@@ -684,7 +707,7 @@ class WebFragment : BaseFragment() {
                         _binding?.titleTv?.text = fixedTitle ?: title
                         if (once) {
                             once = false
-                            val saveName = requireArguments().getBoolean(ARGS_SAVE_NAME, false)
+                            val saveName = arguments?.getBoolean(ARGS_SAVE_NAME, false) ?: false
                             if (saveName) {
                                 saveName(title, url)
                             }
@@ -698,7 +721,7 @@ class WebFragment : BaseFragment() {
                     val sp = requireContext().defaultSharedPreferences
                     val str = sp.getString(PREF_RECENT_SEARCH, null)
                     val searches = if (str.isNullOrBlank()) mutableListOf()
-                    else GsonHelper.customGson.fromJson(str, Array<RecentSearch>::class.java).toMutableList()
+                    else GsonHelper.customGson.fromJson(str, Array<RecentSearch>::class.java)?.toMutableList() ?: mutableListOf()
                     val recent = RecentSearch(RecentSearchType.LINK, title = name, subTitle = url)
                     searches.remove(recent)
                     searches.add(0, recent)
@@ -1354,6 +1377,7 @@ class WebFragment : BaseFragment() {
 
     private fun generateWebClip(): WebClip? {
         val currentUrl = webView.url ?: url
+        if (currentUrl.isBlank()) return null
         val v = webView
         if (v.height <= 0) return null
         val screenshot = createBitmap(v.width, v.height, Bitmap.Config.RGB_565)
@@ -1385,36 +1409,37 @@ class WebFragment : BaseFragment() {
 
     var titleColor: Int = Color.WHITE
 
-    @SuppressLint("SourceLockedOrientationActivity")
     override fun onDestroyView() {
-        webView.stopLoading()
-        when {
-            hold -> {
-                generateWebClip()?.let { webClip ->
-                    holdClip(webClip)
+        if (::webView.isInitialized) {
+            webView.stopLoading()
+            when {
+                hold -> {
+                    generateWebClip()?.let { webClip ->
+                        holdClip(webClip)
+                    }
+                }
+
+                index < 0 -> {
+                    webView.destroy()
+                    webView.webViewClient = object : WebViewClient() {}
+                    webView.webChromeClient = null
+                }
+
+                else -> {
+                    generateWebClip()?.let { webClip ->
+                        updateClip(index, webClip)
+                    }
                 }
             }
-
-            index < 0 -> {
-                webView.destroy()
-                webView.webViewClient = object : WebViewClient() {}
-                webView.webChromeClient = null
-            }
-
-            else -> {
-                generateWebClip()?.let { webClip ->
-                    updateClip(index, webClip)
-                }
-            }
+            unregisterForContextMenu(webView)
+            binding.webLl.removeView(webView)
         }
         progressDialog?.dismiss()
         permissionAlert?.dismiss()
-        unregisterForContextMenu(webView)
-        binding.webLl.removeView(webView)
         processor.close()
-        if (requireActivity().requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+        if (customView != null) {
             requireActivity().window.decorView.systemUiVisibility = originalSystemUiVisibility
-            requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            requireActivity().requestedOrientation = originalOrientation
         }
         super.onDestroyView()
         _binding = null
@@ -2057,10 +2082,16 @@ class WebFragment : BaseFragment() {
                 val method = DAppMethod.fromValue(obj.getString("name"))
                 val network = obj.getString("network")
                 if (!isValidJavaScriptCallback(network)) return
+                val pageChainId = obj.optString("chainId")
                 if (network == Web3Signer.JsSignerNetwork.Solana.name) {
                     Web3Signer.useSolana()
                 } else {
-                    Web3Signer.useEvm()
+                    val chain = evmChainList.firstOrNull { it.hexReference == pageChainId }
+                    if (chain == null) {
+                        onWalletActionError(id, WalletErrorCode.UNRECOGNIZED_CHAIN, "Unrecognized EVM chain")
+                        return
+                    }
+                    Web3Signer.useEvm(chain)
                 }
                 if (isAddressEmpty(network, id)) {
                     return
@@ -2137,7 +2168,8 @@ class WebFragment : BaseFragment() {
                         onWalletActionError(id, WalletErrorCode.INVALID_PARAMS, "Transaction sender does not match the selected account")
                         return
                     }
-                    signTransaction(id, WCEthereumTransaction(from, to, null, null, maxFeePerGas, maxPriorityFeePerGas, gas, null, value, data))
+                    val tx = WCEthereumTransaction(from, to, null, null, maxFeePerGas, maxPriorityFeePerGas, gas, null, value, data)
+                    onBrowserSign(JsSignMessage(id, JsSignMessage.TYPE_TRANSACTION, wcEthereumTransaction = tx, evmChainId = pageChainId))
                 }
 
                 DAppMethod.SIGNRAWTRANSACTION -> {
@@ -2173,13 +2205,6 @@ class WebFragment : BaseFragment() {
                 return true
             }
             return false
-        }
-
-        private fun signTransaction(
-            callbackId: Long,
-            wcEthereumTransaction: WCEthereumTransaction,
-        ) {
-            onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_TRANSACTION, wcEthereumTransaction = wcEthereumTransaction))
         }
 
         private fun signRawTransaction(

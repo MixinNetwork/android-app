@@ -806,6 +806,7 @@
     <string name="free_inheritance_service">Layanan Warisan Gratis</string>
     <string name="membership_benefit_free_inheritance_service">Gunakan layanan warisan secara gratis.</string>
     <string name="membership_renew_option_card_desc">Gunakan Google Pay, kartu kredit atau debit untuk memperpanjang paket Anda.</string>
+    <string name="membership_renew_option_crypto">Kripto</string>
     <string name="membership_renew_option_crypto_desc">Gunakan USDT, USDC, atau kripto lainnya untuk memperpanjang paket Anda.</string>
     <string name="changed_disappearing_message_settings_read_only">%1$s mengubah setelan pesan yang hilang. Ketuk untuk mempelajari lebih lanjut.</string>
     <string name="changed_disappearing_message_settings_editable">%1$s mengubah setelan pesan yang hilang. Ketuk untuk mengubah setelan atau mempelajari lebih lanjut.</string>
@@ -841,6 +842,7 @@
     <string name="Select_asset">Pilih aset untuk dilihat</string>
     <string name="Select_market_item">Pilih pasar untuk dilihat</string>
     <string name="Select_explore_item">Pilih item untuk dibuka</string>
+    <string name="search_query_in_markets">Cari “%1$s” di Pasar</string>
     <string name="All_Networks">Semua Jaringan</string>
     <string name="Last_Updated">Terakhir Diperbarui</string>
     <string name="Last_Updated_at">Terakhir Diperbarui: %1$s</string>
@@ -852,6 +854,8 @@
     <string name="Trade_Limit_Orders">Order Limit</string>
     <string name="Trade_Perpetual_Activity">Aktivitas Perpetual</string>
     <string name="Trade_Pro_Description">Grafik tingkat lanjut, margin silang, dan order limit.</string>
+    <string name="Trade_Perps_Pro_Description">Grafik tingkat lanjut, margin silang, dan order limit</string>
+    <string name="trade_with_mixin_perps">Trading dengan Mixin Perps</string>
     <string name="Trade_Now">Trading Sekarang</string>
     <string name="Spot_Trade_Guide_Overview_Desc">Mixin mendukung swap dan order limit, sehingga Anda dapat memperdagangkan berbagai aset di banyak blockchain dengan likuiditas gabungan dari DEX dan CEX.</string>
     <string name="Spot_Trade_Guide_Swap_Desc">Swap memungkinkan perdagangan instan dengan harga pasar terbaik yang tersedia.</string>

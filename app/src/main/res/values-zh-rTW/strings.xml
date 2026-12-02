@@ -2176,6 +2176,7 @@
     <string name="free_inheritance_service">免費的財富傳承服務</string>
     <string name="membership_benefit_free_inheritance_service">免費使用財富傳承服務</string>
     <string name="membership_renew_option_card_desc">使用 Google Pay、信用卡或簽帳金融卡續費會員。</string>
+    <string name="membership_renew_option_crypto">加密貨幣</string>
     <string name="membership_renew_option_crypto_desc">使用 USDT、USDC 或其他加密貨幣續費會員。</string>
     <string name="membership_benefit_paid_recovery_service">支付 %1$d Mixin Stars 即可使用恢復服務</string>
     <string name="membership_advance_description">在多裝置上使用多個金鑰，避免單點故障，並在金鑰丟失時獲得去中心化的恢復服務。</string>
@@ -2346,6 +2347,8 @@
     <string name="Trade_Limit_Orders">限價訂單</string>
     <string name="Trade_Perpetual_Activity">合約記錄</string>
     <string name="Trade_Pro_Description">專業圖表、全倉保證金及限價訂單。</string>
+    <string name="Trade_Perps_Pro_Description">專業圖表、全倉保證金及限價訂單</string>
+    <string name="trade_with_mixin_perps">使用 Mixin 永續合約</string>
     <string name="Trade_Now">立即交易</string>
     <string name="order_state_created">已創建</string>
     <string name="order_state_pricing">定價</string>
@@ -2738,6 +2741,7 @@
     <string name="Select_asset">選擇一個資產查看</string>
     <string name="Select_market_item">選擇一個行情查看</string>
     <string name="Select_explore_item">選擇一項打開</string>
+    <string name="search_query_in_markets">在行情中搜尋「%1$s」</string>
     <string name="All_Networks">所有網路</string>
     <string name="Last_Updated">最後更新</string>
     <string name="Last_Updated_at">最後更新： %1$s</string>

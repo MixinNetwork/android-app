@@ -24,6 +24,8 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.ByteMatrix
 import com.google.zxing.qrcode.encoder.Encoder
+import java.util.EnumMap
+import kotlin.math.hypot
 import okio.Buffer
 import okio.ByteString
 import okio.GzipSink
@@ -56,89 +58,146 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 import kotlin.math.roundToInt
 private const val QUIET_ZONE_SIZE = 4
-private val radii = FloatArray(8)
+private const val MIN_QR_QUIET_ZONE_MODULES = 2
+private const val MAX_QR_CUTOUT_RATIO = 0.28f
+private const val MAX_QR_RENDER_SIZE = 1024
 
 fun String.generateQRCode(
     qrSize: Int,
     padding: Int = 32.dp,
-    innerPadding: Int = 0.dp,
+    innerPadding: Int = 0,
     foregroundColor: Int = Color.BLACK,
     outputSize: Int? = null,
+    errorCorrectionLevel: ErrorCorrectionLevel = ErrorCorrectionLevel.H,
+    cornerRadius: Float = 0f,
+    minModulePx: Int = 0,
+    innerRatio: Float = 0f,
+    maxInnerPadding: Int = 0,
 ): Pair<Bitmap, Int> {
     require(isNotEmpty()) { "Found empty contents" }
     require(qrSize >= 0) { "Requested dimensions are too small: $qrSize" }
-    var errorCorrectionLevel = ErrorCorrectionLevel.M
-    var quietZone = QUIET_ZONE_SIZE
-    val hints = HashMap<EncodeHintType, String>()
-    if (hints.containsKey(EncodeHintType.ERROR_CORRECTION)) {
-        errorCorrectionLevel = ErrorCorrectionLevel.valueOf(hints[EncodeHintType.ERROR_CORRECTION].toString())
-    }
-    if (hints.containsKey(EncodeHintType.MARGIN)) {
-        quietZone = hints[EncodeHintType.MARGIN].toString().toInt()
+    val hints = EnumMap<EncodeHintType, Any>(EncodeHintType::class.java)
+    if (!all { it.code <= 0xFF }) {
+        hints[EncodeHintType.CHARACTER_SET] = StandardCharsets.UTF_8.name()
     }
     val code = Encoder.encode(this, errorCorrectionLevel, hints)
-    val input = code.matrix
-    checkNotNull(input)
+    val input = checkNotNull(code.matrix)
     val inputWidth = input.width
     val inputHeight = input.height
     var sideQuadSize = 0
     for (x in 0 until inputWidth) {
-        if (has(input, x, 0, 0, sideQuadSize, 0)) {
+        if (x < inputWidth && input[x, 0].toInt() == 1) {
             sideQuadSize++
         } else {
             break
         }
     }
-    val qrWidth = inputWidth + quietZone * 2
-    val qrHeight = inputHeight + quietZone * 2
-    val outputWidth = qrSize.coerceAtLeast(qrWidth)
-    val outputHeight = qrSize.coerceAtLeast(qrHeight)
-    val multiple = (outputWidth / qrWidth).coerceAtMost(outputHeight / qrHeight)
-    val size = multiple * inputWidth + padding * 2
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    val displaySize = (outputSize ?: qrSize).coerceAtLeast(inputWidth + QUIET_ZONE_SIZE * 2)
+    val effectivePadding = padding.coerceIn(0, (displaySize * 0.25f).roundToInt())
+    val targetMatrixBudget = (displaySize - effectivePadding * 2).coerceAtLeast(inputWidth)
+    val baseMultiple =
+        if (effectivePadding > 0) {
+            minOf(
+                targetMatrixBudget / inputWidth,
+                displaySize / (inputWidth + MIN_QR_QUIET_ZONE_MODULES * 2),
+            ).coerceAtLeast(1)
+        } else {
+            (displaySize / inputWidth).coerceAtLeast(1)
+        }
+
+    val clampedMinModule =
+        if (minModulePx > 0) {
+            minModulePx.coerceAtMost((MAX_QR_RENDER_SIZE / (inputWidth + QUIET_ZONE_SIZE * 2)).coerceAtLeast(1))
+        } else {
+            0
+        }
+
+    val multiple: Int
+    val canvasSize: Int
+    if (clampedMinModule > baseMultiple) {
+        multiple = clampedMinModule
+        val targetPaddingRatio = (effectivePadding.toFloat() / displaySize.toFloat()).coerceIn(0f, 0.25f)
+        val matrixSize = multiple * inputWidth
+        val proportionalCanvas =
+            if (targetPaddingRatio < 0.45f) {
+                (matrixSize / (1f - targetPaddingRatio * 2f)).roundToInt()
+            } else {
+                matrixSize
+            }
+        val minQuietTotal = if (effectivePadding > 0) multiple * MIN_QR_QUIET_ZONE_MODULES * 2 else 0
+        canvasSize = maxOf(proportionalCanvas, matrixSize + minQuietTotal, displaySize)
+    } else {
+        multiple = baseMultiple
+        val matrixSize = multiple * inputWidth
+        val minQuietTotal = if (effectivePadding > 0) multiple * MIN_QR_QUIET_ZONE_MODULES * 2 else 0
+        canvasSize = maxOf(displaySize, matrixSize + minQuietTotal)
+    }
+
+    val matrixSize = multiple * inputWidth
+    val offset = (canvasSize - matrixSize) / 2
+    val scaleToCanvas = canvasSize.toFloat() / displaySize.toFloat()
+
+    val bitmap = Bitmap.createBitmap(canvasSize, canvasSize, Bitmap.Config.ARGB_8888)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     val canvas = Canvas(bitmap)
 
-    blackPaint.color = Color.WHITE
-    blackPaint.style = Paint.Style.FILL
-    canvas.drawRoundRect(
-        RectF(padding / 2f, padding / 2f, size.toFloat() - padding / 2f, size.toFloat() - padding / 2f),
-        innerPadding / 2f,
-        innerPadding / 2f,
-        blackPaint,
-    )
-    blackPaint.color = foregroundColor
+    paint.color = Color.WHITE
+    paint.style = Paint.Style.FILL
+    val scaledCornerRadius = (cornerRadius * scaleToCanvas).coerceAtLeast(0f)
+    if (scaledCornerRadius > 0f) {
+        canvas.drawRoundRect(
+            RectF(0f, 0f, canvasSize.toFloat(), canvasSize.toFloat()),
+            scaledCornerRadius,
+            scaledCornerRadius,
+            paint,
+        )
+    } else {
+        canvas.drawRect(0f, 0f, canvasSize.toFloat(), canvasSize.toFloat(), paint)
+    }
+
+    paint.color = foregroundColor
+    val radii = FloatArray(8)
     val rect = GradientDrawable()
     rect.shape = GradientDrawable.RECTANGLE
     rect.cornerRadii = radii
 
-    val imageIgnore = if (innerPadding == 0) {
-        0
-    } else {
-        var ignore = (innerPadding / multiple).coerceAtLeast(1)
-        if (ignore % 2 != inputWidth % 2) {
-            ignore++
+    val maxCutoutPx =
+        if (maxInnerPadding > 0) {
+            minOf(matrixSize * MAX_QR_CUTOUT_RATIO, maxInnerPadding * scaleToCanvas)
+        } else {
+            matrixSize * MAX_QR_CUTOUT_RATIO
         }
-        ignore
-    }
-    val imageBlockX = (inputWidth - imageIgnore) / 2
+    val cutoutDiameterPx =
+        when {
+            innerRatio > 0f -> (matrixSize * innerRatio).coerceAtMost(maxCutoutPx)
+            innerPadding > 0 -> (innerPadding * scaleToCanvas).coerceAtMost(maxCutoutPx)
+            else -> 0f
+        }
+    val cutoutSkipRadiusPx =
+        if (cutoutDiameterPx > 0f) {
+            cutoutDiameterPx / 2f + multiple * 0.25f
+        } else {
+            0f
+        }
+
     for (a in 0..2) {
-        var x: Int
-        var y: Int
+        val x: Int
+        val y: Int
         when (a) {
             0 -> {
-                x = padding
-                y = padding
+                x = offset
+                y = offset
             }
 
             1 -> {
-                x = size - sideQuadSize * multiple - padding
-                y = padding
+                x = offset + matrixSize - sideQuadSize * multiple
+                y = offset
             }
 
             else -> {
-                x = padding
-                y = size - sideQuadSize * multiple - padding
+                x = offset
+                y = offset + matrixSize - sideQuadSize * multiple
             }
         }
         var r = sideQuadSize * multiple / 3.0f
@@ -151,11 +210,11 @@ fun String.generateQRCode(
             (y + multiple).toFloat(),
             (x + (sideQuadSize - 1) * multiple).toFloat(),
             (y + (sideQuadSize - 1) * multiple).toFloat(),
-            blackPaint,
+            paint,
         )
         r = sideQuadSize * multiple / 4.0f
         Arrays.fill(radii, r)
-        rect.setColor(-0x1)
+        rect.setColor(Color.WHITE)
         rect.setBounds(x + multiple, y + multiple, x + (sideQuadSize - 1) * multiple, y + (sideQuadSize - 1) * multiple)
         rect.draw(canvas)
         r = (sideQuadSize - 2) * multiple / 4.0f
@@ -164,14 +223,17 @@ fun String.generateQRCode(
         rect.setBounds(x + multiple * 2, y + multiple * 2, x + (sideQuadSize - 2) * multiple, y + (sideQuadSize - 2) * multiple)
         rect.draw(canvas)
     }
+
+    val centerModuleX = inputWidth / 2f
+    val centerModuleY = inputHeight / 2f
     var y = 0
-    var outputY = padding
+    var outputY = offset
     while (y < inputHeight) {
         var x = 0
-        var outputX = padding
+        var outputX = offset
         while (x < inputWidth) {
-            if (has(input, imageBlockX, imageIgnore, sideQuadSize, x, y)) {
-                canvas.drawCircle(outputX + multiple / 2f, outputY + multiple / 2f, multiple / 2f, blackPaint)
+            if (hasQrModule(input, sideQuadSize, x, y, centerModuleX, centerModuleY, multiple, cutoutSkipRadiusPx)) {
+                canvas.drawCircle(outputX + multiple / 2f, outputY + multiple / 2f, multiple / 2f, paint)
             }
             x++
             outputX += multiple
@@ -180,35 +242,44 @@ fun String.generateQRCode(
         outputY += multiple
     }
     canvas.setBitmap(null)
-    val outputBitmap = outputSize?.let { size ->
-        if (bitmap.width == size && bitmap.height == size) {
-            bitmap
+    val returnedIconSize =
+        if (cutoutDiameterPx > 0f) {
+            val scaled = (cutoutDiameterPx / scaleToCanvas).roundToInt().coerceAtLeast(0)
+            when {
+                innerRatio > 0f && maxInnerPadding > 0 -> scaled.coerceAtMost(maxInnerPadding)
+                innerRatio > 0f -> scaled
+                else -> scaled.coerceAtMost(innerPadding)
+            }
         } else {
-            Bitmap.createScaledBitmap(bitmap, size, size, false)
+            0
         }
-    } ?: bitmap
-    return Pair(outputBitmap, imageIgnore * multiple - 2.dp)
+    return Pair(bitmap, returnedIconSize)
 }
 
-private fun has(
+private fun hasQrModule(
     input: ByteMatrix,
-    imageBlockX: Int,
-    imageBloks: Int,
     sideQuadSize: Int,
     x: Int,
     y: Int,
+    centerModuleX: Float,
+    centerModuleY: Float,
+    multiple: Int,
+    cutoutSkipRadiusPx: Float,
 ): Boolean {
-    if (x >= imageBlockX && x < imageBlockX + imageBloks && y >= imageBlockX && y < imageBlockX + imageBloks) {
-        return false
-    }
     if ((x < sideQuadSize || x >= input.width - sideQuadSize) && y < sideQuadSize) {
         return false
     }
-    return if (x < sideQuadSize && y >= input.height - sideQuadSize) {
-        false
-    } else {
-        x >= 0 && y >= 0 && x < input.width && y < input.height && input[x, y].toInt() == 1
+    if (x < sideQuadSize && y >= input.height - sideQuadSize) {
+        return false
     }
+    if (cutoutSkipRadiusPx > 0f) {
+        val dx = (x + 0.5f - centerModuleX) * multiple
+        val dy = (y + 0.5f - centerModuleY) * multiple
+        if (hypot(dx.toDouble(), dy.toDouble()) < cutoutSkipRadiusPx) {
+            return false
+        }
+    }
+    return x >= 0 && y >= 0 && x < input.width && y < input.height && input[x, y].toInt() == 1
 }
 
 fun String.getEpochNano(): Long {

@@ -2138,6 +2138,7 @@
     <string name="free_inheritance_service">Free Inheritance Service</string>
     <string name="membership_benefit_free_inheritance_service">Use the inheritance service for free</string>
     <string name="membership_renew_option_card_desc">Use Google Pay, credit or debit card to renew your plan.</string>
+    <string name="membership_renew_option_crypto">Crypto</string>
     <string name="membership_renew_option_crypto_desc">Use USDT, USDC, or other crypto to renew your plan.</string>
     <string name="membership_benefit_paid_recovery_service">Pay %1$d Mixin Stars to use the recovery service</string>
     <string name="membership_advance_description">Use multiple keys on multiple devices to avoid single point of failure, and get decentralized recovery service in case of key loss.</string>
@@ -2316,6 +2317,8 @@
     <string name="Trade_Limit_Orders">Limit Orders</string>
     <string name="Trade_Perpetual_Activity">Perpetual Activity</string>
     <string name="Trade_Pro_Description">Advanced charts, cross margin, and limit orders.</string>
+    <string name="Trade_Perps_Pro_Description">Advanced charts, cross margin, and limit orders</string>
+    <string name="trade_with_mixin_perps">Trade with Mixin Perps</string>
     <string name="Trade_Now">Trade Now</string>
     <string name="order_state_created">Created</string>
     <string name="order_state_pricing">Pricing</string>
@@ -2773,6 +2776,7 @@
     <string name="Select_asset">Select an asset to view</string>
     <string name="Select_market_item">Select a market to view</string>
     <string name="Select_explore_item">Select an item to open</string>
+    <string name="search_query_in_markets">Search “%1$s” in Markets</string>
     <string name="All_Networks">All Networks</string>
     <string name="Last_Updated">Last Updated</string>
     <string name="Last_Updated_at">Last Updated: %1$s</string>

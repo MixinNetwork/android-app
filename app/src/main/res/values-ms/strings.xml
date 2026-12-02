@@ -871,6 +871,7 @@
     <string name="free_inheritance_service">Perkhidmatan Pewarisan Percuma</string>
     <string name="membership_benefit_free_inheritance_service">Gunakan perkhidmatan pewarisan secara percuma.</string>
     <string name="membership_renew_option_card_desc">Gunakan Google Pay, kad kredit atau debit untuk memperbaharui pelan anda.</string>
+    <string name="membership_renew_option_crypto">Kripto</string>
     <string name="membership_renew_option_crypto_desc">Gunakan USDT, USDC atau kripto lain untuk memperbaharui pelan anda.</string>
     <string name="changed_disappearing_message_settings_read_only">%1$s menukar tetapan mesej menghilang. Ketik untuk mengetahui lebih lanjut.</string>
     <string name="changed_disappearing_message_settings_editable">%1$s menukar tetapan mesej menghilang. Ketik untuk menukar tetapan atau mengetahui lebih lanjut.</string>
@@ -906,6 +907,7 @@
     <string name="Select_asset">Pilih aset untuk dilihat</string>
     <string name="Select_market_item">Pilih pasaran untuk dilihat</string>
     <string name="Select_explore_item">Pilih item untuk dibuka</string>
+    <string name="search_query_in_markets">Cari “%1$s” dalam Pasaran</string>
     <string name="All_Networks">Semua Rangkaian</string>
     <string name="Last_Updated">Terakhir Dikemas Kini</string>
     <string name="Last_Updated_at">Terakhir Dikemas Kini: %1$s</string>
@@ -917,6 +919,8 @@
     <string name="Trade_Limit_Orders">Pesanan Had</string>
     <string name="Trade_Perpetual_Activity">Aktiviti Kontrak Kekal</string>
     <string name="Trade_Pro_Description">Carta lanjutan, margin silang dan pesanan had.</string>
+    <string name="Trade_Perps_Pro_Description">Carta lanjutan, margin silang dan pesanan had</string>
+    <string name="trade_with_mixin_perps">Berdagang dengan Mixin Perps</string>
     <string name="Trade_Now">Berdagang Sekarang</string>
     <string name="Spot_Trade_Guide_Overview_Desc">Mixin menyokong pertukaran dan pesanan had, membolehkan anda berdagang merentas pelbagai rantaian dan aset dengan kecairan terkumpul daripada DEX dan CEX.</string>
     <string name="Spot_Trade_Guide_Swap_Desc">Pertukaran membolehkan dagangan serta-merta pada harga pasaran terbaik yang tersedia.</string>

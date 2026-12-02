@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,12 +27,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,7 +50,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +61,7 @@ import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.perps.PerpsMarket
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.ui.common.compose.rememberSyncedTextFieldState
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.numberFormatCompact
 import one.mixin.android.extension.defaultSharedPreferences
@@ -305,12 +315,15 @@ internal fun MarketSearchPage(
 }
 
 @Composable
-private fun MarketSearchBar(
+internal fun MarketSearchBar(
     query: String,
     onQueryChanged: (String) -> Unit,
     onCancel: () -> Unit,
+    placeholder: String = stringResource(R.string.Search),
+    placeholderColor: Color = MixinAppTheme.colors.textAssist,
 ) {
-    val focusRequester = androidx.compose.runtime.remember { FocusRequester() }
+    val textFieldState = rememberSyncedTextFieldState(query, onQueryChanged)
+    val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
@@ -324,8 +337,7 @@ private fun MarketSearchBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicTextField(
-            value = query,
-            onValueChange = onQueryChanged,
+            state = textFieldState,
             modifier = Modifier
                 .weight(1f)
                 .height(40.dp)
@@ -337,9 +349,9 @@ private fun MarketSearchBar(
                 color = MixinAppTheme.colors.textPrimary,
                 fontSize = 14.sp,
             ),
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(MixinAppTheme.colors.accent),
-            decorationBox = { innerTextField ->
+            decorator = { innerTextField ->
                 Row(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -355,18 +367,18 @@ private fun MarketSearchBar(
                         modifier = Modifier.weight(1f),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (query.isEmpty()) {
+                        if (textFieldState.text.isEmpty()) {
                             Text(
-                                text = stringResource(R.string.Search),
-                                color = MixinAppTheme.colors.textAssist,
+                                text = placeholder,
+                                color = placeholderColor,
                                 fontSize = 14.sp,
                             )
                         }
                         innerTextField()
                     }
-                    if (query.isNotEmpty()) {
+                    if (textFieldState.text.isNotEmpty()) {
                         IconButton(
-                            onClick = { onQueryChanged("") },
+                            onClick = { textFieldState.clearText() },
                             modifier = Modifier.size(24.dp),
                         ) {
                             Icon(
@@ -463,10 +475,11 @@ private fun MarketRecentSearchChip(
 }
 
 @Composable
-private fun SearchResultSection(
+internal fun SearchResultSection(
     title: String,
     hasMore: Boolean,
     onMore: () -> Unit,
+    titlePadding: PaddingValues = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 5.dp),
     content: @Composable () -> Unit,
 ) {
     Column(
@@ -475,7 +488,7 @@ private fun SearchResultSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 5.dp),
+                .padding(titlePadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -505,7 +518,7 @@ private fun SearchResultSection(
 }
 
 @Composable
-private fun SpotMarketSearchRow(
+internal fun SpotMarketSearchRow(
     market: MarketItem,
     quoteColorReversed: Boolean,
     onClick: () -> Unit,
@@ -523,7 +536,7 @@ private fun SpotMarketSearchRow(
 }
 
 @Composable
-private fun PerpetualMarketSearchRow(
+internal fun PerpetualMarketSearchRow(
     market: PerpsMarket,
     quoteColorReversed: Boolean,
     onClick: () -> Unit,
@@ -633,7 +646,7 @@ private fun MarketSearchRow(
 }
 
 @Composable
-private fun SearchEmptyResult() {
+internal fun SearchEmptyResult() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -656,7 +669,7 @@ private fun marketSearchTabLabel(tab: MarketSearchTab): String =
         MarketSearchTab.PERPETUAL -> stringResource(R.string.Perpetual)
     }
 
-private fun formatSearchSpotPrice(value: String): String =
+internal fun formatSearchSpotPrice(value: String): String =
     runCatching {
         "${Fiats.getSymbol()}${BigDecimal(value).multiply(BigDecimal(Fiats.getRate())).priceFormat()}"
     }.getOrDefault(value)
@@ -669,14 +682,14 @@ private fun formatSearchSpotVolume(value: String): String =
 private fun formatSearchPerpetualVolume(value: String): String =
     runCatching { BigDecimal(value).numberFormatCompact() }.getOrDefault(value)
 
-private fun formatSearchPercent(change: BigDecimal?): String {
+internal fun formatSearchPercent(change: BigDecimal?): String {
     if (change == null) return "--"
     val prefix = if (change > BigDecimal.ZERO) "+" else ""
     return "$prefix${change.numberFormat2()}%"
 }
 
 @Composable
-private fun searchChangeColor(
+internal fun searchChangeColor(
     change: BigDecimal?,
     quoteColorReversed: Boolean,
 ): Color =
