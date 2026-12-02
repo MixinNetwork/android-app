@@ -63,6 +63,7 @@ import one.mixin.android.db.MarketFavoredDao
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.OrderDao
 import one.mixin.android.db.OutputDao
+import one.mixin.android.extension.escapeSql
 import one.mixin.android.db.RawTransactionDao
 import one.mixin.android.db.SafeSnapshotDao
 import one.mixin.android.db.TokenDao
@@ -657,7 +658,7 @@ class TokenRepository
 
         suspend fun queryAsset(walletId: String?, query: String, web3: Boolean = false): List<TokenItem> {
             val localLike = if (web3) {
-                web3TokenDao.fuzzySearchAsset(walletId ?: "", query).map { t -> t.toTokenItem() }
+                web3TokenDao.fuzzySearchAsset(walletId ?: "", query.escapeSql()).map { t -> t.toTokenItem() }
             } else emptyList()
 
             val response =

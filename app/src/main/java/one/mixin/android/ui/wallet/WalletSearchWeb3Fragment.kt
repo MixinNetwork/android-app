@@ -28,6 +28,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.extension.addToList
 import one.mixin.android.extension.defaultSharedPreferences
+import one.mixin.android.extension.escapeSql
 import one.mixin.android.extension.getStringList
 import one.mixin.android.extension.hideKeyboard
 import one.mixin.android.extension.isNightMode
@@ -127,10 +128,7 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             delay(200)
             try {
                 val text = query.trim()
-                val localTokens = viewModel.web3TokensExcludeHiddenRaw(walletId).filter { token ->
-                    token.name.contains(text, ignoreCase = true) ||
-                        token.symbol.contains(text, ignoreCase = true)
-                }
+                val localTokens = viewModel.fuzzySearchAsset(walletId, text.escapeSql())
                 resultTokens = if (text.length < 2) {
                     localTokens
                 } else {

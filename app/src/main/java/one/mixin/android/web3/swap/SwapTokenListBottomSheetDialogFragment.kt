@@ -487,23 +487,21 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                         swapViewModel.web3TokenItemById(ra.walletId ?: "", ra.assetId)?.let { it.hidden == true && it.level < Constants.AssetLevel.UNKNOWN }
                     } == true
                 }?.map { ra ->
-                    (localTokens.find { swapToken -> swapToken.assetId == ra.assetId && swapToken.chain.chainId == ra.chain.chainId } ?: (
-                            if (inMixin) {
-                                swapViewModel.findToken(ra.assetId)?.run {
-                                    if (hidden == false) null
-                                    else this
-                                }?.toSwapToken()
-                            } else {
-                                swapViewModel.web3TokenItemById(ra.walletId ?: "", ra.assetId)?.run {
-                                    if (hidden == false) null
-                                    else this
-                                }?.toSwapToken()
-                            }
-                            )
-                            )?.let {
-                            return@map ra.copy(price = it.price, balance = it.balance, collectionHash = it.collectionHash, level = ra.level ?: it.level, isWeb3 = it.isWeb3)
+                    val local = localTokens.find { swapToken -> swapToken.assetId == ra.assetId && swapToken.chain.chainId == ra.chain.chainId }
+                        ?: if (inMixin) {
+                            swapViewModel.findToken(ra.assetId)?.toSwapToken()
+                        } else {
+                            swapViewModel.web3TokenItemById(ra.walletId ?: "", ra.assetId)?.toSwapToken()
                         }
-                    return@map ra
+                    local?.let {
+                        ra.copy(
+                            price = ra.price?.takeIf { price -> price.isNotBlank() && price != "0" } ?: it.price,
+                            balance = it.balance,
+                            collectionHash = ra.collectionHash ?: it.collectionHash,
+                            level = ra.level ?: it.level,
+                            isWeb3 = it.isWeb3,
+                        )
+                    } ?: ra
                 }
             },
             endBlock = {

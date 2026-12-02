@@ -200,6 +200,8 @@ constructor(
     
     fun web3TokensExcludeHidden(walletId: String) = web3TokenDao.web3TokenItemsExcludeHidden(walletId)
 
+    suspend fun fuzzySearchAsset(walletId: String, query: String) = web3TokenDao.fuzzySearchAsset(walletId, query)
+
     fun walletHomeWeb3TokenPreview(
         walletId: String,
         limit: Int,

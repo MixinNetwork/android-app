@@ -360,13 +360,9 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 defaultAssets.toMutableList()
 
             val total = search(s, assetList)
-            val filtered = total.filter {
-                it.name.containsIgnoreCase(s) ||
-                    it.symbol.containsIgnoreCase(s)
-            }
             adapter.tokens = ArrayList(
                 if (s.isBlank()) {
-                    filtered.sortedWith(
+                    total.sortedWith(
                         assetListComparator(
                             balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
                             price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
@@ -376,7 +372,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                         ),
                     )
                 } else {
-                    filtered
+                    total
                 },
             )
             if (!isAdded) {
@@ -400,7 +396,12 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         query: String,
         localTokens: MutableList<Web3TokenItem>
     ): List<Web3TokenItem> {
-        if (query.isBlank() || TYPE_FROM_SEND == type) return localTokens
+        if (query.isBlank()) return localTokens
+        val filteredLocal = localTokens.filter {
+            it.name.containsIgnoreCase(query) ||
+                it.symbol.containsIgnoreCase(query)
+        }
+        if (TYPE_FROM_SEND == type) return filteredLocal
         binding.pb.isVisible = true
         val fuzzyResults = bottomViewModel.queryAsset(walletId = walletId, query = query, web3 = true)
         val hasLitecoinAddress = walletId?.let {
@@ -439,7 +440,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
 
         binding.pb.isVisible = false
 
-        return remoteAssets + localTokens.filterNot { local ->
+        return remoteAssets + filteredLocal.filterNot { local ->
             remoteAssets.any { remote ->
                 remote.chainId == local.chainId && remote.assetId == local.assetId
             }
