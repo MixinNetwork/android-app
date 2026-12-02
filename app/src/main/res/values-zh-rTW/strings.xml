@@ -2347,6 +2347,8 @@
     <string name="Trade_Limit_Orders">限價訂單</string>
     <string name="Trade_Perpetual_Activity">合約記錄</string>
     <string name="Trade_Pro_Description">專業圖表、全倉保證金及限價訂單。</string>
+    <string name="Trade_Perps_Pro_Description">專業圖表、全倉保證金及限價訂單</string>
+    <string name="trade_with_mixin_perps">使用 Mixin 永續合約</string>
     <string name="Trade_Now">立即交易</string>
     <string name="order_state_created">已創建</string>
     <string name="order_state_pricing">定價</string>
@@ -2739,6 +2741,7 @@
     <string name="Select_asset">選擇一個資產查看</string>
     <string name="Select_market_item">選擇一個行情查看</string>
     <string name="Select_explore_item">選擇一項打開</string>
+    <string name="search_query_in_markets">在行情中搜尋「%1$s」</string>
     <string name="All_Networks">所有網路</string>
     <string name="Last_Updated">最後更新</string>
     <string name="Last_Updated_at">最後更新： %1$s</string>

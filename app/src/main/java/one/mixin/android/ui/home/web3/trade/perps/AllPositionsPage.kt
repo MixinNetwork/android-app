@@ -1,5 +1,6 @@
 package one.mixin.android.ui.home.web3.trade.perps
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -239,6 +240,7 @@ fun AllPositionsPage(
                     )
                 } else {
                     ClosedPositionsContent(
+                        context = context,
                         positions = closedPositionsPaging,
                         totalRealizedPnl = BigDecimal.valueOf(totalRealizedPnl),
                         quoteColorReversed = quoteColorReversed,
@@ -271,9 +273,9 @@ private fun OpenPositionsContent(
         if (!isEmpty) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
+                contentPadding = PaddingValues(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 88.dp),
             ) {
-                item {
+                item(key = "total_position_value", contentType = "summary_card") {
                     TotalPositionValueCard(
                         totalMargin = totalMargin,
                         totalPnl = totalPnl,
@@ -281,8 +283,8 @@ private fun OpenPositionsContent(
                         quoteColorReversed = quoteColorReversed,
                     )
                 }
-                item {
-                    Spacer(modifier = Modifier.height(12.dp))
+                item(key = "header_spacer", contentType = "spacer") {
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
                 openPositionItems(
                     positions = positions,
@@ -318,7 +320,7 @@ private fun OpenPositionsContent(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 20.dp)
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
                     .height(48.dp),
                 shape = RoundedCornerShape(24.dp),
             ) {
@@ -341,6 +343,7 @@ private fun OpenPositionsContent(
 
 @Composable
 private fun ClosedPositionsContent(
+    context: Context,
     positions: LazyPagingItems<PerpsOrderItem>,
     totalRealizedPnl: BigDecimal,
     quoteColorReversed: Boolean,
@@ -353,18 +356,19 @@ private fun ClosedPositionsContent(
         if (!isEmpty) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
             ) {
-                item {
+                item(key = "total_realized_pnl", contentType = "summary_card") {
                     TotalRealizedPnlCard(
                         totalPnl = totalRealizedPnl,
                         quoteColorReversed = quoteColorReversed,
                     )
                 }
-                item {
-                    Spacer(modifier = Modifier.height(12.dp))
+                item(key = "header_spacer", contentType = "spacer") {
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
                 closedPositionItems(
+                    context = context,
                     positions = positions,
                     onPositionClick = onPositionClick,
                 )
@@ -479,6 +483,7 @@ private fun Modifier.groupedItemBorder(
 }
 
 private fun LazyListScope.closedPositionItems(
+    context: Context,
     positions: LazyPagingItems<PerpsOrderItem>,
     onPositionClick: (PerpsOrderItem) -> Unit,
 ) {
@@ -490,7 +495,6 @@ private fun LazyListScope.closedPositionItems(
         },
     ) { index ->
         val order = positions[index] ?: return@items
-        val context = LocalContext.current
         val date = order.createdAtDateLabel(context)
         val previousDate = if (index > 0) {
             positions.peek(index - 1)?.createdAtDateLabel(context)
@@ -607,7 +611,7 @@ private fun TotalRealizedPnlCard(
 
 private fun LazyListScope.appendLoadingItem(loadState: LoadState) {
     if (loadState is LoadState.Loading) {
-        item {
+        item(key = "append_loading", contentType = "loading") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

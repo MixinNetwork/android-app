@@ -18,7 +18,9 @@ class FcmService : FirebaseMessagingService() {
     lateinit var jobManager: MixinJobManager
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
-        if (MixinApplication.get().isOldVersion()) {
+        val app = MixinApplication.get()
+        app.ensureUserUnlockedInitialized()
+        if (app.isMessagingBlocked()) {
             return
         }
         BlazeMessageService.startService(MixinApplication.appContext, ACTION_ACTIVITY_PAUSE)
@@ -28,10 +30,12 @@ class FcmService : FirebaseMessagingService() {
     // Legacy token registration delivers this callback instead of onRegistered.
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
-        if (MixinApplication.get().isOldVersion()) {
+        val app = MixinApplication.get()
+        app.ensureUserUnlockedInitialized()
+        if (app.isMessagingBlocked()) {
             return
         }
-        if (Session.checkToken() && MixinApplication.get().isOnline.get()) {
+        if (Session.checkToken() && app.isOnline.get()) {
             jobManager.addJobInBackground(RefreshFcmJob(notificationToken = token))
         }
     }

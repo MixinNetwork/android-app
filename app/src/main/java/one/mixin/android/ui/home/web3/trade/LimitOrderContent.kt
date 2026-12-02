@@ -35,16 +35,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -154,7 +155,7 @@ fun LimitOrderContent(
 
     val viewModel = hiltViewModel<SwapViewModel>()
 
-    var limitPriceText by remember { mutableStateOf("") }
+    var limitPriceText by rememberSaveable { mutableStateOf("") }
     var marketPriceClickTime by remember { mutableStateOf(lastOrderTime) }
     var priceMultiplier by remember { mutableStateOf<Float?>(null) }
     var isPriceInverted by remember { mutableStateOf(false) }
@@ -173,12 +174,15 @@ fun LimitOrderContent(
     val fromMaxDecimalPlaces = fromToken.tradeInputMaxDecimalPlaces()
     val toMaxDecimalPlaces = toToken.tradeInputMaxDecimalPlaces()
 
-    var inputText by remember {
+    var inputText by rememberSaveable {
         mutableStateOf(limitTradeInputDecimalPlaces(initialAmount ?: "", fromMaxDecimalPlaces))
     }
-    var outputText by remember { mutableStateOf("") }
+    var outputText by rememberSaveable { mutableStateOf("") }
+
+    var expiryOption by remember { mutableStateOf(ExpiryOption.YEAR_1) }
 
     LaunchedEffect(lastOrderTime) {
+        expiryOption = ExpiryOption.YEAR_1
         inputText = limitTradeInputDecimalPlaces(initialAmount ?: "", fromMaxDecimalPlaces)
         outputText = ""
     }
@@ -195,12 +199,6 @@ fun LimitOrderContent(
     var limitOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
     val displayedLimitOrders: List<Order> = remember(limitOrders) {
         limitOrders.take(MAX_DISPLAY_ORDER_COUNT)
-    }
-
-    var expiryOption by remember { mutableStateOf(ExpiryOption.YEAR_1) }
-
-    LaunchedEffect(lastOrderTime) {
-        expiryOption = ExpiryOption.YEAR_1
     }
 
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -234,7 +232,7 @@ fun LimitOrderContent(
         }
     }
 
-    val rotation by animateFloatAsState(if (isReverse) 180f else 0f, label = "rotation")
+    val rotation = animateFloatAsState(if (isReverse) 180f else 0f, label = "rotation")
 
     fromToken?.let {
         val fromBalance = viewModel.tokenExtraFlow(it).collectAsStateWithLifecycle(it.balance).value
@@ -311,7 +309,7 @@ fun LimitOrderContent(
                                         }
                                         context.clickVibrate()
                                     }
-                                    .rotate(rotation),
+                                    .graphicsLayer { rotationZ = rotation.value },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -440,7 +438,7 @@ fun LimitOrderContent(
                     Column(modifier = Modifier
                         .wrapContentHeight()
                         .padding(horizontal = 20.dp)
-                        .padding(bottom = 20.dp)) {
+                        .padding(bottom = 16.dp)) {
                         Spacer(modifier = Modifier.height(16.dp))
                         if (availableHeight == null) {
                             Spacer(modifier = Modifier.weight(1f))
@@ -542,23 +540,26 @@ fun LimitOrderContent(
                     }
                 } else {
                     if (limitOrders.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Column(
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
+                                .padding(horizontal = 10.dp)
                                 .fillMaxWidth()
                                 .wrapContentHeight()
                                 .clip(RoundedCornerShape(8.dp))
-                                .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                                .padding(vertical = 16.dp),
+                                .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor),
                         ) {
-                            Row(modifier = Modifier
-                                    .padding(horizontal = 16.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
                                     .clickable {
                                         keyboardController?.hide()
                                         focusManager.clearFocus()
                                         onOrderList(walletId, true, AnalyticsTracker.SpotTradeType.ADVANCED)
-                                    }) {
+                                    }
+                                    .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(text = "${stringResource(id = R.string.open_orders)} (${limitOrders.size})", color = MixinAppTheme.colors.textPrimary)
                                 Spacer(modifier = Modifier.weight(1f))
                                 Icon(
@@ -567,7 +568,6 @@ fun LimitOrderContent(
                                     contentDescription = null,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
                             displayedLimitOrders.forEach { order ->
                                 OpenOrderItem(order = order, onClick = {
                                     keyboardController?.hide()
@@ -576,7 +576,6 @@ fun LimitOrderContent(
                                 })
                             }
                             if (limitOrders.size > MAX_DISPLAY_ORDER_COUNT) {
-                                Spacer(modifier = Modifier.height(8.dp))
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -584,25 +583,26 @@ fun LimitOrderContent(
                                             keyboardController?.hide()
                                             focusManager.clearFocus()
                                             onOrderList(walletId, true, AnalyticsTracker.SpotTradeType.ADVANCED)
-                                        },
+                                        }
+                                        .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        modifier = Modifier
-                                            .padding(vertical = 8.dp, horizontal = 16.dp),
                                         text = stringResource(R.string.view_all),
                                         color = MixinAppTheme.colors.accent,
                                     )
                                 }
+                            } else {
+                                Spacer(modifier = Modifier.height(16.dp))
                             }
                         }
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                     } else {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Column(
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
-                                .padding(bottom = 20.dp)
+                                .padding(horizontal = 10.dp)
+                                .padding(bottom = 16.dp)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)

@@ -150,8 +150,8 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
             ctx: Context,
             action: String? = null,
         ) {
-            if (MixinApplication.get().isOldVersion()) {
-                Timber.i("Skip BlazeMessageService start because app version is outdated, action=%s", action)
+            if (MixinApplication.get().isMessagingBlocked()) {
+                Timber.i("Skip BlazeMessageService start because messaging is blocked, action=%s", action)
                 return
             }
             if (!Session.checkToken()) {
@@ -241,8 +241,10 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     @SuppressLint("AutoDispose")
     override fun onCreate() {
         super.onCreate()
-        if (MixinApplication.get().isOldVersion() || !Session.checkToken()) {
-            Timber.i("Stop BlazeMessageService onCreate without an active session or outdated version")
+        val app = MixinApplication.get()
+        app.ensureUserUnlockedInitialized()
+        if (app.isMessagingBlocked() || !Session.checkToken()) {
+            Timber.i("Stop BlazeMessageService onCreate because messaging is blocked or the session is inactive")
             stopSelf()
             return
         }
@@ -289,8 +291,8 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         startId: Int,
     ): Int {
         super.onStartCommand(intent, flags, startId)
-        if (MixinApplication.get().isOldVersion() || !Session.checkToken()) {
-            Timber.i("Stop BlazeMessageService onStartCommand without an active session or outdated version")
+        if (MixinApplication.get().isMessagingBlocked() || !Session.checkToken()) {
+            Timber.i("Stop BlazeMessageService onStartCommand because messaging is blocked or the session is inactive")
             stopSelf()
             return START_NOT_STICKY
         }

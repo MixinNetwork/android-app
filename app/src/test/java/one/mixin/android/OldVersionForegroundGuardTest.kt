@@ -2,9 +2,11 @@ package one.mixin.android
 
 import android.app.Activity
 import android.content.Intent
+import android.os.UserManager
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.putInt
 import one.mixin.android.extension.remove
+import one.mixin.android.ui.auth.AppAuthActivity
 import one.mixin.android.ui.landing.InitializeActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -93,7 +95,33 @@ class OldVersionForegroundGuardTest {
 
         assertFalse(alertActivity.isFinishing)
         assertNull(shadowOf(app).nextStartedActivity)
-        assertFalse(app.checkAndShowAppAuth(alertActivity))
+        assertFalse(app.appAuth.checkAndShow(alertActivity))
+    }
+
+    @Test
+    fun upgradeAlertIntentStillRequiresAppAuthWhenVersionIsSupported() {
+        app.defaultSharedPreferences.putInt(Constants.Account.PREF_APP_AUTH, 0)
+        val intent = Intent(app, InitializeActivity::class.java).putExtra(InitializeActivity.OLD_VERSION, true)
+        val activity = Robolectric.buildActivity(InitializeActivity::class.java, intent).get()
+
+        app.onActivityStarted(activity)
+
+        assertEquals(AppAuthActivity::class.java.name, shadowOf(app).nextStartedActivity?.component?.className)
+    }
+
+    @Test
+    fun messagingWaitsForFirstUnlockAndThenUsesThePersistedVersion() {
+        val userManager = shadowOf(app.getSystemService(UserManager::class.java))
+        app.defaultSharedPreferences.putInt(Constants.Account.PREF_OLD_VERSION_CODE, BuildConfig.VERSION_CODE)
+        userManager.setUserUnlocked(false)
+        try {
+            assertFalse(app.isOldVersion())
+            assertTrue(app.isMessagingBlocked())
+        } finally {
+            userManager.setUserUnlocked(true)
+        }
+        assertTrue(app.isOldVersion())
+        assertTrue(app.isMessagingBlocked())
     }
 
     @Test
