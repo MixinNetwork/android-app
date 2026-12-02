@@ -984,9 +984,9 @@ object AnalyticsTracker {
         }
     }
 
-    fun trackTradeProClick(source: String = "trade_more_menu") {
+    fun trackTradeProClick() {
         logEvent("trade_pro_click") {
-            putString("source", source)
+            putString("source", "trade_more_menu")
         }
     }
 
