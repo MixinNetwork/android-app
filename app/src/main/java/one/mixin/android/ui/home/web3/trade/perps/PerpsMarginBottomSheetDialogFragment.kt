@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
@@ -180,6 +181,9 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
         var loading by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var availableMargin by remember(currentPosition.margin, currentPosition.quantity, currentPosition.maxDecreaseMargin) { mutableStateOf<BigDecimal?>(null) }
+        var maximumReductionError by remember(currentPosition.margin, currentPosition.quantity) { mutableStateOf<String?>(null) }
+        var maximumReductionRetry by remember { mutableStateOf(0) }
+        var maximumReductionLoading by remember { mutableStateOf(false) }
         fun changeAmount(value: String) {
             if (!loading) {
                 amount = value
@@ -187,28 +191,25 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                 error = null
             }
         }
-        val maximumReduction = maximumMarginReduction(currentPosition.margin, currentPosition.maxDecreaseMargin, availableMargin)
-        val hasServerReductionLimit = currentPosition.maxDecreaseMargin?.toBigDecimalOrNull()?.signum()?.let { it >= 0 } == true
-        val reductionBase = if (hasServerReductionLimit) {
-            maximumReduction?.toPlainString()
-        } else currentPosition.margin
-        val amountValue = if (increase) marginAdjustmentAmount(amount) else reduceMarginAmount(reductionBase, amount, inputIsPercentage)
+        val marginValue = currentPosition.margin?.toBigDecimalOrNull()?.takeIf { it >= BigDecimal.ZERO }
+        val maximumReduction = availableMargin?.let { maximumMarginReduction(currentPosition.margin, currentPosition.maxDecreaseMargin, it) }
+        val amountValue = if (increase) marginAdjustmentAmount(amount) else reduceMarginAmount(maximumReduction?.toPlainString(), amount, inputIsPercentage)
         val normalizedAmount = amountValue?.stripTrailingZeros()?.toPlainString().orEmpty()
         val liquidationState = remember(currentPosition.positionId, normalizedAmount, increase) { LiquidationPriceState() }
         val remoteLiquidationPrice = liquidationState.price
         val isLiquidationLoading = liquidationState.isLoading
         var liquidationError by remember(normalizedAmount, increase, currentPosition.updatedAt) { mutableStateOf<String?>(null) }
         var liquidationPriceLimit by remember(normalizedAmount, increase, currentPosition.updatedAt) { mutableStateOf<LiquidationPriceLimit?>(null) }
-        val totalMargin = marginAfterAdjustment(currentPosition.margin, normalizedAmount, increase, maximumReduction)
+        val totalMargin = marginAfterAdjustment(currentPosition.margin, normalizedAmount, increase, availableMargin)
         val exceedsReductionLimit = !increase && (
             (amountValue != null && maximumReduction != null && amountValue > maximumReduction) ||
                 (inputIsPercentage && (amount.toBigDecimalOrNull() ?: BigDecimal.ZERO) > BigDecimal(100))
             )
-        val percentage = marginReductionPercentage(reductionBase, amountValue)
+        val percentage = marginReductionPercentage(maximumReduction?.toPlainString(), amountValue)
         val reduceInput = when {
             reduceByPercent == inputIsPercentage -> amount
             reduceByPercent -> percentage?.setScale(0, RoundingMode.HALF_UP)?.toPlainString().orEmpty()
-            else -> amountValue?.let { formatMarginAdjustmentInput(it, false) }.orEmpty()
+            else -> amountValue?.stripTrailingZeros()?.toPlainString().orEmpty()
         }
         val tokenBalance = perpsMarginTokenBalance(selectedToken)
         val insufficientBalance = increase && amountValue != null && tokenBalance != null && amountValue > tokenBalance
@@ -219,8 +220,32 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
             if (increase) {
                 selectedToken?.assetId in acceptedAssets && tokenBalance != null && !insufficientBalance
             } else {
-                maximumReduction?.let { amountValue != null && amountValue <= it } ?: true
+                maximumReduction != null && amountValue != null && amountValue <= maximumReduction
             }
+
+        LaunchedEffect(increase, currentPosition.positionId, currentPosition.margin, currentPosition.quantity, maximumReductionRetry) {
+            if (increase) return@LaunchedEffect
+            val margin = marginValue ?: run {
+                maximumReductionError = getString(R.string.Data_error)
+                return@LaunchedEffect
+            }
+            maximumReductionError = null
+            maximumReductionLoading = true
+            try {
+                availableMargin = requestMaximumMarginReduction(
+                    margin = margin,
+                    onFailure = { maximumReductionError = it ?: getString(R.string.Data_error) },
+                ) {
+                    viewModel.estimateLiquidationPrice(
+                        amount = margin.stripTrailingZeros().toPlainString(),
+                        positionId = currentPosition.positionId,
+                        action = "decrease_margin",
+                    )
+                }
+            } finally {
+                maximumReductionLoading = false
+            }
+        }
 
         LaunchedEffect(normalizedAmount, increase, currentPosition.updatedAt, maximumReduction, exceedsReductionLimit) {
             liquidationError = null
@@ -352,11 +377,11 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
         val submitCurrent by rememberUpdatedState(::submit)
         MixinAppTheme {
             val reductionLimitError = if (exceedsReductionLimit && maximumReduction != null) {
-                val limit = formatPerpsMarginLimit(reductionBase, maximumReduction, reduceByPercent)
+                val limit = formatPerpsMarginLimit(maximumReduction, reduceByPercent)
                 stringResource(R.string.max_removable, limit)
             } else null
             val errorText = if (insufficientBalance) stringResource(R.string.insufficient_balance) else
-                error ?: liquidationPriceLimit?.errorMessage(requireContext(), selectedToken?.symbol.orEmpty()) ?: liquidationError
+                error ?: maximumReductionError ?: liquidationPriceLimit?.errorMessage(requireContext(), selectedToken?.symbol.orEmpty()) ?: liquidationError
             val onSubmit = {
                 if (increase) {
                     submit(normalizedAmount)
@@ -475,22 +500,36 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                         isPercentage = reduceByPercent,
                         amount = amountValue,
                         percentage = percentage,
-                        margin = reductionBase?.toBigDecimalOrNull(),
+                        margin = maximumReduction,
                         errorText = reductionLimitError ?: errorText,
-                        enabled = !loading,
+                        enabled = !loading && maximumReduction != null && maximumReduction > BigDecimal.ZERO,
                         onInputChanged = ::changeAmount,
                         onApplyReductionLimit = maximumReduction?.takeIf { reductionLimitError != null }?.let { maximum ->
                             {
-                                val asPercentage = reduceByPercent && canFillMarginReductionAsPercentage(reductionBase, maximum)
-                                if (reduceByPercent && !asPercentage) reduceByPercent = false
-                                changeAmount(maximumMarginReductionInput(reductionBase, maximum, asPercentage))
+                                changeAmount(if (reduceByPercent) "100" else maximum.stripTrailingZeros().toPlainString())
                             }
                         },
                         onToggleMode = {
                             reduceByPercent = !reduceByPercent
                             error = null
                         },
+                        decimalPlaces = if (reduceByPercent) 0 else TRADE_INPUT_MAX_DECIMAL_PLACES,
+                        exactAmount = true,
+                        onPercentageSelected = {
+                            amount = it.toPlainString()
+                            inputIsPercentage = true
+                            error = null
+                        },
                     )
+                    if (!maximumReductionLoading && (maximumReduction == null || maximumReduction <= BigDecimal.ZERO)) {
+                        Text(
+                            text = stringResource(R.string.Retry),
+                            color = MixinAppTheme.colors.accent,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().clickable { maximumReductionRetry++ }.padding(12.dp),
+                        )
+                    }
                 }
             }
         }
@@ -526,7 +565,7 @@ private fun PerpsMarginContent(
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 16.dp),
         ) {
             val entryPrice = formatPerpsPrice(position.entryPrice, priceScale)
             val currentPrice = formatPerpsPrice(
@@ -534,7 +573,12 @@ private fun PerpsMarginContent(
                 priceScale,
             )
             val subtitle = stringResource(R.string.auto_close_subtitle_after_open, entryPrice, currentPrice)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 CoilImage(
                     model = position.iconUrl,
                     placeholder = R.drawable.ic_avatar_place_holder,
@@ -630,7 +674,7 @@ private fun PerpsMarginActions(
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp),
         ) {
             MixinButton(
                 onClick = onCancel,
@@ -677,6 +721,7 @@ internal fun PerpsReductionInput(
     decimalPlaces: Int = if (isPercentage) 0 else 2,
     onPercentageSelected: ((BigDecimal) -> Unit)? = null,
     autoFocus: Boolean = true,
+    exactAmount: Boolean = false,
 ) {
     val textFieldState = rememberSyncedTextFieldState(
         value = input,
@@ -708,8 +753,9 @@ internal fun PerpsReductionInput(
     val inputWidth = with(LocalDensity.current) {
         textMeasurer.measure(input.ifEmpty { placeholder }, style = inputTextStyle, softWrap = false).size.width.toDp() + 2.dp
     }
-    LaunchedEffect(Unit) {
-        if (autoFocus) {
+    var hasFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(autoFocus, enabled) {
+        if (autoFocus && enabled && !hasFocused) {
             focusRequester.requestFocus()
             keyboardController?.show()
         }
@@ -728,7 +774,7 @@ internal fun PerpsReductionInput(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-            .padding(start = 16.dp, top = 36.dp, end = 16.dp, bottom = 20.dp),
+            .padding(start = 16.dp, top = 36.dp, end = 16.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(title, color = MixinAppTheme.colors.textRemarks, fontSize = 12.sp, lineHeight = 16.sp)
@@ -756,7 +802,9 @@ internal fun PerpsReductionInput(
                     },
                     enabled = enabled,
                     lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier.widthIn(min = 20.dp, max = 160.dp).width(inputWidth).focusRequester(focusRequester),
+                    modifier = Modifier.widthIn(min = 20.dp, max = 160.dp).width(inputWidth)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { if (it.isFocused) hasFocused = true },
                     textStyle = inputTextStyle,
                     keyboardOptions = KeyboardOptions(keyboardType = if (decimalPlaces == 0) KeyboardType.Number else KeyboardType.Decimal),
                     cursorBrush = SolidColor(MixinAppTheme.colors.accent),
@@ -782,7 +830,11 @@ internal fun PerpsReductionInput(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (isPercentage) formatPerpsMarginAmount(amount) else "${percentage?.setScale(0, RoundingMode.HALF_UP)?.toPlainString() ?: "0"}%",
+                text = if (isPercentage) {
+                    if (exactAmount) formatPerpsExactUsdDecimal(amount) else formatPerpsMarginAmount(amount)
+                } else {
+                    "${percentage?.setScale(0, RoundingMode.HALF_UP)?.toPlainString() ?: "0"}%"
+                },
                 color = MixinAppTheme.colors.textRemarks,
                 fontSize = 16.sp,
                 lineHeight = 20.sp,

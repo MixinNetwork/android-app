@@ -91,7 +91,7 @@ internal fun BannerPager(
     onAddWalletClick: () -> Unit = {},
     onAddWalletClose: () -> Unit = {},
     bordered: Boolean = true,
-    horizontalPadding: Dp = 20.dp,
+    horizontalPadding: Dp = 10.dp,
 ) {
     val pages = remember(showAddWalletBanner, banners) {
         buildList {
@@ -344,7 +344,7 @@ internal fun ReferralBannerCard(callbacks: WalletHomeCallbacks) {
                 .align(Alignment.TopCenter)
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
+                .padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Bottom,
         ) {

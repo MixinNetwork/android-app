@@ -47,6 +47,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.RecyclerView.ItemDecoration
+import coil3.request.ImageRequest
+import coil3.request.transformations
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.perps.PerpsPositionItem
@@ -70,6 +72,7 @@ import one.mixin.android.vo.SnapshotItem
 import one.mixin.android.vo.safe.SafeSnapshotType
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.web3.details.Web3TransactionHolder
+import one.mixin.android.widget.CoilRoundedHexagonTransformation
 import java.math.BigDecimal
 
 @Composable
@@ -78,7 +81,7 @@ fun PrivacyTokenRecycler(
     earnAssetIds: Set<String> = emptySet(),
     onClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    itemSpacing: Dp = 20.dp,
+    itemSpacing: Dp = 16.dp,
 ) {
     WalletHomeItemColumn(
         count = tokens.size,
@@ -98,7 +101,7 @@ fun Web3TokenRecycler(
     tokens: List<Web3TokenItem>,
     onClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    itemSpacing: Dp = 20.dp,
+    itemSpacing: Dp = 16.dp,
 ) {
     WalletHomeItemColumn(
         count = tokens.size,
@@ -118,7 +121,7 @@ fun PrivacyTransactionRecycler(
     onClick: (Int) -> Unit,
     onUserClick: (String) -> Unit,
     modifier: Modifier = Modifier,
-    itemSpacing: Dp = 20.dp,
+    itemSpacing: Dp = 16.dp,
     contentHorizontalPadding: Dp = 16.dp,
 ) {
     val spacing = with(LocalDensity.current) { itemSpacing.roundToPx() }
@@ -179,7 +182,7 @@ fun Web3TransactionRecycler(
     onClick: (Int) -> Unit,
     onTokenClick: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
-    itemSpacing: Dp = 20.dp,
+    itemSpacing: Dp = 16.dp,
     contentHorizontalPadding: Dp = 16.dp,
 ) {
     val spacing = with(LocalDensity.current) { itemSpacing.roundToPx() }
@@ -225,8 +228,6 @@ fun PositionRecycler(
         OpenPositionItem(
             position = positions[index],
             onClick = { onClick(index) },
-            compact = compact,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = if (compact) 4.dp else 8.dp),
         )
     }
 }
@@ -368,7 +369,7 @@ private fun WalletTokenItemLayout(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         WalletAssetIcon(
@@ -617,7 +618,7 @@ private fun WalletTransactionRow(
             .fillMaxWidth()
             .clip(CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoilImage(
@@ -676,13 +677,16 @@ internal fun WalletAssetIcon(
     size: Dp = 42.dp,
     chainBadgeSize: Dp = 14.dp,
 ) {
+    val isMao = !collectionHash.isNullOrEmpty()
     Box(modifier = Modifier.size(size)) {
         CoilImage(
-            model = iconUrl,
+            model = ImageRequest.Builder(LocalContext.current).data(iconUrl).apply {
+                if (isMao) transformations(CoilRoundedHexagonTransformation())
+            }.build(),
             placeholder = R.drawable.ic_avatar_place_holder,
             modifier = Modifier
                 .size(size)
-                .clip(CircleShape),
+                .then(if (isMao) Modifier else Modifier.clip(CircleShape)),
             contentScale = ContentScale.Crop,
         )
         if (collectionHash.isNullOrEmpty() && !chainIconUrl.isNullOrBlank()) {
