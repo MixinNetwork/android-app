@@ -389,7 +389,7 @@ fun SwapContent(
                                         onDeposit = null,
                                     )
                                     if (!showRecommendedCards) {
-                                        Spacer(modifier = Modifier.height(16.dp))
+                                        Spacer(modifier = Modifier.height(10.dp))
                                         QuoteInfoBox(
                                             availableHeight = availableHeight,
                                             quoteError = quoteError,
@@ -427,7 +427,7 @@ fun SwapContent(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 20.dp)
+                            .padding(vertical = 16.dp)
                     ) {
                         ReviewButton(
                             inputText = inputText,

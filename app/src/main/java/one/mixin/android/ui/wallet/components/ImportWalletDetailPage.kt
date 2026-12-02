@@ -283,7 +283,7 @@ fun ImportWalletDetailPage(
                 modifier = Modifier
                     .imePadding()
                     .fillMaxSize()
-                    .padding(16.dp)
+                    .padding(horizontal = 10.dp, vertical = 16.dp)
             ) {
                 if (showWalletNameInput) {
                     Column(
@@ -321,7 +321,7 @@ fun ImportWalletDetailPage(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 Row(
@@ -381,7 +381,7 @@ fun ImportWalletDetailPage(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Box(
                     modifier = Modifier
@@ -562,7 +562,7 @@ fun ImportWalletDetailPage(
                         color = Color.White
                     )
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

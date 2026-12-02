@@ -1,13 +1,7 @@
 package one.mixin.android.ui.common
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.Spanned
@@ -55,22 +49,4 @@ fun TextView.applyReferralTitleTypeface() {
     } else {
         Typeface.create(typeface, Typeface.BOLD)
     }
-}
-
-fun Bitmap.roundQrBackground(padding: Int, radius: Float): Bitmap {
-    if (width <= 0 || height <= 0 || radius <= 0f) return this
-
-    val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(output)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = BitmapShader(this@roundQrBackground, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-    }
-    val inset = padding / 2f
-    canvas.drawRoundRect(
-        RectF(inset, inset, width - inset, height - inset),
-        radius,
-        radius,
-        paint,
-    )
-    return output
 }

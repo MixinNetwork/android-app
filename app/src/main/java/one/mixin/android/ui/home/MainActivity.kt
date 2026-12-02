@@ -554,7 +554,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
         lifecycleScope.launch(Dispatchers.IO) {
             delay(10_000)
-            if (MixinApplication.get().isAppAuthShown()) {
+            if (MixinApplication.get().appAuth.isLocked) {
                 return@launch
             }
             checkUpdate()
@@ -564,7 +564,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         jobManager.addJobInBackground(RefreshDappJob())
         jobManager.addJobInBackground(RestoreTransactionJob())
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Session.isHomeReminderDelayPassed()) {
             RxPermissions(this)
                 .request(Manifest.permission.POST_NOTIFICATIONS)
                 .autoDispose(stopScope)

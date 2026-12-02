@@ -208,7 +208,7 @@ internal fun LazyListScope.swapRecommendedMarketCardItems(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 10.dp)
                     .clip(
                         RoundedCornerShape(
                             topStart = RecommendedMarketCardCornerRadius,
@@ -238,7 +238,7 @@ internal fun LazyListScope.swapRecommendedMarketCardItems(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 10.dp)
                 .background(backgroundColor)
                 .recommendedCardBorder(RecommendedCardEdge.MIDDLE, borderColor)
                 .padding(start = 16.dp, end = 16.dp, top = if (index > 0) 20.dp else 0.dp),
@@ -261,7 +261,7 @@ internal fun LazyListScope.swapRecommendedMarketCardItems(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 10.dp)
                     .clip(
                         RoundedCornerShape(
                             bottomStart = RecommendedMarketCardCornerRadius,

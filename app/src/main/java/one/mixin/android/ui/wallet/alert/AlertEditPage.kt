@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,7 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -64,7 +62,6 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import one.mixin.android.R
-import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.priceFormat
 import one.mixin.android.ui.home.web3.components.PageScaffold
@@ -79,6 +76,7 @@ import one.mixin.android.ui.wallet.alert.vo.AlertType
 import one.mixin.android.ui.wallet.alert.vo.AlertUpdateRequest
 import one.mixin.android.ui.wallet.alert.vo.CoinItem
 import one.mixin.android.ui.wallet.alert.vo.InputError
+import one.mixin.android.ui.wallet.components.AssetPriceHeader
 import one.mixin.android.vo.Fiats
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -193,7 +191,7 @@ fun AlertEditPage(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = 10.dp)
                             .verticalScroll(rememberScrollState())
                             .imePadding(),
                         horizontalAlignment = Alignment.Start,
@@ -203,20 +201,11 @@ fun AlertEditPage(
                             modifier = Modifier
                                 .fillMaxWidth(), horizontalAlignment = Alignment.Start
                         ) {
-                            Row(modifier = Modifier.padding(horizontal = 10.dp)) {
-                                CoilImage(
-                                    model = coin.iconUrl,
-                                    placeholder = R.drawable.ic_avatar_place_holder,
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape),
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(text = coin.symbol, fontSize = 16.sp, color = MixinAppTheme.colors.textPrimary)
-                                    Text(text = stringResource(R.string.Current_price, "${BigDecimal(coin.currentPrice).priceFormat()} USD"), fontSize = 13.sp, color = MixinAppTheme.colors.textAssist)
-                                }
-                            }
+                            AssetPriceHeader(
+                                iconUrl = coin.iconUrl,
+                                title = coin.symbol,
+                                price = "${currentPrice.priceFormat()} USD",
+                            )
 
                             Spacer(modifier = Modifier.height(12.dp))
 
@@ -228,18 +217,15 @@ fun AlertEditPage(
                                     }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp)
                                     .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
                             ) {
                                 Column(
                                     modifier = Modifier
-                                        .padding(horizontal = 23.dp)
+                                        .padding(horizontal = 16.dp)
                                         .padding(top = 19.dp, bottom = 22.dp)
                                 ) {
                                     Text(
@@ -336,9 +322,8 @@ fun AlertEditPage(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             if (inputError != null) {
-                                Spacer(modifier = Modifier.height(2.dp))
                                 Column(modifier = Modifier.padding(horizontal = 10.dp)) {
                                     Text(
                                         text = when (inputError) {
@@ -356,10 +341,9 @@ fun AlertEditPage(
                                         fontSize = 12.sp,
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                             }
 
-                            Spacer(modifier = Modifier.height(4.dp))
                             PercentagesRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -382,7 +366,7 @@ fun AlertEditPage(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
                             AlertFrequencySelector(selectedAlertFrequency) {
                                 onShowFrequencySelector(selectedAlertFrequency) { newFrequency ->
@@ -475,7 +459,7 @@ fun AlertEditPage(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
         }
