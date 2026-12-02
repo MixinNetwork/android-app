@@ -101,7 +101,13 @@ class ContentQRView : ViewAnimator {
                             } else {
                                 destination
                             }
-                        }.generateQRCode(220.dp, innerPadding = 40.dp, padding = 16.dp)
+                        }.generateQRCode(
+                            qrSize = 200.dp,
+                            padding = 10.dp,
+                            innerPadding = 45.dp,
+                            cornerRadius = 8.dp.toFloat(),
+                            minModulePx = 8,
+                        )
                     e.onNext(r)
                 }.subscribeOn(Schedulers.io())
                     .observeOn(AndroidSchedulers.mainThread())
@@ -146,7 +152,13 @@ class ContentQRView : ViewAnimator {
 
             qr.doOnPreDraw {
                 Observable.create<Pair<Bitmap, Int>> { e ->
-                    val r = destination.generateQRCode(220.dp, innerPadding = 40.dp, padding = 16.dp)
+                    val r = destination.generateQRCode(
+                        qrSize = 200.dp,
+                        padding = 10.dp,
+                        innerPadding = 45.dp,
+                        cornerRadius = 8.dp.toFloat(),
+                        minModulePx = 8,
+                    )
                     e.onNext(r)
                 }.subscribeOn(Schedulers.io())
                     .observeOn(AndroidSchedulers.mainThread())

@@ -397,7 +397,7 @@ fun PerpsMarketDetailPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 10.dp)
                     .padding(bottom = 80.dp)
             ) {
 
@@ -435,7 +435,7 @@ fun PerpsMarketDetailPage(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 if (currentPosition != null && market != null) {
                     val pnl = currentPosition.unrealizedPnl?.toBigDecimalOrNull() ?: BigDecimal.ZERO
@@ -474,12 +474,11 @@ fun PerpsMarketDetailPage(
                             PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT -> currentPosition.takeProfitPrice.orEmpty()
                             PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS -> currentPosition.stopLossPrice.orEmpty()
                         }
-                        val currentPrice = currentPosition.markPrice.orEmpty().ifBlank { currentPosition.entryPrice }
                         val requestMarginAmount = currentPosition.margin ?: currentPosition.openPayAmount.orEmpty()
                         PerpsTpSlBottomSheetDialogFragment.newInstance(
                             mode = mode,
                             price = existingPrice,
-                            currentPrice = currentPrice,
+                            currentPrice = market?.last,
                             isLong = currentPosition.side.equals("long", ignoreCase = true),
                             marketIconUrl = currentPosition.iconUrl.orEmpty(),
                             marketSymbol = currentPosition.tokenSymbol ?: "",
@@ -488,10 +487,9 @@ fun PerpsMarketDetailPage(
                             entryPrice = currentPosition.entryPrice,
                             marketId = currentPosition.marketId,
                             priceScale = currentPosition.priceScale,
-                            liquidationPrice = currentPosition.liquidationPrice,
+                            liquidationPrice = resolveTpSlLiquidationBound(currentPosition.liquidationPrice) ?: return,
                             positionQuantity = currentPosition.quantity,
-                            estimatedCloseFee = currentPosition.estimatedCloseFee,
-                            feeReferencePrice = currentPosition.markPrice.orEmpty().ifBlank { currentPosition.entryPrice },
+                            feeRate = currentPosition.feeRate,
                         ).setOnApply { value ->
                             val normalizedValue = value?.trim().orEmpty()
                             if (normalizedValue == existingPrice) return@setOnApply
@@ -548,16 +546,17 @@ fun PerpsMarketDetailPage(
                             },
                             layout = PerpsTpSlGuideCardLayout.DETAIL,
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     OpenPositionCard(
                         position = currentPosition,
+                        lastPrice = market?.last,
                         viewModel = viewModel,
                         onShare = {
                             onSharePosition(currentPosition)
                         },
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 val onLearnGuideClick: () -> Unit = {
@@ -587,7 +586,7 @@ fun PerpsMarketDetailPage(
                             onLearnClick = onLearnGuideClick,
                             onProClick = onProGuideClick,
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     MarketInfoCard(
                         market = market!!,
@@ -601,7 +600,7 @@ fun PerpsMarketDetailPage(
                 }
 
                 if (closedPositions.isNotEmpty() && market != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     ClosedPositionsSection(
                         positions = closedPositions,
                         onViewAll = {
@@ -625,7 +624,7 @@ fun PerpsMarketDetailPage(
                 }
 
                 if (currentPosition != null && market != null && showProGuide != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     PerpsDetailGuideCard(
                         showProGuide = showProGuide,
                         onLearnClick = onLearnGuideClick,
@@ -637,7 +636,7 @@ fun PerpsMarketDetailPage(
                     selectLocalizedMarketDescription(descriptions, Locale.getDefault().language)
                 }
                 if (!description.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     MarketAboutSection(description)
                 }
 
@@ -659,7 +658,7 @@ fun PerpsMarketDetailPage(
                     .fillMaxWidth()
                     .background(MixinAppTheme.colors.background)
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 20.dp, top = 20.dp)
+                    .padding(bottom = 16.dp, top = 16.dp)
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     PerpsBottomActionPlaceholder()
@@ -1397,6 +1396,7 @@ private fun TimeFrameSelector(
 @Composable
 private fun OpenPositionCard(
     position: PerpsPositionItem,
+    lastPrice: String?,
     viewModel: PerpetualViewModel,
     onShare: () -> Unit,
 ) {
@@ -1444,13 +1444,12 @@ private fun OpenPositionCard(
             PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT -> position.takeProfitPrice.orEmpty()
             PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS -> position.stopLossPrice.orEmpty()
         }
-        val currentPrice = position.markPrice.orEmpty().ifBlank { position.entryPrice }
         val requestMarginAmount = position.margin ?: position.openPayAmount.orEmpty()
 
         PerpsTpSlBottomSheetDialogFragment.newInstance(
             mode = mode,
             price = existingPrice,
-            currentPrice = currentPrice,
+            currentPrice = lastPrice,
             isLong = isLong,
             marketIconUrl = position.iconUrl.orEmpty(),
             marketSymbol = position.tokenSymbol ?: "",
@@ -1459,10 +1458,9 @@ private fun OpenPositionCard(
             entryPrice = position.entryPrice,
             marketId = position.marketId,
             priceScale = position.priceScale,
-            liquidationPrice = position.liquidationPrice,
+            liquidationPrice = resolveTpSlLiquidationBound(position.liquidationPrice) ?: return,
             positionQuantity = position.quantity,
-            estimatedCloseFee = position.estimatedCloseFee,
-            feeReferencePrice = position.markPrice.orEmpty().ifBlank { position.entryPrice },
+            feeRate = position.feeRate,
         ).setOnApply { value ->
             val normalizedValue = value?.trim().orEmpty()
             if (normalizedValue == existingPrice) {
@@ -1527,7 +1525,7 @@ private fun OpenPositionCard(
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Column {
             Row(
@@ -1590,7 +1588,7 @@ private fun OpenPositionCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Column {
             Row(
@@ -1643,7 +1641,7 @@ private fun OpenPositionCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Column {
             Row(
@@ -1724,7 +1722,7 @@ private fun OpenPositionCard(
         }
     }
 
-    Spacer(modifier = Modifier.height(16.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1738,7 +1736,7 @@ private fun OpenPositionCard(
             style = compactTextStyle,
             color = MixinAppTheme.colors.textMinor,
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = stringResource(R.string.Entry_Price).uppercase(),
             fontSize = 12.sp,
@@ -1754,7 +1752,7 @@ private fun OpenPositionCard(
             style = compactTextStyle,
             color = MixinAppTheme.colors.textPrimary,
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         CompactPerpsInfoLabel(
             text = stringResource(R.string.Liquidation_Price).uppercase(),
             compactTextStyle = compactTextStyle,
@@ -1790,7 +1788,7 @@ private fun OpenPositionCard(
                 color = MixinAppTheme.colors.textAssist,
             )
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         CompactPerpsInfoLabel(
             text = stringResource(R.string.perps_funding_payments).uppercase(),
             compactTextStyle = compactTextStyle,
@@ -1919,13 +1917,13 @@ private fun ClosedPositionsSection(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-            .padding(vertical = 16.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onViewAll)
-                .padding(horizontal = 16.dp),
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1943,8 +1941,6 @@ private fun ClosedPositionsSection(
                 modifier = Modifier.size(16.dp).offset(x = 4.dp)
             )
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
 
         var previousDate: String? = null
         displayPositions.forEach { order ->
