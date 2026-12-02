@@ -284,11 +284,14 @@ fun OpenPositionPage(
             .show(activity.supportFragmentManager, PerpetualGuideBottomSheetDialogFragment.TAG)
     }
 
+    val liquidationBound = resolveTpSlLiquidationBound(remoteLiquidationPrice)
+
     fun showTpSlBottomSheet(mode: PerpsTpSlBottomSheetDialogFragment.Mode) {
         if (!hasInputAmount || leverage < 1f) {
             showTpSlRequirements = true
             return
         }
+        if (isLiquidationLoading || liquidationBound == null) return
         val activity = context as? FragmentActivity ?: return
         PerpsTpSlBottomSheetDialogFragment.newInstance(
             mode = mode,
@@ -306,6 +309,8 @@ fun OpenPositionPage(
             entryPrice = null,
             marketId = currentMarket.marketId,
             priceScale = currentMarket.priceScale,
+            feeRate = currentMarket.feeRate,
+            liquidationPrice = liquidationBound,
         ).setOnApply { value ->
             if (mode == PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT) {
                 takeProfitPrice = value.orEmpty()
@@ -649,6 +654,7 @@ fun OpenPositionPage(
                         title = stringResource(R.string.Take_Profit),
                         value = takeProfitPrice.takeIf { it.isNotBlank() }?.let(::formatPerpsPrice),
                         valueColor = tpColor,
+                        enabled = !hasInputAmount || (!isLiquidationLoading && liquidationBound != null),
                         onClick = {
                             showTpSlBottomSheet(PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT)
                         },
@@ -661,6 +667,7 @@ fun OpenPositionPage(
                         title = stringResource(R.string.Stop_Loss),
                         value = stopLossPrice.takeIf { it.isNotBlank() }?.let(::formatPerpsPrice),
                         valueColor = slColor,
+                        enabled = !hasInputAmount || (!isLiquidationLoading && liquidationBound != null),
                         onClick = {
                             showTpSlBottomSheet(PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS)
                         },
@@ -782,6 +789,7 @@ fun OpenPositionPage(
                                         stopLossPrice = stopLossPrice.takeIf { it.isNotBlank() },
                                         liquidationPrice = displayLiquidationPrice,
                                         priceScale = m.priceScale,
+                                        feeRate = m.feeRate,
                                         payUrl = response.paymentUrl
                                     ).setOnDone {
                                             onOpenSuccess(m.marketId)
@@ -1040,13 +1048,14 @@ private fun PerpsActionRow(
     title: String,
     value: String?,
     valueColor: Color? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     onTipClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1055,7 +1064,7 @@ private fun PerpsActionRow(
             Text(
                 text = value ?: stringResource(R.string.Add),
                 fontSize = 14.sp,
-                color = if (value == null) MixinAppTheme.colors.accent else (valueColor ?: MixinAppTheme.colors.textPrimary),
+                color = if (!enabled) MixinAppTheme.colors.textAssist else if (value == null) MixinAppTheme.colors.accent else (valueColor ?: MixinAppTheme.colors.textPrimary),
             )
             Spacer(modifier = Modifier.width(4.dp))
             Icon(
