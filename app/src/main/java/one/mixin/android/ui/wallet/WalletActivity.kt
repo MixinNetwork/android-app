@@ -61,6 +61,12 @@ class WalletActivity : BlazeBaseActivity() {
 
         val destination = requireNotNull(intent.getSerializableExtraCompat(DESTINATION, Destination::class.java)) { "required destination can not be null" }
         when (destination) {
+            is Destination.WalletBalanceDetail -> {
+                navGraph.setStartDestination(R.id.wallet_balance_detail_fragment)
+                navController.setGraph(navGraph, Bundle().apply {
+                    putString(WalletBalanceDetailFragment.ARGS_SELECTED_CATEGORY, destination.selectedCategory)
+                })
+            }
             is Destination.Transactions -> {
                 navGraph.setStartDestination(R.id.transactions_fragment)
                 val token = requireNotNull(intent.getParcelableExtraCompat(ASSET, TokenItem::class.java)) { "required token can not be null" }
@@ -222,6 +228,7 @@ class WalletActivity : BlazeBaseActivity() {
     var routeProfile: RouteProfile? = null
 
     sealed class Destination : java.io.Serializable {
+        data class WalletBalanceDetail(val selectedCategory: String? = null) : Destination()
         object Transactions : Destination()
         object Search : Destination()
         object AddressBookDetail : Destination()

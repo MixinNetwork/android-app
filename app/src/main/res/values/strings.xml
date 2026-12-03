@@ -2782,4 +2782,5 @@
     <string name="network_fee_description">Network fees are transaction fees paid to miners or validators for processing and confirming transactions on the blockchain.</string>
     <string name="network_fee_charged_by">Network fees are charged by the %1$s network.</string>
     <string name="network_fee_independent_of_amount">Network fees are independent of the transfer amount.</string>
+    <string name="wallet_balance_no_data">No balance history available</string>
 </resources>

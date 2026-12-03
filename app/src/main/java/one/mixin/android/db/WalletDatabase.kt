@@ -17,6 +17,7 @@ import one.mixin.android.db.converter.Web3TypeConverters
 import one.mixin.android.db.datasource.RoomDatabaseCompat
 import one.mixin.android.db.datasource.execSQL
 import one.mixin.android.db.web3.SafeWalletsDao
+import one.mixin.android.db.web3.WalletBalanceHistoryDao
 import one.mixin.android.db.web3.WalletOutputDao
 import one.mixin.android.db.web3.Web3AddressDao
 import one.mixin.android.db.web3.Web3ChainDao
@@ -26,6 +27,7 @@ import one.mixin.android.db.web3.Web3TokensExtraDao
 import one.mixin.android.db.web3.Web3TransactionDao
 import one.mixin.android.db.web3.Web3WalletDao
 import one.mixin.android.db.web3.vo.SafeWallets
+import one.mixin.android.db.web3.vo.WalletBalanceHistory
 import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.db.web3.vo.Web3Chain
 import one.mixin.android.db.web3.vo.Web3RawTransaction
@@ -55,8 +57,9 @@ import kotlin.math.min
         Order::class,
         SafeWallets::class,
         WalletOutput::class,
+        WalletBalanceHistory::class,
     ],
-    version = 8,
+    version = 9,
 )
 @ColumnTypeConverters(Web3TypeConverters::class, AssetChangeListConverter::class)
 @DaoReturnTypeConverters(
@@ -127,6 +130,12 @@ abstract class WalletDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("CREATE TABLE IF NOT EXISTS `wallet_balance_histories` (`wallet_id` TEXT NOT NULL, `hour_at` INTEGER NOT NULL, `value_usd` TEXT NOT NULL, PRIMARY KEY(`wallet_id`, `hour_at`))")
+            }
+        }
+
         fun getDatabase(
             context: Context,
             identityNumber: String,
@@ -145,7 +154,7 @@ abstract class WalletDatabase : RoomDatabase() {
                             context,
                             WalletDatabase::class.java,
                             File(dir, Constants.DataBase.WEB3_DB_NAME).absolutePath,
-                        ).setDriver(ReportingAndroidSQLiteDriver("Wallet", 8))
+                        ).setDriver(ReportingAndroidSQLiteDriver("Wallet", 9))
                             .addCallback(
                             object : Callback() {
                                 override suspend fun onOpen(connection: SQLiteConnection) {
@@ -153,7 +162,7 @@ abstract class WalletDatabase : RoomDatabase() {
                                     connection.execSQL("PRAGMA synchronous = NORMAL")
                                 }
                             },
-                        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                             .enableMultiInstanceInvalidation()
                             .setQueryCoroutineContext(
                                 Executors.newFixedThreadPool(
@@ -184,6 +193,7 @@ abstract class WalletDatabase : RoomDatabase() {
     abstract fun walletOutputDao(): WalletOutputDao
     abstract fun orderDao(): OrderDao
     abstract fun safeWalletsDao(): SafeWalletsDao
+    abstract fun walletBalanceHistoryDao(): WalletBalanceHistoryDao
 
     override fun close() {
         super.close()

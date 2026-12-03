@@ -1,6 +1,7 @@
 package one.mixin.android.db.property
 
 import android.os.Build
+import com.google.gson.reflect.TypeToken
 import one.mixin.android.Constants.Account.Migration.PREF_MIGRATION_ATTACHMENT
 import one.mixin.android.Constants.Account.Migration.PREF_MIGRATION_BACKUP
 import one.mixin.android.Constants.Account.Migration.PREF_MIGRATION_COLLECTION
@@ -9,6 +10,7 @@ import one.mixin.android.Constants.Account.Migration.PREF_MIGRATION_TRANSCRIPT_A
 import one.mixin.android.Constants.Account.Migration.PREF_MIGRATION_TRANSCRIPT_ATTACHMENT_LAST
 import one.mixin.android.Constants.Account.PREF_BACKUP
 import one.mixin.android.Constants.Account.PREF_CASH_ACCOUNT
+import one.mixin.android.Constants.Account.PREF_EARN_ACCOUNTS
 import one.mixin.android.Constants.Account.PREF_CLEANUP_QUOTE_CONTENT
 import one.mixin.android.Constants.Account.PREF_CLEANUP_THUMB
 import one.mixin.android.Constants.Account.PREF_DUPLICATE_TRANSFER
@@ -23,6 +25,7 @@ import one.mixin.android.Constants.Download.ROAMING_DEFAULT
 import one.mixin.android.Constants.Download.WIFI_DEFAULT
 import one.mixin.android.MixinApplication
 import one.mixin.android.api.response.CashAccount
+import one.mixin.android.api.response.EarnProduct
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.PropertyDao
 import one.mixin.android.extension.defaultSharedPreferences
@@ -171,6 +174,26 @@ object PropertyHelper {
             val account = GsonHelper.customGson.fromJson(value, CashAccount::class.java) ?: return@runCatching null
             account.takeIf { it.balance.isNotBlank() && it.minAmount.isNotBlank() }
         }.getOrNull()
+    }
+
+    suspend fun updateEarnAccounts(products: List<EarnProduct>?) {
+        val value = runCatching {
+            products?.let { GsonHelper.customGson.toJson(it) }
+        }.getOrNull()
+        if (value == null) {
+            deleteKeyValue(PREF_EARN_ACCOUNTS)
+        } else {
+            updateKeyValue(PREF_EARN_ACCOUNTS, value)
+        }
+    }
+
+    suspend fun findEarnAccounts(): List<EarnProduct> {
+        val value = findValueByKey(PREF_EARN_ACCOUNTS, "")
+        if (value.isBlank()) return emptyList()
+        return runCatching {
+            val type = object : TypeToken<List<EarnProduct>>() {}.type
+            GsonHelper.customGson.fromJson<List<EarnProduct>>(value, type).orEmpty()
+        }.getOrDefault(emptyList())
     }
 
     @Suppress("UNCHECKED_CAST")

@@ -35,12 +35,20 @@ class CashRepository
             }
         }
 
+        suspend fun cachedEarnAccounts(): List<EarnProduct> =
+            PropertyHelper.findEarnAccounts()
+
         suspend fun earnAccounts(): MixinResponse<List<EarnProduct>> {
             userRepository.getBotPublicKey(MIXIN_EARN_USER_ID, false)
             val response = earnService.earnAccounts()
-            if (response.errorCode != ErrorHandler.AUTHENTICATION) return response
+            if (response.errorCode != ErrorHandler.AUTHENTICATION) {
+                if (response.isSuccess) PropertyHelper.updateEarnAccounts(response.data)
+                return response
+            }
 
             userRepository.getBotPublicKey(MIXIN_EARN_USER_ID, true)
-            return earnService.earnAccounts()
+            return earnService.earnAccounts().also {
+                if (it.isSuccess) PropertyHelper.updateEarnAccounts(it.data)
+            }
         }
     }

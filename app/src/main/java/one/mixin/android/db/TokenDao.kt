@@ -10,6 +10,7 @@ import androidx.room3.Update
 import kotlinx.coroutines.flow.Flow
 import one.mixin.android.Constants
 import one.mixin.android.db.BaseDao.Companion.ESCAPE_SUFFIX
+import one.mixin.android.db.web3.vo.AssetBalance
 import one.mixin.android.vo.PriceAndChange
 import one.mixin.android.vo.TokenEntry
 import one.mixin.android.vo.WalletHomeTokenSummary
@@ -184,6 +185,12 @@ interface TokenDao : BaseDao<Token> {
 
     @Query("SELECT a1.symbol, a1.icon_url AS iconUrl, COALESCE(ae.balance,'0') as balance, a1.price_usd AS priceUsd FROM tokens a1 LEFT JOIN tokens_extra ae ON ae.asset_id = a1.asset_id WHERE ae.balance > 0 AND (ae.hidden IS NULL OR ae.hidden = 0) AND $NOT_PRIMITIVE_ASSET ORDER BY COALESCE(ae.balance * a1.price_usd, 0) DESC, COALESCE(cast(ae.balance AS REAL), 0) DESC, cast(a1.price_usd AS REAL) DESC, a1.name ASC")
     suspend fun findUnifiedAssetItem(): List<UnifiedAssetItem>
+
+    @Query("SELECT a1.asset_id, COALESCE(ae.balance,'0') AS balance, a1.price_usd, a1.change_usd FROM tokens a1 LEFT JOIN tokens_extra ae ON ae.asset_id = a1.asset_id WHERE (ae.hidden IS NULL OR ae.hidden = 0) AND $NOT_PRIMITIVE_ASSET")
+    suspend fun findVisibleAssetBalances(): List<AssetBalance>
+
+    @Query("SELECT a1.asset_id, COALESCE(ae.balance,'0') AS balance, a1.price_usd, a1.change_usd FROM tokens a1 LEFT JOIN tokens_extra ae ON ae.asset_id = a1.asset_id WHERE a1.asset_id IN (:assetIds)")
+    suspend fun findAssetBalancesByIds(assetIds: List<String>): List<AssetBalance>
 
     @Query("SELECT asset_id FROM tokens WHERE asset_id = :id")
     fun checkExists(id: String): String?

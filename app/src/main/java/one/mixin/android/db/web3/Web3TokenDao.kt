@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import one.mixin.android.Constants
 import one.mixin.android.db.BaseDao
 import one.mixin.android.db.BaseDao.Companion.ESCAPE_SUFFIX
+import one.mixin.android.db.web3.vo.AssetBalance
 import one.mixin.android.db.web3.vo.Web3Token
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.vo.WalletHomeTokenSummary
@@ -40,6 +41,12 @@ interface Web3TokenDao : BaseDao<Web3Token> {
 
     @Query("SELECT t.symbol, t.icon_url AS iconUrl, t.amount AS balance, t.price_usd AS priceUsd FROM tokens t LEFT JOIN tokens_extra te ON t.asset_id = te.asset_id AND t.wallet_id = te.wallet_id WHERE t.amount * t.price_usd > 0 AND t.wallet_id = :walletId AND (te.hidden IS NULL OR te.hidden = 0) ORDER BY t.amount * t.price_usd")
     suspend fun findUnifiedAssetItem(walletId: String): List<UnifiedAssetItem>
+
+    @Query("SELECT t.asset_id, t.amount AS balance, t.price_usd, t.change_usd FROM tokens t LEFT JOIN tokens_extra te ON t.asset_id = te.asset_id AND t.wallet_id = te.wallet_id WHERE t.wallet_id = :walletId AND (te.hidden IS NULL OR te.hidden = 0)")
+    suspend fun findVisibleAssetBalances(walletId: String): List<AssetBalance>
+
+    @Query("SELECT t.asset_id, t.amount AS balance, t.price_usd, t.change_usd FROM tokens t WHERE t.wallet_id = :walletId AND t.asset_id IN (:assetIds)")
+    suspend fun findAssetBalancesByIds(walletId: String, assetIds: List<String>): List<AssetBalance>
 
     @Query("SELECT t.*, c.icon_url as chain_icon_url, c.name as chain_name, c.symbol as chain_symbol, te.hidden FROM tokens t LEFT JOIN chains c ON c.chain_id = t.chain_id LEFT JOIN tokens_extra te ON te.asset_id = t.asset_id AND te.wallet_id = t.wallet_id WHERE t.amount > 0 AND t.wallet_id = :walletId AND (te.hidden IS NULL OR te.hidden = 0)")
     suspend fun findAssetItemsWithBalance(walletId: String): List<Web3TokenItem>

@@ -87,6 +87,7 @@ fun AssetDashboardScreen(
     onWalletCardClick: (destination: WalletDestination) -> Unit,
     onAddWalletClick: () -> Unit,
     onAddressBookClick: () -> Unit,
+    onTotalBalanceClick: (selectedCategory: String?) -> Unit = {},
     onUpgradePlan: () -> Unit,
 ) {
     val viewModel: AssetDistributionViewModel = hiltViewModel()
@@ -273,7 +274,7 @@ fun AssetDashboardScreen(
                     .padding(bottom = homeNavigationInset())
             ) {
                 if (showTotalAssetsCard) {
-                    TotalAssetsCard(selectedCategory = selectedCategory)
+                    TotalAssetsCard(selectedCategory = selectedCategory, onClick = { onTotalBalanceClick(selectedCategory) })
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
@@ -309,7 +310,8 @@ fun AssetDashboardScreen(
                 if (selectedCategory == null) {
                     WalletCard(
                         destination = WalletDestination.Privacy,
-                        onClick = { onWalletCardClick.invoke(WalletDestination.Privacy) }
+                        onClick = { onWalletCardClick.invoke(WalletDestination.Privacy) },
+                        showTodayChange = true,
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                 }
@@ -339,7 +341,8 @@ fun AssetDashboardScreen(
                         WalletCard(
                             name = wallet.name,
                             destination = WalletDestination.Safe(wallet.id, wallet.isOwner(), wallet.safeChainId, wallet.safeUrl),
-                            onClick = { onWalletCardClick.invoke(WalletDestination.Safe(wallet.id, wallet.isOwner(), wallet.safeChainId, wallet.safeUrl)) }
+                            onClick = { onWalletCardClick.invoke(WalletDestination.Safe(wallet.id, wallet.isOwner(), wallet.safeChainId, wallet.safeUrl)) },
+                            showTodayChange = true,
                         )
                     } else if (wallet.isWatch()) {
                         WalletCard(
@@ -353,12 +356,14 @@ fun AssetDashboardScreen(
                             hasLocalPrivateKey = wallet.hasLocalPrivateKey,
                             destination = WalletDestination.Import(wallet.id, wallet.category),
                             onClick = { onWalletCardClick.invoke(WalletDestination.Import(wallet.id, wallet.category)) },
+                            showTodayChange = true,
                         )
                     } else {
                         WalletCard(
                             name = wallet.name,
                             destination = WalletDestination.Classic(wallet.id),
-                            onClick = { onWalletCardClick.invoke(WalletDestination.Classic(wallet.id)) }
+                            onClick = { onWalletCardClick.invoke(WalletDestination.Classic(wallet.id)) },
+                            showTodayChange = true,
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))

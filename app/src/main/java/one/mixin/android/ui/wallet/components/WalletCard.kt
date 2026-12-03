@@ -69,11 +69,13 @@ fun WalletCard(
     isSelectable: Boolean = false,
     isSelected: Boolean = false,
     viewModel: AssetDistributionViewModel = hiltViewModel(),
-    topArrow: Boolean = true
+    topArrow: Boolean = true,
+    showTodayChange: Boolean = false,
 ) {
     var web3TokenTotalBalance by remember { mutableStateOf<BigDecimal?>(null) }
     var tokenTotalBalance by remember { mutableStateOf<BigDecimal?>(null) }
     var assets by remember { mutableStateOf<List<AssetDistribution>?>(null) }
+    var todayChange by remember { mutableStateOf<Pair<BigDecimal, BigDecimal>?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -140,6 +142,17 @@ fun WalletCard(
                 tokenTotalBalance = viewModel.getTokenTotalBalance()
                 assets = viewModel.getTokenDistribution()
             }
+        }
+    }
+
+    LaunchedEffect(refreshTrigger, showTodayChange) {
+        if (!showTodayChange) return@LaunchedEffect
+        todayChange = when (destination) {
+            is WalletDestination.Privacy -> viewModel.getWalletTodayChange(null)
+            is WalletDestination.Classic -> viewModel.getWalletTodayChange(destination.walletId)
+            is WalletDestination.Import -> if (hasLocalPrivateKey) viewModel.getWalletTodayChange(destination.walletId) else null
+            is WalletDestination.Safe -> viewModel.getWalletTodayChange(destination.walletId)
+            else -> null
         }
     }
 
@@ -321,6 +334,10 @@ fun WalletCard(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(Fiats.getAccountCurrencyAppearance(), color = MixinAppTheme.colors.textAssist, fontSize = 12.sp)
+                    todayChange?.let { (change, percentage) ->
+                        Spacer(modifier = Modifier.width(4.dp))
+                        TodayChangeText(change, percentage, showToday = false)
+                    }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 if (assets == null) {

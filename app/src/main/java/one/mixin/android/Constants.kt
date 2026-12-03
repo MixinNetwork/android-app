@@ -114,6 +114,7 @@ object Constants {
         const val PREF_CASH_BOT_PK = "pref_cash_bot_pk"
         const val PREF_EARN_BOT_PK = "pref_earn_bot_pk"
         const val PREF_CASH_ACCOUNT = "pref_cash_account"
+        const val PREF_EARN_ACCOUNTS = "pref_earn_accounts"
 
         const val PREF_REFERRAL_BOT_PK = "pref_referral_bot_pk"
 

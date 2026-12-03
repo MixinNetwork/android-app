@@ -13,9 +13,13 @@ import one.mixin.android.R
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.db.web3.vo.isOwner
 import one.mixin.android.repository.TokenRepository
+import one.mixin.android.repository.WalletBalanceCalculator
+import one.mixin.android.repository.WalletBalanceHistoryRepository
 import one.mixin.android.repository.Web3Repository
+import one.mixin.android.session.Session
 import one.mixin.android.vo.WalletCategory
 import one.mixin.android.vo.safe.UnifiedAssetItem
+import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
 import javax.inject.Inject
@@ -24,7 +28,8 @@ import javax.inject.Inject
 @HiltViewModel
 class AssetDistributionViewModel @Inject constructor(
     private val tokenRepository: TokenRepository,
-    private val web3Repository: Web3Repository
+    private val web3Repository: Web3Repository,
+    private val walletBalanceHistoryRepository: WalletBalanceHistoryRepository,
 ) : ViewModel() {
 
     private val _wallets = MutableStateFlow<List<WalletItem>>(emptyList())
@@ -41,14 +46,7 @@ class AssetDistributionViewModel @Inject constructor(
     }
 
     suspend fun getTokenDistribution(excludeWeb3: Boolean = false, selectedCategory: String? = null): List<AssetDistribution> = withContext(Dispatchers.IO) {
-        val walletIds = when (selectedCategory) {
-            null -> _wallets.value.filter { it.hasLocalPrivateKey && it.category != WalletCategory.MIXIN_SAFE.value }.map { it.id }
-            WalletCategory.MIXIN_SAFE.value -> _wallets.value.filter { it.category == WalletCategory.MIXIN_SAFE.value && it.isOwner()}.map { it.id }
-            WalletCategory.CLASSIC.value -> _wallets.value.filter { it.category == WalletCategory.CLASSIC.value }.map { it.id }
-            "import" -> _wallets.value.filter { it.category == WalletCategory.IMPORTED_PRIVATE_KEY.value || it.category == WalletCategory.IMPORTED_MNEMONIC.value }.map { it.id }
-            "watch" -> _wallets.value.filter { it.category == WalletCategory.WATCH_ADDRESS.value }.map { it.id }
-            else -> wallets.value.filter { it.hasLocalPrivateKey && it.category != WalletCategory.MIXIN_SAFE.value }.map { it.id }
-        }
+        val walletIds = walletIds(selectedCategory)
         val web3Tokens = if (excludeWeb3) emptyList() else web3Repository.allWeb3Tokens(walletIds)
         val tokens = if (selectedCategory == null) tokenRepository.findUnifiedAssetItem() else emptyList()
 
@@ -130,14 +128,7 @@ class AssetDistributionViewModel @Inject constructor(
     }
 
     suspend fun getTokenTotalBalance(excludeWeb3: Boolean = false, selectedCategory: String? = null): BigDecimal = withContext(Dispatchers.IO) {
-        val walletIds = when (selectedCategory) {
-            null -> _wallets.value.filter { it.hasLocalPrivateKey && it.category != WalletCategory.MIXIN_SAFE.value }.map { it.id }
-            WalletCategory.MIXIN_SAFE.value -> _wallets.value.filter { it.category == WalletCategory.MIXIN_SAFE.value && it.isOwner()}.map { it.id }
-            WalletCategory.CLASSIC.value -> _wallets.value.filter { it.category == WalletCategory.CLASSIC.value }.map { it.id }
-            "import" -> _wallets.value.filter { it.category == WalletCategory.IMPORTED_PRIVATE_KEY.value || it.category == WalletCategory.IMPORTED_MNEMONIC.value }.map { it.id }
-            "watch" -> _wallets.value.filter { it.category == WalletCategory.WATCH_ADDRESS.value }.map { it.id }
-            else -> wallets.value.filter { it.hasLocalPrivateKey && it.category != WalletCategory.MIXIN_SAFE.value }.map { it.id }
-        }
+        val walletIds = walletIds(selectedCategory)
         val web3Tokens = if (excludeWeb3) emptyList() else web3Repository.allWeb3Tokens(walletIds)
         val tokens = if (selectedCategory == null) tokenRepository.findUnifiedAssetItem() else emptyList()
 
@@ -145,7 +136,69 @@ class AssetDistributionViewModel @Inject constructor(
         unifiedAssets.addAll(tokens)
         unifiedAssets.addAll(web3Tokens)
 
-        unifiedAssets.sumOf { calculateValue(it) }
+        val privacyWalletId = Session.getAccountId()
+        val positionWalletIds = (if (excludeWeb3) emptyList() else walletIds) + listOfNotNull(privacyWalletId.takeIf { selectedCategory == null })
+        val positionUsd = walletBalanceHistoryRepository.openPositionValueUsd(positionWalletIds, privacyWalletId)
+        val privacyEarnAndCashUsd = if (selectedCategory == null && privacyWalletId != null) {
+            walletBalanceHistoryRepository.privacyEarnAndCashValueUsd(privacyWalletId)
+        } else {
+            BigDecimal.ZERO
+        }
+
+        unifiedAssets.sumOf { calculateValue(it) } + positionUsd + privacyEarnAndCashUsd
+    }
+
+    suspend fun getBalanceHistory(selectedCategory: String? = null): List<Float> = withContext(Dispatchers.IO) {
+        val privacyWalletId = Session.getAccountId()
+        val walletIds = trackedWalletIds(selectedCategory, privacyWalletId)
+        if (walletIds.isEmpty()) return@withContext emptyList()
+        try {
+            walletBalanceHistoryRepository.syncHistories(walletIds, privacyWalletId)
+        } catch (e: Exception) {
+            Timber.e(e)
+        }
+        val histories = walletBalanceHistoryRepository.histories(walletIds)
+        val values = WalletBalanceCalculator.aggregateHistories(histories).map { it.valueUsd.toFloat() }
+        if (values.any { it > 0f }) values else emptyList()
+    }
+
+    /**
+     * Returns today's value change in USD and its percentage, or null when there is no balance.
+     */
+    suspend fun getTodayChange(selectedCategory: String? = null): Pair<BigDecimal, BigDecimal>? = withContext(Dispatchers.IO) {
+        val privacyWalletId = Session.getAccountId()
+        val walletIds = trackedWalletIds(selectedCategory, privacyWalletId)
+        if (walletIds.isEmpty()) return@withContext null
+        val (change, total) = walletBalanceHistoryRepository.todayChange(walletIds, privacyWalletId)
+        WalletBalanceCalculator.todayChangeWithPercentage(change, total)
+    }
+
+    /**
+     * Today's change of a single wallet; a null walletId means the privacy wallet.
+     */
+    suspend fun getWalletTodayChange(walletId: String?): Pair<BigDecimal, BigDecimal>? = withContext(Dispatchers.IO) {
+        val privacyWalletId = Session.getAccountId()
+        val id = walletId ?: privacyWalletId ?: return@withContext null
+        val (change, total) = walletBalanceHistoryRepository.todayChange(listOf(id), privacyWalletId)
+        WalletBalanceCalculator.todayChangeWithPercentage(change, total)
+    }
+
+    private fun trackedWalletIds(selectedCategory: String?, privacyWalletId: String?): List<String> = when (selectedCategory) {
+        null -> _wallets.value.filter { it.hasLocalPrivateKey && it.category != WalletCategory.MIXIN_SAFE.value }.map { it.id } + listOfNotNull(privacyWalletId)
+        WalletCategory.MIXIN_SAFE.value -> _wallets.value.filter { it.category == WalletCategory.MIXIN_SAFE.value && it.isOwner() }.map { it.id }
+        WalletCategory.CLASSIC.value -> _wallets.value.filter { it.category == WalletCategory.CLASSIC.value }.map { it.id }
+        "import" -> _wallets.value.filter { (it.category == WalletCategory.IMPORTED_PRIVATE_KEY.value || it.category == WalletCategory.IMPORTED_MNEMONIC.value) && it.hasLocalPrivateKey }.map { it.id }
+        "watch" -> emptyList()
+        else -> _wallets.value.filter { it.hasLocalPrivateKey && it.category != WalletCategory.MIXIN_SAFE.value }.map { it.id } + listOfNotNull(privacyWalletId)
+    }
+
+    private fun walletIds(selectedCategory: String?): List<String> = when (selectedCategory) {
+        null -> _wallets.value.filter { it.hasLocalPrivateKey && it.category != WalletCategory.MIXIN_SAFE.value }.map { it.id }
+        WalletCategory.MIXIN_SAFE.value -> _wallets.value.filter { it.category == WalletCategory.MIXIN_SAFE.value && it.isOwner()}.map { it.id }
+        WalletCategory.CLASSIC.value -> _wallets.value.filter { it.category == WalletCategory.CLASSIC.value }.map { it.id }
+        "import" -> _wallets.value.filter { it.category == WalletCategory.IMPORTED_PRIVATE_KEY.value || it.category == WalletCategory.IMPORTED_MNEMONIC.value }.map { it.id }
+        "watch" -> _wallets.value.filter { it.category == WalletCategory.WATCH_ADDRESS.value }.map { it.id }
+        else -> wallets.value.filter { it.hasLocalPrivateKey && it.category != WalletCategory.MIXIN_SAFE.value }.map { it.id }
     }
 
     private fun calculateValue(item: UnifiedAssetItem): BigDecimal {
@@ -158,7 +211,8 @@ class AssetDistributionViewModel @Inject constructor(
 
     suspend fun getWeb3TokenTotalBalance(walletId: String): BigDecimal = withContext(Dispatchers.IO) {
         val tokens = web3Repository.findUnifiedAssetItem(walletId)
-        tokens.sumOf { calculateValue(it) }
+        val positionUsd = walletBalanceHistoryRepository.openPositionValueUsd(listOf(walletId), Session.getAccountId())
+        tokens.sumOf { calculateValue(it) } + positionUsd
     }
 
     suspend fun getWeb3TokenDistribution(walletId: String): List<AssetDistribution> = withContext(Dispatchers.IO) {

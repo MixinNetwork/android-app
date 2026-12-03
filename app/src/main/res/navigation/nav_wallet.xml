@@ -6,6 +6,16 @@
     app:startDestination="@+id/transactions_fragment">
 
     <fragment
+        android:id="@+id/wallet_balance_detail_fragment"
+        android:name="one.mixin.android.ui.wallet.WalletBalanceDetailFragment">
+        <argument
+            android:name="args_selected_category"
+            android:defaultValue="@null"
+            app:argType="string"
+            app:nullable="true" />
+    </fragment>
+
+    <fragment
         android:id="@+id/address_book_fragment"
         android:name="one.mixin.android.ui.address.AddressBookFragment">
         <action

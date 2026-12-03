@@ -84,6 +84,9 @@ fun LineChart(
     type: String? = null,
     onHighlightChange: ((Int) -> Unit)? = null,
     showMinMaxMarkers: Boolean = onHighlightChange != null,
+    smooth: Boolean = true,
+    valueFormatter: ((Float) -> String)? = null,
+    isRisingOverride: Boolean? = null,
 ) {
     val (dataPoints, minIndex, maxIndex) = normalizeValues(dataPointsData, normalizedMaxRange = if (showMinMaxMarkers) null else 1f)
     MixinAppTheme {
@@ -93,7 +96,7 @@ fun LineChart(
         val context = LocalContext.current
         val quoteColorPref = context.defaultSharedPreferences
             .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
-        val isRising = dataPointsData.isEmpty() || dataPointsData.last() >= dataPointsData.first()
+        val isRising = isRisingOverride ?: (dataPointsData.isEmpty() || dataPointsData.last() >= dataPointsData.first())
         val color = if (isRising != quoteColorPref) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         val textColor = if (isRising != quoteColorPref) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         val circleColor = MixinAppTheme.colors.background
@@ -107,10 +110,11 @@ fun LineChart(
                 .then(if (onHighlightChange != null) {
                     Modifier
                         .pointerInput(Unit) {
-                            detectDragGestures(onDragEnd = {
+                            val clearHighlight: () -> Unit = {
                                 highlightPointIndex = -1
-                                onHighlight?.invoke(highlightPointIndex)
-                            }) { change, _ ->
+                                onHighlight?.invoke(-1)
+                            }
+                            detectDragGestures(onDragEnd = clearHighlight, onDragCancel = clearHighlight) { change, _ ->
                                 if (pointCount < 2 || size.width == 0) return@detectDragGestures
                                 val spacing = size.width.toFloat() / (pointCount - 1)
                                 val draggedIndex = (change.position.x.div(spacing)).toInt()
@@ -160,11 +164,18 @@ fun LineChart(
                             val y2 = size.height * dataPoints[i + 1]
                             val controlX = (x1 + x2) / 2
                             if (index == -1 || i <= index) {
-                                pathBefore.cubicTo(controlX, y1, controlX, y2, x2, y2)
-                                gradientPath.cubicTo(controlX, y1, controlX, y2, x2, y2)
+                                if (smooth) {
+                                    pathBefore.cubicTo(controlX, y1, controlX, y2, x2, y2)
+                                    gradientPath.cubicTo(controlX, y1, controlX, y2, x2, y2)
+                                } else {
+                                    pathBefore.lineTo(x2, y2)
+                                    gradientPath.lineTo(x2, y2)
+                                }
                                 if (i == index) pathAfter.moveTo(x2, y2)
-                            } else {
+                            } else if (smooth) {
                                 pathAfter.cubicTo(controlX, y1, controlX, y2, x2, y2)
+                            } else {
+                                pathAfter.lineTo(x2, y2)
                             }
                         }
 
@@ -239,13 +250,13 @@ fun LineChart(
                     val minYPosition = chartHeight * dataPoints[minIndex]
                     val maxXPosition = maxIndex * spacing
                     val maxYPosition = chartHeight * dataPoints[maxIndex]
-                    val minText = BigDecimal(dataPointsData[minIndex].toDouble()).multiply(BigDecimal(Fiats.getRate())).marketPriceFormat()
-                    val maxText = BigDecimal(dataPointsData[maxIndex].toDouble()).multiply(BigDecimal(Fiats.getRate())).marketPriceFormat()
+                    fun formatValue(value: Float) = valueFormatter?.invoke(value)
+                        ?: "${Fiats.getSymbol()}${BigDecimal(value.toDouble()).multiply(BigDecimal(Fiats.getRate())).marketPriceFormat()}"
                     // Measure min text
                     val minTextPlaceable = subcompose("min-text") {
                         Text(
                             modifier = Modifier.padding(top = 2.dp),
-                            text = "${Fiats.getSymbol()}$minText",
+                            text = formatValue(dataPointsData[minIndex]),
                             style = TextStyle(
                                 fontSize = 12.sp,
                                 lineHeight = 12.sp,
@@ -258,7 +269,7 @@ fun LineChart(
                     val maxTextPlaceable = subcompose("max-text") {
                         Text(
                             modifier = Modifier.padding(bottom = 2.dp),
-                            text = "${Fiats.getSymbol()}$maxText",
+                            text = formatValue(dataPointsData[maxIndex]),
                             style = TextStyle(
                                 fontSize = 12.sp,
                                 lineHeight = 12.sp,
@@ -372,9 +383,9 @@ fun LineChart(
 private fun formatTimestamp(unix: Long, type: String?): String {
     val date = Date(unix)
     return when (type) {
-        "1D" -> SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
+        "1H", "1D" -> SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
         "1W", "1M" -> SimpleDateFormat("M/d, HH:mm", Locale.getDefault()).format(date)
-        "1Y", "ALL" -> SimpleDateFormat("M/d, yyyy", Locale.getDefault()).format(date)
-        else -> "Invalid type"
+        "1Y", "ALL", "All" -> SimpleDateFormat("M/d, yyyy", Locale.getDefault()).format(date)
+        else -> SimpleDateFormat("M/d, HH:mm", Locale.getDefault()).format(date)
     }
 }

@@ -286,6 +286,9 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
             }
             compose.setContent {
                 AssetDashboardScreen(
+                    onTotalBalanceClick = { category ->
+                        WalletActivity.show(requireActivity(), WalletActivity.Destination.WalletBalanceDetail(category))
+                    },
                     onWalletCardClick = ::handleWalletCardClick,
                     onAddWalletClick = ::handleAddWalletClick,
                     onAddressBookClick = {

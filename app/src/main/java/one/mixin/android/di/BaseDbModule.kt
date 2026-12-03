@@ -12,6 +12,7 @@ import one.mixin.android.db.Web3PropertyDao
 import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.pending.PendingDatabase
 import one.mixin.android.db.web3.SafeWalletsDao
+import one.mixin.android.db.web3.WalletBalanceHistoryDao
 import one.mixin.android.db.web3.WalletOutputDao
 import one.mixin.android.db.web3.Web3AddressDao
 import one.mixin.android.db.web3.Web3ChainDao
@@ -157,4 +158,6 @@ internal object BaseDbModule {
     fun provideSafeWalletsDao(db: WalletDatabase): SafeWalletsDao = db.safeWalletsDao()
     @Provides
     fun provideWalletOutputDao(db: WalletDatabase): WalletOutputDao = db.walletOutputDao()
+    @Provides
+    fun provideWalletBalanceHistoryDao(db: WalletDatabase): WalletBalanceHistoryDao = db.walletBalanceHistoryDao()
 }
