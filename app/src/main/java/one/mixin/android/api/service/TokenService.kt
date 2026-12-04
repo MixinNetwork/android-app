@@ -1,6 +1,7 @@
 package one.mixin.android.api.service
 
 import one.mixin.android.api.MixinResponse
+import one.mixin.android.api.request.TickersRequest
 import one.mixin.android.api.request.TransferRequest
 import one.mixin.android.api.response.PaymentResponse
 import one.mixin.android.api.response.WithdrawalResponse
@@ -98,6 +99,11 @@ interface TokenService {
         @Query("asset") assetId: String,
         @Query("offset") offset: String? = null,
     ): MixinResponse<Ticker>
+
+    @POST("network/tickers")
+    suspend fun tickers(
+        @Body request: TickersRequest,
+    ): MixinResponse<List<Ticker>>
 
     @GET("network/chains")
     suspend fun getChains(): MixinResponse<List<Chain>>

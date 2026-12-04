@@ -53,6 +53,7 @@ data class WalletHomeState(
     val showBuyBadge: Boolean = false,
     val showSwapBadge: Boolean = false,
     val showImportSafetyFooter: Boolean = true,
+    val todayPnl: WalletHomeTodayPnl? = null,
 )
 
 data class WalletHomePositionSummary(

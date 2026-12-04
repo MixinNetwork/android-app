@@ -26,6 +26,7 @@ import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.RxBus
 import one.mixin.android.api.MixinResponse
+import one.mixin.android.vo.Ticker
 import one.mixin.android.api.request.RouteTickerRequest
 import one.mixin.android.api.request.web3.WalletRequest
 import one.mixin.android.api.response.CashAccount
@@ -352,6 +353,9 @@ internal constructor(
         assetId: String,
         offset: String?,
     ) = tokenRepository.ticker(assetId, offset)
+
+    suspend fun tickers(assetIds: List<String>, offset: String): MixinResponse<List<Ticker>> =
+        tokenRepository.tickers(assetIds, offset)
 
     suspend fun ticker(tickerRequest: RouteTickerRequest): MixinResponse<RouteTickerResponse> =
         tokenRepository.ticker(tickerRequest)

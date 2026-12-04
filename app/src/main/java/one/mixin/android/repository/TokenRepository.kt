@@ -23,6 +23,7 @@ import one.mixin.android.Constants.SAFE_PUBLIC_KEY
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.api.MixinResponse
+import one.mixin.android.vo.Ticker
 import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.request.AddressRequest
 import one.mixin.android.api.request.DepositEntryRequest
@@ -30,6 +31,7 @@ import one.mixin.android.api.request.GhostKeyRequest
 import one.mixin.android.api.request.Pin
 import one.mixin.android.api.request.RampWebUrlRequest
 import one.mixin.android.api.request.RouteTickerRequest
+import one.mixin.android.api.request.TickersRequest
 import one.mixin.android.api.request.TransactionRequest
 import one.mixin.android.api.request.TransferRequest
 import one.mixin.android.api.request.web3.Web3RawTransactionRequest
@@ -835,6 +837,11 @@ class TokenRepository
             assetId: String,
             offset: String?,
         ) = tokenService.ticker(assetId, offset)
+
+        suspend fun tickers(
+            assetIds: List<String>,
+            offset: String,
+        ): MixinResponse<List<Ticker>> = tokenService.tickers(TickersRequest(assetIds, offset))
 
         suspend fun ticker(tickerRequest: RouteTickerRequest): MixinResponse<RouteTickerResponse> =
             routeService.ticker(tickerRequest)

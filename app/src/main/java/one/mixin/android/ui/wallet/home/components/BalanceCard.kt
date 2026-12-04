@@ -180,13 +180,38 @@ internal fun BalanceCard(
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = "${state.btcTotal} BTC",
-            color = MixinAppTheme.colors.textRemarks,
-            fontSize = 13.sp,
-            lineHeight = 13.sp,
-            style = compactTextStyle,
-        )
+        val todayPnl = state.todayPnl
+        if (todayPnl == null) {
+            Text(
+                text = "${state.btcTotal} BTC",
+                color = MixinAppTheme.colors.textRemarks,
+                fontSize = 13.sp,
+                lineHeight = 13.sp,
+                style = compactTextStyle,
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${todayPnl.changeAmountText} ${todayPnl.changePercentText}",
+                    color = when (todayPnl.isPositive) {
+                        true -> if (state.quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
+                        false -> if (state.quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+                        null -> MixinAppTheme.colors.textRemarks
+                    },
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    style = compactTextStyle,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.Today),
+                    color = MixinAppTheme.colors.textRemarks,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    style = compactTextStyle,
+                )
+            }
+        }
         state.watchIndicator?.let {
             Spacer(modifier = Modifier.height(28.dp))
             WatchIndicator(
