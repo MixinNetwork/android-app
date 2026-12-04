@@ -23,6 +23,7 @@ import one.mixin.android.extension.buildAmountSymbol
 import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.formatTransactionHash
 import one.mixin.android.extension.fullDate
+import one.mixin.android.extension.isTransactionHashLike
 import one.mixin.android.extension.navigate
 import one.mixin.android.extension.navigateUp
 import one.mixin.android.extension.numberFormat
@@ -31,10 +32,13 @@ import one.mixin.android.extension.priceFormat2
 import one.mixin.android.extension.textColor
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
+import one.mixin.android.session.Session
+import one.mixin.android.ui.common.showUserBottom
 import one.mixin.android.ui.home.inscription.InscriptionActivity
 import one.mixin.android.vo.Fiats
 import one.mixin.android.vo.SnapshotItem
 import one.mixin.android.vo.Ticker
+import one.mixin.android.vo.notMessengerUser
 import one.mixin.android.vo.safe.SafeSnapshotType
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.widget.linktext.RoundBackgroundColorSpan
@@ -62,7 +66,7 @@ interface TransactionInterface {
                         contentBinding.avatarVa.setOnClickListener {
                             clickAvatar(fragment, asset, snapshot.inscriptionHash)
                         }
-                        updateUI(fragment, contentBinding, asset, snapshot)
+                        updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, asset, snapshot)
                         fetchThatTimePrice(
                             fragment,
                             lifecycleScope,
@@ -88,7 +92,7 @@ interface TransactionInterface {
             contentBinding.avatarVa.setOnClickListener {
                 clickAvatar(fragment, tokenItem, snapshotItem.inscriptionHash)
             }
-            updateUI(fragment, contentBinding, tokenItem, snapshotItem)
+            updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, tokenItem, snapshotItem)
             fetchThatTimePrice(
                 fragment,
                 lifecycleScope,
@@ -285,12 +289,22 @@ interface TransactionInterface {
     private fun updateUI(
         fragment: Fragment,
         contentBinding: FragmentTransactionBinding,
+        lifecycleScope: CoroutineScope,
+        walletViewModel: WalletViewModel,
         asset: TokenItem,
         snapshot: SnapshotItem,
     ) {
         if (checkDestroyed(fragment)) return
 
         contentBinding.apply {
+            fromUserItem.tag = snapshot
+            fromUserItem.isVisible = false
+            fromUserItem.setOnClickListener(null)
+            fromTv.isVisible = true
+            fromTv.text = null
+            fromTv.textColor = fromTv.context.colorFromAttribute(R.attr.text_primary)
+            fromTitle.setText(R.string.From)
+
             val amountVal = snapshot.amount.toFloatOrNull()
             val isPositive = if (amountVal == null) false else amountVal > 0
             if (snapshot.inscriptionHash.isNullOrEmpty()) {
@@ -363,21 +377,29 @@ interface TransactionInterface {
             val type = snapshot.simulateType()
             when (type) {
                 SafeSnapshotType.snapshot -> {
+                    val opponentId = snapshot.opponentId
+                    fromTitle.setText(if (isPositive) R.string.From else R.string.To)
                     fromTv.text =
-                        if (snapshot.opponentId.isBlank()) {
+                        if (opponentId.isBlank()) {
                             fromTv.textColor = fromTv.context.colorFromAttribute(R.attr.text_assist)
                             "N/A"
-                        } else if (!snapshot.opponentFullName.isNullOrBlank()){
-                            fromTv.textColor = fromTv.context.colorFromAttribute(R.attr.text_primary)
-                            snapshot.opponentFullName
                         } else {
-                            fromTv.textColor = fromTv.context.colorFromAttribute(R.attr.text_primary)
-                            snapshot.opponentId
+                            snapshot.opponentFullName?.takeIf { it.isNotBlank() } ?: opponentId
                         }
-                    if (isPositive) {
-                        fromTitle.text = fragment.getString(R.string.From)
-                    } else {
-                        fromTitle.text = fragment.getString(R.string.To)
+                    if (opponentId.isNotBlank() && !opponentId.startsWith("XIN", ignoreCase = true) && !opponentId.isTransactionHashLike()) {
+                        lifecycleScope.launch {
+                            val user = walletViewModel.refreshUser(opponentId) ?: return@launch
+                            if (checkDestroyed(fragment) || fromUserItem.tag !== snapshot || user.notMessengerUser()) return@launch
+
+                            fromUserItem.setContent(user)
+                            fromUserItem.setOnClickListener {
+                                if (user.userId != Session.getAccountId()) {
+                                    showUserBottom(fragment.parentFragmentManager, user)
+                                }
+                            }
+                            fromTv.isVisible = false
+                            fromUserItem.isVisible = true
+                        }
                     }
                 }
                 SafeSnapshotType.pending -> {
@@ -469,7 +491,7 @@ interface TransactionInterface {
             lifecycleScope.launch {
                 walletViewModel.refreshSnapshot(snapshot.snapshotId)?.let {
                     it.label = snapshot.label // Saving temporary variables
-                    updateUI(fragment, contentBinding, asset, it)
+                    updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, asset, it)
                 }
             }
         }
