@@ -389,7 +389,7 @@ interface TransactionInterface {
                         }
                     if (opponentId.isNotBlank() && !opponentId.startsWith("XIN", ignoreCase = true) && !opponentId.isTransactionHashLike()) {
                         lifecycleScope.launch {
-                            val user = walletViewModel.refreshUser(opponentId) ?: return@launch
+                            val user = walletViewModel.refreshUser(opponentId, quiet = true) ?: return@launch
                             if (checkDestroyed(fragment) || fromUserItem.tag !== snapshot || user.notMessengerUser()) return@launch
 
                             fromUserItem.setContent(user)

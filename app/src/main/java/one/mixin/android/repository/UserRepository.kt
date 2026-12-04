@@ -127,7 +127,10 @@ class UserRepository
             }
         }
 
-        suspend fun refreshUser(id: String): User? {
+        suspend fun refreshUser(
+            id: String,
+            quiet: Boolean = false,
+        ): User? {
             val user = userDao.suspendFindUserById(id)
             if (user != null) return user
 
@@ -141,6 +144,8 @@ class UserRepository
                         return@handleMixinResponse u
                     }
                 },
+                failureBlock = { quiet },
+                exceptionBlock = { quiet },
             )
         }
 

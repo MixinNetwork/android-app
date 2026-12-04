@@ -68,7 +68,7 @@ class TransferReceiverItem : LinearLayout {
                     marginEnd = dp4
                 }
             }
-            name.setName(user, "${user.fullName} (${user.identityNumber})")
+            name.setName(user, user.fullName?.takeIf { it.isNotBlank() }?.let { "$it (${user.identityNumber})" } ?: user.identityNumber)
             userAvatar.setInfo(user.fullName, user.avatarUrl, user.userId)
         }
     }
