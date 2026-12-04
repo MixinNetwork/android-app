@@ -42,9 +42,9 @@ class WalletConnectBottomSheetViewModel
             }
         }
 
-        suspend fun getV2SessionRequest(topic: String): Wallet.Model.SessionRequest? {
+        suspend fun getV2SessionRequest(topic: String, requestId: Long?): Wallet.Model.SessionRequest? {
             return withContext(Dispatchers.IO) {
-                WalletConnectV2.getSessionRequest(topic)
+                WalletConnectV2.getSessionRequest(topic, requestId)
             }
         }
 
@@ -59,10 +59,13 @@ class WalletConnectBottomSheetViewModel
             context: Context,
             pin: String,
             chainId: String,
+            walletId: String,
         ): ByteArray {
             val result = tip.getOrRecoverTipPriv(context, pin)
             val spendKey = tip.getSpendPrivFromEncryptedSalt(tip.getMnemonicFromEncryptedPreferences(context), tip.getEncryptedSalt(context), pin, result.getOrThrow())
-            return requireNotNull(CryptoWalletHelper.getWeb3PrivateKey(context, spendKey, chainId))
+            return Web3Signer.withSigningWallet(walletId) {
+                requireNotNull(CryptoWalletHelper.getWeb3PrivateKey(context, spendKey, chainId))
+            }
         }
 
         suspend fun verifyPin(
@@ -74,6 +77,23 @@ class WalletConnectBottomSheetViewModel
         }
 
         suspend fun refreshAsset(assetId: String) = assetRepo.refreshAsset(assetId)
+
+        suspend fun findWalletById(walletId: String) =
+            withContext(Dispatchers.IO) {
+                if (walletId.isBlank()) null else web3Repository.findWalletById(walletId)
+            }
+
+        suspend fun selectDappWallet(walletId: String) = web3Repository.selectDappWallet(walletId)
+
+        suspend fun resolveSessionWalletId(topic: String): String? = withContext(Dispatchers.IO) {
+            val session = WalletConnectV2.getListOfActiveSessions().firstOrNull { it.topic == topic } ?: return@withContext null
+            WalletConnectV2.resolveSessionWalletId(session, web3Repository::walletIdsForDappAccount)
+        }
+
+        suspend fun getAddresses(walletId: String) =
+            withContext(Dispatchers.IO) {
+                if (walletId.isBlank()) emptyList() else web3Repository.getAddresses(walletId)
+            }
 
         suspend fun outputsByAddress(
             address: String,

@@ -15,6 +15,7 @@ sealed class WCEvent(
         override val requestType: RequestType,
         val topic: String,
         val chainType: String? = null,
+        val requestId: Long? = null,
     ) : WCEvent(version, requestType)
 
     @Parcelize

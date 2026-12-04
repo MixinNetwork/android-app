@@ -51,6 +51,12 @@ interface Web3AddressDao : BaseDao<Web3Address> {
     suspend fun getWalletByDestination(destination: String): WalletItem?
 
     @Query("""
+        SELECT DISTINCT a.wallet_id FROM addresses a JOIN wallets w ON w.wallet_id = a.wallet_id
+        WHERE a.chain_id IN (:chainIds) AND (a.destination = :address OR (:evm AND a.destination = :address COLLATE NOCASE))
+    """)
+    suspend fun walletIdsForDappAccount(address: String, chainIds: List<String>, evm: Boolean): List<String>
+
+    @Query("""
         SELECT * FROM (${Web3WalletDao.WALLET_ITEM_QUERY}) w 
         WHERE w.safeAddress = :destination AND w.safeChainId = :chainId LIMIT 1
     """)
