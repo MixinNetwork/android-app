@@ -2,10 +2,12 @@ package one.mixin.android.ui.wallet.transfer
 
 import android.app.Activity
 import android.os.Looper
+import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.ui.wallet.transfer.widget.TransferReceiverItem
@@ -74,5 +76,28 @@ class TransferReceiverItemTest {
         assertTrue(text.text.substring(omittedEnd).endsWith("(70001234)"))
         assertTrue(row.findViewById<View>(R.id.name).right <= row.width)
         assertTrue(badge.bounds.width() > 0)
+    }
+
+    @Test
+    fun defaultNameKeepsPreviewTextSize() {
+        val row = receiver("Trading Bot", 320)
+        val text = row.findViewById<TextView>(R.id.name_text)
+        val expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, row.resources.displayMetrics)
+        assertEquals(expected, text.textSize)
+    }
+
+    @Test
+    fun matchedTextStyleSurvivesSetContent() {
+        val row = receiver("Trading Bot", 320)
+        val reference = TextView(row.context, null, 0, R.style.TransactionDescTextStyle).apply {
+            setTextColor(ContextCompat.getColor(context, R.color.colorRed))
+        }
+        row.matchTextStyle(reference)
+        row.setContent(createSystemUser().copy(fullName = "Another Bot", identityNumber = "70005678"))
+        val text = row.findViewById<TextView>(R.id.name_text)
+        assertEquals(reference.textSize, text.textSize)
+        assertEquals(reference.typeface, text.typeface)
+        assertEquals(reference.textColors, text.textColors)
+        assertTrue(text.textSize < TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, row.resources.displayMetrics))
     }
 }

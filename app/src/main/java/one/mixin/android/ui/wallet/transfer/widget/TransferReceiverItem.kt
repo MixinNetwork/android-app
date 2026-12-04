@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.LinearLayoutCompat
 import androidx.core.view.isVisible
@@ -36,6 +37,14 @@ class TransferReceiverItem : LinearLayout {
         val outValue = TypedValue()
         getContext().theme.resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)
         foreground = AppCompatResources.getDrawable(context, outValue.resourceId)
+    }
+
+    fun matchTextStyle(reference: TextView) {
+        _binding.name.textView.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, reference.textSize)
+            typeface = reference.typeface
+            setTextColor(reference.textColors)
+        }
     }
 
     @SuppressLint("SetTextI18n")

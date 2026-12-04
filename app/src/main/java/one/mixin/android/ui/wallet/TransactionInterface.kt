@@ -303,6 +303,7 @@ interface TransactionInterface {
             fromTv.isVisible = true
             fromTv.text = null
             fromTv.textColor = fromTv.context.colorFromAttribute(R.attr.text_primary)
+            fromUserItem.matchTextStyle(fromTv)
             fromTitle.setText(R.string.From)
 
             val amountVal = snapshot.amount.toFloatOrNull()
