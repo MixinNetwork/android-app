@@ -10,8 +10,15 @@ import dagger.hilt.android.internal.managers.ActivityComponentManager
 import one.mixin.android.MixinApplication
 import one.mixin.android.session.Session
 import one.mixin.android.ui.conversation.chathistory.ChatHistoryActivity
+import one.mixin.android.ui.landing.InitializeActivity
 import one.mixin.android.ui.landing.LandingActivity
+import one.mixin.android.ui.landing.LoadingFragment
+import one.mixin.android.ui.landing.RestoreActivity
+import one.mixin.android.ui.media.pager.MediaPagerActivity
 import one.mixin.android.ui.media.pager.transcript.TranscriptMediaPagerActivity
+import one.mixin.android.ui.wallet.ReImportMnemonicFragment
+import one.mixin.android.ui.wallet.WalletActivity
+import one.mixin.android.ui.wallet.WalletSecurityActivity
 import one.mixin.android.vo.Account
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -145,6 +152,141 @@ class ConversationActivitySessionTest {
             assertNull(shadowOf(activity).nextStartedActivity)
         } finally {
             if (controller.get().isFinishing) controller.stop().destroy()
+        }
+    }
+
+    @Test
+    fun mediaPagerActivityMissingAccountReturnsToLandingWithoutRestoringFragments() {
+        val savedState = createSavedStateWithFragment()
+        val intent = Intent(ApplicationProvider.getApplicationContext(), MediaPagerActivity::class.java)
+        val controller = Robolectric.buildActivity(MediaPagerActivity::class.java, intent)
+        ReflectionHelpers.setField(controller.get(), "injected", true)
+        try {
+            controller.create(savedState)
+
+            val activity = controller.get()
+            assertTrue(activity.isFinishing)
+            controller.start()
+            assertEquals(1, RestoredFragment.attachments)
+            assertTrue(activity.supportFragmentManager.fragments.isEmpty())
+            val redirect = shadowOf(activity).nextStartedActivity
+            assertEquals(LandingActivity::class.java.name, redirect.component?.className)
+            assertTrue(redirect.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            if (controller.get().isFinishing) controller.stop().destroy()
+        }
+    }
+
+    @Test
+    fun walletSecurityActivityMissingAccountReturnsToLandingWithoutRestoringFragments() {
+        val savedState = createSavedStateWithFragment()
+        val intent = Intent(ApplicationProvider.getApplicationContext(), WalletSecurityActivity::class.java)
+            .putExtra(WalletSecurityActivity.EXTRA_MODE, WalletSecurityActivity.Mode.VIEW_ADDRESS.ordinal)
+            .putExtra(WalletSecurityActivity.EXTRA_WALLET_ID, "wallet-id")
+        val controller = Robolectric.buildActivity(WalletSecurityActivity::class.java, intent)
+        ReflectionHelpers.setField(controller.get(), "injected", true)
+        try {
+            controller.create(savedState)
+
+            val activity = controller.get()
+            assertTrue(activity.isFinishing)
+            controller.start()
+            assertEquals(1, RestoredFragment.attachments)
+            assertTrue(activity.supportFragmentManager.fragments.isEmpty())
+            val redirect = shadowOf(activity).nextStartedActivity
+            assertEquals(LandingActivity::class.java.name, redirect.component?.className)
+            assertTrue(redirect.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            if (controller.get().isFinishing) controller.stop().destroy()
+        }
+    }
+
+    @Test
+    fun walletActivityMissingAccountReturnsToLandingWithoutRestoringFragments() {
+        val savedState = createSavedStateWithFragment()
+        val intent = Intent(ApplicationProvider.getApplicationContext(), WalletActivity::class.java)
+        val controller = Robolectric.buildActivity(WalletActivity::class.java, intent)
+        ReflectionHelpers.setField(controller.get(), "injected", true)
+        try {
+            controller.create(savedState)
+
+            val activity = controller.get()
+            assertTrue(activity.isFinishing)
+            controller.start()
+            assertEquals(1, RestoredFragment.attachments)
+            assertTrue(activity.supportFragmentManager.fragments.isEmpty())
+            val redirect = shadowOf(activity).nextStartedActivity
+            assertEquals(LandingActivity::class.java.name, redirect.component?.className)
+            assertTrue(redirect.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            if (controller.get().isFinishing) controller.stop().destroy()
+        }
+    }
+
+    @Test
+    fun restoreActivityMissingAccountReturnsToLandingWithoutRestoringFragments() {
+        val savedState = createSavedStateWithFragment()
+        val intent = Intent(ApplicationProvider.getApplicationContext(), RestoreActivity::class.java)
+        val controller = Robolectric.buildActivity(RestoreActivity::class.java, intent)
+        ReflectionHelpers.setField(controller.get(), "injected", true)
+        try {
+            controller.create(savedState)
+
+            val activity = controller.get()
+            assertTrue(activity.isFinishing)
+            controller.start()
+            assertEquals(1, RestoredFragment.attachments)
+            assertTrue(activity.supportFragmentManager.fragments.isEmpty())
+            val redirect = shadowOf(activity).nextStartedActivity
+            assertEquals(LandingActivity::class.java.name, redirect.component?.className)
+            assertTrue(redirect.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            if (controller.get().isFinishing) controller.stop().destroy()
+        }
+    }
+
+    @Test
+    fun initializeActivityLoadingMissingAccountReturnsToLandingWithoutRestoringFragments() {
+        val savedState = createSavedStateWithFragment()
+        val intent = Intent(ApplicationProvider.getApplicationContext(), InitializeActivity::class.java)
+        val controller = Robolectric.buildActivity(InitializeActivity::class.java, intent)
+        ReflectionHelpers.setField(controller.get(), "injected", true)
+        try {
+            controller.create(savedState)
+
+            val activity = controller.get()
+            assertTrue(activity.isFinishing)
+            controller.start()
+            assertEquals(1, RestoredFragment.attachments)
+            assertTrue(activity.supportFragmentManager.fragments.isEmpty())
+            val redirect = shadowOf(activity).nextStartedActivity
+            assertEquals(LandingActivity::class.java.name, redirect.component?.className)
+            assertTrue(redirect.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            if (controller.get().isFinishing) controller.stop().destroy()
+        }
+    }
+
+    @Test
+    fun walletFragmentsDeferWeb3RepositoryViaProvider() {
+        for (
+            fragmentClass in listOf(
+                ReImportMnemonicFragment::class.java,
+                LoadingFragment::class.java,
+            )
+        ) {
+            val field = fragmentClass.getDeclaredField("web3RepositoryProvider")
+            assertTrue(field.isAnnotationPresent(Inject::class.java))
+            assertEquals(
+                "${fragmentClass.simpleName}.web3RepositoryProvider must use Provider to avoid eager WalletDatabase creation",
+                Provider::class.java,
+                field.type,
+            )
         }
     }
 

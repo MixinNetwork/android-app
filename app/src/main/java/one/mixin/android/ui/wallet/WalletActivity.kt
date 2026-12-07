@@ -17,6 +17,7 @@ import one.mixin.android.ui.address.AddressBookFragment
 import one.mixin.android.ui.address.TransferDestinationInputFragment
 import one.mixin.android.ui.common.BlazeBaseActivity
 import one.mixin.android.ui.common.biometric.BiometricItem
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.wallet.MarketDetailsFragment.Companion.ARGS_MARKET
 import one.mixin.android.ui.wallet.MarketDetailsFragment.Companion.ARGS_RETURN_TO_TRADE
 import one.mixin.android.ui.wallet.TransactionsFragment.Companion.ARGS_ASSET
@@ -38,13 +39,14 @@ class WalletActivity : BlazeBaseActivity() {
     lateinit var jobManager: MixinJobManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_wallet)
-        val account = Session.getAccount()
-        if (account == null) {
+        val hasAccount = Session.getAccount() != null
+        super.onCreate(if (hasAccount) savedInstanceState else null)
+        if (!hasAccount) {
+            LandingActivity.show(this)
             finish()
             return
         }
+        setContentView(R.layout.activity_wallet)
 
         val navHostFragment =
             supportFragmentManager
