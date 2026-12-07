@@ -210,7 +210,7 @@ class ConversationCheckView : LinearLayout, Checkable {
                 val buttons =
                     Gson().fromJson(item.content, Array<ActionButtonData>::class.java)
                 var content = ""
-                buttons.map { content += "[" + it.label + "]" }
+                buttons.forEach { content += "[" + it.label + "]" }
                 binding.mixinIdTv.text = content
             }
             item.contentType == MessageCategory.APP_CARD.name -> {

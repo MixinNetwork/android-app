@@ -24,7 +24,7 @@ class RefreshTopAssetsJob : BaseJob(
             val response = tokenService.topAssets().execute().body()
             if (response != null && response.isSuccess && response.data != null) {
                 val assetList = response.data as List<TopAsset>
-                assetList.map { it.assetId }.chunked(200) {
+                assetList.map { it.assetId }.chunked(200).forEach {
                     launch { topAssetDao.deleteNotInIds(it) }
                 }
                 topAssetDao.insertListSuspend(assetList)

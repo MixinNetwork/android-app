@@ -948,7 +948,7 @@ class MediaViewerOverlay private constructor(
         container?.dismissEnabled = false
 
         if (currentIsVideo && container != null) {
-            runCatching { ItemPagerVideoLayoutBinding.bind(container).playerView.hideController() }
+            val _ = runCatching { ItemPagerVideoLayoutBinding.bind(container).playerView.hideController() }
         }
 
         val currentContent = resolveCurrentVisualSnapshot(container)
@@ -1194,7 +1194,7 @@ class MediaViewerOverlay private constructor(
         dialog.setSystemBarsVisible(chromeVisible)
 
         findCurrentPageContainer()?.let { container ->
-            runCatching {
+            val _ = runCatching {
                 ItemPagerVideoLayoutBinding.bind(container).playerView.switchFullscreen(orientation == 90 || orientation == 270)
             }
             container.resetTransformImmediate()

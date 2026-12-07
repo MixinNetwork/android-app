@@ -25,7 +25,7 @@ data class MixAddress(
             threshold: Int,
         ): MixAddress? {
             return MixAddress(MixAddressVersion, threshold.toByte()).apply {
-                members.map {
+                members.forEach {
                     if (!it.isUUID()) return null
                 }
                 uuidMembers.addAll(members)

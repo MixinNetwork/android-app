@@ -223,7 +223,7 @@ class WebBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
                 addJavascriptInterface(SupportWebAppInterface(context), "MixinContext")
             }
             setDownloadListener { url, _, _, _, _ ->
-                runCatching {
+                val _ = runCatching {
                     startActivity(
                         Intent(ACTION_VIEW).apply {
                             data = url.toUri()

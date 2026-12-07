@@ -198,7 +198,7 @@ class SuspendApiContractTest {
                     started.complete(chain.call())
                     check(release.await(10, TimeUnit.SECONDS))
                 }
-                val job = launch { invoke() }
+                val job = launch { val _ = invoke() }
                 try {
                     val call = withTimeout(5_000) { started.await() }
                     withTimeout(5_000) { job.cancelAndJoin() }

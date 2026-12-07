@@ -337,7 +337,7 @@ open class MixinApplication :
     private fun unregisterUserUnlockedReceiverOnMain() {
         val receiver = userUnlockedReceiver ?: return
         userUnlockedReceiver = null
-        runCatching { unregisterReceiver(receiver) }
+        val _ = runCatching { unregisterReceiver(receiver) }
     }
 
     private fun initCredentialProtectedComponentsOnMain(): Boolean {

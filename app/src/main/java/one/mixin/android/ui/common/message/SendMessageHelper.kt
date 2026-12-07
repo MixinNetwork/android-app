@@ -149,7 +149,7 @@ class SendMessageHelper
                     MessageCategory.SIGNAL_TRANSCRIPT,
                     MessageCategory.ENCRYPTED_TRANSCRIPT,
                 )
-            transcriptMessages.onEach { t ->
+            transcriptMessages.forEach { t ->
                 t.type =
                     when {
                         t.isText() ->
