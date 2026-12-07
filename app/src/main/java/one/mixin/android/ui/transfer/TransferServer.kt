@@ -71,6 +71,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import javax.inject.Inject
@@ -194,9 +195,21 @@ class TransferServer
                     ),
                 )
                 status.value = TransferStatus.WAITING_FOR_CONNECTION
+                listener.soTimeout = (transferSessionManager.remainingActiveMillis(sessionId) ?: 1L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
                 val socket =
-                    withContext(ACCEPT_SINGLE_THREAD) {
-                        listener.accept()
+                    try {
+                        withContext(ACCEPT_SINGLE_THREAD) {
+                            listener.accept()
+                        }
+                    } catch (e: SocketTimeoutException) {
+                        if (serverSocket !== listener || listener.isClosed) return@withContext
+                        Timber.e("Pairing window expired before the peer connected")
+                        transferSessionManager.cancelSession(sessionId)
+                        if (status.value != TransferStatus.FINISHED) {
+                            status.value = TransferStatus.ERROR
+                        }
+                        exit()
+                        return@withContext
                     }
                 if (listener.isClosed) {
                     socket.close()

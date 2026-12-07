@@ -366,6 +366,8 @@ class TransferActivity : BaseActivity() {
                 }
 
                 TransferStatus.ERROR -> {
+                    binding.qrFl.isVisible = false
+                    binding.qr.setImageDrawable(null)
                     binding.pbLl.isVisible = false
                     binding.selectLl.isVisible = false
                     binding.progressTv.setText(R.string.Transfer_error)
