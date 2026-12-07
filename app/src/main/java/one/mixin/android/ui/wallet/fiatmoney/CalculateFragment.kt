@@ -439,7 +439,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                                 }
                         }
                     }
-                    if (isWeb3) {
+                    if (isWeb3 || fiatMoneyViewModel.currency?.name.equals("CNY", ignoreCase = true)) {
                         proceedToBuy()
                     } else {
                         viewLifecycleScope.launch {
