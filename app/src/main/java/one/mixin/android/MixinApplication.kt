@@ -579,16 +579,16 @@ open class MixinApplication :
 
     private fun stopNetworkWorkForOldVersion() {
         BlazeMessageService.stopService(this)
-        runCatching {
+        val _ = runCatching {
             val networkRuntime = getNetworkRuntime()
             networkRuntime.getChatWebSocket().disconnect()
             networkRuntime.getOkHttpClient().dispatcher.cancelAll()
             networkRuntime.getNetworkDispatcherRegistry().cancelAll()
         }
-        runCatching {
+        val _ = runCatching {
             getJobManager().stop()
         }
-        runCatching {
+        val _ = runCatching {
             WorkManager.getInstance(this).apply {
                 cancelUniqueWork("Reconnect")
                 cancelUniqueWork("SessionWorker")
