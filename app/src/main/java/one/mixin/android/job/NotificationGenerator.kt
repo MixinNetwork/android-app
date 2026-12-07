@@ -28,7 +28,6 @@ import coil3.transform.CircleCropTransformation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.extension.dp
@@ -49,7 +48,8 @@ import one.mixin.android.util.bubbleShortcutId
 import one.mixin.android.util.conversationNotificationId
 import one.mixin.android.util.conversationSummaryNotificationId
 import one.mixin.android.util.mention.rendMentionContent
-import one.mixin.android.util.updateShortcuts
+import one.mixin.android.util.updateShortcutsLocked
+import one.mixin.android.util.withShortcutPublishLock
 import one.mixin.android.vo.App
 import one.mixin.android.vo.ConversationItem
 import one.mixin.android.vo.Message
@@ -527,9 +527,8 @@ object NotificationGenerator : Injector() {
             } else {
                 IconCompat.createWithBitmap(resource)
             }
-        // Shortcut publishing and notify() must not interleave with another conversation's,
-        // or a concurrent update can evict this conversation's bubble shortcut.
-        withContext(Dispatchers.Main) {
+        // Keep forwarding and other notifications from evicting the bubble shortcut before notify().
+        withShortcutPublishLock {
             buildBubble(context, conversation, notificationBuilder, message, resource, bubbleIcon, person)
             notificationManager.notify(conversationNotificationId(message.conversationId), notificationBuilder.build())
         }
@@ -581,7 +580,7 @@ object NotificationGenerator : Injector() {
                         person?.let { setPerson(it) }
                     }
                     .build()
-            updateShortcuts(mutableListOf(shortcut))
+            updateShortcutsLocked(mutableListOf(shortcut))
             notificationBuilder.setShortcutInfo(shortcut)
 
             val userId =
