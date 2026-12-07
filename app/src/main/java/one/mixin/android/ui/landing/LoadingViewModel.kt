@@ -116,7 +116,7 @@ class LoadingViewModel
                             accountService.ping().execute()
                         }
                     response.headers()["X-Server-Time"]?.toLong()?.let { serverTime ->
-                        if (abs(serverTime / 1000000 - System.currentTimeMillis()) < ALLOW_INTERVAL) { // 10 minutes
+                        if (abs(serverTime / 1000000 - System.currentTimeMillis()) < ALLOW_INTERVAL) {
                             callback.invoke()
                         } else {
                             elseCallBack.invoke(null)

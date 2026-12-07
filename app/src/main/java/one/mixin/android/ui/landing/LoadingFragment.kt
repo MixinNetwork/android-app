@@ -59,6 +59,7 @@ import one.mixin.android.util.reportException
 import one.mixin.android.util.viewBinding
 import timber.log.Timber
 import javax.inject.Inject
+import javax.inject.Provider
 
 @AndroidEntryPoint
 class LoadingFragment : BaseFragment(R.layout.fragment_loading) {
@@ -77,7 +78,10 @@ class LoadingFragment : BaseFragment(R.layout.fragment_loading) {
     lateinit var jobManager: MixinJobManager
 
     @Inject
-    lateinit var web3Repository: Web3Repository
+    lateinit var web3RepositoryProvider: Provider<Web3Repository>
+
+    private val web3Repository: Web3Repository
+        get() = web3RepositoryProvider.get()
 
     @Inject
     lateinit var tip: Tip
@@ -90,6 +94,13 @@ class LoadingFragment : BaseFragment(R.layout.fragment_loading) {
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
+        if (Session.getAccount() == null) {
+            activity?.let {
+                LandingActivity.show(it)
+                it.finish()
+            }
+            return
+        }
         binding.loadingTitle.setOnLongClickListener {
             LogViewerBottomSheet.newInstance().showNow(parentFragmentManager, LogViewerBottomSheet.TAG)
             true

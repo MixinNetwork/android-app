@@ -11,6 +11,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,35 +39,52 @@ fun CandleChart(
     marketPrice: String? = null,
     priceScale: Int? = null,
     interactive: Boolean = true,
+    availableTimeFrames: List<String> = emptyList(),
+    onTimeFrameChange: ((String) -> Unit)? = null,
     onLoading: (Boolean) -> Unit = {},
 ) {
     val dataError = stringResource(R.string.Data_error)
     val viewModel = hiltViewModel<PerpetualViewModel>()
     val lifecycleOwner = LocalLifecycleOwner.current
-    var candles by remember { mutableStateOf<List<CandleView>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val currentTimeFrameState = rememberUpdatedState(timeFrame)
+    val onTimeFrameChangeState = rememberUpdatedState(onTimeFrameChange)
+    var candles by remember(marketId) {
+        mutableStateOf(viewModel.getCachedCandles(marketId, timeFrame).orEmpty())
+    }
+    var isLoading by remember(marketId) { mutableStateOf(candles.isEmpty()) }
+    var errorMessage by remember(marketId) { mutableStateOf<String?>(null) }
 
-    SideEffect(isLoading) {
+    SideEffect {
         onLoading(isLoading)
     }
 
     LaunchedEffect(marketId, timeFrame, lifecycleOwner) {
-        candles = emptyList()
-        isLoading = true
-        errorMessage = null
+        val cached = viewModel.getCachedCandles(marketId, timeFrame)
+        if (cached != null) {
+            candles = cached
+            isLoading = false
+            errorMessage = null
+        } else if (candles.isEmpty()) {
+            isLoading = true
+            errorMessage = null
+        }
+        if (availableTimeFrames.isNotEmpty()) {
+            viewModel.prefetchAdjacentCandles(marketId, availableTimeFrames, timeFrame)
+        }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
                 viewModel.loadCandles(
                     marketId = marketId,
                     timeFrame = timeFrame,
                     onSuccess = { data ->
-                        candles = data
-                        errorMessage = null
-                        isLoading = false
+                        if (currentTimeFrameState.value == timeFrame) {
+                            candles = data
+                            errorMessage = null
+                            isLoading = false
+                        }
                     },
                     onError = { error ->
-                        if (candles.isEmpty()) {
+                        if (currentTimeFrameState.value == timeFrame && candles.isEmpty()) {
                             errorMessage = error
                             isLoading = false
                         }
@@ -77,6 +95,31 @@ fun CandleChart(
         }
     }
 
+    val onRequestTimeFrameStep: ((Int) -> Boolean)? = if (interactive && availableTimeFrames.size > 1 && onTimeFrameChange != null) {
+        { delta ->
+            val currentIndex = availableTimeFrames.indexOf(currentTimeFrameState.value)
+            val targetTimeFrame = availableTimeFrames.getOrNull(currentIndex + delta)
+            if (targetTimeFrame == null) {
+                false
+            } else {
+                val cached = viewModel.getCachedCandles(marketId, targetTimeFrame)
+                if (cached != null) {
+                    candles = cached
+                    errorMessage = null
+                    isLoading = false
+                    onTimeFrameChangeState.value?.invoke(targetTimeFrame)
+                    viewModel.prefetchAdjacentCandles(marketId, availableTimeFrames, targetTimeFrame)
+                    true
+                } else {
+                    viewModel.prefetchAdjacentCandles(marketId, availableTimeFrames, currentTimeFrameState.value)
+                    false
+                }
+            }
+        }
+    } else {
+        null
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -84,13 +127,13 @@ fun CandleChart(
         contentAlignment = Alignment.Center
     ) {
         when {
-            isLoading -> {
+            isLoading && candles.isEmpty() -> {
                 CircularProgressIndicator(
                     modifier = Modifier.size(40.dp),
                     color = MixinAppTheme.colors.accent
                 )
             }
-            errorMessage != null -> {
+            errorMessage != null && candles.isEmpty() -> {
                 Text(
                     text = errorMessage ?: dataError,
                     fontSize = 14.sp,
@@ -112,6 +155,7 @@ fun CandleChart(
                     marketPriceText = marketPrice,
                     priceScale = priceScale,
                     interactive = interactive,
+                    onRequestTimeFrameStep = onRequestTimeFrameStep,
                 )
             }
         }

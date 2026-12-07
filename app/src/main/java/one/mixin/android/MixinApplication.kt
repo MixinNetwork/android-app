@@ -37,6 +37,7 @@ import com.appsflyer.share.AppsFlyerConversionListener
 import com.appsflyer.share.attribution.AppsFlyerRequestListener
 import com.google.android.gms.net.CronetProviderInstaller
 import com.google.android.gms.tasks.Tasks
+import com.google.firebase.FirebaseApp
 import com.google.firebase.analytics.FirebaseAnalytics
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -164,12 +165,27 @@ open class MixinApplication :
         lateinit var appContext: Context
 
         @JvmField
+        @Volatile
         var conversationId: String? = null
 
         fun get(): MixinApplication = appContext as MixinApplication
 
         internal fun appAuthOrNull(): AppAuthManager? =
             if (::appContext.isInitialized) (appContext as? MixinApplication)?.appAuth else null
+
+        internal fun ensureFirebaseInitialized(context: Context): Boolean {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                return true
+            }
+            return runCatching {
+                FirebaseApp.initializeApp(context) != null || FirebaseApp.getApps(context).isNotEmpty()
+            }.onFailure {
+                Log.e(TAG, "Failed to initialize FirebaseApp", it)
+            }.getOrDefault(false)
+        }
+
+        internal fun isFirebaseInitialized(): Boolean =
+            ::appContext.isInitialized && FirebaseApp.getApps(appContext).isNotEmpty()
 
         private const val TAG = "MixinApplication"
         private const val CLOSE_SCOPE_TIMEOUT_MILLIS = 3_000L
@@ -214,6 +230,7 @@ open class MixinApplication :
 
     override fun onCreate() {
         super.onCreate()
+        ensureFirebaseInitialized(this)
         ConversationEmbedding.initialize(this)
         initMnemonicCode()
         applicationScope = getAppScope()
@@ -342,6 +359,7 @@ open class MixinApplication :
 
     private fun initCredentialProtectedComponentsOnMain(): Boolean {
         syncOldVersionState()
+        ensureFirebaseInitialized(this)
         if (!isFileLogTreePlanted) {
             runCatching {
                 Timber.plant(FileLogTree())
@@ -440,6 +458,10 @@ open class MixinApplication :
             return
         }
         val resolvedUserId = userId ?: Session.getAccountId()
+        if (!ensureFirebaseInitialized(this)) {
+            startAppsFlyerWithData(resolvedUserId, emptyMap())
+            return
+        }
         val firebaseAnalytics = FirebaseAnalytics.getInstance(this)
         val appInstanceIdTask = firebaseAnalytics.appInstanceId
         val sessionIdTask = firebaseAnalytics.sessionId
@@ -452,18 +474,25 @@ open class MixinApplication :
                 if (sessionIdTask.isSuccessful && sessionIdTask.result != null) {
                     additionalData["ga_session_id"] = sessionIdTask.result
                 }
-                AppsFlyerLib.getInstance().apply {
-                    resolvedUserId?.let { setCustomerUserId(ThirdPartyUserIdentity.appsFlyerCustomerUserId(it)) }
-                    setAdditionalData(additionalData)
-                    start(object : AppsFlyerRequestListener {
-                        override fun onSuccess() = Unit
-
-                        override fun onError(code: Int, error: String) {
-                            reportException(IllegalStateException("AppsFlyer start failed: code=$code, error=$error"))
-                        }
-                    })
-                }
+                startAppsFlyerWithData(resolvedUserId, additionalData)
             }
+    }
+
+    private fun startAppsFlyerWithData(
+        resolvedUserId: String?,
+        additionalData: Map<String, Any>,
+    ) {
+        AppsFlyerLib.getInstance().apply {
+            resolvedUserId?.let { setCustomerUserId(ThirdPartyUserIdentity.appsFlyerCustomerUserId(it)) }
+            setAdditionalData(additionalData)
+            start(object : AppsFlyerRequestListener {
+                override fun onSuccess() = Unit
+
+                override fun onError(code: Int, error: String) {
+                    reportException(IllegalStateException("AppsFlyer start failed: code=$code, error=$error"))
+                }
+            })
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

@@ -80,7 +80,7 @@ class BottomSheetInsetsTest {
             val sheet = content.parent as View
             val scrim = sheet.parent as View
             assertFalse(dialog.window!!.isFloating)
-            assertEquals(Color.TRANSPARENT, dialog.window!!.navigationBarColor)
+            assertTrue(dialog.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS != 0)
             val originalFlags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             var insets = WindowInsetsCompat.Builder()
                 .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 30, 0, 0))
@@ -175,6 +175,25 @@ class BottomSheetInsetsTest {
             WindowSdkExtensions.reset()
             WindowInfoTracker.reset()
             WindowMetricsCalculator.reset()
+        }
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun themeProvidesTransparentSystemBarsBeforeAndroid15() {
+        val controller = Robolectric.buildActivity(BaseActivity::class.java).setup()
+        val activity = controller.get()
+        MixinApplication.appContext = activity.applicationContext
+        val dialog = BottomSheet.Builder(activity).setCustomView(FrameLayout(activity)).create()
+        try {
+            val window = dialog.window!!
+            assertEquals(Color.TRANSPARENT, window.statusBarColor)
+            assertEquals(Color.TRANSPARENT, window.navigationBarColor)
+            assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS != 0)
+            assertFalse(window.isFloating)
+        } finally {
+            dialog.dismiss()
+            controller.pause().stop().destroy()
         }
     }
 }

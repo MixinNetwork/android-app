@@ -1,6 +1,6 @@
 buildscript {
     val jetifierVersion = "1.0.0-beta10"
-    val hiltGradlePluginVersion = "2.60.1"
+    val hiltGradlePluginVersion = "2.61"
     val googleServicesPluginVersion = "4.6.0"
     val firebaseCrashlyticsPluginVersion = "3.0.8"
 
@@ -35,7 +35,7 @@ plugins {
 
 extra.set("androidNdkVersion", "28.2.13676358")
 extra.set("jetifierVersion", "1.0.0-beta10")
-extra.set("kotlinVersion", "2.4.21")
+extra.set("kotlinVersion", "2.5.0")
 extra.set("tinkVersion", "0.0.13")
 extra.set("securityCryptoVersion", "1.1.0")
 extra.set("webkitVersion", "1.18.0")
@@ -59,11 +59,11 @@ extra.set("constraintLayoutVersion", "2.2.2")
 extra.set("supportLibVersion", "1.0.0")
 extra.set("recyclerViewVersion", "1.4.0")
 extra.set("browserVersion", "1.10.0")
-extra.set("biometricVersion", "1.4.0-rc01")
+extra.set("biometricVersion", "1.4.0")
 extra.set("mdcVersion", "1.14.0")
 extra.set("exifinterfaceVersion", "1.4.2")
 extra.set("preferenceVersion", "1.2.1")
-extra.set("hiltVersion", "2.60.1")
+extra.set("hiltVersion", "2.61")
 extra.set("hiltAndroidxVersion", "1.4.0")
 extra.set("androidxVersion", "1.19.1")
 extra.set("viewpagerVersion", "1.1.0")
@@ -79,7 +79,7 @@ extra.set("rxAndroidVersion", "2.1.1")
 extra.set("rxbindingVersion", "3.1.0")
 extra.set("retrofitVersion", "3.0.0")
 extra.set("coroutineAdapterVersion", "0.9.2")
-extra.set("libphonenumberVersion", "9.0.44")
+extra.set("libphonenumberVersion", "9.0.45")
 extra.set("coroutinesVersion", "1.11.0")
 extra.set("mlkitBarcodeVersion", "17.3.0")
 extra.set("zxingVersion", "3.5.4")
@@ -124,7 +124,7 @@ extra.set("jsonVersion", "20251224")
 extra.set("sol4kVersion", "0.9.0")
 extra.set("kotsonVersion", "2.5.0")
 extra.set("lottieComposeVersion", "6.7.1")
-extra.set("composeBomVersion", "2026.11.01")
+extra.set("composeBomVersion", "2026.12.00")
 extra.set("reownBomVersion", "1.6.18")
 extra.set("playServicesMapsVersion", "20.1.0")
 extra.set("playServicesLocationVersion", "21.4.0")

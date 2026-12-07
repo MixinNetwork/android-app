@@ -12,8 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.activityViewModels
 import one.mixin.android.R
+import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.QrBottomSheetDialogFragment
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.wallet.components.DisplayWalletSecurityContent
 import one.mixin.android.ui.wallet.viewmodel.FetchWalletViewModel
 import timber.log.Timber
@@ -40,6 +42,13 @@ class DisplayWalletSecurityFragment : BaseFragment(R.layout.fragment_compose) {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
+        if (Session.getAccount() == null) {
+            activity?.let {
+                LandingActivity.show(it)
+                it.finish()
+            }
+            return View(requireContext())
+        }
         return ComposeView(requireContext()).apply {
             setContent {
                 var securityContent by remember { mutableStateOf<String?>(null) }

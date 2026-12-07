@@ -463,7 +463,7 @@ object Constants {
     const val INTERVAL_7_DAYS: Long = INTERVAL_24_HOURS * 7
     const val INTERVAL_60_DAYS: Long = INTERVAL_24_HOURS * 60
     const val DELAY_SECOND = 60
-    const val ALLOW_INTERVAL: Long = (5 * 60 * 1000).toLong()
+    const val ALLOW_INTERVAL: Long = (1 * 60 * 1000).toLong()
 
     const val SAFETY_NET_INTERVAL_KEY = "safety_net_interval_key"
 
