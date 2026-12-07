@@ -35,6 +35,7 @@ data class TransferSession(
     val expiresAtMillis: Long,
     val transferTtlMs: Long = TransferSessionManager.DEFAULT_TRANSFER_TTL_MS,
     var transferExpiresAtMillis: Long? = null,
+    var transferStarted: Boolean = false,
     var boundPeerDeviceId: String? = null,
     var boundPairingCode: Int? = null,
     var state: TransferSessionState = TransferSessionState.INITIATED,
@@ -216,6 +217,10 @@ class TransferSessionManager(
             return null
         }
         session.state = TransferSessionState.CONSUMED
+        if (!session.direction.isSending) {
+            // The peer must send START within a fresh pairing-length window after the user confirms
+            session.transferExpiresAtMillis = clock() + (session.expiresAtMillis - session.createdAtMillis)
+        }
         return TransferAuthorization(
             sessionId = session.sessionId,
             direction = session.direction,
@@ -238,7 +243,11 @@ class TransferSessionManager(
             return false
         }
         val session = currentSession ?: return false
-        if (session.sessionId != authorization.sessionId || session.state != TransferSessionState.CONSUMED) {
+        if (session.sessionId != authorization.sessionId) {
+            return false
+        }
+        expireIfNeeded(session)
+        if (session.state != TransferSessionState.CONSUMED) {
             return false
         }
         if (session.accountId != currentAccountId || authorization.expectedAccountId != currentAccountId) {
@@ -260,6 +269,8 @@ class TransferSessionManager(
             authorization.expectedPeerDeviceId = normalizedRemoteDeviceId
             session.boundPeerDeviceId = normalizedRemoteDeviceId
         }
+        session.transferStarted = true
+        session.transferExpiresAtMillis = clock() + session.transferTtlMs
         return true
     }
 
@@ -275,10 +286,18 @@ class TransferSessionManager(
         if (session.sessionId != authorization.sessionId) {
             return false
         }
+        expireIfNeeded(session)
         if (session.state != TransferSessionState.CONSUMED) {
             return false
         }
-        return session.accountId == currentAccountId && authorization.expectedAccountId == currentAccountId
+        if (session.accountId != currentAccountId || authorization.expectedAccountId != currentAccountId) {
+            return false
+        }
+        if (session.transferStarted) {
+            // Idle timeout: a restore that keeps writing, including local processing after FINISH, is not cut off
+            session.transferExpiresAtMillis = clock() + session.transferTtlMs
+        }
+        return true
     }
 
     @Synchronized
@@ -361,6 +380,15 @@ class TransferSessionManager(
     }
 
     @Synchronized
+    fun remainingActiveMillis(sessionId: String?): Long? {
+        val session = currentSession ?: return null
+        if (session.sessionId != sessionId) return null
+        expireIfNeeded(session)
+        if (session.state != TransferSessionState.SENDING && session.state != TransferSessionState.CONSUMED) return null
+        return (session.transferExpiresAtMillis ?: session.expiresAtMillis) - clock()
+    }
+
+    @Synchronized
     fun cancelSession(sessionId: String?) {
         val session = currentSession ?: return
         if (session.sessionId == sessionId) {
@@ -405,15 +433,18 @@ class TransferSessionManager(
     }
 
     private fun expireIfNeeded(session: TransferSession) {
+        val transferDeadline = session.transferExpiresAtMillis
         val deadline =
-            if (session.state == TransferSessionState.SENDING && session.transferExpiresAtMillis != null) {
-                session.transferExpiresAtMillis!!
+            if (transferDeadline != null &&
+                (session.state == TransferSessionState.SENDING || (session.state == TransferSessionState.CONSUMED && !session.direction.isSending))
+            ) {
+                transferDeadline
             } else {
                 session.expiresAtMillis
             }
         if (clock() <= deadline) return
         if (session.state == TransferSessionState.INITIATED || session.state == TransferSessionState.AWAITING_PAIRING ||
-            session.state == TransferSessionState.SENDING || (session.state == TransferSessionState.CONSUMED && session.direction.isSending)
+            session.state == TransferSessionState.SENDING || session.state == TransferSessionState.CONSUMED
         ) {
             session.state = TransferSessionState.EXPIRED
         }

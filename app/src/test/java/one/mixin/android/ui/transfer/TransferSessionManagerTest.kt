@@ -378,4 +378,72 @@ class TransferSessionManagerTest {
         assertEquals(TransferSessionState.CANCELLED, manager.getSessionState(activeSession.sessionId))
         assertFalse(manager.isAuthorizationActiveForWrite(auth, accountId))
     }
+
+    @Test
+    fun `confirmed receiver session expires when START never arrives`() {
+        var now = 1_700_000_000_000L
+        val manager = TransferSessionManager { now }
+        for (direction in listOf(TransferDirection.RESTORE_FROM_PHONE, TransferDirection.RESTORE_FROM_PC)) {
+            val extSessionId = if (direction == TransferDirection.RESTORE_FROM_PC) extensionSessionId else null
+            val session = manager.initiateSession(direction, accountId, extSessionId, ttlMs = 5_000L, transferTtlMs = 20_000L)
+            assertTrue(manager.beginPairingConfirmation(session.sessionId, accountId, peerDeviceId, 123456))
+            val auth = assertNotNull(manager.confirmAndConsumePairing(session.sessionId, accountId, peerDeviceId))
+
+            now += 5_001L
+            assertFalse(manager.isAuthorizationActiveForWrite(auth, accountId))
+            assertFalse(manager.validateStartHandshake(auth, accountId, accountId, peerDeviceId))
+            assertEquals(TransferSessionState.EXPIRED, manager.getSessionState(session.sessionId))
+            assertFalse(manager.completeSession(session.sessionId))
+        }
+    }
+
+    @Test
+    fun `late receiver confirmation gets a fresh START window`() {
+        var now = 1_700_000_000_000L
+        val manager = TransferSessionManager { now }
+        val session = manager.initiateSession(TransferDirection.RESTORE_FROM_PHONE, accountId, ttlMs = 5_000L, transferTtlMs = 20_000L)
+        assertTrue(manager.beginPairingConfirmation(session.sessionId, accountId, peerDeviceId, 123456))
+        now += 4_500L
+        val auth = assertNotNull(manager.confirmAndConsumePairing(session.sessionId, accountId, peerDeviceId))
+
+        now += 4_000L
+        assertTrue(manager.validateStartHandshake(auth, accountId, accountId, peerDeviceId))
+        assertTrue(manager.isAuthorizationActiveForWrite(auth, accountId))
+    }
+
+    @Test
+    fun `active restore keeps writing past transfer ttl but expires once idle`() {
+        var now = 1_700_000_000_000L
+        val manager = TransferSessionManager { now }
+        val session = manager.initiateSession(TransferDirection.RESTORE_FROM_PHONE, accountId, ttlMs = 5_000L, transferTtlMs = 20_000L)
+        assertTrue(manager.beginPairingConfirmation(session.sessionId, accountId, peerDeviceId, 123456))
+        val auth = assertNotNull(manager.confirmAndConsumePairing(session.sessionId, accountId, peerDeviceId))
+        assertTrue(manager.validateStartHandshake(auth, accountId, accountId, peerDeviceId))
+
+        repeat(5) {
+            now += 15_000L
+            assertTrue(manager.isAuthorizationActiveForWrite(auth, accountId))
+        }
+        assertEquals(TransferSessionState.CONSUMED, manager.getSessionState(session.sessionId))
+
+        now += 20_001L
+        assertFalse(manager.isAuthorizationActiveForWrite(auth, accountId))
+        assertEquals(TransferSessionState.EXPIRED, manager.getSessionState(session.sessionId))
+    }
+
+    @Test
+    fun `remaining active time bounds the wait for a sender connection`() {
+        var now = 1_700_000_000_000L
+        val manager = TransferSessionManager { now }
+        val session = manager.initiateSession(TransferDirection.TRANSFER_TO_PHONE, accountId, ttlMs = 5_000L)
+        assertNull(manager.remainingActiveMillis(session.sessionId))
+        now += 4_000L
+        assertTrue(manager.beginSending(session.sessionId, accountId))
+        assertEquals(5_000L, manager.remainingActiveMillis(session.sessionId))
+
+        now += 5_001L
+        assertNull(manager.remainingActiveMillis(session.sessionId))
+        assertEquals(TransferSessionState.EXPIRED, manager.getSessionState(session.sessionId))
+        assertNull(manager.remainingActiveMillis("other-session"))
+    }
 }
