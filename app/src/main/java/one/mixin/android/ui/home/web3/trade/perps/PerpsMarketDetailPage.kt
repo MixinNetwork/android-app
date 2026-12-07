@@ -105,6 +105,7 @@ import one.mixin.android.ui.home.web3.market.MarketFavoriteAnimationIntent
 import one.mixin.android.ui.home.web3.market.MarketFavoriteIcon
 import one.mixin.android.ui.home.web3.market.shouldClearFavoriteAnimationIntent
 import one.mixin.android.ui.home.web3.trade.CandleChart
+import one.mixin.android.ui.home.web3.trade.RollingNumberText
 import one.mixin.android.ui.wallet.MarketDescriptionTextView
 import one.mixin.android.ui.wallet.alert.components.cardBackground
 import one.mixin.android.ui.wallet.selectLocalizedMarketDescription
@@ -116,7 +117,6 @@ import org.threeten.bp.Instant
 import java.math.BigDecimal
 import java.util.Locale
 import kotlin.math.roundToInt
-import one.mixin.android.widget.isExpandedSheetScreen
 
 private const val DEFAULT_TIME_FRAME_INDEX = 2
 private const val CLOSED_POSITION_PREVIEW_LIMIT = 100
@@ -1129,18 +1129,20 @@ private fun MarketDetailCard(
                     }
                 }
                 Spacer(modifier = Modifier.height(7.dp))
-                Text(
+                RollingNumberText(
                     text = formatPerpsPrice(displayPrice, market.priceScale),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.W500,
-                    color = MixinAppTheme.colors.textPrimary
+                    color = MixinAppTheme.colors.textPrimary,
+                    flashUpColor = risingColor,
+                    flashDownColor = fallingColor,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(
+                RollingNumberText(
                     text = changeText,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    color = changeColor
+                    color = changeColor,
                 )
             }
 
@@ -1167,6 +1169,13 @@ private fun MarketDetailCard(
                 timeFrame = timeFrameValues[selectedTimeFrame],
                 marketPrice = market.last,
                 priceScale = market.priceScale,
+                availableTimeFrames = timeFrameValues,
+                onTimeFrameChange = { targetTimeFrame ->
+                    val targetIndex = timeFrameValues.indexOf(targetTimeFrame)
+                    if (targetIndex >= 0 && targetIndex != selectedTimeFrame) {
+                        onTimeFrameChange(targetIndex)
+                    }
+                },
             )
         }
 
@@ -1190,9 +1199,8 @@ private fun TimeFrameSelector(
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
     var viewportWidth by remember { mutableIntStateOf(0) }
-    // Large screens share the track evenly; phones keep content-sized options.
-    val expanded = LocalContext.current.isExpandedSheetScreen()
-    val itemMinWidth = if (expanded && viewportWidth > 0 && labels.isNotEmpty()) {
+    // Share the track evenly when all options fit; narrower screens or large fonts fall back to horizontal scroll.
+    val itemMinWidth = if (viewportWidth > 0 && labels.isNotEmpty()) {
         with(density) { ((viewportWidth - 6.dp.toPx() - (labels.size - 1) * 1.dp.toPx()) / labels.size).coerceAtLeast(0f).toDp() }
     } else {
         0.dp
@@ -1264,7 +1272,7 @@ private fun TimeFrameSelector(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                             ) { onSelect(index) }
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
