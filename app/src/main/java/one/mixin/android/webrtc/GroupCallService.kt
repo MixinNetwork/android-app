@@ -1033,9 +1033,10 @@ private fun startGroupCallService(
     ctx: Context,
     action: String,
     putExtra: (intent: Intent) -> Unit = {},
-) {
+): Boolean =
     try {
         startService<GroupCallService>(ctx, action, putExtra)
+        true
     } catch (e: IllegalStateException) {
         val backgroundStartDenied =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1046,33 +1047,35 @@ private fun startGroupCallService(
             }
         if (!backgroundStartDenied) throw e
         Timber.d("$TAG_CALL Skipping GroupCallService start ($action) while background service starts are restricted")
+        false
     }
-}
 
 fun publish(
     ctx: Context,
     conversationId: String,
     users: ArrayList<String>? = null,
-) =
+) {
     startGroupCallService(ctx, ACTION_KRAKEN_PUBLISH) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USERS, users)
     }
+}
 
 fun receivePublish(
     ctx: Context,
     data: BlazeMessageData,
-) =
+) {
     startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_PUBLISH) {
         it.putExtra(EXTRA_BLAZE, data)
     }
+}
 
 fun receiveInvite(
     ctx: Context,
     conversationId: String,
     userId: String? = null,
     playRing: Boolean,
-) =
+): Boolean =
     startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_INVITE) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USER_ID, userId)
@@ -1083,46 +1086,60 @@ fun receiveEnd(
     ctx: Context,
     conversationId: String,
     userId: String,
-) =
+) {
     startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_END) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USER_ID, userId)
     }
+}
 
 fun receiveCancel(
     ctx: Context,
     conversationId: String,
     userId: String,
-) =
+) {
     startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_CANCEL) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USER_ID, userId)
     }
+}
 
 fun receiveDecline(
     ctx: Context,
     conversationId: String,
     userId: String,
-) =
+) {
     startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_DECLINE) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USER_ID, userId)
     }
+}
 
 fun checkPeers(
     ctx: Context,
     conversationId: String,
-) =
+) {
     startGroupCallService(ctx, ACTION_CHECK_PEER) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
     }
+}
 
-fun acceptInvite(ctx: Context) = startGroupCallService(ctx, ACTION_KRAKEN_ACCEPT_INVITE)
+fun acceptInvite(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_ACCEPT_INVITE)
+}
 
-fun krakenEnd(ctx: Context) = startGroupCallService(ctx, ACTION_KRAKEN_END)
+fun krakenEnd(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_END)
+}
 
-fun krakenCancel(ctx: Context) = startGroupCallService(ctx, ACTION_KRAKEN_CANCEL)
+fun krakenCancel(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_CANCEL)
+}
 
-fun krakenDecline(ctx: Context) = startGroupCallService(ctx, ACTION_KRAKEN_DECLINE)
+fun krakenDecline(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_DECLINE)
+}
 
-fun krakenCancelSilently(ctx: Context) = startGroupCallService(ctx, ACTION_KRAKEN_CANCEL_SILENTLY)
+fun krakenCancelSilently(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_CANCEL_SILENTLY)
+}
