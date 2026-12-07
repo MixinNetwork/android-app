@@ -1,6 +1,6 @@
 pluginManagement {
     val androidGradlePluginVersion = "9.5.3"
-    val kotlinVersion = "2.4.21"
+    val kotlinVersion = "2.5.0"
     val downloadPluginVersion = "5.5.0"
     val secretsGradlePluginVersion = "2.0.1"
     val kspVersion = "2.3.15"
