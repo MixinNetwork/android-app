@@ -379,7 +379,10 @@ internal constructor(
 
     suspend fun removeUtxo(outputId: String) = tokenRepository.removeUtxo(outputId)
 
-    suspend fun refreshUser(userId: String) = userRepository.refreshUser(userId)
+    suspend fun refreshUser(
+        userId: String,
+        quiet: Boolean = false,
+    ) = userRepository.refreshUser(userId, quiet)
 
     suspend fun findLatestOutputSequenceByAsset(asset: String) = tokenRepository.findLatestOutputSequenceByAsset(asset)
 
