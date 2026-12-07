@@ -27,8 +27,10 @@ import one.mixin.android.extension.toast
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshSingleWalletJob
 import one.mixin.android.repository.Web3Repository
+import one.mixin.android.session.Session
 import one.mixin.android.tip.bip44.Bip44Path
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.landing.components.MnemonicPhraseInput
 import one.mixin.android.ui.landing.components.MnemonicState
 import one.mixin.android.ui.qr.CaptureActivity
@@ -38,6 +40,7 @@ import one.mixin.android.vo.WalletCategory
 import org.web3j.utils.Numeric
 import timber.log.Timber
 import javax.inject.Inject
+import javax.inject.Provider
 
 @AndroidEntryPoint
 class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
@@ -56,7 +59,10 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
     private var litecoinAddressInfo: Web3Address? = null
 
     @Inject
-    lateinit var web3Repository: Web3Repository
+    lateinit var web3RepositoryProvider: Provider<Web3Repository>
+
+    private val web3Repository: Web3Repository
+        get() = web3RepositoryProvider.get()
 
     @Inject
     lateinit var jobManager: MixinJobManager
@@ -77,6 +83,13 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        if (Session.getAccount() == null) {
+            activity?.let {
+                LandingActivity.show(it)
+                it.finish()
+            }
+            return
+        }
 
         val walletId = arguments?.getString(ARG_WALLET_ID)
         lifecycleScope.launch {
