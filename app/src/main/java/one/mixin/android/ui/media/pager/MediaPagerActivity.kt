@@ -85,6 +85,7 @@ import one.mixin.android.ui.PipVideoView
 import one.mixin.android.ui.common.BaseActivity
 import one.mixin.android.ui.conversation.ConversationActivity
 import one.mixin.android.ui.conversation.chathistory.ChatHistoryActivity
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.media.SharedMediaViewModel
 import one.mixin.android.ui.qr.QRCodeProcessor
 import one.mixin.android.util.AnimationProperties
@@ -142,7 +143,8 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
         PipVideoView.getInstance()
     }
 
-    private val processor = QRCodeProcessor()
+    private val processorDelegate = lazy { QRCodeProcessor() }
+    private val processor by processorDelegate
 
     private val viewModel by viewModels<SharedMediaViewModel>()
 
@@ -162,10 +164,16 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
 
     override fun onCreate(savedInstanceState: Bundle?) {
         skipSystemUi = true
-        if (ratio == 0f) {
+        val hasAccount = Session.getAccount() != null
+        if (hasAccount && ratio == 0f) {
             postponeEnterTransition()
         }
-        super.onCreate(savedInstanceState)
+        super.onCreate(if (hasAccount) savedInstanceState else null)
+        if (!hasAccount) {
+            LandingActivity.show(this)
+            finish()
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         binding = ActivityMediaPagerBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -199,16 +207,19 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
 
     override fun onResume() {
         super.onResume()
+        if (!::binding.isInitialized) return
         SensorOrientationChangeNotifier.resume()
     }
 
     override fun onPause() {
         super.onPause()
+        if (!::binding.isInitialized) return
         SensorOrientationChangeNotifier.pause()
     }
 
     override fun onStop() {
         super.onStop()
+        if (!::binding.isInitialized) return
         binding.lockTv.removeCallbacks(hideLockRunnable)
 
         if ((isFinishing && manualFinish) || pipVideoView.shown) return
@@ -236,17 +247,27 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
 
     override fun onDestroy() {
         super.onDestroy()
+        if (!::binding.isInitialized) {
+            if (processorDelegate.isInitialized()) {
+                processor.close()
+            }
+            return
+        }
         if (!pipVideoView.shown) {
             VideoPlayer.destroy()
         }
-        processor.close()
+        if (processorDelegate.isInitialized()) {
+            processor.close()
+        }
         SensorOrientationChangeNotifier.reset()
         binding.viewPager.unregisterOnPageChangeCallback(onPageChangeCallback)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-        val enable = (ev?.pointerCount ?: 0) < 2
-        binding.viewPager.isUserInputEnabled = enable
+        if (::binding.isInitialized) {
+            val enable = (ev?.pointerCount ?: 0) < 2
+            binding.viewPager.isUserInputEnabled = enable
+        }
         return super.dispatchTouchEvent(ev)
     }
 
@@ -291,6 +312,11 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
     @SuppressLint("RestrictedApi")
     private fun loadData() =
         lifecycleScope.launch {
+            if (Session.getAccount() == null) {
+                LandingActivity.show(this@MediaPagerActivity)
+                finish()
+                return@launch
+            }
             val messageItem =
                 if (initialItem != null) {
                     initialItem!!
@@ -310,6 +336,11 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
 
     private fun observeAllDataSource() =
         lifecycleScope.launch {
+            if (Session.getAccount() == null) {
+                LandingActivity.show(this@MediaPagerActivity)
+                finish()
+                return@launch
+            }
             val excludeLive = mediaSource == MediaSource.SharedMedia
             initialIndex = viewModel.indexMediaMessages(conversationId, messageId, excludeLive)
             adapter.addOnPagesUpdatedListener {
@@ -894,8 +925,10 @@ class MediaPagerActivity : BaseActivity(), DismissFrameLayout.OnDismissListener,
     }
 
     override fun finishAfterTransition() {
-        findViewPagerChildByTag {
-            ItemPagerVideoLayoutBinding.bind(it).playerView.hideController()
+        if (::binding.isInitialized) {
+            findViewPagerChildByTag {
+                ItemPagerVideoLayoutBinding.bind(it).playerView.hideController()
+            }
         }
         super.finishAfterTransition()
     }
