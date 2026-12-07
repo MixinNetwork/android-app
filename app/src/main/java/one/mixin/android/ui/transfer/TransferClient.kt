@@ -144,6 +144,19 @@ class TransferClient
                 Executors.newSingleThreadExecutor { r -> Thread(r, "SINGLE_TRANSFER_FILE_THREAD") }.asCoroutineDispatcher()
             }
 
+            // Search rows are written only with their persisted batch, so an aborted restore leaves no unloadable FTS hits
+            internal fun <T> flushPendingMessages(
+                pending: MutableList<T>,
+                insertMessages: (List<T>) -> Unit,
+                indexMessage: (T) -> Unit,
+            ): Boolean {
+                if (pending.isEmpty()) return false
+                insertMessages(pending)
+                pending.forEach(indexMessage)
+                pending.clear()
+                return true
+            }
+
             // The error status must be decided before cancelSession, which overwrites the session state.
             internal fun failAttachmentProcessing(
                 status: TransferStatusLiveData,
@@ -452,7 +465,6 @@ class TransferClient
                         if (mutableList.size >= 1000) {
                             flushMessages()
                         }
-                        ftsDatabase.insertOrReplaceMessageFts4(message)
                     }
                 }
 
@@ -485,10 +497,9 @@ class TransferClient
         }
 
         private fun flushMessages() {
-            if (mutableList.isEmpty()) return
-            transferInserter.insertMessages(mutableList)
-            hasCommittedMessages = true
-            mutableList.clear()
+            if (flushPendingMessages(mutableList, transferInserter::insertMessages) { ftsDatabase.insertOrReplaceMessageFts4(it) }) {
+                hasCommittedMessages = true
+            }
         }
 
         private var isFinal = false
