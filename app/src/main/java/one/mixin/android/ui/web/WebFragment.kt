@@ -77,6 +77,7 @@ import com.google.gson.annotations.SerializedName
 import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -134,9 +135,11 @@ import one.mixin.android.session.Session
 import one.mixin.android.session.Session.getBotSignature
 import one.mixin.android.tip.Tip
 import one.mixin.android.tip.TipSignSpec
-import one.mixin.android.tip.privateKeyToAddress
+import one.mixin.android.tip.wc.SigningWalletPrecheck
+import one.mixin.android.tip.wc.WCError
 import one.mixin.android.tip.wc.WalletConnect
 import one.mixin.android.tip.wc.WalletConnectTIP
+import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
 import one.mixin.android.tip.wc.internal.evmChainList
 import one.mixin.android.ui.common.BaseFragment
@@ -162,6 +165,7 @@ import one.mixin.android.ui.player.collapse as collapsePlayer
 import one.mixin.android.ui.qr.QRCodeProcessor
 import one.mixin.android.ui.setting.SettingActivity
 import one.mixin.android.ui.setting.SettingActivity.Companion.ARGS_SUCCESS
+import one.mixin.android.ui.tip.wc.WalletConnectActivity
 import one.mixin.android.ui.tip.wc.sessionproposal.PeerUI
 import one.mixin.android.ui.tip.wc.showWalletConnectBottomSheetDialogFragment
 import one.mixin.android.ui.url.UrlInterpreterActivity
@@ -183,6 +187,7 @@ import one.mixin.android.vo.RecentSearchType
 import one.mixin.android.vo.ShareCategory
 import one.mixin.android.web3.convertWcLink
 import one.mixin.android.web3.js.DAppMethod
+import one.mixin.android.web3.js.InjectedWalletSession
 import one.mixin.android.web3.js.JsInjectorClient
 import one.mixin.android.web3.js.JsSignMessage
 import one.mixin.android.web3.js.SolanaTxSource
@@ -985,6 +990,8 @@ class WebFragment : BaseFragment() {
             }
             binding.titleVa.isGone = immersive && !supportPage
 
+            val pageView = webView
+            pageView.onTipRequest = ::handleTipRequest
             webAppInterface =
                 WebAppInterface(
                     MixinApplication.appContext,
@@ -998,10 +1005,10 @@ class WebFragment : BaseFragment() {
                         }
                     },
                     getTipAddressAction = { chainId, callback ->
-                        getTipAddress(chainId, callback)
+                        pageView.onTipRequest?.invoke(chainId, null, callback)
                     },
                     tipSignAction = { chainId, message, callback ->
-                        tipSign(chainId, message, callback)
+                        pageView.onTipRequest?.invoke(chainId, message, callback)
                     },
                     getAssetAction = { ids, callback ->
                         getAssets(ids, callback)
@@ -1017,31 +1024,30 @@ class WebFragment : BaseFragment() {
                     },
                 )
             webAppInterface?.let { webView.addJavascriptInterface(it, "MixinContext") }
-            webView.addJavascriptInterface(
+            pageView.onWalletMessage =
                 Web3Interface(
+                    scope = viewLifecycleOwner.lifecycleScope,
+                    currentSession = { pageView.walletSession },
+                    selectWallet = bottomViewModel::selectDappWallet,
                     onWalletActionSuccessful = { e ->
-                        lifecycleScope.launch {
-                            webView.evaluateJavascript(e, Timber::d)
-                        }
+                        webView.evaluateJavascript(e, Timber::d)
                     },
-                    onWalletActionError = { id, code, message ->
-                        lifecycleScope.launch {
-                            webView.evaluateJavascript(walletErrorScript(id, code, message)) {}
-                        }
+                    onWalletActionError = { network, id, code, message ->
+                        webView.evaluateJavascript(walletErrorScript(network, id, code, message)) {}
                     },
-                    onBrowserSign = { message ->
-                        lifecycleScope.launch {
-                            if (viewDestroyed()) return@launch
-
+                    onBrowserSign = { message, onReviewDismissed ->
+                        val session = webView.walletSession
+                        if (!viewDestroyed()) {
                             showGasCheckAndBrowserBottomSheetDialogFragment(
                                 requireActivity(),
                                 message,
                                 currentUrl = currentUrl,
                                 currentTitle = currentTitle,
                                 onReject = {
-                                    lifecycleScope.launch {
+                                    if (!viewDestroyed() && webView.walletSession === session) {
                                         webView.evaluateJavascript(
                                             walletErrorScript(
+                                                message.network,
                                                 message.callbackId,
                                                 WalletErrorCode.USER_REJECTED_REQUEST,
                                                 "User rejected the request",
@@ -1051,31 +1057,30 @@ class WebFragment : BaseFragment() {
                                 },
                                 onDone = { callback ->
                                     lifecycleScope.launch {
-                                        if (callback != null) webView.evaluateJavascript(callback) {}
+                                        if (!viewDestroyed() && webView.walletSession === session && callback != null) {
+                                            webView.evaluateJavascript(callback) {}
+                                        }
                                     }
+                                },
+                                onDismiss = { signed ->
+                                    if (!viewDestroyed()) onReviewDismissed(signed)
                                 },
                             )
                         }
                     },
                     onEmptyAddress = { network ->
+                        toast(getString(R.string.not_support_network, network))
+                    },
+                    onSigningWalletBlocked = { precheck ->
                         lifecycleScope.launch {
                             if (viewDestroyed()) return@launch
-                            if (network.equals("solana", true)) {
-                                if (Web3Signer.solanaAddress.isEmpty()) {
-                                    toast(getString(R.string.not_support_network, network))
-                                }
-                            } else if (network.equals("ethereum", true)) {
-                                if (Web3Signer.evmAddress.isEmpty()) {
-                                    toast(getString(R.string.not_support_network, network))
-                                }
-                            } else {
-                                return@launch
-                            }
+                            WalletConnectActivity.show(
+                                requireActivity(),
+                                WCError(precheck.toException(requireContext())),
+                            )
                         }
                     },
-                ),
-                "_mw_",
-            )
+                )::postMessage
             val extraHeaders = HashMap<String, String>()
             conversationId?.let {
                 extraHeaders[Mixin_Conversation_ID_HEADER] = it
@@ -1156,47 +1161,66 @@ class WebFragment : BaseFragment() {
         }
     }
 
-    private fun getTipAddress(
-        chainId: String,
-        callbackFunction: String,
-    ) {
-        if (!isValidJavaScriptCallback(callbackFunction)) return
-        if (viewDestroyed()) return
-        if (!WalletConnect.isEnabled()) return
-        val isValid = chainId.isUUID()
-        if (!isValid) {
-            lifecycleScope.launch {
-                webView.evaluateJavascript("$callbackFunction('')") {}
-            }
-        }
+    private fun handleTipRequest(chainId: String, message: String?, callbackFunction: String) {
+        if (!isValidJavaScriptCallback(callbackFunction) || !WalletConnect.isEnabled()) return
         lifecycleScope.launch {
-            WalletConnectTIP.peer = getPeerUI(Web3Signer.evmAddress)
+            if (viewDestroyed()) return@launch
+            val session = webView.walletSession
+            fun respond(value: String) {
+                if (!viewDestroyed() && webView.walletSession === session) {
+                    webView.evaluateJavascript("$callbackFunction(${JSONObject.quote(value)})") {}
+                }
+            }
+            if (!chainId.isUUID()) {
+                respond("")
+                return@launch
+            }
+            val walletId = session.wallet?.walletId ?: Web3Signer.currentWalletIdSnapshot()
+            val precheck = bottomViewModel.selectDappWallet(walletId)
+            if (viewDestroyed() || webView.walletSession !== session) return@launch
+            if (precheck is SigningWalletPrecheck.Blocked) {
+                respond("")
+                WalletConnectActivity.show(requireActivity(), WCError(precheck.toException(requireContext())))
+                return@launch
+            }
+            val eligible = precheck as SigningWalletPrecheck.Eligible
+            val request = WalletConnectTIP(walletId, getPeerUI(eligible.addresses.evm), message)
             showWalletConnectBottomSheetDialogFragment(
                 tip,
                 requireActivity(),
-                WalletConnect.RequestType.SessionProposal,
+                if (message == null) WalletConnect.RequestType.SessionProposal else WalletConnect.RequestType.SessionRequest,
                 WalletConnect.Version.TIP,
-                null,
-                onReject = {
-                    lifecycleScope.launch {
-                        webView.evaluateJavascript("$callbackFunction('')") {}
-                    }
-                },
-                callback = {
-                    val address =
-                        try {
-                            privateKeyToAddress(it, chainId)
-                        } catch (e: IllegalArgumentException) {
-                            Timber.d("${WalletConnectTIP.TAG} ${e.stackTraceToString()}")
-                            ""
+                topic = null,
+                tipRequest = request,
+                onReject = { respond("") },
+                callback = { spendKey ->
+                    val value = try {
+                        Web3Signer.withSigningWallet(walletId) {
+                            val priv = requireNotNull(CryptoWalletHelper.getWeb3PrivateKey(requireContext(), spendKey, chainId))
+                            if (message == null) CryptoWalletHelper.privateKeyToAddress(priv, chainId)
+                            else TipSignSpec.Ecdsa.Secp256k1.sign(priv, message.toByteArray())
                         }
-                    lifecycleScope.launch {
-                        webView.evaluateJavascript("$callbackFunction(${JSONObject.quote(address)})") {}
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.d(e, "TIP wallet request failed")
+                        ""
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (!viewDestroyed() && webView.walletSession === session) {
+                            if (value.isNotEmpty() && (session.wallet == null || session.wallet?.walletId == walletId)) {
+                                session.bind(eligible)
+                                respond(value)
+                            } else {
+                                respond("")
+                            }
+                        }
                     }
                 },
             )
         }
     }
+
 
     private fun getAssets(
         ids: Array<String>,
@@ -1305,41 +1329,6 @@ class WebFragment : BaseFragment() {
             findValueByKey(Constants.Debug.botSignDebugAppKey(appId), false)
     }
 
-    private fun tipSign(
-        chainId: String,
-        message: String,
-        callbackFunction: String,
-    ) {
-        if (!isValidJavaScriptCallback(callbackFunction)) return
-        if (viewDestroyed()) return
-        if (!WalletConnect.isEnabled()) return
-
-        lifecycleScope.launch {
-            WalletConnectTIP.signData = WalletConnect.WCSignData.TIPSignData(message)
-            showWalletConnectBottomSheetDialogFragment(
-                tip,
-                requireActivity(),
-                WalletConnect.RequestType.SessionRequest,
-                WalletConnect.Version.TIP,
-                null,
-                onReject = {
-                    lifecycleScope.launch {
-                        webView.evaluateJavascript("$callbackFunction('')") {}
-                    }
-                },
-                callback = {
-                    if (isAdded) {
-                        val priv = requireNotNull(CryptoWalletHelper.getWeb3PrivateKey(requireContext(), it, chainId))
-                        val sig = TipSignSpec.Ecdsa.Secp256k1.sign(priv, message.toByteArray())
-                        lifecycleScope.launch {
-                            webView.evaluateJavascript("$callbackFunction(${JSONObject.quote(sig)})") {}
-                        }
-                    }
-                },
-            )
-        }
-    }
-
     private fun getPeerUI(account: String): PeerUI {
         val a = app
         return if (a != null) {
@@ -1411,6 +1400,8 @@ class WebFragment : BaseFragment() {
 
     override fun onDestroyView() {
         if (::webView.isInitialized) {
+            webView.onWalletMessage = null
+            webView.onTipRequest = null
             webView.stopLoading()
             when {
                 hold -> {
@@ -1906,9 +1897,11 @@ class WebFragment : BaseFragment() {
             // Inject on every page start, including pages reached through
             // shouldOverrideUrlLoading (which sets `redirect`), e.g. a link
             // tapped in the page; each navigation starts a fresh JS context.
+            (view as? MixinWebView)?.startWalletPage(url)
             if (inject) {
+                val walletView = view as MixinWebView
                 view.evaluateJavascript(jsInjectorClient.loadProviderJs(view.context), null)
-                view.evaluateJavascript(jsInjectorClient.initJs(view.context), null)
+                view.evaluateJavascript(jsInjectorClient.initJs(view.context, walletView.walletSession.wallet?.addresses?.evm.orEmpty()), null)
             }
             redirect = false
         }
@@ -2061,250 +2054,165 @@ class WebFragment : BaseFragment() {
     }
 
     private fun walletErrorScript(
+        network: String,
         id: Long,
         code: Int,
         message: String,
     ): String =
-        "mixinwallet.${Web3Signer.currentNetwork}.sendError($id, {code: $code, message: ${JSONObject.quote(message)}});"
+        "mixinwallet.$network.sendError($id, {code: $code, message: ${JSONObject.quote(message)}});"
 
-    class Web3Interface(
-        val onWalletActionSuccessful: (String) -> Unit,
-        val onWalletActionError: (Long, Int, String) -> Unit,
-        val onBrowserSign: (JsSignMessage) -> Unit,
-        val onEmptyAddress: (String) -> Unit,
+    internal class Web3Interface(
+        private val scope: CoroutineScope,
+        private val currentSession: () -> InjectedWalletSession,
+        private val selectWallet: suspend (String) -> SigningWalletPrecheck,
+        private val onWalletActionSuccessful: (String) -> Unit,
+        private val onWalletActionError: (String, Long, Int, String) -> Unit,
+        private val onBrowserSign: (JsSignMessage, (Boolean) -> Unit) -> Unit,
+        private val onEmptyAddress: (String) -> Unit,
+        private val onSigningWalletBlocked: (SigningWalletPrecheck.Blocked) -> Unit = {},
     ) {
-        @JavascriptInterface
         fun postMessage(json: String) {
-            if (BuildConfig.DEBUG) Timber.d("postMessage $json")
-            val obj = JSONObject(json)
-            val id = obj.getLong("id")
-            try {
-                val method = DAppMethod.fromValue(obj.getString("name"))
-                val network = obj.getString("network")
-                if (!isValidJavaScriptCallback(network)) return
-                val pageChainId = obj.optString("chainId")
-                if (network == Web3Signer.JsSignerNetwork.Solana.name) {
-                    Web3Signer.useSolana()
-                } else {
-                    val chain = evmChainList.firstOrNull { it.hexReference == pageChainId }
-                    if (chain == null) {
-                        onWalletActionError(id, WalletErrorCode.UNRECOGNIZED_CHAIN, "Unrecognized EVM chain")
-                        return
-                    }
-                    Web3Signer.useEvm(chain)
-                }
-                if (isAddressEmpty(network, id)) {
-                    return
-                }
-                when (method) {
-                DAppMethod.REQUESTACCOUNTS -> {
-                    if (network == Web3Signer.JsSignerNetwork.Ethereum.name) {
-                        onWalletActionSuccessful("mixinwallet.$network.setAddress(\"${Web3Signer.address}\");")
-                    }
-                    onWalletActionSuccessful("mixinwallet.$network.sendResponse($id, [\"${Web3Signer.address}\"]);")
-                }
-
-                DAppMethod.REQUESTPERMISSIONS -> {
-                    onWalletActionError(id, WalletErrorCode.UNSUPPORTED_METHOD, "wallet_requestPermissions is not supported")
-                }
-
-                DAppMethod.SWITCHETHEREUMCHAIN -> {
-                    walletSwitchEthereumChain(id, obj.getJSONObject("object").toString())
-                }
-
-                DAppMethod.SIGNMESSAGE -> {
-                    val o = obj.getJSONObject("object")
-                    if (network == Web3Signer.JsSignerNetwork.Solana.name) {
-                        signMessage(id, o.getString("data"))
+            val session = currentSession()
+            scope.launch {
+                if (session !== currentSession()) return@launch
+                val obj = runCatching { JSONObject(json) }.getOrNull() ?: return@launch
+                val id = obj.optLong("id")
+                val network = obj.optString("network")
+                val solana = network == Web3Signer.JsSignerNetwork.Solana.name
+                if (!solana && network != Web3Signer.JsSignerNetwork.Ethereum.name) return@launch
+                try {
+                    val method = DAppMethod.fromValue(obj.getString("name"))
+                    val walletId = session.wallet?.walletId ?: Web3Signer.currentWalletIdSnapshot()
+                    val precheck = if (session.wallet == null && method == DAppMethod.SWITCHETHEREUMCHAIN) {
+                        WalletConnect.checkCurrentSigningWallet()
                     } else {
-                        signEvmMessage(id, o)
+                        selectWallet(walletId)
                     }
+                    if (session !== currentSession()) return@launch
+                    if (precheck is SigningWalletPrecheck.Blocked) {
+                        onWalletActionError(network, id, WalletErrorCode.UNAUTHORIZED, precheck.localizedMessage(MixinApplication.appContext))
+                        onSigningWalletBlocked(precheck)
+                        return@launch
+                    }
+                    val wallet = precheck as SigningWalletPrecheck.Eligible
+                    if (wallet.walletId != walletId || (session.wallet != null && session.wallet?.walletId != walletId)) {
+                        onWalletActionError(network, id, WalletErrorCode.UNAUTHORIZED, "The signing wallet changed")
+                        return@launch
+                    }
+                    val chain = if (solana) Chain.Solana else evmChainList.firstOrNull { it.hexReference == obj.optString("chainId") }
+                    if (chain == null) {
+                        onWalletActionError(network, id, WalletErrorCode.UNRECOGNIZED_CHAIN, "Unrecognized EVM chain")
+                        return@launch
+                    }
+                    val address = if (solana) wallet.addresses.solana else wallet.addresses.evm
+                    if (address.isBlank()) {
+                        onEmptyAddress(network)
+                        onWalletActionError(network, id, WalletErrorCode.UNAUTHORIZED, "No account is available for $network")
+                        return@launch
+                    }
+                    Web3Signer.withSigningWallet(walletId) {
+                        if (session === currentSession()) {
+                            if (solana) Web3Signer.useSolana() else Web3Signer.useEvm(chain)
+                            handleRequest(method, obj, id, network, chain, session, wallet, address)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "Invalid wallet request")
+                    val code = if (e is IllegalStateException) WalletErrorCode.UNAUTHORIZED else WalletErrorCode.INVALID_PARAMS
+                    onWalletActionError(network, id, code, e.message ?: "Invalid request")
                 }
+            }
+        }
 
-                DAppMethod.SIGNPERSONALMESSAGE -> {
-                    signPersonalMessage(id, obj.getJSONObject("object"))
+        private fun handleRequest(
+            method: DAppMethod,
+            obj: JSONObject,
+            id: Long,
+            network: String,
+            chain: Chain,
+            session: InjectedWalletSession,
+            wallet: SigningWalletPrecheck.Eligible,
+            address: String,
+        ) {
+            val params = obj.optJSONObject("object")
+            fun sign(type: Int, data: String? = null, transaction: WCEthereumTransaction? = null, broadcast: Boolean = false) {
+                val message = JsSignMessage(
+                    id, type, wcEthereumTransaction = transaction, data = data, solanaTxSource = SolanaTxSource.Web,
+                    broadcast = broadcast, evmChainId = chain.hexReference, walletId = wallet.walletId,
+                )
+                onBrowserSign(message) { signed ->
+                    if (signed && session === currentSession() && session.wallet == null) session.bind(wallet)
                 }
-
-                DAppMethod.SIGNTYPEDMESSAGE -> {
-                    signTypedMessage(id, obj.getJSONObject("object"))
+            }
+            when (method) {
+                DAppMethod.REQUESTACCOUNTS -> {
+                    session.bind(wallet)
+                    if (network == Web3Signer.JsSignerNetwork.Ethereum.name) {
+                        onWalletActionSuccessful("mixinwallet.$network.setAddress(${JSONObject.quote(address)});")
+                    }
+                    onWalletActionSuccessful("mixinwallet.$network.sendResponse($id, [${JSONObject.quote(address)}]);")
                 }
-
-                DAppMethod.SIGNTRANSACTION -> {
-                    val transaction = obj.getJSONObject("object")
-                    val to = transaction.getString("to")
-                    val from = transaction.getString("from")
-                    val gas =
-                        if (transaction.has("gas")) {
-                            transaction.getString("gas")
-                        } else {
-                            null
-                        }
-                    val data =
-                        if (transaction.has("data")) {
-                            transaction.getString("data")
-                        } else {
-                            null
-                        }
-                    val value =
-                        if (transaction.has("value")) {
-                            transaction.getString("value")
-                        } else {
-                            "0x0"
-                        }
-                    val maxPriorityFeePerGas =
-                        if (transaction.has("maxPriorityFeePerGas")) {
-                            transaction.getString("maxPriorityFeePerGas")
-                        } else {
-                            null
-                        }
-                    val maxFeePerGas =
-                        if (transaction.has("maxFeePerGas")) {
-                            transaction.getString("maxFeePerGas")
-                        } else {
-                            null
-                        }
-
-                    if (!from.equals(Web3Signer.evmAddress, ignoreCase = true)) {
-                        onWalletActionError(id, WalletErrorCode.INVALID_PARAMS, "Transaction sender does not match the selected account")
+                DAppMethod.SWITCHETHEREUMCHAIN -> {
+                    val switchChain = GsonHelper.customGson.fromJson(requireNotNull(params).toString(), SwitchChain::class.java)
+                    val target = evmChainList.firstOrNull { it.hexReference == switchChain.chainId }
+                    if (target == null || chain == Chain.Solana) {
+                        onWalletActionError(network, id, WalletErrorCode.UNRECOGNIZED_CHAIN, "Unrecognized EVM chain")
                         return
                     }
-                    val tx = WCEthereumTransaction(from, to, null, null, maxFeePerGas, maxPriorityFeePerGas, gas, null, value, data)
-                    onBrowserSign(JsSignMessage(id, JsSignMessage.TYPE_TRANSACTION, wcEthereumTransaction = tx, evmChainId = pageChainId))
+                    Web3Signer.useEvm(target)
+                    onWalletActionSuccessful(
+                        "mixinwallet.$network.setConfig({ethereum: {chainId: '${target.hexReference}', rpcUrl: ${JSONObject.quote(target.rpcUrl)}}});",
+                    )
+                    onWalletActionSuccessful("mixinwallet.$network.emitChainChanged('${target.hexReference}');")
+                    onWalletActionSuccessful("mixinwallet.$network.sendResponse($id, null);")
                 }
-
+                DAppMethod.SIGNMESSAGE, DAppMethod.SIGNPERSONALMESSAGE, DAppMethod.SIGNTYPEDMESSAGE -> {
+                    val message = requireNotNull(params)
+                    require(chain != Chain.Solana || method == DAppMethod.SIGNMESSAGE) { "Unsupported method for Solana" }
+                    if (chain != Chain.Solana) {
+                        val from = if (method == DAppMethod.SIGNMESSAGE) message.optString("address", address) else message.getString("address")
+                        require(from.equals(address, true)) { "Signing address does not match the selected account" }
+                    }
+                    when (method) {
+                        DAppMethod.SIGNPERSONALMESSAGE -> sign(JsSignMessage.TYPE_PERSONAL_MESSAGE, message.getString("data"))
+                        DAppMethod.SIGNTYPEDMESSAGE -> sign(JsSignMessage.TYPE_TYPED_MESSAGE, message.getString("raw"))
+                        else -> sign(JsSignMessage.TYPE_MESSAGE, message.getString("data"))
+                    }
+                }
+                DAppMethod.SIGNTRANSACTION -> {
+                    val tx = requireNotNull(params)
+                    val from = tx.getString("from")
+                    require(chain != Chain.Solana && from.equals(address, true)) { "Transaction sender does not match the selected account" }
+                    fun optional(key: String) = if (tx.isNull(key)) null else tx.getString(key)
+                    sign(
+                        JsSignMessage.TYPE_TRANSACTION,
+                        transaction = WCEthereumTransaction(
+                            from = from,
+                            to = tx.getString("to"),
+                            nonce = null,
+                            gasPrice = null,
+                            maxFeePerGas = optional("maxFeePerGas"),
+                            maxPriorityFeePerGas = optional("maxPriorityFeePerGas"),
+                            gas = optional("gas"),
+                            gasLimit = null,
+                            value = tx.optString("value", "0x0"),
+                            data = optional("data"),
+                        ),
+                    )
+                }
                 DAppMethod.SIGNRAWTRANSACTION -> {
-                    val o = obj.getJSONObject("object")
-                    val raw = o.getString("raw")
-                    signRawTransaction(id, raw, o.optBoolean("broadcast", false))
+                    require(chain == Chain.Solana) { "Unsupported transaction for $network" }
+                    val tx = requireNotNull(params)
+                    sign(JsSignMessage.TYPE_RAW_TRANSACTION, tx.getString("raw"), broadcast = tx.optBoolean("broadcast", false))
                 }
-
                 DAppMethod.SINGIN -> {
-                    val o = obj.getJSONObject("object")
-                    val data = o.getJSONObject("data")
-                    onBrowserSign(JsSignMessage(id, JsSignMessage.TYPE_SIGN_IN, data = data.toString()))
+                    require(chain == Chain.Solana) { "Unsupported sign-in for $network" }
+                    sign(JsSignMessage.TYPE_SIGN_IN, requireNotNull(params).getJSONObject("data").toString())
                 }
-
-                    else -> {
-                        Timber.e("json $json")
-                        onWalletActionError(id, WalletErrorCode.UNSUPPORTED_METHOD, "Unsupported wallet method: ${obj.getString("name")}")
-                    }
-                }
-            } catch (e: Exception) {
-                Timber.e(e, "Invalid wallet request: $json")
-                onWalletActionError(id, WalletErrorCode.INVALID_PARAMS, e.message ?: "Invalid request")
-            }
-        }
-
-        private fun isAddressEmpty(
-            network: String,
-            callbackId: Long,
-        ): Boolean {
-            if (Web3Signer.address.isBlank()) {
-                onEmptyAddress(network)
-                onWalletActionError(callbackId, WalletErrorCode.UNAUTHORIZED, "No account is available for $network")
-                return true
-            }
-            return false
-        }
-
-        private fun signRawTransaction(
-            callbackId: Long,
-            raw: String,
-            broadcast: Boolean,
-        ) {
-            onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_RAW_TRANSACTION, data = raw, solanaTxSource = SolanaTxSource.Web, broadcast = broadcast))
-        }
-
-        private fun signMessage(
-            callbackId: Long,
-            data: String,
-        ) {
-            onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_MESSAGE, data = data))
-        }
-
-        private fun signEvmMessage(
-            callbackId: Long,
-            data: JSONObject,
-        ) {
-            try {
-                val address = data.optString("address")
-                if (address.isNotBlank() && !address.equals(Web3Signer.address, true)) {
-                    throw IllegalArgumentException("Address unequal")
-                }
-                signMessage(callbackId, data.getString("data"))
-            } catch (e: Exception) {
-                onWalletActionError(callbackId, WalletErrorCode.INVALID_PARAMS, "Invalid signing request")
-            }
-        }
-
-        private fun signPersonalMessage(
-            callbackId: Long,
-            data: JSONObject,
-        ) {
-            try {
-                val address = data.getString("address")
-                if (!address.equals(Web3Signer.address, true)) {
-                    throw IllegalArgumentException("Address unequal")
-                }
-                onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_PERSONAL_MESSAGE, data = data.getString("data")))
-            } catch (e: Exception) {
-                onWalletActionError(callbackId, WalletErrorCode.INVALID_PARAMS, "Invalid personal signing request")
-            }
-        }
-
-        private fun signTypedMessage(
-            callbackId: Long,
-            data: JSONObject,
-        ) {
-            try {
-                val address = data.getString("address")
-                if (!address.equals(Web3Signer.address, true)) {
-                    throw IllegalArgumentException("Address unequal")
-                }
-                onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_TYPED_MESSAGE, data = data.getString("raw")))
-            } catch (e: Exception) {
-                onWalletActionError(callbackId, WalletErrorCode.INVALID_PARAMS, "Invalid typed-data signing request")
-            }
-        }
-
-        private fun ethCall(
-            callbackId: Long,
-            recipient: String,
-        ) {
-            // do nothing
-            Timber.e("ethCall $callbackId $recipient")
-        }
-
-        private fun walletAddEthereumChain(
-            callbackId: Long,
-            msgParams: String,
-        ) {
-            Timber.e("walletAddEthereumChain $callbackId $msgParams")
-        }
-
-        private fun walletSwitchEthereumChain(
-            callbackId: Long,
-            msgParams: String,
-        ) {
-            val switchChain = GsonHelper.customGson.fromJson(msgParams, SwitchChain::class.java)
-            val result = Web3Signer.switchChain(switchChain)
-            if (result.isSuccess) {
-                onWalletActionSuccessful(
-                    """
-                    var config = {
-                    ethereum: {
-                        address: "${Web3Signer.address}",
-                        chainId: "${Web3Signer.currentChain.hexReference}",
-                        rpcUrl: "${Web3Signer.currentChain.rpcUrl}"
-                    }
-                };
-                mixinwallet.${Web3Signer.currentNetwork}.setConfig(config);
-                """,
-                )
-                onWalletActionSuccessful("mixinwallet.${Web3Signer.currentNetwork}.emitChainChanged('${Web3Signer.currentChain.hexReference}');")
-                onWalletActionSuccessful("mixinwallet.${Web3Signer.currentNetwork}.sendResponse($callbackId, null);")
-            } else {
-                onWalletActionError(callbackId, WalletErrorCode.UNRECOGNIZED_CHAIN, result.exceptionOrNull()?.message ?: "Unrecognized chain")
+                DAppMethod.REQUESTPERMISSIONS -> onWalletActionError(network, id, WalletErrorCode.UNSUPPORTED_METHOD, "wallet_requestPermissions is not supported")
+                else -> onWalletActionError(network, id, WalletErrorCode.UNSUPPORTED_METHOD, "Unsupported wallet method: ${obj.getString("name")}")
             }
         }
     }

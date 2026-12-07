@@ -53,12 +53,18 @@ import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.extension.putBoolean
+import one.mixin.android.tip.wc.SigningWalletPrecheck
+import one.mixin.android.tip.wc.WalletConnect
+import one.mixin.android.tip.wc.internal.evmChainList
+import one.mixin.android.tip.wc.internal.getChainByChainId
+import one.mixin.android.tip.wc.internal.toWalletConnectAddresses
 import one.mixin.android.ui.wallet.Web3FilterParams
 import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
 import one.mixin.android.vo.Address as WalletAddress
 import one.mixin.android.vo.WalletCategory
 import one.mixin.android.vo.route.Order
 import one.mixin.android.vo.safe.toWeb3TokenItem
+import one.mixin.android.web3.js.Web3Signer
 import org.bitcoinj.base.Address
 import timber.log.Timber
 import org.bitcoinj.core.Transaction
@@ -426,6 +432,14 @@ constructor(
 
     suspend fun getAddresses(walletId: String) = web3AddressDao.getAddressesByWalletId(walletId)
 
+    suspend fun walletIdsForDappAccount(account: String): Set<String> {
+        val chain = getChainByChainId(account.substringBeforeLast(':', "")) ?: return emptySet()
+        val address = account.substringAfterLast(':', "").takeIf { it.isNotBlank() } ?: return emptySet()
+        val evm = chain in evmChainList
+        val chainIds = if (evm) Constants.Web3EvmChainIds else listOf(chain.assetId)
+        return web3AddressDao.walletIdsForDappAccount(address, chainIds, evm).toSet()
+    }
+
     suspend fun getOrSyncAddresses(walletId: String): List<Web3Address> {
         val addresses = getAddresses(walletId)
         if (addresses.isNotEmpty()) return addresses
@@ -437,6 +451,16 @@ constructor(
 
     suspend fun findWalletById(walletId: String) =
         web3WalletDao.getWalletById(walletId)?.updateWithLocalKeyInfo(context)
+
+    suspend fun selectDappWallet(walletId: String): SigningWalletPrecheck = withContext(Dispatchers.IO) {
+        val wallet = findWalletById(walletId)
+        val addresses = if (wallet == null) emptyList() else getAddresses(walletId)
+        val precheck = WalletConnect.evaluateSigningWallet(wallet, addresses.toWalletConnectAddresses())
+        if (wallet != null && precheck is SigningWalletPrecheck.Eligible) {
+            Web3Signer.selectDappWallet(wallet, addresses, context.defaultSharedPreferences)
+        }
+        precheck
+    }
 
     suspend fun getSafeWalletsByChainId(chainId: String) =
         web3WalletDao.getSafeWalletsByChainId(chainId).updateWithLocalKeyInfo(context)

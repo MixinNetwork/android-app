@@ -328,10 +328,3 @@ fun releaseAll() {
     pendingInitCallbacks.clear()
     callbacks.forEach { it.invoke() }
 }
-
-@MainThread
-fun reloadWebViewInClips() {
-    clips.forEach { clip ->
-        clip.webView?.reload()
-    }
-}
