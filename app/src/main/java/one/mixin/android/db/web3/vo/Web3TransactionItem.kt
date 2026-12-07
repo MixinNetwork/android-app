@@ -105,7 +105,7 @@ data class Web3TransactionItem(
             }
     }
 
-    fun isNotVerified() = level < Constants.AssetLevel.UNKNOWN
+    fun isSpam() = level <= Constants.AssetLevel.SPAM
 
     fun displayFeeAmount(): String = if (hasSponsorFee()) sponsorFeeAmount.orEmpty() else fee
 

@@ -310,11 +310,11 @@ class AddressTransactionsTest {
 
         val goodDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "asset").read()
         assertEquals(listOf(12, 11, 10), goodDetail.map { it.level }.sortedDescending())
-        assertTrue(goodDetail.none { it.isNotVerified() })
+        assertTrue(goodDetail.none { it.isSpam() })
 
         val walletBSpamDetail = wallet.web3TransactionDao().web3Transactions("wallet-b", "asset").read()
         assertEquals(listOf(12, 11, 10, 1, 0), walletBSpamDetail.map { it.level }.sortedDescending())
-        assertEquals(listOf(1, 0), walletBSpamDetail.filter { it.isNotVerified() }.map { it.level }.sortedDescending())
+        assertEquals(listOf(1, 0), walletBSpamDetail.filter { it.isSpam() }.map { it.level }.sortedDescending())
 
         val spamDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "spam-asset").read()
         assertEquals(listOf(12, 11, 10, 1, 0), spamDetail.map { it.level }.sortedDescending())
@@ -331,7 +331,7 @@ class AddressTransactionsTest {
         )
         val recent = wallet.web3TransactionDao().recentWeb3Transactions("wallet-a").read()
         assertEquals(listOf(10, 11, 12), recent.map { it.level })
-        assertFalse(recent.any { it.isNotVerified() })
+        assertFalse(recent.any { it.isSpam() })
     }
 
     @Test
