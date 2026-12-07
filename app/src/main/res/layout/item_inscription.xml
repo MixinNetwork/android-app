@@ -5,13 +5,18 @@
     android:layout_height="wrap_content"
     android:clickable="true"
     android:focusable="true"
-    android:background="@drawable/bg_inscription">
+    android:clipToOutline="true"
+    android:foreground="@drawable/ripple_round_8_mask"
+    android:background="@drawable/bg_round_white_8dp">
 
     <one.mixin.android.widget.InscriptionView
         android:id="@+id/inscription"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:layout_gravity="center"
+        android:layout_marginStart="0.5dp"
+        android:layout_marginTop="0.5dp"
+        android:layout_marginEnd="0.5dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
@@ -23,7 +28,7 @@
         app:textMarginVertical="4dp"
         app:textMaxLines="2"
         app:iconRound="top"
-        app:iconRoundSize="8dp"
+        app:iconRoundSize="7.5dp"
         app:iconSize="50dp" />
 
     <LinearLayout
@@ -59,5 +64,14 @@
             android:layout_marginTop="2dp" />
 
     </LinearLayout>
+
+    <View
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@drawable/bg_inscription"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>
