@@ -12,7 +12,9 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.activityViewModels
 import dagger.hilt.android.AndroidEntryPoint
 import one.mixin.android.R
+import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.qr.CaptureActivity
 import one.mixin.android.ui.wallet.components.ImportWalletDetailPage
 import one.mixin.android.ui.wallet.viewmodel.FetchWalletViewModel
@@ -49,6 +51,13 @@ class ImportWalletDetailFragment : BaseFragment(R.layout.fragment_compose) {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
+        if (Session.getAccount() == null) {
+            activity?.let {
+                LandingActivity.show(it)
+                it.finish()
+            }
+            return View(requireContext())
+        }
         return ComposeView(requireContext()).apply {
             setContent {
                 val defaultWalletName by produceState(initialValue = "") {

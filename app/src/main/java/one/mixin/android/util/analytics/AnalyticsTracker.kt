@@ -12,7 +12,18 @@ import one.mixin.android.vo.Plan
 import java.math.BigDecimal
 
 object AnalyticsTracker {
-    private val firebaseAnalytics by lazy { FirebaseAnalytics.getInstance(MixinApplication.get()) }
+    @Volatile
+    private var cachedFirebaseAnalytics: FirebaseAnalytics? = null
+
+    private fun firebaseAnalyticsOrNull(): FirebaseAnalytics? {
+        cachedFirebaseAnalytics?.let { return it }
+        if (!MixinApplication.isFirebaseInitialized()) {
+            return null
+        }
+        return FirebaseAnalytics.getInstance(MixinApplication.get()).also {
+            cachedFirebaseAnalytics = it
+        }
+    }
 
     private fun logEvent(name: String) {
         logEvent(name, null)
@@ -34,7 +45,7 @@ object AnalyticsTracker {
     }
 
     private fun logEvent(name: String, params: Bundle?) {
-        firebaseAnalytics.logEvent(name, params)
+        firebaseAnalyticsOrNull()?.logEvent(name, params)
         if (BuildConfig.APPSFLYER_DEV_KEY.isBlank()) {
             return
         }
@@ -138,11 +149,11 @@ object AnalyticsTracker {
     }
 
     fun setHasRecoveryContact(account: Account) {
-        firebaseAnalytics.setUserProperty("has_recovery_contact", account.hasEmergencyContact.toString())
+        firebaseAnalyticsOrNull()?.setUserProperty("has_recovery_contact", account.hasEmergencyContact.toString())
     }
 
     fun setMembership(account: Account) {
-        firebaseAnalytics.setUserProperty("membership", account.membership?.toString() ?: Plan.None.value)
+        firebaseAnalyticsOrNull()?.setUserProperty("membership", account.membership?.toString() ?: Plan.None.value)
     }
 
     fun setNotificationAuthStatus(context: Context) {
@@ -151,7 +162,7 @@ object AnalyticsTracker {
         } else {
             "denied"
         }
-        firebaseAnalytics.setUserProperty("notification_auth_status", status)
+        firebaseAnalyticsOrNull()?.setUserProperty("notification_auth_status", status)
     }
 
     fun setAssetLevel(totalUsd: Int) {
@@ -165,12 +176,13 @@ object AnalyticsTracker {
             totalUsd >= 1 -> "v1"
             else -> "v0"
         }
-        firebaseAnalytics.setUserProperty("asset_level", level)
+        firebaseAnalyticsOrNull()?.setUserProperty("asset_level", level)
     }
 
     fun updateAppsFlyerConversionUserProperties(conversionData: Map<String, Any?>) {
+        val analytics = firebaseAnalyticsOrNull() ?: return
         AnalyticsRules.conversionUserProperties(conversionData).forEach { (key, value) ->
-            firebaseAnalytics.setUserProperty(key, value)
+            analytics.setUserProperty(key, value)
         }
     }
 

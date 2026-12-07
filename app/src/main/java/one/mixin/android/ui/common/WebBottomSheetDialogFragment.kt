@@ -57,7 +57,6 @@ import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.ui.web.WebFragment
 import one.mixin.android.ui.web.prepareForExternalWebLaunch
 import one.mixin.android.util.rxpermission.RxPermissions
-import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.generateConversationId
 import one.mixin.android.web3.convertWcLink
 import one.mixin.android.widget.BottomSheet
@@ -103,7 +102,7 @@ class WebBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
         }
     }
 
-    private val binding by viewBinding(FragmentWebBottomSheetBinding::inflate)
+    private var webBinding: FragmentWebBottomSheetBinding? = null
 
     private val url by lazy { requireArguments().getString(ARGS_URL).orEmpty() }
     private val title by lazy { requireArguments().getString(ARGS_TITLE).orEmpty() }
@@ -144,12 +143,39 @@ class WebBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
         }
     }
 
+    override fun onCreateDialog(savedInstanceState: Bundle?): BottomSheet {
+        val dialog = super.onCreateDialog(savedInstanceState)
+        if (webBinding == null) {
+            inflateBindingOrDismiss()
+        }
+        return dialog
+    }
+
+    private fun inflateBindingOrDismiss(): FragmentWebBottomSheetBinding? {
+        return try {
+            FragmentWebBottomSheetBinding.inflate(layoutInflater).also {
+                webBinding = it
+            }
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to inflate WebBottomSheetDialogFragment")
+            showsDialog = false
+            toast(R.string.Try_Again)
+            try {
+                dismissAllowingStateLoss()
+            } catch (dismissError: IllegalStateException) {
+                Timber.w(dismissError)
+            }
+            null
+        }
+    }
+
     @SuppressLint("RestrictedApi", "SetJavaScriptEnabled")
     override fun setupDialog(
         dialog: Dialog,
         style: Int,
     ) {
         super.setupDialog(dialog, style)
+        val binding = webBinding ?: inflateBindingOrDismiss() ?: return
         contentView = binding.root
         binding.title.rightIv.setOnClickListener { dismiss() }
         binding.title.setSubTitle(title, subtitle)
@@ -213,8 +239,9 @@ class WebBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
         (dialog as BottomSheet).apply {
             bottomSheet = this
             onBackPressedDispatcher.addCallback(this@WebBottomSheetDialogFragment) {
-                if (binding.webView.canGoBack()) {
-                    binding.webView.goBack()
+                val webView = webBinding?.webView
+                if (webView?.canGoBack() == true) {
+                    webView.goBack()
                 } else {
                     dismiss()
                 }
@@ -233,8 +260,9 @@ class WebBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
     }
 
     private fun getDialogVisibleHeight(): Int {
+        val root = webBinding?.root ?: return 0
         val rect = Rect()
-        contentView.getWindowVisibleDisplayFrame(rect)
+        root.getWindowVisibleDisplayFrame(rect)
         return rect.height()
     }
 
@@ -247,20 +275,23 @@ class WebBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
     }
 
     override fun onDestroyView() {
-        if (contentView.viewTreeObserver.isAlive) {
-            contentView.viewTreeObserver.removeOnGlobalLayoutListener(keyboardLayoutListener)
+        webBinding?.let { binding ->
+            if (binding.root.viewTreeObserver.isAlive) {
+                binding.root.viewTreeObserver.removeOnGlobalLayoutListener(keyboardLayoutListener)
+            }
+            binding.webView.apply {
+                stopLoading()
+                removeJavascriptInterface("MixinContext")
+                webChromeClient = null
+                webViewClient = WebViewClient()
+                loadUrl("about:blank")
+                clearHistory()
+                removeAllViews()
+                destroy()
+            }
         }
+        webBinding = null
         bottomSheet = null
-        binding.webView.apply {
-            stopLoading()
-            removeJavascriptInterface("MixinContext")
-            webChromeClient = null
-            webViewClient = WebViewClient()
-            loadUrl("about:blank")
-            clearHistory()
-            removeAllViews()
-            destroy()
-        }
         uploadMessage?.onReceiveValue(null)
         uploadMessage = null
         super.onDestroyView()

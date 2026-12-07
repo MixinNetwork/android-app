@@ -9,7 +9,9 @@ import androidx.activity.OnBackPressedCallback
 import dagger.hilt.android.AndroidEntryPoint
 import one.mixin.android.R
 import one.mixin.android.crypto.hasPendingImportMnemonic
+import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BlazeBaseActivity
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.vo.WalletCategory
 import timber.log.Timber
@@ -22,7 +24,13 @@ class WalletSecurityActivity : BlazeBaseActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        val hasAccount = Session.getAccount() != null
+        super.onCreate(if (hasAccount) savedInstanceState else null)
+        if (!hasAccount) {
+            LandingActivity.show(this)
+            finish()
+            return
+        }
         if (mode.requiresSecureWindow()) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
