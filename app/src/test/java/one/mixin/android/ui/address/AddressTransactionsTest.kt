@@ -1,10 +1,14 @@
 package one.mixin.android.ui.address
 
 import android.content.Context
+import android.os.Looper
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.paging.PagingSource
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import one.mixin.android.Constants
 import one.mixin.android.db.MixinDatabase
@@ -34,9 +38,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.threeten.bp.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -55,7 +61,7 @@ class AddressTransactionsTest {
         main = Room.inMemoryDatabaseBuilder(context, MixinDatabase::class.java)
             .setDriver(AndroidSQLiteDriver()).allowMainThreadQueries().build()
         wallet = Room.inMemoryDatabaseBuilder(context, WalletDatabase::class.java)
-            .setDriver(AndroidSQLiteDriver()).allowMainThreadQueries().build()
+            .setDriver(AndroidSQLiteDriver()).setQueryCoroutineContext(Dispatchers.Unconfined).allowMainThreadQueries().build()
         main.tokenDao().insertSuspend(token("asset"), token("other-asset"), token("wrong-chain", "other-chain"))
         addWallet("wallet-a", "OWNER-A")
     }
@@ -275,14 +281,57 @@ class AddressTransactionsTest {
     @Test
     fun addressFiltersPreserveDefaultGoodLevelAndExplicitReputationFilters() = runBlocking {
         wallet.web3TransactionDao().insertListSuspend(listOf(0, 1, 10, 11, 12).map { transaction("level-$it").copy(level = it) })
-        assertEquals(listOf(12, 11), web3().map { it.level })
+        assertEquals(listOf(12, 11, 10), web3().map { it.level })
         for ((level, expected) in listOf(
             Web3FilterParams.FILTER_GOOD_AND_UNKNOWN to listOf(12, 11, 10),
-            Web3FilterParams.FILTER_GOOD_AND_SPAM to listOf(12, 11, 1, 0),
+            Web3FilterParams.FILTER_GOOD_AND_SPAM to listOf(12, 11, 10, 1, 0),
             Web3FilterParams.FILTER_ALL to listOf(12, 11, 10, 1, 0),
         )) {
             assertEquals(expected, web3(Web3FilterParams(walletId = "wallet-a", address = address, level = level)).map { it.level })
         }
+    }
+
+    @Test
+    fun web3TokenDetailAndHomeTransactionQueriesUseUnifiedLevelThreshold() = runBlocking {
+        addWallet("wallet-b", "OWNER-B")
+        wallet.web3TokenDao().insertListSuspend(
+            listOf(
+                web3Token("wallet-a", "asset", Constants.AssetLevel.GOOD),
+                web3Token("wallet-b", "asset", Constants.AssetLevel.SPAM),
+                web3Token("wallet-a", "spam-asset", Constants.AssetLevel.SPAM),
+            ),
+        )
+        val levels = listOf(0, 1, 10, 11, 12)
+        wallet.web3TransactionDao().insertListSuspend(
+            levels.map { transaction("good-$it").copy(address = "OWNER-A", sendAssetId = "asset", level = it) } +
+                levels.map { transaction("wallet-b-spam-$it").copy(address = "OWNER-B", sendAssetId = "asset", level = it) } +
+                levels.map { transaction("spam-$it").copy(address = "OWNER-A", sendAssetId = "spam-asset", level = it) },
+        )
+
+        val goodDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "asset").read()
+        assertEquals(listOf(12, 11, 10), goodDetail.map { it.level }.sortedDescending())
+        assertTrue(goodDetail.none { it.isNotVerified() })
+
+        val walletBSpamDetail = wallet.web3TransactionDao().web3Transactions("wallet-b", "asset").read()
+        assertEquals(listOf(12, 11, 10, 1, 0), walletBSpamDetail.map { it.level }.sortedDescending())
+        assertEquals(listOf(1, 0), walletBSpamDetail.filter { it.isNotVerified() }.map { it.level }.sortedDescending())
+
+        val spamDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "spam-asset").read()
+        assertEquals(listOf(12, 11, 10, 1, 0), spamDetail.map { it.level }.sortedDescending())
+
+        wallet.web3TransactionDao().deleteAllTransactions()
+        wallet.web3TransactionDao().insertListSuspend(
+            listOf(
+                transaction("recent-0").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:05Z", level = Constants.AssetLevel.SCAM),
+                transaction("recent-1").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:04Z", level = Constants.AssetLevel.SPAM),
+                transaction("recent-10").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:03Z", level = Constants.AssetLevel.UNKNOWN),
+                transaction("recent-11").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:02Z", level = Constants.AssetLevel.VERIFIED),
+                transaction("recent-12").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:01Z", level = Constants.AssetLevel.GOOD),
+            ),
+        )
+        val recent = wallet.web3TransactionDao().recentWeb3Transactions("wallet-a").read()
+        assertEquals(listOf(10, 11, 12), recent.map { it.level })
+        assertFalse(recent.any { it.isNotVerified() })
     }
 
     @Test
@@ -300,7 +349,7 @@ class AddressTransactionsTest {
             transaction("kept"), transaction("wrong-token").copy(sendAssetId = "other-asset"),
             transaction("old").copy(transactionAt = "2026-10-28T00:00:00Z"),
             transaction("new").copy(transactionAt = "2026-10-31T00:00:00Z"),
-            transaction("receive").copy(transactionType = "transfer_in"), transaction("unknown").copy(level = 10),
+            transaction("receive").copy(transactionType = "transfer_in"), transaction("spam").copy(level = Constants.AssetLevel.SPAM),
         )
         val web3Params = Web3FilterParams(walletId = "wallet-a", address = address, tokenItems = listOf(token("asset").toAssetItem().toWeb3TokenItem("wallet-a")), startTime = day, endTime = day)
         web3Params.tokenFilterType = enumValueOf("SEND")
@@ -311,7 +360,7 @@ class AddressTransactionsTest {
     fun absentAddressAndLimitKeepOriginalQueries() {
         assertEquals(WalletFilterQueryGenerated.snapshots("", "ORDER BY s.created_at DESC").sql, FilterParams().buildQuery().sql)
         assertEquals(
-            WalletFilterQueryGenerated.web3Transactions("WHERE w.address IN (SELECT destination FROM addresses WHERE wallet_id = 'wallet-a') AND w.level >= 11", "ORDER BY w.transaction_at DESC", "wallet-a").sql,
+            WalletFilterQueryGenerated.web3Transactions("WHERE w.address IN (SELECT destination FROM addresses WHERE wallet_id = 'wallet-a') AND w.level >= 10", "ORDER BY w.transaction_at DESC", "wallet-a").sql,
             Web3FilterParams(walletId = "wallet-a").buildQuery().sql,
         )
     }
@@ -395,6 +444,32 @@ class AddressTransactionsTest {
         wallet.web3WalletDao().insertSuspend(Web3Wallet(id, "watch_address", id, time, time))
         wallet.web3AddressDao().insertSuspend(Web3Address(id, id, chain, account, null, time))
     }
+
+    private fun <T> LiveData<T>.read(): T {
+        val observer = Observer<T> {}
+        observeForever(observer)
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            return requireNotNull(value)
+        } finally {
+            removeObserver(observer)
+        }
+    }
+
+    private fun web3Token(walletId: String, assetId: String, level: Int) = Web3Token(
+        walletId = walletId,
+        assetId = assetId,
+        chainId = chain,
+        name = assetId,
+        assetKey = "key",
+        symbol = "SYM",
+        iconUrl = "",
+        precision = 18,
+        balance = "1",
+        priceUsd = "1",
+        changeUsd = "0",
+        level = level,
+    )
 
     private fun token(id: String, chainId: String = chain) = Token(id, id, "SYM", id, "", "0", "0", chainId, "0", "0", 0, "key", "0", null, 18)
 
