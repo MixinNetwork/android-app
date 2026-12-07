@@ -106,7 +106,7 @@ private fun WalletCategoryTabRow(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .onSizeChanged { size -> viewportWidth = size.width },
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         itemsIndexed(
             items = tabs,
