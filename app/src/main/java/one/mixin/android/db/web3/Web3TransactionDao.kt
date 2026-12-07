@@ -29,12 +29,12 @@ interface Web3TransactionDao : BaseDao<Web3Transaction> {
         LEFT JOIN tokens r ON r.asset_id = w.receive_asset_id AND r.wallet_id = :walletId
         LEFT JOIN tokens sf ON sf.asset_id = w.sponsor_fee_asset_id AND sf.wallet_id = :walletId
         WHERE (w.send_asset_id = :assetId OR w.receive_asset_id = :assetId) AND (s.wallet_id = :walletId OR ct.wallet_id = :walletId)
-        AND (COALESCE((SELECT level FROM tokens WHERE asset_id = :assetId AND wallet_id = :walletId LIMIT 1), 10) <= 1 OR w.level >= 10)
+        AND (COALESCE((SELECT level FROM tokens WHERE asset_id = :assetId AND wallet_id = :walletId LIMIT 1), :fallbackLevel) <= 1 OR w.level >= 10)
         AND w.address in (SELECT destination FROM addresses WHERE wallet_id = :walletId)
         ORDER BY w.transaction_at DESC 
         LIMIT 21
     """)
-    fun web3Transactions(walletId: String, assetId: String): LiveData<List<Web3TransactionItem>>
+    fun web3Transactions(walletId: String, assetId: String, fallbackLevel: Int): LiveData<List<Web3TransactionItem>>
 
     @Query("""
         SELECT DISTINCT w.transaction_hash, w.transaction_type, w.status, w.block_number, w.chain_id, w.address, w.fee, w.sponsor_fee_asset_id, w.sponsor_fee_amount, w.senders, w.receivers, w.approvals, w.send_asset_id, w.receive_asset_id, w.transaction_at, w.updated_at, w.level,

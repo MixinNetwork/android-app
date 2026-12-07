@@ -142,7 +142,8 @@ class Web3ViewModel @Inject constructor(
         emit(null)
     }.flowOn(Dispatchers.IO)
 
-    fun web3Transactions(walletId: String, assetId: String) = web3Repository.web3Transactions(walletId, assetId)
+    fun web3Transactions(walletId: String, assetId: String, fallbackLevel: Int = Constants.AssetLevel.UNKNOWN) =
+        web3Repository.web3Transactions(walletId, assetId, fallbackLevel)
 
     fun recentWeb3Transactions(walletId: String) = web3Repository.recentWeb3Transactions(walletId)
 

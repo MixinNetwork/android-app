@@ -392,7 +392,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
         binding.scrollView.viewTreeObserver.addOnScrollChangedListener(this@Web3TransactionsFragment)
         updateHeader(token)
         lifecycleScope.launch {
-            web3ViewModel.web3Transactions(token.walletId, token.assetId)
+            web3ViewModel.web3Transactions(token.walletId, token.assetId, token.level)
                 .observe(viewLifecycleOwner) { list ->
                 binding.transactionsRv.isVisible = list.isNotEmpty()
                 binding.bottomRl.isVisible = list.isEmpty()

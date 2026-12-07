@@ -233,8 +233,8 @@ constructor(
         }
     }
 
-    fun web3Transactions(walletId: String, assetId: String) =
-        web3TransactionDao.web3Transactions(walletId, assetId).switchMap { list ->
+    fun web3Transactions(walletId: String, assetId: String, fallbackLevel: Int = Constants.AssetLevel.UNKNOWN) =
+        web3TransactionDao.web3Transactions(walletId, assetId, fallbackLevel).switchMap { list ->
             liveData {
                 val assetIds = list.flatMap { it.senders.map { it.assetId } + it.receivers.map { it.assetId } + (it.approvals?.map { it.assetId } ?: emptyList()) }.distinct()
                 val tokens = web3TokenDao.findWeb3TokenItemsByIds(walletId, assetIds).associateBy { it.assetId }
