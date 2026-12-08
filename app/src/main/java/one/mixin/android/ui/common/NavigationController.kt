@@ -67,7 +67,7 @@ class NavigationController() {
     }
 
     fun showSearch(fm: FragmentManager) {
-        var searchFragment = fm.findFragmentByTag(SearchFragment.TAG)
+        var searchFragment = fm.findFragmentByTag(SearchFragment.TAG) as? SearchFragment
         if (searchFragment == null) {
             searchFragment = SearchFragment()
             fm.beginTransaction()
@@ -75,6 +75,7 @@ class NavigationController() {
                 .add(R.id.container_search, searchFragment, SearchFragment.TAG)
                 .commitAllowingStateLoss()
         } else {
+            searchFragment.resetSearch()
             searchFragment.view?.let { view ->
                 view.animate().setListener(null).cancel()
                 view.isVisible = true
@@ -84,7 +85,8 @@ class NavigationController() {
     }
 
     fun hideSearch(fragmentManager: FragmentManager) {
-        val f = fragmentManager.findFragmentByTag(SearchFragment.TAG) ?: return
+        val f = fragmentManager.findFragmentByTag(SearchFragment.TAG) as? SearchFragment ?: return
+        f.cancelSearch()
         val view = f.view
         if (view == null) {
             fragmentManager.beginTransaction().remove(f).commitAllowingStateLoss()
@@ -97,6 +99,7 @@ class NavigationController() {
                     override fun onAnimationEnd(animation: Animator) {
                         setListener(null)
                         view.isVisible = false
+                        f.resetSearch(reloadRecentApps = false)
                     }
                 },
             )
