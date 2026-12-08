@@ -160,6 +160,8 @@ internal class CandleChartState {
         private set
     var selectedIndex by mutableStateOf<Int?>(null)
         private set
+    var selectedY by mutableStateOf<Float?>(null)
+        private set
 
     /** True while a one-finger drag or its fling is moving the chart; the price axis holds still. */
     var isScrolling by mutableStateOf(false)
@@ -234,6 +236,7 @@ internal class CandleChartState {
         selectedIndex = selectedTimestamp?.let { timestamp ->
             newCandles.indexOfFirst { it.timestamp == timestamp }.takeIf { it >= 0 }
         }
+        if (selectedIndex == null) selectedY = null
     }
 
     private fun positionForTimestamp(list: List<ChartCandle>, targetMs: Long): Float {
@@ -364,15 +367,17 @@ internal class CandleChartState {
     }
 
     /** Moves the crosshair and returns true only when the selected candle changes. */
-    fun select(x: Float): Boolean {
+    fun select(x: Float, y: Float? = selectedY): Boolean {
+        val previousSelectedIndex = selectedIndex
         val index = indexAt(x)
-        if (index == selectedIndex) return false
         selectedIndex = index
-        return true
+        selectedY = if (index != null && y != null && y.isFinite()) y else null
+        return index != previousSelectedIndex
     }
 
     fun clearSelection() {
         selectedIndex = null
+        selectedY = null
     }
 
     fun startScroll() {
@@ -792,7 +797,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
         val tracker = VelocityTracker().apply { addPointerInputChange(down) }
         val longPressTimeout = min(viewConfiguration.longPressTimeoutMillis, LONG_PRESS_TIMEOUT_MS)
         val longPressDeadline = down.uptimeMillis + longPressTimeout
-        var selectX = down.position.x
+        var lastPosition = down.position
         var totalDrag = Offset.Zero
 
         // Keep a single timeout across all pending pointer events so high-frequency micro-moves
@@ -804,7 +809,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
                 if (pressed.isEmpty()) return@withTimeoutOrNull GestureMode.Cancelled
 
                 val primary = pressed.first()
-                selectX = primary.position.x
+                lastPosition = primary.position
 
                 // A parent (the page's vertical scroll) claimed the gesture.
                 if (event.changes.any { it.isConsumed }) return@withTimeoutOrNull GestureMode.Cancelled
@@ -832,7 +837,16 @@ internal suspend fun PointerInputScope.detectChartGestures(
 
         var mode = initialMode
         var finishedNormally = false
+        var selectX = lastPosition.x
+        var selectY = lastPosition.y
         var lastSelectionHapticMillis = down.uptimeMillis - SELECTION_HAPTIC_INTERVAL_MS
+        fun moveSelection(uptimeMillis: Long) {
+            if (state.select(selectX, selectY) && uptimeMillis - lastSelectionHapticMillis >= SELECTION_HAPTIC_INTERVAL_MS) {
+                lastSelectionHapticMillis = uptimeMillis
+                onSelectionMove()
+            }
+        }
+
         var edgeScrollJob: Job? = null
         try {
             when (mode) {
@@ -845,8 +859,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
                 GestureMode.Select -> {
                     // Long press: scrub through candles; the chart only scrolls while the finger rests near an edge.
                     state.stopFling()
-                    state.select(selectX)
-                    onLongPress()
+                    if (state.select(selectX, selectY)) onLongPress()
                     val edgePx = EDGE_SCROLL_ZONE.toPx()
                     edgeScrollJob = scope.launch {
                         var lastFrameNanos = withFrameNanos { it }
@@ -854,7 +867,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
                             val frameNanos = withFrameNanos { it }
                             val frameSeconds = (frameNanos - lastFrameNanos) / 1_000_000_000f
                             lastFrameNanos = frameNanos
-                            if (state.scrollAtEdge(selectX, edgePx, frameSeconds)) state.select(selectX)
+                            if (state.scrollAtEdge(selectX, edgePx, frameSeconds)) moveSelection(frameNanos / 1_000_000L)
                         }
                     }
                 }
@@ -903,10 +916,8 @@ internal suspend fun PointerInputScope.detectChartGestures(
                     }
                     GestureMode.Select -> {
                         selectX = primary.position.x
-                        if (state.select(selectX) && primary.uptimeMillis - lastSelectionHapticMillis >= SELECTION_HAPTIC_INTERVAL_MS) {
-                            lastSelectionHapticMillis = primary.uptimeMillis
-                            onSelectionMove()
-                        }
+                        selectY = primary.position.y
+                        moveSelection(primary.uptimeMillis)
                         pressed.forEach { it.consume() }
                     }
                     GestureMode.Cancelled -> break
@@ -952,6 +963,14 @@ private fun PointerEvent.pressedZoom(): Float {
     val currentSpan = pressed.map { hypot(it.position.x - current.x, it.position.y - current.y) }.average()
     val previousSpan = pressed.map { hypot(it.previousPosition.x - previous.x, it.previousPosition.y - previous.y) }.average()
     return if (previousSpan > 0) (currentSpan / previousSpan).toFloat() else 1f
+}
+
+internal fun priceAtY(y: Float, plotTop: Float, plotBottom: Float, minPrice: Double, maxPrice: Double): Double {
+    val plotHeight = plotBottom - plotTop
+    if (plotHeight <= 0f || maxPrice <= minPrice) return minPrice
+    val clampedY = y.coerceIn(plotTop, plotBottom)
+    val fraction = (plotBottom - clampedY).toDouble() / plotHeight
+    return (minPrice + fraction * (maxPrice - minPrice)).coerceIn(minPrice, maxPrice)
 }
 
 private fun DrawScope.drawChart(
@@ -1118,15 +1137,15 @@ private fun DrawScope.drawChart(
 
     val selection = state.selectedIndex?.let { index ->
         val candle = candles.getOrNull(index) ?: return@let null
-        val closeY = yOf(candle.close).coerceIn(plotTop, plotBottom)
-        val closePriceText = formatPrice(candle.close, priceDecimals)
-        val layout = textMeasurer.measure(closePriceText, tagStyle)
+        val crosshairY = (state.selectedY ?: yOf(candle.close)).coerceIn(plotTop, plotBottom)
+        val crosshairPriceText = formatPrice(priceAtY(crosshairY, plotTop, plotBottom, range.min, range.max), priceDecimals)
+        val layout = textMeasurer.measure(crosshairPriceText, tagStyle)
         CandleSelection(
             candle = candle,
             centerX = state.xOf(index + 0.5f),
-            closeY = closeY,
+            crosshairY = crosshairY,
             tagLayout = layout,
-            tagBounds = tagBounds(layout, closeY),
+            tagBounds = tagBounds(layout, crosshairY),
         )
     }
 
@@ -1215,7 +1234,7 @@ private fun DrawScope.drawCandleSeries(
 private class CandleSelection(
     val candle: ChartCandle,
     val centerX: Float,
-    val closeY: Float,
+    val crosshairY: Float,
     val tagLayout: TextLayoutResult,
     val tagBounds: Rect,
 )
@@ -1235,12 +1254,12 @@ private fun DrawScope.drawSelection(
     textMeasurer: TextMeasurer,
 ) {
     val centerX = selection.centerX
-    val closeY = selection.closeY
+    val crosshairY = selection.crosshairY
     val strokeWidth = 1.dp.toPx()
     if (centerX in 0f..plotWidth) {
         drawLine(colors.crosshair, Offset(centerX, plotTop), Offset(centerX, plotBottom), strokeWidth = strokeWidth, pathEffect = dash)
     }
-    drawLine(colors.crosshair, Offset(0f, closeY), Offset(plotWidth, closeY), strokeWidth = strokeWidth, pathEffect = dash)
+    drawLine(colors.crosshair, Offset(0f, crosshairY), Offset(plotWidth, crosshairY), strokeWidth = strokeWidth, pathEffect = dash)
 
     drawTag(selection.tagLayout, selection.tagBounds.topLeft, tagPadH, tagPadV, colors.crosshairTagBackground)
 
@@ -1255,7 +1274,7 @@ private fun DrawScope.drawSelection(
     fun measureValue(value: String) = textMeasurer.measure(value, valueStyle)
     val rows = listOf(
         labels.open to measureValue(formatPrice(selected.open, priceDecimals)),
-        labels.close to selection.tagLayout,
+        labels.close to measureValue(formatPrice(selected.close, priceDecimals)),
         labels.high to measureValue(formatPrice(selected.high, priceDecimals)),
         labels.low to measureValue(formatPrice(selected.low, priceDecimals)),
         labels.date to measureValue(formatCardDate(selected.timestamp, timeFrame)),

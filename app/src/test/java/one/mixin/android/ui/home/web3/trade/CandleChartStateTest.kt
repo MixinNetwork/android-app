@@ -1,7 +1,7 @@
 package one.mixin.android.ui.home.web3.trade
 
 import androidx.compose.animation.core.exponentialDecay
-import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -37,18 +37,35 @@ import kotlin.math.abs
 
 class CandleChartStateTest {
     @Test
-    fun selectReportsChangesOnlyWhenCrossingIntoAnotherCandle() {
+    fun selectionTracksFingerHeightAndOnlyReportsCandleChanges() {
         val state = CandleChartState()
         state.updateCandles(candles(0..29))
 
-        assertTrue(state.select(state.xOf(15.2f)))
-        assertFalse(state.select(state.xOf(15.8f)))
+        assertTrue(state.select(state.xOf(15.2f), 40f))
+        assertFalse(state.select(state.xOf(15.8f), 85f))
         assertEquals(15, state.selectedIndex)
+        assertEquals(85f, state.selectedY)
         assertTrue(state.select(state.xOf(16.5f)))
         assertEquals(16, state.selectedIndex)
+        assertEquals(85f, state.selectedY)
 
         state.clearSelection()
         assertNull(state.selectedIndex)
+        assertNull(state.selectedY)
+    }
+
+    @Test
+    fun missingOrNonFiniteHeightKeepsTheCandleAndClearsTheHeight() {
+        val state = CandleChartState()
+        state.updateCandles(candles(0..29))
+        val x = state.xOf(15.5f)
+
+        for (invalidY in listOf(null, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            state.select(x, 40f)
+            assertFalse(state.select(x, invalidY))
+            assertEquals(15, state.selectedIndex)
+            assertNull(state.selectedY)
+        }
     }
 
     @Test
@@ -56,36 +73,39 @@ class CandleChartStateTest {
         val state = CandleChartState()
         state.updateCandles(candles(0..99))
         state.scrollByPx(1f)
-        state.select(state.xOf(50.5f))
+        state.select(state.xOf(50.5f), 68f)
 
         state.updateCandles(candles(1..100))
 
         assertEquals(49, state.selectedIndex)
         assertEquals(50L, state.candles[state.selectedIndex!!].timestamp)
+        assertEquals(68f, state.selectedY)
     }
 
     @Test
     fun selectionClearsWhenSelectedCandleDisappears() {
         val state = CandleChartState()
         state.updateCandles(candles(0..29))
-        state.select(state.xOf(0.5f))
+        state.select(state.xOf(0.5f), 80f)
 
         state.updateCandles(candles(1..30))
 
         assertNull(state.selectedIndex)
+        assertNull(state.selectedY)
     }
 
     @Test
     fun selectionSurvivesPriceRefresh() {
         val state = CandleChartState()
         state.updateCandles(candles(0..29), "1h")
-        state.select(state.xOf(29.5f))
+        state.select(state.xOf(29.5f), 55f)
         val updated = state.candles.dropLast(1) + state.candles.last().copy(close = 2.0)
 
         state.updateCandles(updated, "1h")
 
         assertEquals(29, state.selectedIndex)
         assertEquals(2.0, state.candles[state.selectedIndex!!].close, 0.0)
+        assertEquals(55f, state.selectedY)
     }
 
     @Test
@@ -93,23 +113,26 @@ class CandleChartStateTest {
         val state = CandleChartState()
         val candles = candles(0..29)
         state.updateCandles(candles, "1h")
-        state.select(state.xOf(15.5f))
+        state.select(state.xOf(15.5f), 45f)
 
         state.updateCandles(candles, "4h")
 
         assertNull(state.selectedIndex)
+        assertNull(state.selectedY)
     }
 
     @Test
     fun emptyCandlesClearSelectionAndCannotBeSelected() {
         val state = CandleChartState()
         state.updateCandles(candles(0..29))
-        state.select(state.xOf(15.5f))
+        state.select(state.xOf(15.5f), 70f)
 
         state.updateCandles(emptyList())
 
         assertNull(state.selectedIndex)
-        assertFalse(state.select(10f))
+        assertNull(state.selectedY)
+        assertFalse(state.select(10f, 55f))
+        assertNull(state.selectedY)
     }
 
     @Test
@@ -208,6 +231,26 @@ class CandleChartStateTest {
         assertEquals(listOf(3400.0, 3420.0, 3440.0, 3460.0, 3480.0), nicePriceTicks(3395.0, 3490.0, 20.0))
     }
 
+    @Test
+    fun priceAtYMapsPlotHeightToPriceAndClampsAtBothEdges() {
+        fun price(y: Float) = priceAtY(y, 20f, 110f, 2.5, 11.5)
+
+        assertEquals(11.5, price(20f), 0.0)
+        assertEquals(2.5, price(110f), 0.0)
+        assertEquals(7.0, price(65f), 0.0)
+        assertEquals(8.5, price(50f), 1e-12)
+        assertEquals(11.5, price(-10f), 0.0)
+        assertEquals(2.5, price(200f), 0.0)
+    }
+
+    @Test
+    fun priceAtYReturnsMinPriceForDegenerateRanges() {
+        assertEquals(2.5, priceAtY(30f, 40f, 40f, 2.5, 11.5), 0.0)
+        assertEquals(2.5, priceAtY(30f, 40f, 20f, 2.5, 11.5), 0.0)
+        assertEquals(2.5, priceAtY(30f, 20f, 40f, 2.5, 2.5), 0.0)
+        assertEquals(2.5, priceAtY(30f, 20f, 40f, 2.5, 1.5), 0.0)
+    }
+
     private fun timedCandles(
         count: Int,
         stepSeconds: Long,
@@ -223,7 +266,7 @@ class CandleChartStateTest {
     }
 
     @Test
-    fun longPressTriggersAfterScrollEvenWithHighFrequencyMicroMoves() = runBlocking(ManualFrameClock()) {
+    fun longPressTriggersAfterScrollEvenWithHighFrequencyMicroMoves() = runBlocking(BroadcastFrameClock()) {
         val state = CandleChartState().apply {
             plotWidthPx = 300f
             updateCandles(candles(0..99))
@@ -279,12 +322,13 @@ class CandleChartStateTest {
         now += 16L
         pointerScope.send(up(id = 2L, uptimeMillis = now, previousX = 90f, x = 90f))
         assertNull(state.selectedIndex)
+        assertNull(state.selectedY)
 
         gestureJob.cancelAndJoin()
     }
 
     @Test
-    fun stationaryLongPressSelectsAndVerticalDragKeepsSelectionUntilCancel() = runBlocking(ManualFrameClock()) {
+    fun longPressTracksVerticalDragsWithoutMoveHapticsUntilCancel() = runBlocking(BroadcastFrameClock()) {
         val state = CandleChartState().apply {
             plotWidthPx = 300f
             updateCandles(candles(0..99))
@@ -308,15 +352,71 @@ class CandleChartStateTest {
         assertEquals(1, longPressCount)
         val selectedIndex = state.selectedIndex
         assertNotNull(selectedIndex)
+        assertEquals(35f, state.selectedY)
 
         pointerScope.advanceTimeBy(100L)
         pointerScope.send(move(id = 1L, uptimeMillis = 410L, previousX = 150f, x = 150f, y = 95f, previousY = 35f))
         assertEquals(selectedIndex, state.selectedIndex)
+        assertEquals(95f, state.selectedY)
+        pointerScope.advanceTimeBy(60L)
+        pointerScope.send(move(id = 1L, uptimeMillis = 470L, previousX = 150f, x = 150f, y = 25f, previousY = 95f))
+        assertEquals(selectedIndex, state.selectedIndex)
+        assertEquals(25f, state.selectedY)
         assertEquals(0, selectionMoveCount)
 
         gestureJob.cancelAndJoin()
         assertNull(state.selectedIndex)
+        assertNull(state.selectedY)
         assertFalse(state.isScrolling)
+    }
+
+    @Test
+    fun edgeScrollSelectsOlderCandlesAtTheLastFingerHeight() = runBlocking {
+        val state = CandleChartState().apply {
+            plotWidthPx = 300f
+            updateCandles(candles(0..99))
+        }
+        val frames = BroadcastFrameClock()
+        val pointerScope = FakePointerInputScope()
+        var selectionMoves = 0
+        val gestureJob = launch(frames, start = CoroutineStart.UNDISPATCHED) {
+            pointerScope.detectChartGestures(
+                state = state,
+                scope = this,
+                decay = exponentialDecay(),
+                onLongPress = {},
+                onSelectionMove = { selectionMoves++ },
+            )
+        }
+
+        val x = 5f
+        pointerScope.send(down(id = 1L, uptimeMillis = 0L, x = x, y = 35f))
+        pointerScope.advanceTimeBy(100L)
+        pointerScope.send(move(id = 1L, uptimeMillis = 100L, previousX = x, x = x, previousY = 35f, y = 43f))
+        pointerScope.advanceTimeBy(100L)
+        val firstIndex = requireNotNull(state.selectedIndex)
+        assertEquals(43f, state.selectedY)
+        pointerScope.advanceTimeBy(100L)
+        pointerScope.send(move(id = 1L, uptimeMillis = 300L, previousX = x, x = x, previousY = 43f, y = 95f))
+        assertEquals(0, selectionMoves)
+
+        frames.sendFrame(300_000_000L)
+        yield()
+        frames.sendFrame(400_000_000L)
+        yield()
+        assertTrue(requireNotNull(state.selectedIndex) < firstIndex)
+        assertEquals(95f, state.selectedY)
+        assertEquals(1, selectionMoves)
+
+        // A refresh removes the selected candle while the finger stays at the edge.
+        state.updateCandles(candles(100..199))
+        assertNull(state.selectedY)
+        frames.sendFrame(500_000_000L)
+        yield()
+        assertEquals(state.indexAt(x), state.selectedIndex)
+        assertEquals(95f, state.selectedY)
+
+        gestureJob.cancelAndJoin()
     }
 
     private fun candles(indices: IntRange) = indices.map {
@@ -383,11 +483,6 @@ class CandleChartStateTest {
                 ),
             ),
         )
-
-    private class ManualFrameClock : MonotonicFrameClock {
-        override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R =
-            suspendCancellableCoroutine { }
-    }
 
     private class FakePointerInputScope : PointerInputScope {
         override val density: Float = 1f
