@@ -474,7 +474,7 @@ class MarketPageViewModel
                     stockMarkets = values[5]
                     featuredSpotMarkets = values[6]
                     hasLoadedSpotMarkets = true
-                    rebuildEntries()
+                    rebuildEntriesInBackground()
                 }.collect {}
             }
         }
@@ -490,46 +490,86 @@ class MarketPageViewModel
                     favoritePerpetualMarkets = favorites
                     featuredPerpetualMarkets = featured
                     hasLoadedPerpetualMarkets = true
-                    rebuildEntries()
+                    rebuildEntriesInBackground()
                 }.collect {}
             }
         }
 
+        private var rebuildEntriesJob: Job? = null
+
         private fun rebuildEntries() {
+            rebuildEntriesJob?.cancel()
             val state = _uiState.value
-            val favoritePerpetualMarketIds = favoritePerpetualMarkets.mapTo(mutableSetOf()) { it.marketId }
+            applyEntries(state, buildEntries(state, currentMarketSources()))
+        }
+
+        // Room re-emits whole market tables on every write, so building and diffing the list stays off the main thread.
+        private fun rebuildEntriesInBackground() {
+            rebuildEntriesJob?.cancel()
+            val state = _uiState.value
+            val sources = currentMarketSources()
+            rebuildEntriesJob =
+                viewModelScope.launch {
+                    val result =
+                        withContext(Dispatchers.Default) {
+                            val built = buildEntries(state, sources)
+                            built.copy(entries = built.entries.reusing(state.entries))
+                        }
+                    applyEntries(_uiState.value, result)
+                }
+        }
+
+        private fun currentMarketSources() =
+            MarketSources(
+                favoriteSpotMarkets = favoriteSpotMarkets,
+                favoritePerpetualMarkets = favoritePerpetualMarkets,
+                allMarkets = allMarkets,
+                trendingMarkets = trendingMarkets,
+                topGainerMarkets = topGainerMarkets,
+                topLoserMarkets = topLoserMarkets,
+                stockMarkets = stockMarkets,
+                featuredSpotMarkets = featuredSpotMarkets,
+                perpetualMarkets = perpetualMarkets,
+                featuredPerpetualMarkets = featuredPerpetualMarkets,
+            )
+
+        private fun buildEntries(
+            state: MarketPageUiState,
+            sources: MarketSources,
+        ): MarketEntriesResult {
+            val favoritePerpetualMarketIds = sources.favoritePerpetualMarkets.mapTo(mutableSetOf()) { it.marketId }
             val entries =
                 when (state.selectedTopTab) {
                     MarketTopTab.WATCHLIST ->
                         MarketPageMapper.watchlist(
-                            spotFavorites = favoriteSpotMarkets,
-                            perpetualFavorites = favoritePerpetualMarkets,
-                            stockCoinIds = stockMarkets.mapTo(mutableSetOf()) { it.coinId },
+                            spotFavorites = sources.favoriteSpotMarkets,
+                            perpetualFavorites = sources.favoritePerpetualMarkets,
+                            stockCoinIds = sources.stockMarkets.mapTo(mutableSetOf()) { it.coinId },
                             subTab = state.selectedSubTab ?: MarketSubTab.CRYPTO,
-                            spotFeatured = featuredSpotMarkets,
-                            perpetualFeatured = featuredPerpetualMarkets,
+                            spotFeatured = sources.featuredSpotMarkets,
+                            perpetualFeatured = sources.featuredPerpetualMarkets,
                         )
 
                     MarketTopTab.CRYPTO ->
                         MarketPageMapper.cryptoMarkets(
                             subTab = state.selectedSubTab ?: MarketSubTab.TRENDING,
-                            favorites = favoriteSpotMarkets,
-                            featured = featuredSpotMarkets,
-                            trending = trendingMarkets,
-                            gainers = topGainerMarkets,
-                            losers = topLoserMarkets,
-                            stocks = stockMarkets,
-                            all = allMarkets,
+                            favorites = sources.favoriteSpotMarkets,
+                            featured = sources.featuredSpotMarkets,
+                            trending = sources.trendingMarkets,
+                            gainers = sources.topGainerMarkets,
+                            losers = sources.topLoserMarkets,
+                            stocks = sources.stockMarkets,
+                            all = sources.allMarkets,
                         )
 
                     MarketTopTab.PERPETUAL -> {
                         val source =
                             if (state.selectedSubTab == MarketSubTab.FAVORITE) {
-                                favoritePerpetualMarkets.ifEmpty {
-                                    featuredPerpetualMarkets
+                                sources.favoritePerpetualMarkets.ifEmpty {
+                                    sources.featuredPerpetualMarkets
                                 }
                             } else {
-                                perpetualMarkets
+                                sources.perpetualMarkets
                             }
                         MarketPageMapper.perpetualMarkets(
                             markets = source,
@@ -544,15 +584,15 @@ class MarketPageViewModel
 
                     MarketTopTab.STOCK ->
                         if (state.selectedSubTab == MarketSubTab.PERPETUAL) {
-                            MarketPageMapper.perpetualStockMarkets(perpetualMarkets).map { market ->
+                            MarketPageMapper.perpetualStockMarkets(sources.perpetualMarkets).map { market ->
                                 MarketListEntry.Perpetual(
                                     market = market,
                                     isFavored = market.marketId in favoritePerpetualMarketIds,
                                 )
                             }
                         } else {
-                            val favoriteCoinIds = favoriteSpotMarkets.mapTo(mutableSetOf()) { it.coinId }
-                            stockMarkets.map { market ->
+                            val favoriteCoinIds = sources.favoriteSpotMarkets.mapTo(mutableSetOf()) { it.coinId }
+                            sources.stockMarkets.map { market ->
                                 MarketListEntry.Spot(market.copy(isFavored = market.coinId in favoriteCoinIds), SpotMarketType.STOCK)
                             }
                         }
@@ -564,34 +604,44 @@ class MarketPageViewModel
                     when {
                         state.selectedTopTab == MarketTopTab.WATCHLIST ->
                             when (state.selectedSubTab) {
-                                MarketSubTab.PERPETUAL -> favoritePerpetualMarkets.isEmpty()
-                                else -> favoriteSpotMarkets.isEmpty()
+                                MarketSubTab.PERPETUAL -> sources.favoritePerpetualMarkets.isEmpty()
+                                else -> sources.favoriteSpotMarkets.isEmpty()
                             }
 
                         state.selectedTopTab == MarketTopTab.CRYPTO &&
                             state.selectedSubTab == MarketSubTab.FAVORITE ->
-                            favoriteSpotMarkets.isEmpty()
+                            sources.favoriteSpotMarkets.isEmpty()
 
                         state.selectedTopTab == MarketTopTab.PERPETUAL &&
                             state.selectedSubTab == MarketSubTab.FAVORITE ->
-                            favoritePerpetualMarkets.isEmpty()
+                            sources.favoritePerpetualMarkets.isEmpty()
 
                         else -> false
                     }
 
+            return MarketEntriesResult(
+                entries =
+                    MarketPageMapper.applySort(
+                        entries = entries,
+                        sortState = state.sortState,
+                        period = state.effectivePriceChangePeriod,
+                        useMarketCapForSpot = state.showsMarketCapColumn,
+                    ),
+                isShowingRecommendations = isShowingRecommendations,
+            )
+        }
+
+        private fun applyEntries(
+            state: MarketPageUiState,
+            result: MarketEntriesResult,
+        ) {
             _uiState.value =
                 state.copy(
-                    entries =
-                        MarketPageMapper.applySort(
-                            entries = entries,
-                            sortState = state.sortState,
-                            period = state.effectivePriceChangePeriod,
-                            useMarketCapForSpot = state.showsMarketCapColumn,
-                        ),
+                    entries = result.entries,
                     banners = visibleBanners(state.selectedTopTab),
-                    hasError = entries.isEmpty() && selectedDataSource(state) in failedSources,
+                    hasError = result.entries.isEmpty() && selectedDataSource(state) in failedSources,
                     hasLoadedLocalData = hasLoadedSelectedLocalData(state),
-                    isShowingRecommendations = isShowingRecommendations,
+                    isShowingRecommendations = result.isShowingRecommendations,
                 )
         }
 
@@ -707,3 +757,28 @@ class MarketPageViewModel
             super.onCleared()
         }
     }
+
+private data class MarketSources(
+    val favoriteSpotMarkets: List<MarketItem>,
+    val favoritePerpetualMarkets: List<PerpsMarket>,
+    val allMarkets: List<MarketItem>,
+    val trendingMarkets: List<MarketItem>,
+    val topGainerMarkets: List<MarketItem>,
+    val topLoserMarkets: List<MarketItem>,
+    val stockMarkets: List<MarketItem>,
+    val featuredSpotMarkets: List<MarketItem>,
+    val perpetualMarkets: List<PerpsMarket>,
+    val featuredPerpetualMarkets: List<PerpsMarket>,
+)
+
+private data class MarketEntriesResult(
+    val entries: List<MarketListEntry>,
+    val isShowingRecommendations: Boolean,
+)
+
+// Keeps unchanged entries as the previous instances, so state equality and row skipping become identity checks.
+private fun List<MarketListEntry>.reusing(previous: List<MarketListEntry>): List<MarketListEntry> {
+    val previousById = previous.associateBy(MarketListEntry::stableId)
+    val reused = map { entry -> previousById[entry.stableId]?.takeIf { it == entry } ?: entry }
+    return if (reused.size == previous.size && reused.indices.all { reused[it] === previous[it] }) previous else reused
+}
