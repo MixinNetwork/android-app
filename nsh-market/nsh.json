@@ -1,0 +1,25 @@
+{
+  "name": "Mixin Market",
+  "id": "one.mixin.messenger.market",
+  "version": "0.1.0",
+  "build": 1,
+  "capabilities": {
+    "network": {
+      "hosts": ["*"]
+    },
+    "host": [
+      "market.ready",
+      "market.selectTopTab",
+      "market.selectSubTab",
+      "market.sort",
+      "market.toggleFavorite",
+      "market.addRecommendations",
+      "market.applyDisplaySettings",
+      "market.openEntry",
+      "market.bannerClick",
+      "market.bannerAction",
+      "market.bannerClose",
+      "market.refresh"
+    ]
+  }
+}

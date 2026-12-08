@@ -145,6 +145,7 @@ val installReferrerVersion = rootProject.extra["installReferrerVersion"] as Stri
 val billingVersion = rootProject.extra["billingVersion"] as String
 
 val includeDebugX86_64 = project.findProperty("includeDebugX86_64")?.toString()?.toBoolean() ?: false
+val nshDevServerUrl = project.findProperty("nshDevServer")?.toString()?.trim().orEmpty()
 
 android {
     compileSdk {
@@ -163,6 +164,7 @@ android {
         multiDexEnabled = true
         testInstrumentationRunner = "one.mixin.android.CustomTestRunner"
         vectorDrawables.useSupportLibrary = true
+        buildConfigField("String", "NSH_DEV_SERVER_URL", "\"${nshDevServerUrl.replace("\"", "\\\"")}\"")
     }
 
     androidResources {
@@ -464,6 +466,9 @@ dependencies {
         }
     }
     implementation(fileTree(mapOf("include" to listOf("*.aar"), "dir" to "libs")))
+    debugImplementation(files("libs/nsh/nsh-dev.aar"))
+    add("stagingImplementation", files("libs/nsh/nsh-dev.aar"))
+    releaseImplementation(files("libs/nsh/nsh.aar"))
     implementation("androidx.fragment:fragment-ktx:$fragmentVersion")
     implementation("androidx.activity:activity-ktx:$activityVersion")
     implementation("androidx.window:window:1.5.0")

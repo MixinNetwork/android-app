@@ -181,6 +181,7 @@ import one.mixin.android.ui.home.circle.ConversationCircleEditFragment
 import one.mixin.android.ui.home.reminder.RecoveryReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.reminder.ReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.MarketFragment
+import one.mixin.android.ui.home.web3.NshMarketFragment
 import one.mixin.android.ui.landing.InitializeActivity
 import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.landing.PendingMnemonicStartupRoute
@@ -1309,13 +1310,17 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                 }
                 setBottomNavigationCollapsed(false)
                 handleNavigationItemSelected(it.itemId)
-                return@setOnItemSelectedListener it.itemId in listOf(R.id.nav_chat, R.id.nav_wallet, R.id.nav_more, R.id.nav_market)
+                return@setOnItemSelectedListener it.itemId in listOf(R.id.nav_chat, R.id.nav_wallet, R.id.nav_more, R.id.nav_market, R.id.nav_market_nsh)
             }
             ConversationEmbedding.updateHomeSection(homeSectionFor(lastBottomNavItemId))
             observeEmbeddedSplits()
         }
 
         updateRailVisibility()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { System.loadLibrary("nsh") }
+        }
 
         lifecycleScope.launch {
             binding.bottomNav.getOrCreateBadge(R.id.nav_wallet).apply {
@@ -1371,6 +1376,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                 }
                 is NavigationController.Explore -> ExploreFragment()
                 is NavigationController.Market -> MarketFragment()
+                is NavigationController.NshMarket -> NshMarketFragment()
             }
         } else if (fragment is WalletFragment) {
             fragment.selectWalletDestination(loadInitialWalletDestination())
@@ -1429,6 +1435,15 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                 lastBottomNavItemId = itemId
                 syncHomeSection(itemId)
                 findFragmentByTagTyped<MarketFragment>(NavigationController.Market.tag)?.updateUI()
+
+                findFragmentByTagTyped<ConversationListFragment>(NavigationController.ConversationList.tag)?.hideCircles()
+            }
+
+            R.id.nav_market_nsh -> {
+                switchToDestination(NavigationController.NshMarket)
+                lastBottomNavItemId = itemId
+                syncHomeSection(itemId)
+                findFragmentByTagTyped<NshMarketFragment>(NavigationController.NshMarket.tag)?.updateUI()
 
                 findFragmentByTagTyped<ConversationListFragment>(NavigationController.ConversationList.tag)?.hideCircles()
             }
@@ -1613,7 +1628,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
     private fun homeSectionFor(itemId: Int): ConversationEmbedding.HomeSection = when (itemId) {
         R.id.nav_wallet -> ConversationEmbedding.HomeSection.WALLET
-        R.id.nav_market -> ConversationEmbedding.HomeSection.MARKET
+        R.id.nav_market, R.id.nav_market_nsh -> ConversationEmbedding.HomeSection.MARKET
         R.id.nav_more -> ConversationEmbedding.HomeSection.MORE
         else -> ConversationEmbedding.HomeSection.CHAT
     }

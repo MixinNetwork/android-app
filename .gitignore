@@ -22,3 +22,5 @@ agent.md
 .codegraph/
 .github/copilot-instructions.md
 .vscode/
+app/libs/nsh/
+app/src/main/assets/nsh/

@@ -11,6 +11,7 @@ import one.mixin.android.extension.isCompactWindow
 import one.mixin.android.ui.home.ConversationListFragment
 import one.mixin.android.ui.home.ExploreFragment
 import one.mixin.android.ui.home.web3.MarketFragment
+import one.mixin.android.ui.home.web3.NshMarketFragment
 import one.mixin.android.ui.search.SearchFragment
 import one.mixin.android.ui.wallet.WalletFragment
 import timber.log.Timber
@@ -27,7 +28,9 @@ class NavigationController() {
 
     data object Market : Destination(MarketFragment.TAG)
 
-    private val destinations = listOf(ConversationList.tag, Wallet.tag, Market.tag, Explore.tag)
+    data object NshMarket : Destination(NshMarketFragment.TAG)
+
+    private val destinations = listOf(ConversationList.tag, Wallet.tag, Market.tag, NshMarket.tag, Explore.tag)
 
     fun navigate(
         fragmentManager: FragmentManager,

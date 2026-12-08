@@ -199,6 +199,13 @@ private fun RailDestinations(
             onClick = { onSectionSelected(R.id.nav_market) },
         )
         RailItem(
+            iconRes = if (sectionId == R.id.nav_market_nsh) R.drawable.ic_tab_market_selected else R.drawable.ic_tab_market_unselected,
+            contentDescription = "NSH",
+            selected = sectionId == R.id.nav_market_nsh,
+            showDot = false,
+            onClick = { onSectionSelected(R.id.nav_market_nsh) },
+        )
+        RailItem(
             iconRes = if (sectionId == R.id.nav_more) R.drawable.ic_tab_more_selected else R.drawable.ic_tab_more_unselected,
             contentDescription = stringResource(R.string.More),
             selected = sectionId == R.id.nav_more,
