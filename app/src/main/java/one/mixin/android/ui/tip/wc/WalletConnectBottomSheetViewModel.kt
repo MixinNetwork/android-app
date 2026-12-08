@@ -70,7 +70,7 @@ class WalletConnectBottomSheetViewModel
             pin: String,
         ) {
             val result = tip.getOrRecoverTipPriv(context, pin)
-            result.getOrThrow()
+            val _ = result.getOrThrow()
         }
 
         suspend fun refreshAsset(assetId: String) = assetRepo.refreshAsset(assetId)

@@ -18,7 +18,7 @@ class WebViewTransactionChainTest {
         MixinApplication.appContext = ApplicationProvider.getApplicationContext<Context>()
         val sender = "0x1111111111111111111111111111111111111111"
         Web3Signer.updateAddress("ethereum", sender)
-        Web3Signer.switchChain(SwitchChain(Chain.Arbitrum.hexReference)).getOrThrow()
+        val _ = Web3Signer.switchChain(SwitchChain(Chain.Arbitrum.hexReference)).getOrThrow()
         val transactions = mutableListOf<JsSignMessage>()
         val bridge = Web3Interface({}, { _, _, message -> error(message) }, { transactions.add(it) }, { error(it) })
         val request = JSONObject()

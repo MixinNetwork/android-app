@@ -17,7 +17,7 @@ internal fun computeBudget(data: List<ByteArray>): BigDecimal {
 
     var unitLimit = 0
     var unitPrice = 0L
-    data.map {
+    data.forEach {
         val d = Buffer()
         d.write(it)
         val instruction = d.readByte().toInt()

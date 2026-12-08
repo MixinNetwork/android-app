@@ -1018,7 +1018,7 @@ class ConversationListFragment : LinkFragment() {
                                 null
                             }
                         var content = ""
-                        buttons?.map { content += "[" + it.label + "]" }
+                        buttons?.forEach { content += "[" + it.label + "]" }
                         binding.msgTv.text = content
                         AppCompatResources.getDrawable(itemView.context, R.drawable.ic_type_touch_app)
                     }
