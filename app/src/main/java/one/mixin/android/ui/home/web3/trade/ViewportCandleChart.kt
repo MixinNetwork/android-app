@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -47,6 +48,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -981,7 +983,8 @@ private fun DrawScope.drawChart(
     val latestColor = if (latestPrice >= candles.last().open) colors.up else colors.down
     val latestY = yOf(latestPrice)
     val showLatest = latestY in plotTop..plotBottom
-    val latestLayout = textMeasurer.measure(latestPriceText, labelStyle.copy(color = Color.White))
+    val tagStyle = labelStyle.copy(color = Color.White)
+    val latestLayout = textMeasurer.measure(latestPriceText, tagStyle)
     val tagPadH = 6.dp.toPx()
     val tagPadV = 2.dp.toPx()
     val latestTagHeight = latestLayout.size.height + tagPadV * 2
@@ -1105,9 +1108,38 @@ private fun DrawScope.drawChart(
         }
     }
 
+    fun tagBounds(layout: TextLayoutResult, y: Float): Rect {
+        val width = layout.size.width + tagPadH * 2
+        val height = layout.size.height + tagPadV * 2
+        val left = (axisTextX - tagPadH).coerceIn(0f, max(0f, size.width - width))
+        val top = (y - height / 2).coerceIn(0f, max(0f, size.height - height))
+        return Rect(Offset(left, top), Size(width, height))
+    }
+
+    val selection = state.selectedIndex?.let { index ->
+        val candle = candles.getOrNull(index) ?: return@let null
+        val closeY = yOf(candle.close).coerceIn(plotTop, plotBottom)
+        val closePriceText = formatPrice(candle.close, priceDecimals)
+        val layout = textMeasurer.measure(closePriceText, tagStyle)
+        CandleSelection(
+            candle = candle,
+            centerX = state.xOf(index + 0.5f),
+            closeY = closeY,
+            tagLayout = layout,
+            tagBounds = tagBounds(layout, closeY),
+        )
+    }
+
     if (showLatest) {
+        val latestBounds = tagBounds(latestLayout, latestY)
+        val crosshairBounds = selection?.tagBounds
+        val gap = 1.dp.toPx()
+        val overlapsCrosshairTag = crosshairBounds != null &&
+            crosshairBounds.top < latestBounds.bottom + gap && latestBounds.top < crosshairBounds.bottom + gap
         drawLine(latestColor.copy(alpha = 0.6f), Offset(0f, latestY), Offset(plotWidth, latestY), strokeWidth = 1.dp.toPx(), pathEffect = dash)
-        drawTag(latestLayout, Offset(axisTextX - tagPadH, latestY - latestTagHeight / 2), tagPadH, tagPadV, latestColor)
+        if (!overlapsCrosshairTag) {
+            drawTag(latestLayout, latestBounds.topLeft, tagPadH, tagPadV, latestColor)
+        }
     }
 
     // First and last visible times.
@@ -1118,20 +1150,12 @@ private fun DrawScope.drawChart(
     drawText(startLayout, topLeft = Offset(0f, timeY))
     drawText(endLayout, topLeft = Offset(max(startLayout.size.width + 8.dp.toPx(), plotWidth - endLayout.size.width), timeY))
 
-    val selectedIndex = state.selectedIndex ?: return
-    val selected = candles.getOrNull(selectedIndex) ?: return
-    val closeY = yOf(selected.close).coerceIn(plotTop, plotBottom)
-    val closePriceText = formatPrice(selected.close, priceDecimals)
+    if (selection == null) return
     drawSelection(
-        selected = selected,
-        centerX = state.xOf(selectedIndex + 0.5f),
-        closeY = closeY,
-        closePriceText = closePriceText,
+        selection = selection,
         plotWidth = plotWidth,
         plotTop = plotTop,
         plotBottom = plotBottom,
-        axisTextX = axisTextX,
-        axisLabelStyle = labelStyle,
         dash = dash,
         tagPadH = tagPadH,
         tagPadV = tagPadV,
@@ -1188,16 +1212,19 @@ private fun DrawScope.drawCandleSeries(
     }
 }
 
+private class CandleSelection(
+    val candle: ChartCandle,
+    val centerX: Float,
+    val closeY: Float,
+    val tagLayout: TextLayoutResult,
+    val tagBounds: Rect,
+)
+
 private fun DrawScope.drawSelection(
-    selected: ChartCandle,
-    centerX: Float,
-    closeY: Float,
-    closePriceText: String,
+    selection: CandleSelection,
     plotWidth: Float,
     plotTop: Float,
     plotBottom: Float,
-    axisTextX: Float,
-    axisLabelStyle: TextStyle,
     dash: PathEffect,
     tagPadH: Float,
     tagPadV: Float,
@@ -1207,33 +1234,32 @@ private fun DrawScope.drawSelection(
     labels: CandleLabels,
     textMeasurer: TextMeasurer,
 ) {
+    val centerX = selection.centerX
+    val closeY = selection.closeY
     val strokeWidth = 1.dp.toPx()
     if (centerX in 0f..plotWidth) {
         drawLine(colors.crosshair, Offset(centerX, plotTop), Offset(centerX, plotBottom), strokeWidth = strokeWidth, pathEffect = dash)
     }
     drawLine(colors.crosshair, Offset(0f, closeY), Offset(plotWidth, closeY), strokeWidth = strokeWidth, pathEffect = dash)
 
-    val crosshairLayout = textMeasurer.measure(closePriceText, axisLabelStyle.copy(color = Color.White))
-    val tagWidth = crosshairLayout.size.width + tagPadH * 2
-    val tagHeight = crosshairLayout.size.height + tagPadV * 2
-    val tagX = (axisTextX - tagPadH).coerceIn(0f, max(0f, size.width - tagWidth))
-    val tagY = (closeY - tagHeight / 2).coerceIn(0f, max(0f, size.height - tagHeight))
-    drawTag(crosshairLayout, Offset(tagX, tagY), tagPadH, tagPadV, colors.crosshairTagBackground)
+    drawTag(selection.tagLayout, selection.tagBounds.topLeft, tagPadH, tagPadV, colors.crosshairTagBackground)
 
     // Detail card beside the crosshair, on the side with more room.
+    val selected = selection.candle
     val labelStyle = TextStyle(fontSize = 11.sp, color = colors.cardLabel)
     val valueStyle = TextStyle(fontSize = 11.sp, color = colors.cardValue)
     val change = if (selected.open != 0.0) (selected.close - selected.open) / selected.open * 100 else 0.0
     val changeColor = if (selected.close >= selected.open) colors.upText else colors.downText
     val changeText = (if (change >= 0) "\u2191" else "\u2193") +
         BigDecimal(abs(change)).setScale(2, RoundingMode.HALF_UP).toPlainString() + "%"
+    fun measureValue(value: String) = textMeasurer.measure(value, valueStyle)
     val rows = listOf(
-        labels.open to formatPrice(selected.open, priceDecimals),
-        labels.close to closePriceText,
-        labels.high to formatPrice(selected.high, priceDecimals),
-        labels.low to formatPrice(selected.low, priceDecimals),
-        labels.date to formatCardDate(selected.timestamp, timeFrame),
-    ).map { (label, value) -> textMeasurer.measure(label, labelStyle) to textMeasurer.measure(value, valueStyle) }
+        labels.open to measureValue(formatPrice(selected.open, priceDecimals)),
+        labels.close to selection.tagLayout,
+        labels.high to measureValue(formatPrice(selected.high, priceDecimals)),
+        labels.low to measureValue(formatPrice(selected.low, priceDecimals)),
+        labels.date to measureValue(formatCardDate(selected.timestamp, timeFrame)),
+    ).map { (label, value) -> textMeasurer.measure(label, labelStyle) to value }
     val changeLayout = textMeasurer.measure(changeText, valueStyle.copy(color = changeColor))
 
     val padH = 8.dp.toPx()
@@ -1252,10 +1278,12 @@ private fun DrawScope.drawSelection(
     )
     // Place the card fully left or right of the vertical crosshair, never on top of it.
     val gap = 8.dp.toPx()
-    val leftX = centerX - gap - cardSize.width
-    val rightX = centerX + gap
+    val cardMaxX = min(plotWidth, selection.tagBounds.left)
+    val cardAnchorX = centerX.coerceIn(0f, cardMaxX)
+    val leftX = cardAnchorX - gap - cardSize.width
+    val rightX = cardAnchorX + gap
     val fitsLeft = leftX >= 0f
-    val fitsRight = rightX + cardSize.width <= size.width
+    val fitsRight = rightX + cardSize.width <= cardMaxX
     val preferLeft = centerX > plotWidth / 2
     val cardX = when {
         preferLeft && fitsLeft -> leftX
@@ -1264,22 +1292,24 @@ private fun DrawScope.drawSelection(
         fitsRight -> rightX
         // Too wide for either side: pin it to the edge farther from the finger.
         preferLeft -> 0f
-        else -> max(0f, size.width - cardSize.width)
+        else -> max(0f, cardMaxX - cardSize.width)
     }
     val cardY = plotTop
-    drawRoundRect(colors.cardBackground, topLeft = Offset(cardX, cardY), size = cardSize, cornerRadius = CornerRadius(8.dp.toPx()))
+    clipRect(right = cardMaxX) {
+        drawRoundRect(colors.cardBackground, topLeft = Offset(cardX, cardY), size = cardSize, cornerRadius = CornerRadius(8.dp.toPx()))
 
-    rows.forEachIndexed { i, (label, value) ->
-        val y = cardY + padV + i * (rowHeight + rowGap)
-        drawText(label, topLeft = Offset(cardX + padH + labelWidth - label.size.width, y))
-        val valueX = cardX + padH + labelWidth + columnGap
-        drawText(value, topLeft = Offset(valueX, y))
-        if (i == 1) drawText(changeLayout, topLeft = Offset(valueX + value.size.width + changeGap, y))
+        rows.forEachIndexed { i, (label, value) ->
+            val y = cardY + padV + i * (rowHeight + rowGap)
+            drawText(label, topLeft = Offset(cardX + padH + labelWidth - label.size.width, y))
+            val valueX = cardX + padH + labelWidth + columnGap
+            drawText(value, color = colors.cardValue, topLeft = Offset(valueX, y))
+            if (i == 1) drawText(changeLayout, topLeft = Offset(valueX + value.size.width + changeGap, y))
+        }
     }
 }
 
 private fun DrawScope.drawTag(
-    layout: androidx.compose.ui.text.TextLayoutResult,
+    layout: TextLayoutResult,
     topLeft: Offset,
     padH: Float,
     padV: Float,
