@@ -319,24 +319,46 @@ class AddressTransactionsTest {
         val spamDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "spam-asset", Constants.AssetLevel.SPAM).read()
         assertEquals(listOf(12, 11, 10, 1, 0), spamDetail.map { it.level }.sortedDescending())
 
-        // Unsynced spam token opened from search falls back to selected token level
+        // Pure incoming transactions stay visible without a synced chain native token, while remaining wallet-isolated
         wallet.web3TokenDao().insertListSuspend(
             listOf(
-                web3Token("wallet-a", chain, Constants.AssetLevel.GOOD),
+                web3Token("wallet-a", "incoming-only", Constants.AssetLevel.GOOD),
                 web3Token("wallet-b", "unsynced-spam", Constants.AssetLevel.SPAM),
             ),
         )
-        wallet.web3TransactionDao().insertSuspend(
-            transaction("unsynced-spam-receipt").copy(
-                address = "OWNER-A",
-                transactionType = "transfer_in",
-                sendAssetId = null,
-                receiveAssetId = "unsynced-spam",
-                senders = emptyList(),
-                receivers = listOf(AssetChange("unsynced-spam", "1", "other", "OWNER-A")),
-                level = Constants.AssetLevel.SPAM,
+        wallet.web3TransactionDao().insertListSuspend(
+            listOf(
+                transaction("incoming-only-receipt").copy(
+                    address = "OWNER-A",
+                    transactionType = "transfer_in",
+                    sendAssetId = null,
+                    receiveAssetId = "incoming-only",
+                    senders = emptyList(),
+                    receivers = listOf(AssetChange("incoming-only", "1", "other", "OWNER-A")),
+                    level = Constants.AssetLevel.GOOD,
+                ),
+                transaction("incoming-only-wallet-b").copy(
+                    address = "OWNER-B",
+                    transactionType = "transfer_in",
+                    sendAssetId = null,
+                    receiveAssetId = "incoming-only",
+                    senders = emptyList(),
+                    receivers = listOf(AssetChange("incoming-only", "1", "other", "OWNER-B")),
+                    level = Constants.AssetLevel.GOOD,
+                ),
+                transaction("unsynced-spam-receipt").copy(
+                    address = "OWNER-A",
+                    transactionType = "transfer_in",
+                    sendAssetId = null,
+                    receiveAssetId = "unsynced-spam",
+                    senders = emptyList(),
+                    receivers = listOf(AssetChange("unsynced-spam", "1", "other", "OWNER-A")),
+                    level = Constants.AssetLevel.SPAM,
+                ),
             ),
         )
+        val incomingOnlyDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "incoming-only", Constants.AssetLevel.GOOD).read()
+        assertEquals(listOf("incoming-only-receipt"), incomingOnlyDetail.map { it.transactionHash })
         val unsyncedSpamDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "unsynced-spam", Constants.AssetLevel.SPAM).read()
         assertEquals(listOf("unsynced-spam-receipt"), unsyncedSpamDetail.map { it.transactionHash })
         assertTrue(unsyncedSpamDetail.single().isSpam())

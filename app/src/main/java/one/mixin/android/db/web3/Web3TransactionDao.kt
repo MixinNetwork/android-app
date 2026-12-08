@@ -23,12 +23,11 @@ interface Web3TransactionDao : BaseDao<Web3Transaction> {
             r.symbol as receive_asset_symbol,
             sf.symbol as sponsor_fee_asset_symbol
         FROM transactions w 
-        LEFT JOIN tokens ct ON ct.asset_id = w.chain_id AND ct.wallet_id = :walletId
         LEFT JOIN chains c ON c.chain_id = w.chain_id
         LEFT JOIN tokens s ON s.asset_id = w.send_asset_id AND s.wallet_id = :walletId
         LEFT JOIN tokens r ON r.asset_id = w.receive_asset_id AND r.wallet_id = :walletId
         LEFT JOIN tokens sf ON sf.asset_id = w.sponsor_fee_asset_id AND sf.wallet_id = :walletId
-        WHERE (w.send_asset_id = :assetId OR w.receive_asset_id = :assetId) AND (s.wallet_id = :walletId OR ct.wallet_id = :walletId)
+        WHERE (w.send_asset_id = :assetId OR w.receive_asset_id = :assetId)
         AND (COALESCE((SELECT level FROM tokens WHERE asset_id = :assetId AND wallet_id = :walletId LIMIT 1), :fallbackLevel) <= 1 OR w.level >= 10)
         AND w.address in (SELECT destination FROM addresses WHERE wallet_id = :walletId)
         ORDER BY w.transaction_at DESC 
