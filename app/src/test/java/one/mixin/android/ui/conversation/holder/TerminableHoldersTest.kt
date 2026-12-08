@@ -1,13 +1,31 @@
 package one.mixin.android.ui.conversation.holder
 
+import android.app.Activity
+import android.view.LayoutInflater
+import com.google.gson.Gson
+import one.mixin.android.R
 import one.mixin.android.RxBus
+import one.mixin.android.databinding.ItemChatUnknownBinding
 import one.mixin.android.event.ExpiredEvent
+import one.mixin.android.session.Session
+import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.Terminable
+import one.mixin.android.vo.Account
+import one.mixin.android.vo.MessageCategory
+import one.mixin.android.vo.MessageStatus
+import one.mixin.android.vo.create
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = SystemHolderTest.TestApplication::class, manifest = Config.NONE, sdk = [29])
 class TerminableHoldersTest {
     @Test
     fun expirableMessageHoldersImplementTerminable() {
@@ -85,6 +103,48 @@ class TerminableHoldersTest {
             assertEquals(null, events.single().expireAt)
         } finally {
             disposable.dispose()
+        }
+    }
+
+    @Test
+    fun unknownHolderTriggersExpirationWithoutEnablingSwipeToReply() {
+        val previousAccount: Account? = ReflectionHelpers.getField(Session, "self")
+        ReflectionHelpers.setField(Session, "self", Gson().fromJson("{\"user_id\":\"me\"}", Account::class.java))
+        val events = mutableListOf<ExpiredEvent>()
+        val disposable = RxBus.listen(ExpiredEvent::class.java).subscribe { events += it }
+        try {
+            val activity = Robolectric.buildActivity(Activity::class.java).create().start().resume().visible().get()
+            activity.setTheme(R.style.AppTheme)
+            val binding = ItemChatUnknownBinding.inflate(LayoutInflater.from(activity))
+            activity.setContentView(binding.root)
+            val holder = UnknownHolder(binding)
+            val message = create(MessageCategory.APP_BUTTON_GROUP.name, "2026-01-01T00:00:00Z").copy(
+                messageId = "unknown-btn-1",
+                userId = "bot",
+                status = MessageStatus.UNKNOWN.name,
+                content = "aW52YWxpZA==",
+                expireIn = 60L,
+                expireAt = null,
+            )
+
+            assertFalse(message.canNotReply())
+            holder.bind(
+                messageItem = message,
+                isLast = true,
+                isFirst = false,
+                hasSelect = false,
+                isSelect = false,
+                onItemListener = object : MessageAdapter.OnItemListener() {},
+            )
+
+            assertTrue(holder.canNotReply)
+            assertEquals(1, events.size)
+            assertEquals("unknown-btn-1", events.single().messageId)
+            assertEquals(60L, events.single().expireIn)
+            assertEquals(null, events.single().expireAt)
+        } finally {
+            disposable.dispose()
+            ReflectionHelpers.setField(Session, "self", previousAccount)
         }
     }
 }

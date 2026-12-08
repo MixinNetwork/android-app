@@ -64,6 +64,7 @@ class UnknownHolder constructor(val binding: ItemChatUnknownBinding) : BaseViewH
         onItemListener: MessageAdapter.OnItemListener,
     ) {
         super.bind(messageItem)
+        canNotReply = true
         if (hasSelect && isSelect) {
             itemView.setBackgroundColor(SELECT_COLOR)
         } else {
