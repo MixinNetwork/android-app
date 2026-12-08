@@ -158,6 +158,8 @@ internal class CandleChartState {
         private set
     var selectedIndex by mutableStateOf<Int?>(null)
         private set
+    var selectedY by mutableStateOf<Float?>(null)
+        private set
 
     /** True while a one-finger drag or its fling is moving the chart; the price axis holds still. */
     var isScrolling by mutableStateOf(false)
@@ -188,7 +190,7 @@ internal class CandleChartState {
         val anchor = pendingAnchor
         if (isTimeFrameChanged && newCandles.isNotEmpty()) {
             pendingAnchor = null
-            selectedIndex = null
+            clearSelection()
             if (anchor != null) {
                 val newPeriodMs = timeFrameMillis(newTimeFrame)
                 var mappedCount = if (newPeriodMs != null && newPeriodMs > 0L) {
@@ -232,6 +234,7 @@ internal class CandleChartState {
         selectedIndex = selectedTimestamp?.let { timestamp ->
             newCandles.indexOfFirst { it.timestamp == timestamp }.takeIf { it >= 0 }
         }
+        if (selectedIndex == null) selectedY = null
     }
 
     private fun positionForTimestamp(list: List<ChartCandle>, targetMs: Long): Float {
@@ -361,16 +364,18 @@ internal class CandleChartState {
         }
     }
 
-    /** Selects the candle under [x]; returns true when the selection changed. */
-    fun select(x: Float): Boolean {
+    /** Moves the crosshair and returns true only when the selected candle changes. */
+    fun select(x: Float, y: Float? = selectedY): Boolean {
         val index = indexAt(x)
-        if (index == selectedIndex) return false
+        val previousSelectedIndex = selectedIndex
         selectedIndex = index
-        return true
+        selectedY = if (index != null) y else null
+        return index != previousSelectedIndex
     }
 
     fun clearSelection() {
         selectedIndex = null
+        selectedY = null
     }
 
     fun startScroll() {
@@ -546,6 +551,7 @@ internal fun ViewportCandleChart(
         grid = MixinAppTheme.colors.textAssist.copy(alpha = 0.3f),
         label = MixinAppTheme.colors.textAssist,
         crosshair = MixinAppTheme.colors.textAssist.copy(alpha = 0.7f),
+        crosshairTagBackground = Color(0xFF3A3A3C),
         cardBackground = Color(0xF03A3A3C),
         cardLabel = Color(0xFFAEAEB2),
         cardValue = Color.White,
@@ -618,6 +624,7 @@ private data class ChartColors(
     val grid: Color,
     val label: Color,
     val crosshair: Color,
+    val crosshairTagBackground: Color,
     val cardBackground: Color,
     val cardLabel: Color,
     val cardValue: Color,
@@ -829,6 +836,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
         var mode = initialMode
         var finishedNormally = false
         var selectX = lastPosition.x
+        var selectY = lastPosition.y
         var lastSelectionHapticMillis = down.uptimeMillis - SELECTION_HAPTIC_INTERVAL_MS
         var edgeScrollJob: Job? = null
         try {
@@ -842,7 +850,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
                 GestureMode.Select -> {
                     // Long press: scrub through candles; the chart only scrolls while the finger rests near an edge.
                     state.stopFling()
-                    state.select(selectX)
+                    state.select(selectX, selectY)
                     onLongPress()
                     val edgePx = EDGE_SCROLL_ZONE.toPx()
                     edgeScrollJob = scope.launch {
@@ -851,7 +859,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
                             val frameNanos = withFrameNanos { it }
                             val frameSeconds = (frameNanos - lastFrameNanos) / 1_000_000_000f
                             lastFrameNanos = frameNanos
-                            if (state.scrollAtEdge(selectX, edgePx, frameSeconds)) state.select(selectX)
+                            if (state.scrollAtEdge(selectX, edgePx, frameSeconds)) state.select(selectX, selectY)
                         }
                     }
                 }
@@ -900,7 +908,8 @@ internal suspend fun PointerInputScope.detectChartGestures(
                     }
                     GestureMode.Select -> {
                         selectX = primary.position.x
-                        if (state.select(selectX) && primary.uptimeMillis - lastSelectionHapticMillis >= SELECTION_HAPTIC_INTERVAL_MS) {
+                        selectY = primary.position.y
+                        if (state.select(selectX, selectY) && primary.uptimeMillis - lastSelectionHapticMillis >= SELECTION_HAPTIC_INTERVAL_MS) {
                             lastSelectionHapticMillis = primary.uptimeMillis
                             onSelectionMove()
                         }
@@ -951,6 +960,14 @@ private fun PointerEvent.pressedZoom(): Float {
     return if (previousSpan > 0) (currentSpan / previousSpan).toFloat() else 1f
 }
 
+internal fun priceAtY(y: Float, plotTop: Float, plotBottom: Float, minPrice: Double, maxPrice: Double): Double {
+    val plotHeight = plotBottom - plotTop
+    if (plotHeight <= 0f || maxPrice <= minPrice) return minPrice
+    val clampedY = y.coerceIn(plotTop, plotBottom)
+    val fraction = (plotBottom - clampedY).toDouble() / plotHeight
+    return (minPrice + fraction * (maxPrice - minPrice)).coerceIn(minPrice, maxPrice)
+}
+
 private fun DrawScope.drawChart(
     state: CandleChartState,
     range: PriceRange,
@@ -973,7 +990,7 @@ private fun DrawScope.drawChart(
     val plotHeight = plotBottom - plotTop
     val axisTextX = plotWidth + 8.dp.toPx()
     val priceSpan = range.max - range.min
-    if (priceSpan <= 0.0) return
+    if (plotHeight <= 0f || priceSpan <= 0.0) return
     fun yOf(price: Double): Float = plotBottom - ((price - range.min) / priceSpan * plotHeight).toFloat()
 
     // Current price line and pill tag, computed first so nearby axis labels fade cleanly behind it.
@@ -1119,13 +1136,21 @@ private fun DrawScope.drawChart(
 
     val selectedIndex = state.selectedIndex ?: return
     val selected = candles.getOrNull(selectedIndex) ?: return
+    val crosshairY = (state.selectedY ?: yOf(selected.close)).coerceIn(plotTop, plotBottom)
+    val crosshairPriceText = formatPrice(priceAtY(crosshairY, plotTop, plotBottom, range.min, range.max), priceDecimals)
     drawSelection(
         selected = selected,
         centerX = state.xOf(selectedIndex + 0.5f),
-        closeY = yOf(selected.close).coerceIn(plotTop, plotBottom),
+        crosshairY = crosshairY,
+        crosshairPriceText = crosshairPriceText,
         plotWidth = plotWidth,
         plotTop = plotTop,
         plotBottom = plotBottom,
+        axisTextX = axisTextX,
+        axisLabelStyle = labelStyle,
+        dash = dash,
+        tagPadH = tagPadH,
+        tagPadV = tagPadV,
         priceDecimals = priceDecimals,
         timeFrame = timeFrame,
         colors = colors,
@@ -1182,18 +1207,34 @@ private fun DrawScope.drawCandleSeries(
 private fun DrawScope.drawSelection(
     selected: ChartCandle,
     centerX: Float,
-    closeY: Float,
+    crosshairY: Float,
+    crosshairPriceText: String,
     plotWidth: Float,
     plotTop: Float,
     plotBottom: Float,
+    axisTextX: Float,
+    axisLabelStyle: TextStyle,
+    dash: PathEffect,
+    tagPadH: Float,
+    tagPadV: Float,
     priceDecimals: Int,
     timeFrame: String,
     colors: ChartColors,
     labels: CandleLabels,
     textMeasurer: TextMeasurer,
 ) {
-    drawLine(colors.crosshair, Offset(centerX, plotTop), Offset(centerX, plotBottom), strokeWidth = 1.dp.toPx())
-    drawLine(colors.crosshair, Offset(0f, closeY), Offset(plotWidth, closeY), strokeWidth = 1.dp.toPx())
+    val strokeWidth = 1.dp.toPx()
+    if (centerX in 0f..plotWidth) {
+        drawLine(colors.crosshair, Offset(centerX, plotTop), Offset(centerX, plotBottom), strokeWidth = strokeWidth, pathEffect = dash)
+    }
+    drawLine(colors.crosshair, Offset(0f, crosshairY), Offset(plotWidth, crosshairY), strokeWidth = strokeWidth, pathEffect = dash)
+
+    val crosshairLayout = textMeasurer.measure(crosshairPriceText, axisLabelStyle.copy(color = Color.White))
+    val tagWidth = crosshairLayout.size.width + tagPadH * 2
+    val tagHeight = crosshairLayout.size.height + tagPadV * 2
+    val tagX = (axisTextX - tagPadH).coerceIn(0f, max(0f, size.width - tagWidth))
+    val tagY = (crosshairY - tagHeight / 2).coerceIn(0f, max(0f, size.height - tagHeight))
+    drawTag(crosshairLayout, Offset(tagX, tagY), tagPadH, tagPadV, colors.crosshairTagBackground)
 
     // Detail card beside the crosshair, on the side with more room.
     val labelStyle = TextStyle(fontSize = 11.sp, color = colors.cardLabel)
