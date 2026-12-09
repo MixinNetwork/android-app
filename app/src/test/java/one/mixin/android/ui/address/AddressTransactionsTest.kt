@@ -24,6 +24,7 @@ import one.mixin.android.ui.wallet.FilterParams
 import one.mixin.android.ui.wallet.SnapshotType
 import one.mixin.android.ui.wallet.WalletFilterQueryGenerated
 import one.mixin.android.ui.wallet.Web3FilterParams
+import one.mixin.android.ui.wallet.toWeb3SearchToken
 import one.mixin.android.vo.Address
 import one.mixin.android.vo.SnapshotItem
 import one.mixin.android.vo.toAddressItem
@@ -32,6 +33,7 @@ import one.mixin.android.vo.safe.SafeSnapshot
 import one.mixin.android.vo.safe.SafeWithdrawal
 import one.mixin.android.vo.safe.Token
 import one.mixin.android.vo.safe.toAssetItem
+import one.mixin.android.vo.safe.toWeb3PreviewToken
 import one.mixin.android.vo.safe.toWeb3TokenItem
 import org.junit.After
 import org.junit.Before
@@ -44,6 +46,7 @@ import org.threeten.bp.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -379,6 +382,65 @@ class AddressTransactionsTest {
     }
 
     @Test
+    fun remoteWalletSearchKeepsIncomingReceiptForSpamTokenCachedInAnotherWallet() = runBlocking {
+        val walletId = "wallet-a"
+        val asset = token("remote-asset").toAssetItem()
+        val tokens = wallet.web3TokenDao()
+        val transactions = wallet.web3TransactionDao()
+        addWallet("other-wallet", "OWNER-B")
+        tokens.insertSuspend(web3Token("other-wallet", asset.assetId, Constants.AssetLevel.SPAM))
+        transactions.insertSuspend(incomingReceipt("flagged", asset.assetId, Constants.AssetLevel.SPAM))
+
+        assertNull(asset.level)
+        assertNull(tokens.web3TokenItemById(walletId, asset.assetId))
+        val result = asset.toWeb3SearchToken(walletId, tokens::web3TokenItemById, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.SPAM, result.level)
+        val preview = transactions.web3Transactions(result.walletId, result.assetId, result.level).read()
+        assertEquals(listOf("flagged"), preview.map { it.transactionHash })
+        assertEquals(result.level, asset.toWeb3PreviewToken(walletId, tokens::findTokenLevel).level)
+
+        tokens.insertSuspend(web3Token(walletId, asset.assetId, Constants.AssetLevel.GOOD))
+        assertEquals(Constants.AssetLevel.GOOD, tokens.findTokenLevel(walletId, asset.assetId))
+        val local = asset.copy(level = Constants.AssetLevel.SCAM)
+            .toWeb3SearchToken(walletId, tokens::web3TokenItemById, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.GOOD, local.level)
+    }
+
+    @Test
+    fun addressTransactionFallbackFiltersFlaggedReceiptsForGoodAndUnratedTokens() = runBlocking {
+        val walletId = "wallet-a"
+        val asset = requireNotNull(main.tokenDao().findAssetItemById("asset"))
+        val tokens = wallet.web3TokenDao()
+        val transactions = wallet.web3TransactionDao()
+        transactions.insertSuspend(
+            incomingReceipt("scam", asset.assetId, Constants.AssetLevel.SCAM),
+            incomingReceipt("spam", asset.assetId, Constants.AssetLevel.SPAM),
+            incomingReceipt("regular", asset.assetId, Constants.AssetLevel.GOOD),
+        )
+
+        assertNull(tokens.web3TokenItemById(walletId, asset.assetId))
+        assertNull(asset.level)
+        assertEquals(Constants.AssetLevel.UNKNOWN, asset.toWeb3TokenItem(walletId).level)
+        val unknown = asset.toWeb3PreviewToken(walletId, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.UNKNOWN, unknown.level)
+
+        addWallet("other-wallet", "OWNER-B")
+        tokens.insertSuspend(web3Token("other-wallet", asset.assetId, Constants.AssetLevel.GOOD))
+        val cached = asset.toWeb3PreviewToken(walletId, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.GOOD, cached.level)
+
+        tokens.insertSuspend(web3Token("other-wallet", asset.assetId, Constants.AssetLevel.SPAM))
+        val goodAsset = asset.copy(level = Constants.AssetLevel.GOOD)
+        assertEquals(Constants.AssetLevel.GOOD, goodAsset.toWeb3TokenItem(walletId).level)
+        val fromSource = goodAsset.toWeb3PreviewToken(walletId, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.GOOD, fromSource.level)
+        for (token in listOf(unknown, cached, fromSource)) {
+            val preview = transactions.web3Transactions(token.walletId, token.assetId, token.level).read()
+            assertEquals(listOf("regular"), preview.map { it.transactionHash })
+        }
+    }
+
+    @Test
     fun addressFiltersComposeWithTokenTypeAndDateFilters() = runBlocking {
         val deposit = snapshot("kept", "unused").copy(deposit = SafeDeposit("hash", "0xABCD"), withdrawal = null)
         main.safeSnapshotDao().insertSuspend(
@@ -527,5 +589,15 @@ class AddressTransactionsTest {
         blockNumber = 1, fee = "0", senders = listOf(AssetChange("asset", "1", "other", "0xabcd")),
         receivers = emptyList(), sendAssetId = "asset", transactionAt = time, createdAt = time, updatedAt = time,
         level = Constants.AssetLevel.GOOD,
+    )
+
+    private fun incomingReceipt(hash: String, assetId: String, level: Int) = transaction(hash).copy(
+        address = "OWNER-A",
+        transactionType = "transfer_in",
+        sendAssetId = null,
+        receiveAssetId = assetId,
+        senders = emptyList(),
+        receivers = listOf(AssetChange(assetId, "1", "other", "OWNER-A")),
+        level = level,
     )
 }

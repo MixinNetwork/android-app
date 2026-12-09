@@ -117,6 +117,8 @@ class AddressViewModel
 
     fun web3TokenItemById(walletId: String, assetId: String) = web3Repository.web3TokenItemById(walletId, assetId)
 
+    suspend fun findTokenLevel(walletId: String, assetId: String) = web3Repository.findTokenLevel(walletId, assetId)
+
     suspend fun getChains() = tokenRepository.getChains()
 
     suspend fun findOrSyncAsset(assetId: String) = tokenRepository.findOrSyncAsset(assetId)

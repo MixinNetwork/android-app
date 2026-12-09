@@ -132,6 +132,8 @@ class Web3ViewModel @Inject constructor(
         web3Repository.web3TokenItemById(walletId, assetId)
     }
 
+    suspend fun findTokenLevel(walletId: String, assetId: String) = web3Repository.findTokenLevel(walletId, assetId)
+
     fun observeWeb3Token(walletId: String, assetId: String): Flow<Web3TokenItem?> =
         web3Repository.observeWeb3TokenItemById(walletId, assetId)
 
