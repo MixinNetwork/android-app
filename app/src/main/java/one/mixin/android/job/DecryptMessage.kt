@@ -1454,6 +1454,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
     }
 
     private fun insertInvalidMessage(data: BlazeMessageData) {
+        if (!persistExpiredMessage(data)) return
         val message = createMessage(data.messageId, data.conversationId, data.userId, data.category, data.data, data.createdAt, MessageStatus.UNKNOWN.name)
         database.insertMessage(message)
         MessageFlow.insert(data.conversationId, data.messageId)
@@ -1699,26 +1700,26 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         message: Message,
         data: BlazeMessageData,
     ) {
-        val expireIn = data.expireIn
-        if (data.status != MessageStatus.FAILED.name && expireIn != null && expireIn > 0) {
-            if (data.userId == accountId) {
-                val expiredAt = data.createdAt.toSeconds() + expireIn
-                if (expiredAt <= currentTimeSeconds()) {
-                    // No need to insert message
-                    return
-                } else {
-                    expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, expiredAt))
-                    RxBus.publish(ExpiredEvent(data.messageId, null, expiredAt))
-                }
-            } else {
-                expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, null))
-            }
-        }
+        if (!persistExpiredMessage(data)) return
         pendingMessageStatusLruCache.remove(message.messageId)?.let { status ->
             message.status = status
         }
 
         pendingMessagesDao.insert(PendingMessage(message))
+    }
+
+    private fun persistExpiredMessage(data: BlazeMessageData): Boolean {
+        val expireIn = data.expireIn
+        if (data.status == MessageStatus.FAILED.name || expireIn == null || expireIn <= 0) return true
+        if (data.userId == accountId) {
+            val expiredAt = data.createdAt.toSeconds() + expireIn
+            if (expiredAt <= currentTimeSeconds()) return false
+            expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, expiredAt))
+            RxBus.publish(ExpiredEvent(data.messageId, null, expiredAt))
+        } else {
+            expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, null))
+        }
+        return true
     }
 
     private fun findMessage(messageId: String): Message? {
