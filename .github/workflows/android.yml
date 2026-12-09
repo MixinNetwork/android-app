@@ -25,11 +25,45 @@ jobs:
         java-version: 17
         distribution: 'temurin'
         cache: 'gradle'
+    - name: Compute Robolectric SDK hash
+      id: robolectric_sdks
+      shell: python
+      run: |
+        import hashlib
+        import os
+        import re
+        from pathlib import Path
+
+        root = Path('app/src/test')
+        selections = set()
+        def record(fields):
+            normalized = []
+            for key, values in fields:
+                levels = sorted(set(re.findall(r'-?[\w.]+', values)))
+                normalized.append(f"{key}={','.join(levels)}")
+            if normalized:
+                selections.add(';'.join(sorted(normalized)))
+
+        properties = (root / 'resources/robolectric.properties').read_text()
+        record(re.findall(r'^\s*(sdk|minSdk|maxSdk)\s*[:=]\s*([^\n#!]+)', properties, re.M))
+        config = re.compile(r'@(?:org\.robolectric\.annotation\.)?Config\s*\(((?:[^()]|\([^()]*\))*)\)')
+        field = re.compile(r'\b(sdk|minSdk|maxSdk)\s*=\s*(?:intArrayOf\s*)?(\[[^\]]*\]|\{[^}]*\}|\([^()]*\)|-?[\w.]+)')
+        literals = re.compile(r'''""".*?"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|/\*.*?\*/''', re.S)
+        for path in root.rglob('*'):
+            if path.suffix in ('.kt', '.java'):
+                for annotation in config.findall(literals.sub(' ', path.read_text())):
+                    record(field.findall(annotation))
+
+        selection = '\n'.join(sorted(selections))
+        digest = hashlib.sha256(selection.encode()).hexdigest()[:16]
+        print(f'Robolectric SDK selections:\n{selection}')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print(f'sdk_hash={digest}', file=output)
     - name: Cache Robolectric runtime
       uses: actions/cache@v5
       with:
         path: ~/.m2/repository/org/robolectric
-        key: ${{ runner.os }}-robolectric-${{ hashFiles('build.gradle.kts', 'app/src/test/resources/robolectric.properties') }}
+        key: ${{ runner.os }}-robolectric-${{ hashFiles('build.gradle.kts', 'app/src/test/resources/robolectric.properties') }}-${{ steps.robolectric_sdks.outputs.sdk_hash }}
         restore-keys: |
           ${{ runner.os }}-robolectric-
     - name: Make Gradle executable
@@ -80,13 +114,14 @@ jobs:
           }
         }
 
-        gradle.settingsEvaluated { settings ->
+        gradle.beforeSettings { settings ->
           def repos = settings.pluginManagement.repositories
-          def centralIndex = repos.findIndexOf { it.name == ArtifactRepositoryContainer.DEFAULT_MAVEN_CENTRAL_REPO_NAME }
-          def mirror = addCentralMirror(repos)
-          if (centralIndex >= 0 && repos.indexOf(mirror) > centralIndex) {
-            repos.remove(mirror)
-            repos.add(centralIndex, mirror)
+          repos.whenObjectAdded { repo ->
+            if (repo.name == ArtifactRepositoryContainer.DEFAULT_MAVEN_CENTRAL_REPO_NAME) {
+              def mirror = addCentralMirror(repos)
+              repos.remove(mirror)
+              repos.add(repos.indexOf(repo), mirror)
+            }
           }
         }
 
@@ -96,6 +131,7 @@ jobs:
             addCentralMirror(repos)
           }
           project.tasks.withType(Test).configureEach {
+            systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
             testLogging {
               events 'started', 'failed', 'skipped'
               exceptionFormat = 'full'
