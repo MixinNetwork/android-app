@@ -85,9 +85,11 @@ class SearchAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>(), StickyRec
     fun clear() {
         data.assetList = null
         data.userList = null
-        data.showTip = shouldTips(query)
         data.chatList = null
         data.messageList = null
+        data.url = null
+        data.maoUser = null
+        data.showTip = shouldTips(query)
         notifyDataSetChanged()
     }
 

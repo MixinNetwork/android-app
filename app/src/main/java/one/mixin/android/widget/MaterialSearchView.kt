@@ -488,9 +488,13 @@ class MaterialSearchView : FrameLayout {
             mCurrentQuery = ""
             return
         }
-        mCurrentQuery = newText
-        binding.rightClear.isVisible = newText.isNotEmpty()
-        mOnQueryTextListener?.onQueryTextChange(newText.toString())
+        val currentText = binding.searchEt.text?.toString().orEmpty()
+        if (newText.toString() != currentText) {
+            return
+        }
+        mCurrentQuery = currentText
+        binding.rightClear.isVisible = currentText.isNotEmpty()
+        mOnQueryTextListener?.onQueryTextChange(currentText)
     }
 
     private fun onSubmitQuery() {
