@@ -69,7 +69,7 @@ class Web3TransactionHolder(
         binding.apply {
             val hash = transaction.transactionHash
             name.text = hash.formatPublicKey(limit = 14, prefixLen = 8, suffixLen = 6)
-            icSpam.isVisible = transaction.isNotVerified()
+            icSpam.isVisible = transaction.isSpam()
             val amount = transaction.getFormattedAmount()
             when {
                 !transaction.hasDisplayAssetChanges() && transaction.transactionType != TransactionType.APPROVAL.value -> {

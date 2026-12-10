@@ -196,6 +196,8 @@ constructor(
 
     fun web3TokenItemById(walletId: String, assetId: String) = web3TokenDao.web3TokenItemById(walletId, assetId)
 
+    suspend fun findTokenLevel(walletId: String, assetId: String) = web3TokenDao.findTokenLevel(walletId, assetId)
+
     fun observeWeb3TokenItemById(walletId: String, assetId: String) = web3TokenDao.observeWeb3TokenItemById(walletId, assetId)
     
     fun web3TokensExcludeHidden(walletId: String) = web3TokenDao.web3TokenItemsExcludeHidden(walletId)
@@ -233,8 +235,8 @@ constructor(
         }
     }
 
-    fun web3Transactions(walletId: String, assetId: String) =
-        web3TransactionDao.web3Transactions(walletId, assetId).switchMap { list ->
+    fun web3Transactions(walletId: String, assetId: String, fallbackLevel: Int = Constants.AssetLevel.UNKNOWN) =
+        web3TransactionDao.web3Transactions(walletId, assetId, fallbackLevel).switchMap { list ->
             liveData {
                 val assetIds = list.flatMap { it.senders.map { it.assetId } + it.receivers.map { it.assetId } + (it.approvals?.map { it.assetId } ?: emptyList()) }.distinct()
                 val tokens = web3TokenDao.findWeb3TokenItemsByIds(walletId, assetIds).associateBy { it.assetId }

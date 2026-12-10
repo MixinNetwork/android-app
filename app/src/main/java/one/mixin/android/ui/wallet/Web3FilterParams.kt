@@ -121,10 +121,8 @@ class Web3FilterParams(
         }
 
         when (level and FILTER_MASK) {
-            FILTER_GOOD_ONLY -> filters.add("w.level >= 11") // Good
-            FILTER_GOOD_AND_UNKNOWN -> filters.add("w.level >= 10") // Good + Unknown
-            FILTER_GOOD_AND_SPAM -> filters.add("(w.level >= 11 OR w.level <= 1)") // Good + Spam
-            FILTER_ALL -> { /* Good + Unknown + Spam */ }
+            FILTER_GOOD_ONLY, FILTER_GOOD_AND_UNKNOWN -> filters.add("w.level >= 10")
+            FILTER_GOOD_AND_SPAM, FILTER_ALL -> { /* Good + Unknown + Spam */ }
         }
 
         val whereSql = if (filters.isEmpty()) {
