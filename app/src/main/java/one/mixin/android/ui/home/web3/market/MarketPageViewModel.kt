@@ -349,6 +349,9 @@ class MarketPageViewModel
         private fun visibleBanners(tab: MarketTopTab): List<WalletHomeBanner> =
             tab.bannerPlacement?.let { banners.visibleWalletHomeBanners(closedBannerIds, placement = it) }.orEmpty()
 
+        fun visibleBannersByTab(): Map<MarketTopTab, List<WalletHomeBanner>> =
+            MarketTopTab.entries.associateWith(::visibleBanners)
+
         private fun updateVisibleBanners() {
             _uiState.update {
                 val visible = visibleBanners(it.selectedTopTab)
