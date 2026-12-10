@@ -1196,4 +1196,31 @@ object AnalyticsTracker {
         const val LOGIN_METHODS = "login_methods"
         const val SIGN_UP_INTRO_DIALOG = "sign_up_intro_dialog"
     }
+
+    object ReferralSource {
+        const val SIGNUP = "signup"
+        const val URL = "url"
+    }
+
+    object ReferralEndStatus {
+        const val CANCEL = "cancel"
+        const val ERROR = "error"
+        const val SUCCESS = "success"
+    }
+
+    fun trackReferralStart(source: String) {
+        logEvent(AnalyticsRules.referralStartEvent(source))
+    }
+
+    fun trackReferralInput() {
+        logEvent(AnalyticsRules.referralInputEvent())
+    }
+
+    fun trackReferralPreview() {
+        logEvent(AnalyticsRules.referralPreviewEvent())
+    }
+
+    fun trackReferralEnd(status: String) {
+        logEvent(AnalyticsRules.referralEndEvent(status))
+    }
 }
