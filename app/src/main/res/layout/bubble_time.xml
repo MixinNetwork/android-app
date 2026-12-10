@@ -11,7 +11,7 @@
         android:layout_height="wrap_content"
         android:visibility="gone"
         android:src="@drawable/ic_chat_pin"
-        android:layout_marginEnd="2dp"
+        android:layout_marginEnd="4dp"
         tools:ignore="ContentDescription"/>
 
     <ImageView
@@ -20,7 +20,7 @@
         android:layout_height="wrap_content"
         android:visibility="gone"
         android:src="@drawable/ic_chat_representative"
-        android:layout_marginEnd="2dp"
+        android:layout_marginEnd="4dp"
         tools:ignore="ContentDescription"/>
 
     <ImageView
@@ -29,7 +29,7 @@
         android:layout_height="wrap_content"
         android:visibility="gone"
         android:src="@drawable/ic_chat_secret"
-        android:layout_marginEnd="2dp"
+        android:layout_marginEnd="4dp"
         tools:ignore="ContentDescription"/>
 
     <TextView
@@ -39,13 +39,13 @@
         android:fontFamily="@font/roboto_light"
         android:textColor="@color/color_chat_date"
         android:textSize="@dimen/chat_date_size"
-        android:layout_marginEnd="2dp"
         tools:ignore="SmallSp"/>
 
     <ImageView
         android:id="@+id/chat_status"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
         android:src="@drawable/ic_status_sent"
         tools:ignore="ContentDescription"/>
 

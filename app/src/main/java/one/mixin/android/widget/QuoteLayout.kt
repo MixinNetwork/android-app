@@ -3,8 +3,8 @@ package one.mixin.android.widget
 import android.content.Context
 import android.util.AttributeSet
 import android.view.ViewGroup
-import one.mixin.android.extension.messageAreaWidth
 import one.mixin.android.extension.dpToPx
+import one.mixin.android.extension.messageAreaWidth
 
 class QuoteLayout : ViewGroup {
     constructor(context: Context) : this(context, null)
@@ -18,10 +18,17 @@ class QuoteLayout : ViewGroup {
     )
 
     private val minWidth: Int by lazy { (context.messageAreaWidth() * 0.5).toInt() }
+    private val defaultOuterPadding by lazy { context.dpToPx(1.5f) }
+    private val quoteBottomGap by lazy { context.dpToPx(1.5f) }
 
-    private val offset by lazy {
-        context.dpToPx(1.5f)
-    }
+    private val effectivePaddingLeft: Int
+        get() = if (paddingLeft > 0) paddingLeft else defaultOuterPadding
+    private val effectivePaddingTop: Int
+        get() = if (paddingTop > 0) paddingTop else defaultOuterPadding
+    private val effectivePaddingRight: Int
+        get() = if (paddingRight > 0) paddingRight else defaultOuterPadding
+    private val effectivePaddingBottom: Int
+        get() = if (paddingBottom > 0) paddingBottom else defaultOuterPadding
 
     private var ratio = 0f
 
@@ -42,6 +49,12 @@ class QuoteLayout : ViewGroup {
         }
         val firstView = getChildAt(0)
         val secondView = getChildAt(1)
+        val padLeft = effectivePaddingLeft
+        val padTop = effectivePaddingTop
+        val padRight = effectivePaddingRight
+        val padBottom = effectivePaddingBottom
+        val horizPad = padLeft + padRight
+
         if (ratio != 0f) {
             measureChild(
                 secondView,
@@ -49,11 +62,9 @@ class QuoteLayout : ViewGroup {
                 MeasureSpec.makeMeasureSpec((minWidth / ratio).toInt(), MeasureSpec.EXACTLY),
             )
         } else {
-            measureChild(
-                secondView,
-                widthMeasureSpec,
-                heightMeasureSpec,
-            )
+            val secondWidthSpec = getChildMeasureSpec(widthMeasureSpec, horizPad, secondView.layoutParams.width)
+            val secondHeightSpec = getChildMeasureSpec(heightMeasureSpec, padTop + padBottom, secondView.layoutParams.height)
+            secondView.measure(secondWidthSpec, secondHeightSpec)
         }
         measureChild(
             firstView,
@@ -68,14 +79,14 @@ class QuoteLayout : ViewGroup {
 
             measureChild(
                 thirdView,
-                MeasureSpec.makeMeasureSpec(minWidth, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(maxOf(minWidth, secondView.measuredWidth), MeasureSpec.AT_MOST),
                 heightMeasureSpec,
             )
         }
 
         setMeasuredDimension(
-            secondView.measuredWidth + offset * 2,
-            firstView.measuredHeight + secondView.measuredHeight + offset * 3,
+            secondView.measuredWidth + horizPad,
+            padTop + firstView.measuredHeight + quoteBottomGap + secondView.measuredHeight + padBottom,
         )
     }
 
@@ -88,22 +99,41 @@ class QuoteLayout : ViewGroup {
     ) {
         val firstView = getChildAt(0)
         val secondView = getChildAt(1)
-        firstView.layout(offset, offset, width - offset, firstView.measuredHeight + offset)
+        val padLeft = effectivePaddingLeft
+        val padTop = effectivePaddingTop
+        val padRight = effectivePaddingRight
+        val padBottom = effectivePaddingBottom
+
+        firstView.layout(padLeft, padTop, width - padRight, padTop + firstView.measuredHeight)
+        val secondTop = padTop + firstView.measuredHeight + quoteBottomGap
         secondView.layout(
-            offset,
-            height - secondView.measuredHeight - offset,
-            width - offset,
-            height - offset,
+            padLeft,
+            secondTop,
+            width - padRight,
+            height - padBottom,
         )
         if (childCount >= 3) {
             val thirdView = getChildAt(2)
             val lp = thirdView.layoutParams as MarginLayoutParams
-            thirdView.layout(
-                width - thirdView.measuredWidth - offset - lp.marginEnd,
-                height - thirdView.measuredHeight - offset - lp.bottomMargin,
-                width - offset - lp.marginEnd,
-                height - offset - lp.bottomMargin,
-            )
+            val thirdTop = height - padBottom - thirdView.measuredHeight - lp.bottomMargin
+            val thirdBottom = height - padBottom - lp.bottomMargin
+            if (layoutDirection == LAYOUT_DIRECTION_RTL) {
+                val thirdLeft = padLeft + lp.marginEnd
+                thirdView.layout(
+                    thirdLeft,
+                    thirdTop,
+                    thirdLeft + thirdView.measuredWidth,
+                    thirdBottom,
+                )
+            } else {
+                val thirdRight = width - padRight - lp.marginEnd
+                thirdView.layout(
+                    thirdRight - thirdView.measuredWidth,
+                    thirdTop,
+                    thirdRight,
+                    thirdBottom,
+                )
+            }
         }
     }
 

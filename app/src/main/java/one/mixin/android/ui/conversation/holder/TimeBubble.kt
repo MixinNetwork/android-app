@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.Text
@@ -33,8 +32,7 @@ fun TimeBubble(
     isWhite: Boolean = false
 ) {
     Row(
-        modifier = modifier
-            .padding(horizontal = 4.dp),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.End
     ) {
@@ -46,7 +44,7 @@ fun TimeBubble(
                 contentDescription = null,
                 modifier = Modifier.size(10.dp)
             )
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(4.dp))
         }
         if (isRepresentative) {
             Image(
@@ -56,7 +54,7 @@ fun TimeBubble(
                 contentDescription = null,
                 modifier = Modifier.size(10.dp)
             )
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(4.dp))
         }
         if (isSecret) {
             Image(
@@ -66,7 +64,7 @@ fun TimeBubble(
                 contentDescription = null,
                 modifier = Modifier.size(10.dp)
             )
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(4.dp))
         }
         Text(
             text = createdAt.timeAgoClock(),
@@ -74,7 +72,7 @@ fun TimeBubble(
             fontSize = 10.sp,
         )
         if (isMe && status != null) {
-            Spacer(modifier = Modifier.width(2.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             val statusIcon = when (status) {
                 MessageStatus.SENDING.name -> if (isWhite) R.drawable.ic_status_sending_white_static else R.drawable.ic_status_sending_static
                 MessageStatus.SENT.name -> if (isWhite) R.drawable.ic_status_sent_white else R.drawable.ic_status_sent
@@ -87,7 +85,7 @@ fun TimeBubble(
                 Image(
                     painter = drawable,
                     contentDescription = null,
-                    modifier = Modifier.size(10.dp)
+                    modifier = Modifier.size(12.dp)
                 )
                 if (status == MessageStatus.SENDING.name && drawable is Animatable) {
                     LaunchedEffect(Unit) { (drawable as Animatable).start() }

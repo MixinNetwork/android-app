@@ -49,6 +49,11 @@ class PorterShapeImageView : PorterImageView {
         super.createMaskCanvas()
     }
 
+    fun setShape(drawable: Drawable) {
+        this.shape = drawable
+        super.createMaskCanvas()
+    }
+
     override fun paintMaskCanvas(
         maskCanvas: Canvas,
         maskPaint: Paint,
@@ -56,6 +61,7 @@ class PorterShapeImageView : PorterImageView {
         height: Int,
     ) {
         if (shape != null) {
+            shape!!.layoutDirection = layoutDirection
             if (shape is BitmapDrawable) {
                 configureBitmapBounds(width, height)
                 if (drawMatrix != null) {
