@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -41,10 +42,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -292,19 +295,34 @@ internal fun MarketListRowFrame(
     }
 }
 
-private val MarketPriceAutoSize =
-    TextAutoSize.StepBased(
-        minFontSize = 8.sp,
-        maxFontSize = 14.sp,
-        stepSize = 0.5.sp,
-    )
+private val MarketPriceAutoSize = MarketTextAutoSize(maxFontSize = 14.sp)
 
-private val MarketChangeAutoSize12 =
-    TextAutoSize.StepBased(
-        minFontSize = 8.sp,
-        maxFontSize = 12.sp,
-        stepSize = 0.5.sp,
-    )
+private val MarketChangeAutoSize12 = MarketTextAutoSize(maxFontSize = 12.sp)
+
+// Most list values fit at the max size; check that with one layout before StepBased binary-searches with several layouts per row.
+private class MarketTextAutoSize(
+    private val maxFontSize: TextUnit,
+) : TextAutoSize {
+    private val stepBased =
+        TextAutoSize.StepBased(
+            minFontSize = 8.sp,
+            maxFontSize = maxFontSize,
+            stepSize = 0.5.sp,
+        )
+
+    override fun TextAutoSizeLayoutScope.getFontSize(
+        constraints: Constraints,
+        text: AnnotatedString,
+    ): TextUnit {
+        val layoutResult = performLayout(constraints, text, maxFontSize)
+        if (!layoutResult.didOverflowWidth && !layoutResult.didOverflowHeight) return maxFontSize
+        return with(stepBased) { getFontSize(constraints, text) }
+    }
+
+    override fun equals(other: Any?): Boolean = other is MarketTextAutoSize && other.maxFontSize == maxFontSize
+
+    override fun hashCode(): Int = maxFontSize.hashCode()
+}
 
 @Composable
 internal fun RowScope.MarketPriceText(text: String) {
@@ -576,13 +594,7 @@ internal fun MarketChangeColumn(
         } else if (fontSize == 14.sp) {
             MarketPriceAutoSize
         } else {
-            remember(fontSize) {
-                TextAutoSize.StepBased(
-                    minFontSize = 8.sp,
-                    maxFontSize = fontSize,
-                    stepSize = 0.5.sp,
-                )
-            }
+            remember(fontSize) { MarketTextAutoSize(maxFontSize = fontSize) }
         }
     if (sparkline.isNullOrBlank()) {
         Box(
