@@ -30,6 +30,9 @@ import one.mixin.android.util.reportException
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.QuoteMessageItem
 import one.mixin.android.vo.membershipIcon
+import one.mixin.android.widget.bubble.BubbleCorners
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
 
 abstract class BaseViewHolder constructor(containerView: View) :
     RecyclerView.ViewHolder(containerView) {
@@ -121,6 +124,27 @@ abstract class BaseViewHolder constructor(containerView: View) :
                 } else {
                     nightBg
                 },
+            )
+        }
+
+        protected fun setBubbleBackground(
+            view: View,
+            isMe: Boolean,
+            isLast: Boolean,
+            padding: BubblePadding = BubblePadding.TEXT,
+            corners: BubbleCorners = BubbleCorners.ALL,
+            useBrandFill: Boolean = isMe,
+            reserveTailSpace: Boolean = true,
+        ) {
+            ChatBubbleStyle.applyBubbleBackground(
+                view = view,
+                isMe = isMe,
+                isLast = isLast,
+                isNightMode = isNightMode,
+                padding = padding,
+                corners = corners,
+                useBrandFill = useBrandFill,
+                reserveTailSpace = reserveTailSpace,
             )
         }
 

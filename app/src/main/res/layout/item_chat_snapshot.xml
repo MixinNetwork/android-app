@@ -1,8 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <one.mixin.android.widget.NameTextView
+        android:id="@+id/chat_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start"
+        android:layout_marginStart="20dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="4dp"
+        android:gravity="start|center_vertical"
+        android:textColor="#19BEF1"
+        android:visibility="gone"
+        app:ellipsize="end"
+        app:lines="1"
+        app:maxWidth="280dp"
+        app:textFontWeight="500"
+        app:textSize="14sp" />
 
     <RelativeLayout
         android:id="@+id/chat_layout"
@@ -12,7 +31,6 @@
         android:layout_marginEnd="4dp"
         android:layout_marginStart="4dp"
         android:layout_marginTop="1.5dp"
-        android:background="@drawable/chat_bubble_other"
         tools:ignore="UselessParent">
 
         <Space
@@ -26,7 +44,7 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:layout_marginBottom="8dp"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="4dp"
             android:layout_marginTop="8dp"
             android:src="@drawable/ic_avatar_place_holder" />
 
@@ -60,10 +78,11 @@
             android:id="@+id/chat_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
             android:layout_alignParentBottom="true"
             android:layout_alignParentEnd="true" />
 
     </RelativeLayout>
-</FrameLayout>
+</LinearLayout>
 
 

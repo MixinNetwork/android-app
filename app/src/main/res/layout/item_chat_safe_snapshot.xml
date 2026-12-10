@@ -1,8 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <one.mixin.android.widget.NameTextView
+        android:id="@+id/chat_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start"
+        android:layout_marginStart="20dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="4dp"
+        android:gravity="start|center_vertical"
+        android:textColor="#19BEF1"
+        android:visibility="gone"
+        app:ellipsize="end"
+        app:lines="1"
+        app:maxWidth="280dp"
+        app:textFontWeight="500"
+        app:textSize="14sp" />
 
     <RelativeLayout
         android:id="@+id/chat_layout"
@@ -13,7 +32,6 @@
         android:layout_marginStart="4dp"
         android:layout_marginTop="1.5dp"
         android:minWidth="160dp"
-        android:background="@drawable/chat_bubble_other"
         tools:ignore="UselessParent">
 
         <ImageView
@@ -22,15 +40,16 @@
             android:layout_alignParentTop="true"
             android:src="@drawable/bg_snapshot"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            android:layout_height="wrap_content"
+            tools:ignore="ContentDescription" />
 
         <one.mixin.android.widget.CircleImageView
             android:id="@+id/bill_iv"
             android:layout_width="16dp"
             android:layout_height="16dp"
             android:layout_marginBottom="8dp"
-            android:layout_marginStart="8dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="4dp"
             android:layout_alignParentTop="true"
             android:layout_alignParentStart="true"
             android:src="@drawable/ic_avatar_place_holder" />
@@ -45,7 +64,7 @@
             android:gravity="center_vertical"
             android:textColor="?attr/text_primary"
             android:layout_alignParentTop="true"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="4dp"
             android:layout_toEndOf="@id/bill_iv"
             android:includeFontPadding="false"
             android:textSize="14sp"
@@ -78,17 +97,18 @@
             android:layout_alignStart="@id/bill_iv"
             android:layout_toStartOf="@+id/chat_time"
             android:lines="1"
-            android:layout_marginEnd="3dp"
+            android:layout_marginEnd="4dp"
             tools:text="Thanks" />
 
         <one.mixin.android.widget.bubble.TimeBubble
             android:id="@+id/chat_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
             android:layout_alignBottom="@id/bill_memo"
             android:layout_alignParentEnd="true" />
 
     </RelativeLayout>
-</FrameLayout>
+</LinearLayout>
 
 

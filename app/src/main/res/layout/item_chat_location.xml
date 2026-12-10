@@ -42,14 +42,14 @@
         android:id="@+id/chat_name"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
-        android:layout_marginEnd="12dp"
-        android:layout_marginBottom="1.5dp"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="4dp"
         android:gravity="start|center_vertical"
         android:textColor="#19BEF1"
-        app:minWidth="30dp"
         app:ellipsize="end"
         app:lines="1"
+        app:textFontWeight="500"
         app:textSize="14sp"
         app:layout_constraintBottom_toTopOf="@id/chat_layout"
         app:layout_constraintStart_toStartOf="@id/chat_layout" />
@@ -78,11 +78,12 @@
                 android:id="@+id/location_layout"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:clipChildren="true"
-                android:clipToPadding="true"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:orientation="vertical">
 
                 <FrameLayout
+                    android:id="@+id/location_map_container"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content">
 
@@ -115,11 +116,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:clipChildren="false"
-                    android:clipToPadding="false"
-                    android:paddingStart="6dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="6dp"
-                    android:paddingBottom="6dp">
+                    android:clipToPadding="false">
 
                     <TextView
                         android:id="@+id/location_title"

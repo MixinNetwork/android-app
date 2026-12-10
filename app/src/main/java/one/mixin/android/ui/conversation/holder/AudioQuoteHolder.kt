@@ -18,6 +18,9 @@ import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
 import one.mixin.android.vo.mediaDownloaded
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class AudioQuoteHolder constructor(val binding: ItemChatAudioQuoteBinding) : MediaHolder(binding.root), Terminable {
     private val maxWidth by lazy {
@@ -37,37 +40,15 @@ class AudioQuoteHolder constructor(val binding: ItemChatAudioQuoteBinding) : Med
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        if (isMe) {
-            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_reply_me_last,
-                    R.drawable.chat_bubble_reply_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_reply_me,
-                    R.drawable.chat_bubble_reply_me_night,
-                )
-            }
-        } else {
-            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_reply_other_last,
-                    R.drawable.chat_bubble_reply_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_reply_other,
-                    R.drawable.chat_bubble_reply_other_night,
-                )
-            }
-        }
+        (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
+            if (isMe) 1f else 0f
+        setBubbleBackground(
+            view = binding.chatLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.COMPACT,
+            useBrandFill = isMe,
+        )
     }
 
     private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -102,7 +83,12 @@ class AudioQuoteHolder constructor(val binding: ItemChatAudioQuoteBinding) : Med
             messageItem.isPin ?: false,
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
+
+        ChatBubbleStyle.applyCircleProgressStyle(binding.audioProgress, onBrand = isMe)
+        ChatBubbleStyle.applyWaveformStyle(binding.audioWaveform, onBrand = isMe)
+        ChatBubbleStyle.applyIconTint(binding.audioExpired, onBrand = isMe)
 
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
@@ -117,7 +103,10 @@ class AudioQuoteHolder constructor(val binding: ItemChatAudioQuoteBinding) : Med
             binding.audioWaveform.setWaveform(it)
         }
 
-        if (!isMe && messageItem.mediaStatus != MediaStatus.READ.name) {
+        if (isMe) {
+            ChatBubbleStyle.applySecondaryTextColor(binding.audioDuration, onBrand = true)
+            binding.audioWaveform.isFresh = false
+        } else if (messageItem.mediaStatus != MediaStatus.READ.name) {
             binding.audioDuration.setTextColor(itemView.context.getColor(R.color.colorBlue))
             binding.audioWaveform.isFresh = true
         } else {
@@ -211,7 +200,7 @@ class AudioQuoteHolder constructor(val binding: ItemChatAudioQuoteBinding) : Med
                 true
             }
         }
-        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent))
+        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
         binding.chatQuote.setOnClickListener {
             if (!hasSelect) {
                 onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

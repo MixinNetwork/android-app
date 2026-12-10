@@ -2,16 +2,21 @@ package one.mixin.android.ui.conversation.holder
 
 import android.graphics.Color
 import android.view.Gravity
-import android.widget.FrameLayout
+import android.view.View
+import android.widget.LinearLayout
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatSnapshotBinding
 import one.mixin.android.extension.loadImage
-import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.messageAreaWidth
+import one.mixin.android.extension.numberFormat8
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.vo.MessageItem
+import one.mixin.android.vo.isSecret
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseViewHolder(binding.root) {
     init {
@@ -26,11 +31,27 @@ class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseVie
         hasSelect: Boolean,
         isSelect: Boolean,
         onItemListener: MessageAdapter.OnItemListener,
+        isFirst: Boolean = false,
+        isRepresentative: Boolean = false,
     ) {
         super.bind(messageItem)
         this.onItemListener = onItemListener
         val isMe = meId == messageItem.userId
         chatLayout(isMe, isLast)
+        if (isFirst && !isMe) {
+            binding.chatName.visibility = View.VISIBLE
+            binding.chatName.setMessageName(messageItem)
+            binding.chatName.setTextColor(getColorById(messageItem.userId))
+            binding.chatName.setOnClickListener { onItemListener.onUserClick(messageItem.userId) }
+        } else {
+            binding.chatName.visibility = View.GONE
+        }
+        ChatBubbleStyle.applyPrimaryTextColor(binding.billTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.billSymbolTv,
+            onBrand = isMe,
+            defaultColorRes = R.color.gray_50,
+        )
         binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder)
         val amount = messageItem.snapshotAmount
         if (!amount.isNullOrBlank()) {
@@ -51,7 +72,15 @@ class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseVie
             }
         }
 
-        binding.chatTime.load(messageItem.createdAt)
+        binding.chatTime.load(
+            isMe,
+            messageItem.createdAt,
+            messageItem.status,
+            messageItem.isPin ?: false,
+            isRepresentative = isRepresentative,
+            isSecret = messageItem.isSecret(),
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
+        )
 
         if (hasSelect && isSelect) {
             itemView.setBackgroundColor(SELECT_COLOR)
@@ -86,36 +115,14 @@ class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseVie
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        if (isMe) {
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.bill_bubble_me_last,
-                    R.drawable.bill_bubble_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.bill_bubble_me,
-                    R.drawable.bill_bubble_me_night,
-                )
-            }
-            (binding.chatLayout.layoutParams as FrameLayout.LayoutParams).gravity = Gravity.END
-        } else {
-            (binding.chatLayout.layoutParams as FrameLayout.LayoutParams).gravity = Gravity.START
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_other_last,
-                    R.drawable.chat_bubble_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_other,
-                    R.drawable.chat_bubble_other_night,
-                )
-            }
-        }
+        (binding.chatLayout.layoutParams as LinearLayout.LayoutParams).gravity =
+            if (isMe) Gravity.END else Gravity.START
+        setBubbleBackground(
+            view = binding.chatLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.CARD,
+            useBrandFill = isMe,
+        )
     }
 }

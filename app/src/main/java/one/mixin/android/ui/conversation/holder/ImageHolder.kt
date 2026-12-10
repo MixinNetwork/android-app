@@ -28,6 +28,7 @@ import kotlin.math.min
 
 class ImageHolder constructor(val binding: ItemChatImageBinding) : MediaHolder(binding.root), Terminable, MediaThumbViewHolder {
     private val cornerRadiusPx = itemView.context.dpToPx(4f).toFloat()
+    private val timeRadiusPx = itemView.context.dpToPx(9f).toFloat()
 
     override val thumbMessageId: String? get() = currentMessageId
 
@@ -42,7 +43,7 @@ class ImageHolder constructor(val binding: ItemChatImageBinding) : MediaHolder(b
 
     init {
         binding.chatImage.round(cornerRadiusPx)
-        binding.chatTime.round(cornerRadiusPx)
+        binding.chatTime.round(timeRadiusPx)
         binding.progress.round(cornerRadiusPx)
     }
 
