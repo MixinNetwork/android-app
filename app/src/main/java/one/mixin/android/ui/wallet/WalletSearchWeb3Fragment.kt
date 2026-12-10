@@ -28,6 +28,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.extension.addToList
 import one.mixin.android.extension.defaultSharedPreferences
+import one.mixin.android.extension.escapeSql
 import one.mixin.android.extension.getStringList
 import one.mixin.android.extension.hideKeyboard
 import one.mixin.android.extension.isNightMode
@@ -127,22 +128,21 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             delay(200)
             try {
                 val text = query.trim()
-                val localTokens = viewModel.web3TokensExcludeHiddenRaw(walletId).filter { token ->
-                    token.name.contains(text, ignoreCase = true) ||
-                        token.symbol.contains(text, ignoreCase = true) ||
-                        token.chainName?.contains(text, ignoreCase = true) == true
-                }
-                resultTokens = if (localTokens.isNotEmpty() || text.length < 2) {
+                val localTokens = viewModel.fuzzySearchAsset(walletId, text.escapeSql())
+                resultTokens = if (text.length < 2) {
                     localTokens
                 } else {
-                    val remoteTokens = walletViewModel.queryAsset(walletId, text, true)
+                    val remoteTokens = withContext(Dispatchers.IO) {
+                        walletViewModel.queryAsset(walletId, text, true)
+                    }
                     val hasLitecoinAddress = viewModel.getAddressesByChainId(walletId, Constants.ChainId.Litecoin) != null
                     val filteredTokens = remoteTokens.filter {
                         (it.chainId in Constants.Web3EvmChainIds || it.chainId == Constants.ChainId.SOLANA_CHAIN_ID || it.chainId in Constants.Web3UtxoChainIds) &&
                             (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)
                     }
-                    val remoteWeb3Tokens = filteredTokens.map { tokenItem ->
+                    val remoteWeb3Tokens = filteredTokens.mapNotNull { tokenItem ->
                         val t = viewModel.web3TokenItemById(walletId, tokenItem.assetId)
+                        if (t != null && t.hidden == true && t.level < Constants.AssetLevel.UNKNOWN) return@mapNotNull null
                         val c = viewModel.web3TokenItemById(walletId, tokenItem.chainId)
                         Web3TokenItem(
                             walletId = walletId,
@@ -160,11 +160,13 @@ class WalletSearchWeb3Fragment : BaseFragment() {
                             chainIcon = tokenItem.chainIconUrl ?: t?.chainIcon ?: c?.iconUrl,
                             chainName = tokenItem.chainName ?: c?.name,
                             chainSymbol = tokenItem.chainSymbol ?: c?.chainSymbol,
-                            hidden = false,
-                            level = tokenItem.level ?: Constants.AssetLevel.UNKNOWN
+                            hidden = t?.hidden ?: false,
+                            level = tokenItem.level ?: t?.level ?: Constants.AssetLevel.UNKNOWN,
                         )
                     }
-                    remoteWeb3Tokens
+                    remoteWeb3Tokens + localTokens.filter { local ->
+                        remoteWeb3Tokens.none { it.assetId == local.assetId }
+                    }
                 }
                 val results = resultTokens.map { WalletSearchResult.Asset(it.toTokenItem()) }
                 state = state.copy(

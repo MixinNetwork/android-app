@@ -3,6 +3,7 @@ package one.mixin.android.web3.swap
 import one.mixin.android.Constants
 import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
+import one.mixin.android.api.response.web3.sortByKeywordAndBalance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -107,6 +108,25 @@ class SwapTokenSearchFilterTest {
         )
 
         assertEquals(listOf("xlayer", "pearl"), result.map { it.assetId })
+    }
+
+    @Test
+    fun defaultListSortsValueThenLevelAndSearchPreservesRemoteThenLocalOrder() {
+        val remoteA = token("A", "chain").copy(symbol = "USDA", price = "1", level = 10)
+        val remoteB = token("B", "chain").copy(symbol = "USDB", balance = "5", price = "1", level = 10)
+        val remoteC = token("C", "chain").copy(symbol = "USDC", balance = "10", price = "1", level = 12)
+        val localC = token("C", "chain").copy(symbol = "USDC", balance = "10", price = "1", level = 11)
+        val localB = token("B", "chain").copy(symbol = "USDB", balance = "5", price = "1", level = 10)
+        val localD = token("D", "chain").copy(symbol = "USDD", balance = "20", price = "1", level = 12)
+
+        assertEquals(
+            listOf(localD, remoteC, remoteB, remoteA),
+            listOf(remoteA, remoteB, remoteC, localD).sortByKeywordAndBalance(),
+        )
+        assertEquals(
+            listOf(remoteA, remoteB, remoteC, localD),
+            mergeSwapTokenSearchResults(listOf(localC, localB, localD), listOf(remoteA, remoteB, remoteC)),
+        )
     }
 
     private fun token(assetId: String, chainId: String) =
