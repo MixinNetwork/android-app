@@ -228,6 +228,7 @@ import one.mixin.android.util.SINGLE_DB_THREAD
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.debug.debugLongClick
 import one.mixin.android.util.markdown.MarkwonUtil.Companion.getMiniMarkwon
+import one.mixin.android.util.markdown.MarkwonUtil.Companion.getMiniMarkwonOnBrand
 import one.mixin.android.util.mention.mentionDisplay
 import one.mixin.android.util.mention.mentionEnd
 import one.mixin.android.util.mention.mentionReplace
@@ -987,10 +988,6 @@ class ConversationFragment() :
             }
 
         }
-    }
-
-    private val decoration by lazy {
-        MixinHeadersDecoration(messageAdapter)
     }
 
     private val mentionAdapter: MentionAdapter by lazy {
@@ -2106,7 +2103,7 @@ class ConversationFragment() :
     }
 
     private fun initMessageRecyclerView() {
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             // init message data
             val (position, data, unreadMessageId) =
                 messageFetcher.initMessages(
@@ -2132,6 +2129,7 @@ class ConversationFragment() :
                     isBot = isBot,
                     isSecret = encryptCategory() != EncryptCategory.PLAIN,
                     keyword = keyword,
+                    miniMarkwonOnBrand = getMiniMarkwonOnBrand(requireActivity()),
                 )
             binding.messageRv.adapter = messageAdapter
             if (isGroup) {
@@ -2150,7 +2148,7 @@ class ConversationFragment() :
                 binding.actionBar.setExpireIconVisible(expireIn > 0L)
                 messageAdapter.expireIn = expireIn
             }
-            binding.messageRv.addItemDecoration(decoration)
+            MixinHeadersDecoration(messageAdapter).attachToRecyclerView(binding.messageRv)
             binding.messageRv.itemAnimator = null
             binding.messageRv.layoutManager = messageLayoutManager
             // Initialization RecyclerView position
