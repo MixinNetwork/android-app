@@ -32,6 +32,9 @@ import one.mixin.android.vo.isSecret
 import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.isVideo
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
     BaseViewHolder(binding.root),
@@ -47,57 +50,33 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
             isBlink: Boolean,
         ) {
             super.chatLayout(isMe, isLast, isBlink)
-            if (isMe) {
-                (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 12.dp
-                (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 8.dp
-                (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
-                (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                    marginStart = 4.dp
-                    marginEnd = 10.dp
-                }
-            } else {
-                (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 6.dp
-                (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 14.dp
-                (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 2.dp
-                (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                    marginStart = 10.dp
-                    marginEnd = 4.dp
-                }
-            }
             val lp = (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams)
             if (isMe) {
                 lp.horizontalBias = 1f
-                if (isLast) {
-                    setItemBackgroundResource(
-                        binding.chatLayout,
-                        R.drawable.chat_bubble_transcript_me_last,
-                        R.drawable.chat_bubble_transcript_me_last_night,
-                    )
-                } else {
-                    setItemBackgroundResource(
-                        binding.chatLayout,
-                        R.drawable.chat_bubble_transcript_me,
-                        R.drawable.chat_bubble_transcript_me_night,
-                    )
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
+                (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 12.dp
+                (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
+                (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                    marginStart = 8.dp
+                    marginEnd = 8.dp
                 }
             } else {
                 lp.horizontalBias = 0f
-                if (isLast) {
-                    setItemBackgroundResource(
-                        binding.chatLayout,
-                        R.drawable.chat_bubble_post_other_last,
-                        R.drawable.chat_bubble_post_other_last_night,
-                    )
-                } else {
-                    setItemBackgroundResource(
-                        binding.chatLayout,
-                        R.drawable.chat_bubble_post_other,
-                        R.drawable.chat_bubble_post_other_night,
-                    )
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
+                (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 12.dp
+                (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
+                (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                    marginStart = 8.dp
+                    marginEnd = 8.dp
                 }
             }
+            setBubbleBackground(
+                view = binding.chatLayout,
+                isMe = isMe,
+                isLast = isLast,
+                padding = BubblePadding.COMPACT,
+                useBrandFill = isMe,
+            )
         }
 
         fun bind(
@@ -115,15 +94,16 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
             } else {
                 itemView.setBackgroundColor(Color.TRANSPARENT)
             }
+            val isMe = meId == messageItem.userId
             val nightMode = itemView.context.isNightMode()
-            if (nightMode) {
-                if (isMe) {
-                    binding.chatTv.textColorResource = R.color.textTranscriptNight
-                } else {
-                    binding.chatTv.textColorResource = R.color.textTranscriptNightOther
-                }
+            ChatBubbleStyle.applyPrimaryTextColor(binding.chatTitle, onBrand = isMe)
+            if (isMe) {
+                binding.chatTv.textColorResource = R.color.chat_bubble_on_brand_quote_summary
+                binding.chatTv.setBackgroundResource(R.drawable.bg_transcript_shadow_on_brand)
             } else {
-                binding.chatTv.textColorResource = R.color.textTranscript
+                binding.chatTv.textColorResource =
+                    if (nightMode) R.color.textTranscriptNightOther else R.color.textTranscript
+                binding.chatTv.setBackgroundResource(R.drawable.bg_transcript_shadow)
             }
             binding.chatTv.setOnLongClickListener {
                 if (!hasSelect) {
@@ -225,7 +205,6 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
                 }
             }
 
-            val isMe = meId == messageItem.userId
             if (isFirst && !isMe) {
                 binding.chatName.visibility = View.VISIBLE
                 binding.chatName.setMessageName(messageItem)
@@ -242,7 +221,7 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
                 messageItem.isPin ?: false,
                 isRepresentative = isRepresentative,
                 isSecret = messageItem.isSecret(),
-                isWhite = true,
+                style = TimeStyle.ON_MEDIA,
             )
             chatJumpLayout(binding.chatJump, isMe, messageItem.expireIn, messageItem.expireAt, R.id.chat_layout)
             chatLayout(isMe, isLast)

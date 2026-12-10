@@ -12,7 +12,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
-import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatActionsCardBinding
 import one.mixin.android.extension.dp
 import one.mixin.android.extension.nowInUtc
@@ -21,6 +20,8 @@ import one.mixin.android.util.ColorUtil
 import one.mixin.android.vo.AppCardData
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.widget.ActionButton
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
 
 open class ShareAppActionsCardRenderer(val context: Context, containerWidth: Int, private val maxHeight: Int) {
     private val binding = ItemChatActionsCardBinding.inflate(LayoutInflater.from(context), null, false)
@@ -78,12 +79,13 @@ open class ShareAppActionsCardRenderer(val context: Context, containerWidth: Int
         } else {
             binding.chatGroupLayout.isVisible = false
         }
-        binding.chatContentLayout.setBackgroundResource(
-            if (!isNightMode) {
-                R.drawable.chat_bubble_post_me_last
-            } else {
-                R.drawable.chat_bubble_post_me_last_night
-            },
+        ChatBubbleStyle.applyBubbleBackground(
+            view = binding.chatContentLayout,
+            isMe = true,
+            isLast = true,
+            isNightMode = isNightMode,
+            padding = BubblePadding.COMPACT,
+            useBrandFill = false,
         )
     }
 }

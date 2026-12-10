@@ -42,15 +42,15 @@
         android:id="@+id/chat_name"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="17dp"
+        android:layout_marginStart="16dp"
         android:gravity="start|center_vertical"
         android:textColor="#19BEF1"
-        android:layout_marginBottom="1.5dp"
+        android:layout_marginBottom="4dp"
         android:includeFontPadding="false"
         app:ellipsize="end"
         app:maxWidth="280dp"
-        app:minWidth="30dp"
         app:lines="1"
+        app:textFontWeight="500"
         app:textSize="14sp"
         app:layout_constraintBottom_toTopOf="@id/chat_layout"
         app:layout_constraintStart_toStartOf="@id/chat_layout" />
@@ -68,59 +68,82 @@
         app:layout_constraintVertical_bias="0"
         app:layout_goneMarginBottom="0dp">
 
-        <RelativeLayout
+        <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/chat_content_layout"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/chat_bubble_other"
+            android:minWidth="220dp"
             android:layout_marginEnd="4dp"
             android:layout_marginStart="4dp"
             android:layout_marginTop="1.5dp">
+
+            <!-- Forces minWidth during child layout so chat_time aligns to the bubble edge. -->
+            <Space
+                android:id="@+id/min_width_spacer"
+                android:layout_width="196dp"
+                android:layout_height="0dp"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
 
             <one.mixin.android.widget.AvatarView
                 android:id="@+id/avatar_iv"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="2dp"
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="4dp"
-                android:contentDescription="@null" />
+                android:contentDescription="@null"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent" />
 
             <one.mixin.android.widget.NameTextView
                 android:id="@+id/name_tv"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_alignTop="@id/avatar_iv"
                 android:layout_marginStart="10dp"
-                android:layout_marginEnd="10dp"
-                android:layout_toEndOf="@id/avatar_iv"
+                android:layout_marginEnd="8dp"
                 android:textColor="?attr/text_primary"
                 app:maxWidth="220dp"
                 app:ellipsize="end"
                 app:lines="1"
-                app:textSize="16sp"/>
+                app:textSize="16sp"
+                app:layout_constraintStart_toEndOf="@id/avatar_iv"
+                app:layout_constraintTop_toTopOf="@id/avatar_iv"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintHorizontal_bias="0" />
 
             <TextView
                 android:id="@+id/id_tv"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_toEndOf="@id/avatar_iv"
-                android:maxWidth="220dp"
+                android:maxWidth="160dp"
                 android:textSize="12sp"
                 android:textColor="@color/gray_50"
                 android:fontFamily="@font/roboto_light"
                 android:layout_marginTop="2dp"
                 android:layout_marginStart="10dp"
-                android:layout_marginEnd="10dp"
-                android:layout_alignBottom="@id/avatar_iv"
-                android:singleLine="true" />
+                android:layout_marginEnd="8dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                app:layout_constrainedWidth="true"
+                app:layout_constraintHorizontal_chainStyle="spread_inside"
+                app:layout_constraintStart_toEndOf="@id/avatar_iv"
+                app:layout_constraintEnd_toStartOf="@id/chat_time"
+                app:layout_constraintBottom_toBottomOf="@id/avatar_iv"
+                app:layout_constraintHorizontal_bias="0" />
 
-        </RelativeLayout>
+            <one.mixin.android.widget.bubble.TimeBubble
+                android:id="@+id/chat_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="4dp"
+                app:layout_constraintStart_toEndOf="@id/id_tv"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent" />
 
-        <one.mixin.android.widget.bubble.TimeBubble
-            android:id="@+id/chat_time"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="end|bottom" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
     </LinearLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

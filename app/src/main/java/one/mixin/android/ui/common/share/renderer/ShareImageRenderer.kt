@@ -14,6 +14,7 @@ import one.mixin.android.extension.nowInUtc
 import one.mixin.android.extension.messageAreaWidth
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.ShareImageData
+import one.mixin.android.widget.bubble.TimeStyle
 
 class ShareImageRenderer(val context: Context) {
     private val binding = ItemChatImageBinding.inflate(LayoutInflater.from(context), null, false)
@@ -29,8 +30,7 @@ class ShareImageRenderer(val context: Context) {
         binding.chatWarning.visibility = View.GONE
         binding.progress.visibility = View.GONE
         (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0.5f
-        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 0
-        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
+        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 14.dp
         binding.chatImage.layoutParams.width = mediaWidth
         binding.chatImage.adjustViewBounds = true
         binding.chatImage.scaleType = ImageView.ScaleType.FIT_XY
@@ -46,7 +46,7 @@ class ShareImageRenderer(val context: Context) {
             isPin = false,
             isRepresentative = false,
             isSecret = true,
-            isWhite = true,
+            style = TimeStyle.ON_MEDIA,
         )
     }
 }
