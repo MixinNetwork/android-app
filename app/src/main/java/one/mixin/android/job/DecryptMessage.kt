@@ -1470,6 +1470,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             data.category == MessageCategory.SIGNAL_LOCATION.name ||
             data.category == MessageCategory.SIGNAL_POST.name ||
             data.category == MessageCategory.SIGNAL_TRANSCRIPT.name ||
+            data.category == MessageCategory.SIGNAL_LIVE.name ||
             data.category == MessageCategory.ENCRYPTED_TEXT.name ||
             data.category == MessageCategory.ENCRYPTED_IMAGE.name ||
             data.category == MessageCategory.ENCRYPTED_VIDEO.name ||
