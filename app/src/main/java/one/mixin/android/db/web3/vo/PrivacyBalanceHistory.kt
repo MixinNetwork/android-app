@@ -2,7 +2,6 @@ package one.mixin.android.db.web3.vo
 
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
-import androidx.room3.PrimaryKey
 
 @Entity(tableName = "privacy_balance_hourly_deltas", primaryKeys = ["kernel_asset_id", "bucket_hour"])
 data class PrivacyBalanceHourlyDelta(
@@ -18,20 +17,12 @@ data class PrivacyBalanceHourlyDelta(
     }
 }
 
-@Entity(tableName = "privacy_balance_sync_states")
 data class PrivacyBalanceSyncState(
-    @PrimaryKey
-    @ColumnInfo(name = "user_id")
     val userId: String,
-    @ColumnInfo(name = "last_sequence")
     val lastSequence: Long,
-    @ColumnInfo(name = "anchor_hour")
     val anchorHour: Long,
-    @ColumnInfo(name = "synced_to_hour")
     val syncedToHour: Long,
-    @ColumnInfo(name = "last_pruned_at")
     val lastPrunedAt: Long,
-    @ColumnInfo(name = "completed")
     val completed: Boolean,
 )
 

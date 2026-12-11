@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 9,
-    "identityHash": "7b7ff678471d6e5829294545d090a565",
+    "identityHash": "e0b4e5088ee5d195fede7667fd2f9c81",
     "entities": [
       {
         "tableName": "tokens",
@@ -807,48 +807,6 @@
         }
       },
       {
-        "tableName": "asset_price_sync_states",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`asset_id` TEXT NOT NULL, `hourly_synced_to` INTEGER NOT NULL, `hour6_synced_to` INTEGER NOT NULL, `daily_synced_to` INTEGER NOT NULL, `weekly_synced_to` INTEGER NOT NULL, PRIMARY KEY(`asset_id`))",
-        "fields": [
-          {
-            "fieldPath": "assetId",
-            "columnName": "asset_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "hourlySyncedTo",
-            "columnName": "hourly_synced_to",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "hour6SyncedTo",
-            "columnName": "hour6_synced_to",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "dailySyncedTo",
-            "columnName": "daily_synced_to",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "weeklySyncedTo",
-            "columnName": "weekly_synced_to",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "asset_id"
-          ]
-        }
-      },
-      {
         "tableName": "privacy_balance_hourly_deltas",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`kernel_asset_id` TEXT NOT NULL, `bucket_hour` INTEGER NOT NULL, `delta_amount` TEXT NOT NULL, PRIMARY KEY(`kernel_asset_id`, `bucket_hour`))",
         "fields": [
@@ -878,59 +836,11 @@
             "bucket_hour"
           ]
         }
-      },
-      {
-        "tableName": "privacy_balance_sync_states",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`user_id` TEXT NOT NULL, `last_sequence` INTEGER NOT NULL, `anchor_hour` INTEGER NOT NULL, `synced_to_hour` INTEGER NOT NULL, `last_pruned_at` INTEGER NOT NULL, `completed` INTEGER NOT NULL, PRIMARY KEY(`user_id`))",
-        "fields": [
-          {
-            "fieldPath": "userId",
-            "columnName": "user_id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lastSequence",
-            "columnName": "last_sequence",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "anchorHour",
-            "columnName": "anchor_hour",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "syncedToHour",
-            "columnName": "synced_to_hour",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "lastPrunedAt",
-            "columnName": "last_pruned_at",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "completed",
-            "columnName": "completed",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "user_id"
-          ]
-        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7b7ff678471d6e5829294545d090a565')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e0b4e5088ee5d195fede7667fd2f9c81')"
     ]
   }
 }

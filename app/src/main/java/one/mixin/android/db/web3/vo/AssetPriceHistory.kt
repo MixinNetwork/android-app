@@ -22,17 +22,11 @@ data class AssetPriceHistory(
     }
 }
 
-@Entity(tableName = "asset_price_sync_states", primaryKeys = ["asset_id"])
 data class AssetPriceSyncState(
-    @ColumnInfo(name = "asset_id")
     val assetId: String,
-    @ColumnInfo(name = "hourly_synced_to")
     val hourlySyncedTo: Long,
-    @ColumnInfo(name = "hour6_synced_to")
     val hour6SyncedTo: Long,
-    @ColumnInfo(name = "daily_synced_to")
     val dailySyncedTo: Long,
-    @ColumnInfo(name = "weekly_synced_to")
     val weeklySyncedTo: Long,
 )
 

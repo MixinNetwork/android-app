@@ -8,14 +8,32 @@ import androidx.room3.Transaction
 import one.mixin.android.db.BaseDao
 import one.mixin.android.db.web3.vo.AssetPriceHistory
 import one.mixin.android.db.web3.vo.AssetPriceSyncState
+import one.mixin.android.extension.nowInUtc
+import one.mixin.android.vo.Property
 
 @Dao
 interface AssetPriceHistoryDao : BaseDao<AssetPriceHistory> {
-    @Query("SELECT * FROM asset_price_sync_states WHERE asset_id IN (:assetIds)")
-    suspend fun syncStates(assetIds: List<String>): List<AssetPriceSyncState>
+    @Query("SELECT * FROM properties WHERE `key` IN (:keys)")
+    suspend fun findPropertiesByKeys(keys: List<String>): List<Property>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertSyncState(state: AssetPriceSyncState)
+    suspend fun upsertProperty(property: Property)
+
+    suspend fun syncStates(assetIds: List<String>): List<AssetPriceSyncState> {
+        if (assetIds.isEmpty()) return emptyList()
+        val keys = assetIds.map(::syncStateKey)
+        return findPropertiesByKeys(keys).mapNotNull(::decodeSyncState)
+    }
+
+    suspend fun upsertSyncState(state: AssetPriceSyncState) {
+        upsertProperty(
+            Property(
+                key = syncStateKey(state.assetId),
+                value = encodeSyncState(state),
+                updatedAt = nowInUtc(),
+            ),
+        )
+    }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnoreListSuspend(items: List<AssetPriceHistory>)
@@ -54,5 +72,28 @@ interface AssetPriceHistoryDao : BaseDao<AssetPriceHistory> {
             pruneBefore(assetId, granularity, cutoff)
         }
         upsertSyncState(syncState)
+    }
+
+    companion object {
+        private const val SYNC_STATE_KEY_PREFIX = "asset_price_sync_state:"
+
+        private fun syncStateKey(assetId: String): String = "$SYNC_STATE_KEY_PREFIX$assetId"
+
+        private fun encodeSyncState(state: AssetPriceSyncState): String =
+            "${state.hourlySyncedTo},${state.hour6SyncedTo},${state.dailySyncedTo},${state.weeklySyncedTo}"
+
+        private fun decodeSyncState(property: Property): AssetPriceSyncState? {
+            if (!property.key.startsWith(SYNC_STATE_KEY_PREFIX)) return null
+            val assetId = property.key.removePrefix(SYNC_STATE_KEY_PREFIX)
+            val parts = property.value.split(',')
+            if (parts.size != 4) return null
+            return AssetPriceSyncState(
+                assetId = assetId,
+                hourlySyncedTo = parts[0].toLongOrNull() ?: return null,
+                hour6SyncedTo = parts[1].toLongOrNull() ?: return null,
+                dailySyncedTo = parts[2].toLongOrNull() ?: return null,
+                weeklySyncedTo = parts[3].toLongOrNull() ?: return null,
+            )
+        }
     }
 }

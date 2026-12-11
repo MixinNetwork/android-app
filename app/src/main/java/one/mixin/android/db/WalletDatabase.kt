@@ -30,9 +30,7 @@ import one.mixin.android.db.web3.Web3TokensExtraDao
 import one.mixin.android.db.web3.Web3TransactionDao
 import one.mixin.android.db.web3.Web3WalletDao
 import one.mixin.android.db.web3.vo.AssetPriceHistory
-import one.mixin.android.db.web3.vo.AssetPriceSyncState
 import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
-import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
 import one.mixin.android.db.web3.vo.SafeWallets
 import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.db.web3.vo.Web3Chain
@@ -65,9 +63,7 @@ import kotlin.math.min
         SafeWallets::class,
         WalletOutput::class,
         AssetPriceHistory::class,
-        AssetPriceSyncState::class,
         PrivacyBalanceHourlyDelta::class,
-        PrivacyBalanceSyncState::class,
     ],
     version = 9,
 )
@@ -143,9 +139,7 @@ abstract class WalletDatabase : RoomDatabase() {
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL("CREATE TABLE IF NOT EXISTS `asset_price_histories` (`asset_id` TEXT NOT NULL, `granularity` INTEGER NOT NULL, `bucket_at` INTEGER NOT NULL, `price_usd` TEXT NOT NULL, PRIMARY KEY(`asset_id`, `granularity`, `bucket_at`))")
-                connection.execSQL("CREATE TABLE IF NOT EXISTS `asset_price_sync_states` (`asset_id` TEXT NOT NULL, `hourly_synced_to` INTEGER NOT NULL, `hour6_synced_to` INTEGER NOT NULL, `daily_synced_to` INTEGER NOT NULL, `weekly_synced_to` INTEGER NOT NULL, PRIMARY KEY(`asset_id`))")
                 connection.execSQL("CREATE TABLE IF NOT EXISTS `privacy_balance_hourly_deltas` (`kernel_asset_id` TEXT NOT NULL, `bucket_hour` INTEGER NOT NULL, `delta_amount` TEXT NOT NULL, PRIMARY KEY(`kernel_asset_id`, `bucket_hour`))")
-                connection.execSQL("CREATE TABLE IF NOT EXISTS `privacy_balance_sync_states` (`user_id` TEXT NOT NULL, `last_sequence` INTEGER NOT NULL, `anchor_hour` INTEGER NOT NULL, `synced_to_hour` INTEGER NOT NULL, `last_pruned_at` INTEGER NOT NULL, `completed` INTEGER NOT NULL, PRIMARY KEY(`user_id`))")
             }
         }
 
@@ -208,26 +202,15 @@ abstract class WalletDatabase : RoomDatabase() {
             }
             try {
                 if (db.version != 9) return
-                val syncColumns = buildSet {
-                    db.rawQuery("PRAGMA table_info(`asset_price_sync_states`)", null).use { cursor ->
-                        val nameIndex = cursor.getColumnIndex("name")
-                        while (cursor.moveToNext()) {
-                            if (nameIndex >= 0) add(cursor.getString(nameIndex))
-                        }
-                    }
-                }
-                val privacyTables = buildSet {
+                val v9Tables = buildSet {
                     db.rawQuery(
-                        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('privacy_balance_hourly_deltas', 'privacy_balance_sync_states')",
+                        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('asset_price_histories', 'asset_price_sync_states', 'privacy_balance_hourly_deltas', 'privacy_balance_sync_states', 'wallet_balance_histories')",
                         null,
                     ).use { cursor ->
                         while (cursor.moveToNext()) add(cursor.getString(0))
                     }
                 }
-                if ("hour6_synced_to" in syncColumns &&
-                    "weekly_synced_to" in syncColumns &&
-                    privacyTables.size == 2
-                ) {
+                if (v9Tables == setOf("asset_price_histories", "privacy_balance_hourly_deltas")) {
                     return
                 }
                 db.beginTransaction()
@@ -237,6 +220,7 @@ abstract class WalletDatabase : RoomDatabase() {
                     db.execSQL("DROP TABLE IF EXISTS `asset_price_sync_states`")
                     db.execSQL("DROP TABLE IF EXISTS `privacy_balance_hourly_deltas`")
                     db.execSQL("DROP TABLE IF EXISTS `privacy_balance_sync_states`")
+                    db.execSQL("DELETE FROM `properties` WHERE `key` LIKE 'asset_price_sync_state:%' OR `key` LIKE 'privacy_balance_sync_state:%'")
                     db.version = 8
                     db.setTransactionSuccessful()
                 } finally {

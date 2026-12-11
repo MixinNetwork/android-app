@@ -80,10 +80,14 @@ class Room3DatabaseCompatibilityTest {
         ) { database ->
             assertScalar(
                 database,
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('asset_price_histories', 'asset_price_sync_states', 'privacy_balance_hourly_deltas', 'privacy_balance_sync_states')",
-                "4",
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('asset_price_histories', 'privacy_balance_hourly_deltas')",
+                "2",
             )
-            assertScalar(database, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'wallet_balance_histories'", "0")
+            assertScalar(
+                database,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('wallet_balance_histories', 'asset_price_sync_states', 'privacy_balance_sync_states')",
+                "0",
+            )
             runBlocking {
                 val dao = database.assetPriceHistoryDao()
                 val hourly = AssetPriceHistory("asset", GRANULARITY_HOURLY, 100L, "10")

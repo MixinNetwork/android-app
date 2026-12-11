@@ -9,15 +9,32 @@ import one.mixin.android.db.BaseDao
 import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
 import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
 import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
+import one.mixin.android.extension.nowInUtc
+import one.mixin.android.vo.Property
 import java.math.BigDecimal
 
 @Dao
 interface PrivacyBalanceHistoryDao : BaseDao<PrivacyBalanceHourlyDelta> {
-    @Query("SELECT * FROM privacy_balance_sync_states WHERE user_id = :userId LIMIT 1")
-    suspend fun getSyncState(userId: String): PrivacyBalanceSyncState?
+    @Query("SELECT value FROM properties WHERE `key` = :key LIMIT 1")
+    suspend fun findPropertyValue(key: String): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertSyncState(state: PrivacyBalanceSyncState)
+    suspend fun upsertProperty(property: Property)
+
+    suspend fun getSyncState(userId: String): PrivacyBalanceSyncState? {
+        val raw = findPropertyValue(syncStateKey(userId)) ?: return null
+        return decodeSyncState(userId, raw)
+    }
+
+    suspend fun upsertSyncState(state: PrivacyBalanceSyncState) {
+        upsertProperty(
+            Property(
+                key = syncStateKey(state.userId),
+                value = encodeSyncState(state),
+                updatedAt = nowInUtc(),
+            ),
+        )
+    }
 
     @Query("SELECT * FROM privacy_balance_hourly_deltas ORDER BY bucket_hour ASC")
     suspend fun allDeltas(): List<PrivacyBalanceHourlyDelta>
@@ -37,14 +54,18 @@ interface PrivacyBalanceHistoryDao : BaseDao<PrivacyBalanceHourlyDelta> {
     @Query("DELETE FROM privacy_balance_hourly_deltas")
     suspend fun clearDeltas()
 
-    @Query("DELETE FROM privacy_balance_sync_states")
+    @Query("DELETE FROM properties WHERE `key` LIKE 'privacy_balance_sync_state:%'")
     suspend fun clearSyncStates()
 
-    @Query("UPDATE privacy_balance_sync_states SET synced_to_hour = :syncedToHour WHERE user_id = :userId")
-    suspend fun updateSyncedToHour(userId: String, syncedToHour: Long)
+    suspend fun updateSyncedToHour(userId: String, syncedToHour: Long) {
+        val current = getSyncState(userId) ?: return
+        upsertSyncState(current.copy(syncedToHour = syncedToHour))
+    }
 
-    @Query("UPDATE privacy_balance_sync_states SET last_pruned_at = :prunedAt WHERE user_id = :userId")
-    suspend fun updateLastPrunedAt(userId: String, prunedAt: Long)
+    suspend fun updateLastPrunedAt(userId: String, prunedAt: Long) {
+        val current = getSyncState(userId) ?: return
+        upsertSyncState(current.copy(lastPrunedAt = prunedAt))
+    }
 
     @Transaction
     suspend fun clearAll() {
@@ -167,5 +188,24 @@ interface PrivacyBalanceHistoryDao : BaseDao<PrivacyBalanceHourlyDelta> {
 
     companion object {
         private const val SQLITE_BIND_CHUNK_SIZE = 500
+        private const val SYNC_STATE_KEY_PREFIX = "privacy_balance_sync_state:"
+
+        private fun syncStateKey(userId: String): String = "$SYNC_STATE_KEY_PREFIX$userId"
+
+        private fun encodeSyncState(state: PrivacyBalanceSyncState): String =
+            "${state.lastSequence},${state.anchorHour},${state.syncedToHour},${state.lastPrunedAt},${if (state.completed) 1 else 0}"
+
+        private fun decodeSyncState(userId: String, raw: String): PrivacyBalanceSyncState? {
+            val parts = raw.split(',')
+            if (parts.size != 5) return null
+            return PrivacyBalanceSyncState(
+                userId = userId,
+                lastSequence = parts[0].toLongOrNull() ?: return null,
+                anchorHour = parts[1].toLongOrNull() ?: return null,
+                syncedToHour = parts[2].toLongOrNull() ?: return null,
+                lastPrunedAt = parts[3].toLongOrNull() ?: return null,
+                completed = parts[4] == "1",
+            )
+        }
     }
 }
