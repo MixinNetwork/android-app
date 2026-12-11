@@ -51,24 +51,17 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
         ) {
             super.chatLayout(isMe, isLast, isBlink)
             val lp = (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams)
-            if (isMe) {
-                lp.horizontalBias = 1f
-                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
-                (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 12.dp
-                (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
-                (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                    marginStart = 8.dp
-                    marginEnd = 8.dp
-                }
-            } else {
-                lp.horizontalBias = 0f
-                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
-                (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 12.dp
-                (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
-                (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                    marginStart = 8.dp
-                    marginEnd = 8.dp
-                }
+            lp.horizontalBias = if (isMe) 1f else 0f
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 6.dp
+            (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 8.dp
+            (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                topMargin = 4.dp
+                marginEnd = 4.dp
+            }
+            (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                marginStart = 2.dp
+                marginEnd = 2.dp
+                bottomMargin = 2.dp
             }
             setBubbleBackground(
                 view = binding.chatLayout,
@@ -98,7 +91,7 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
             val nightMode = itemView.context.isNightMode()
             ChatBubbleStyle.applyPrimaryTextColor(binding.chatTitle, onBrand = isMe)
             if (isMe) {
-                binding.chatTv.textColorResource = R.color.chat_bubble_on_brand_quote_summary
+                binding.chatTv.textColorResource = R.color.chat_bubble_on_brand_transcript_text
                 binding.chatTv.setBackgroundResource(R.drawable.bg_transcript_shadow_on_brand)
             } else {
                 binding.chatTv.textColorResource =

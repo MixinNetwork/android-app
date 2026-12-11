@@ -61,6 +61,9 @@ class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) :
         binding.chatSnapshotBg.setImageResource(
             if (isMe) R.drawable.bg_snapshot_me else R.drawable.bg_snapshot,
         )
+        val showCoinStroke = isMe && messageItem.assetCollectionHash.isNullOrEmpty()
+        binding.billIv.borderColor = Color.WHITE
+        binding.billIv.borderWidth = if (showCoinStroke) 1.dp else 0
         if (messageItem.assetCollectionHash.isNullOrEmpty()) {
             binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder)
         } else {

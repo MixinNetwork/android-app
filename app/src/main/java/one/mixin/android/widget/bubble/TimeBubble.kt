@@ -169,7 +169,9 @@ class TimeBubble(context: Context, attributeSet: AttributeSet?) :
         @DrawableRes resId: Int?,
         alpha: Float,
     ) {
-        ImageViewCompat.setImageTintList(view, null)
+        if (ImageViewCompat.getImageTintList(view) != null) {
+            ImageViewCompat.setImageTintList(view, null)
+        }
         view.clearColorFilter()
         view.alpha = alpha
         view.setImageDrawable(resId?.let { AppCompatResources.getDrawable(context, it)?.mutate() })

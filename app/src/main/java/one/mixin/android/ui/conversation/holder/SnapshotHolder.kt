@@ -54,6 +54,8 @@ class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseVie
             onBrand = isMe,
             defaultColorRes = R.color.gray_50,
         )
+        binding.billIv.borderColor = Color.WHITE
+        binding.billIv.borderWidth = if (isMe) 1.dp else 0
         binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder)
         val amount = messageItem.snapshotAmount
         if (!amount.isNullOrBlank()) {

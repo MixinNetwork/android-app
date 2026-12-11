@@ -24,7 +24,7 @@ open class SharePostRenderer(val context: Activity) {
 
     init {
         binding.chatTv.layoutParams.width = context.maxItemWidth() * 2 / 3
-        binding.chatTv.maxHeight = context.maxItemWidth() / 2 * 10 / 16
+        binding.chatTv.maxHeight = context.maxItemWidth() * 2 / 3
         binding.chatTv.round(3.dp)
         binding.chatName.visibility = View.GONE
         (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0.5f

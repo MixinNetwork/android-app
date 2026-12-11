@@ -177,7 +177,7 @@ fun AppCard(
             Spacer(modifier = Modifier.height(8.dp))
             Column(modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
+                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp)) {
                 if (
                     !appCardData.title.isNullOrBlank()
                 ) {

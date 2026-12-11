@@ -24,6 +24,8 @@ import one.mixin.android.databinding.ItemChatFileBinding
 import one.mixin.android.databinding.ItemChatPostBinding
 import one.mixin.android.databinding.ItemChatSafeSnapshotBinding
 import one.mixin.android.databinding.ItemChatTextBinding
+import one.mixin.android.databinding.ItemChatTranscriptBinding
+import one.mixin.android.extension.dp
 import one.mixin.android.session.Session
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.util.markdown.MarkwonUtil
@@ -130,6 +132,8 @@ class ChatBubbleHoldersTest {
         assertEquals(View.GONE, binding.chatName.visibility)
         assertEquals(R.drawable.chat_bubble_me_last, shadowOf(binding.chatLayout.background).createdFromResId)
         assertEquals(View.VISIBLE, binding.billMemo.visibility)
+        assertEquals(1.dp, binding.billIv.borderWidth)
+        assertEquals(Color.WHITE, binding.billIv.borderColor)
         assertEquals(white, binding.billTv.currentTextColor)
         assertEquals(white, binding.billSymbolTv.currentTextColor)
         assertEquals(white60, binding.billMemo.currentTextColor)
@@ -145,6 +149,7 @@ class ChatBubbleHoldersTest {
         assertNotEquals(white, binding.billTv.currentTextColor)
         assertEquals(ContextCompat.getColor(themedContext, R.color.snapshot_memo), binding.billMemo.currentTextColor)
         assertEquals(R.drawable.bg_snapshot, shadowOf(binding.chatSnapshotBg.drawable).createdFromResId)
+        assertEquals(0, binding.billIv.borderWidth)
         assertEquals(View.GONE, binding.chatTime.chatStatus.visibility)
 
         val plain = outgoing.copy(snapshotMemo = null)
@@ -269,6 +274,30 @@ class ChatBubbleHoldersTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test
+    fun transcriptHolderAlignsInnerBoxMarginsColorsAndCornerIcon() {
+        val binding = ItemChatTranscriptBinding.inflate(inflater, null, false)
+        val holder = TranscriptHolder(binding)
+        val outgoing = baseMessage(MessageCategory.SIGNAL_TRANSCRIPT.name, userId = "me").copy(
+            content = "[]",
+            status = MessageStatus.READ.name,
+        )
+        holder.bind(outgoing, isLast = true, isFirst = false, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
+
+        val tvLp = binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams
+        assertEquals(2.dp, tvLp.marginStart)
+        assertEquals(2.dp, tvLp.marginEnd)
+        assertEquals(2.dp, tvLp.bottomMargin)
+        val postLp = binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams
+        assertEquals(4.dp, postLp.topMargin)
+        assertEquals(4.dp, postLp.marginEnd)
+        assertEquals(
+            ContextCompat.getColor(themedContext, R.color.chat_bubble_on_brand_transcript_text),
+            binding.chatTv.currentTextColor,
+        )
+        assertEquals(R.drawable.bg_transcript_shadow_on_brand, shadowOf(binding.chatTv.background).createdFromResId)
     }
 
     private fun baseMessage(type: String, userId: String): MessageItem =
