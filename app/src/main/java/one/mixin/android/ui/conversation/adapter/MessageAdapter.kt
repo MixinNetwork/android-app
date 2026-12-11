@@ -110,6 +110,7 @@ import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isText
 import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.isVideo
+import one.mixin.android.widget.MixinHeadersDecoration
 import one.mixin.android.widget.MixinStickyRecyclerHeadersAdapter
 import one.mixin.android.db.fetcher.MessageFetcher.Companion.MAX_LOADED_MESSAGES
 import kotlin.math.abs
@@ -127,6 +128,7 @@ class MessageAdapter(
     private val isBot: Boolean = false,
     private val isSecret: Boolean = true,
     var keyword: String? = null,
+    private val miniMarkwonOnBrand: Markwon = miniMarkwon,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), MixinStickyRecyclerHeadersAdapter<TimeHolder> {
     var canEditDisappearingMessages: Boolean = !isGroup
         set(value) {
@@ -286,7 +288,7 @@ class MessageAdapter(
             else -> {
                 TransparentHolder(ItemChatTransparentBinding.inflate(LayoutInflater.from(parent.context), parent, false))
             }
-        }
+        }.also { MixinHeadersDecoration.applySelectionInset(it.itemView) }
 
     override fun onBindViewHolder(
         holder: RecyclerView.ViewHolder,
@@ -330,6 +332,7 @@ class MessageAdapter(
                         isRepresentative(it),
                         onItemListener,
                         miniMarkwon,
+                        miniMarkwonOnBrand,
                     )
                 }
 
@@ -438,6 +441,8 @@ class MessageAdapter(
                         selectSet.size > 0,
                         isSelect(position),
                         onItemListener,
+                        isFirst = isFirst(position),
+                        isRepresentative = isRepresentative(it),
                     )
                 }
 
@@ -448,6 +453,8 @@ class MessageAdapter(
                         selectSet.size > 0,
                         isSelect(position),
                         onItemListener,
+                        isFirst = isFirst(position),
+                        isRepresentative = isRepresentative(it),
                     )
                 }
 
@@ -609,7 +616,7 @@ class MessageAdapter(
                 CALL_TYPE -> {
                     (holder as CallHolder).bind(
                         it,
-                        isFirst(position),
+                        isLast(position),
                         selectSet.size > 0,
                         isSelect(position),
                         onItemListener,

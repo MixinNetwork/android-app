@@ -15,6 +15,9 @@ import one.mixin.android.util.MusicPlayer
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageStatus
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(binding.root) {
     @SuppressLint("SetTextI18n")
@@ -27,6 +30,15 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
         super.bind(messageItem)
         val isMe = messageItem.userId == Session.getAccountId()
         chatLayout(isMe, isLast)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.fileNameTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.bottomLayout.fileSizeTv,
+            onBrand = isMe,
+            defaultColorRes = R.color.gray_50,
+        )
+        ChatBubbleStyle.applyCircleProgressStyle(binding.fileProgress, onBrand = isMe)
+        ChatBubbleStyle.applySeekBarStyle(binding.bottomLayout.seekBar, onBrand = isMe)
+        ChatBubbleStyle.applyIconTint(binding.fileExpired, onBrand = isMe)
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -59,6 +71,7 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
             false,
             isRepresentative = false,
             isSecret = false,
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
         binding.bottomLayout.seekBar.setOnSeekBarChangeListener(
             object : SeekBar.OnSeekBarChangeListener {
@@ -177,36 +190,14 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        if (isMe) {
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.bill_bubble_me_last,
-                    R.drawable.bill_bubble_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.bill_bubble_me,
-                    R.drawable.bill_bubble_me_night,
-                )
-            }
-            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-        } else {
-            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_other_last,
-                    R.drawable.chat_bubble_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_other,
-                    R.drawable.chat_bubble_other_night,
-                )
-            }
-        }
+        (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
+            if (isMe) 1f else 0f
+        setBubbleBackground(
+            view = binding.chatLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.CARD,
+            useBrandFill = isMe,
+        )
     }
 }

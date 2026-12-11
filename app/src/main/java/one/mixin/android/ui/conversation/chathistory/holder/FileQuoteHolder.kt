@@ -15,6 +15,9 @@ import one.mixin.android.util.MusicPlayer
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageStatus
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : MediaHolder(binding.root) {
     override fun chatLayout(
@@ -23,37 +26,15 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        if (isMe) {
-            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_reply_me_last,
-                    R.drawable.chat_bubble_reply_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_reply_me,
-                    R.drawable.chat_bubble_reply_me_night,
-                )
-            }
-        } else {
-            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_reply_other_last,
-                    R.drawable.chat_bubble_reply_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_reply_other,
-                    R.drawable.chat_bubble_reply_other_night,
-                )
-            }
-        }
+        (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
+            if (isMe) 1f else 0f
+        setBubbleBackground(
+            view = binding.chatLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.COMPACT,
+            useBrandFill = isMe,
+        )
     }
 
     fun bind(
@@ -65,6 +46,15 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
         super.bind(messageItem)
         val isMe = messageItem.userId == Session.getAccountId()
         chatLayout(isMe, isLast)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.fileNameTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.bottomLayout.fileSizeTv,
+            onBrand = isMe,
+            defaultColorRes = R.color.gray_50,
+        )
+        ChatBubbleStyle.applyCircleProgressStyle(binding.fileProgress, onBrand = isMe)
+        ChatBubbleStyle.applySeekBarStyle(binding.bottomLayout.seekBar, onBrand = isMe)
+        ChatBubbleStyle.applyIconTint(binding.fileExpired, onBrand = isMe)
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -81,6 +71,7 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
             false,
             isRepresentative = false,
             isSecret = false,
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         binding.fileNameTv.text = messageItem.mediaName
@@ -165,7 +156,7 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
             }
         }
 
-        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent))
+        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
 
         binding.chatQuote.setOnClickListener {
             onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

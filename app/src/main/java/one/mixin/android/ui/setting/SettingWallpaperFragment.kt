@@ -44,6 +44,9 @@ import one.mixin.android.ui.conversation.holder.TimeHolder
 import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.MessageStatus
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.theme.Coordinate
 import one.mixin.android.widget.theme.ThemeActivity
 
@@ -167,6 +170,7 @@ class SettingWallpaperFragment : BaseFragment(R.layout.fragment_setting_chat) {
                                 lp.horizontalBias = 0f
                                 binding.chatName.isVisible = false
                                 binding.chatTv.text = requireContext().getString(R.string.how_are_you)
+                                ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = false)
                                 binding.chatTime.load(
                                     false,
                                     nowInUtc(),
@@ -174,11 +178,14 @@ class SettingWallpaperFragment : BaseFragment(R.layout.fragment_setting_chat) {
                                     isPin = false,
                                     isRepresentative = false,
                                     isSecret = false,
+                                    style = TimeStyle.DEFAULT,
                                 )
-                                setItemBackgroundResource(
-                                    binding.chatLayout,
-                                    R.drawable.chat_bubble_other_last,
-                                    R.drawable.chat_bubble_other_last_night,
+                                setBubbleBackground(
+                                    view = binding.chatLayout,
+                                    isMe = false,
+                                    isLast = true,
+                                    padding = BubblePadding.TEXT,
+                                    useBrandFill = false,
                                 )
                             }
                         2 ->
@@ -193,12 +200,16 @@ class SettingWallpaperFragment : BaseFragment(R.layout.fragment_setting_chat) {
                                     isPin = false,
                                     isRepresentative = false,
                                     isSecret = false,
+                                    style = TimeStyle.ON_BRAND,
                                 )
                                 binding.chatTv.text = requireContext().getString(R.string.i_am_good)
-                                setItemBackgroundResource(
-                                    binding.chatLayout,
-                                    R.drawable.chat_bubble_me_last,
-                                    R.drawable.chat_bubble_me_last_night,
+                                ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true)
+                                setBubbleBackground(
+                                    view = binding.chatLayout,
+                                    isMe = true,
+                                    isLast = true,
+                                    padding = BubblePadding.TEXT,
+                                    useBrandFill = true,
                                 )
                             }
                         else ->

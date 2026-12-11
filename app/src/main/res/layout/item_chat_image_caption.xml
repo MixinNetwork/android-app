@@ -33,12 +33,12 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="16dp"
-            android:layout_marginBottom="1.5dp"
+            android:layout_marginBottom="4dp"
             android:gravity="start|center_vertical"
             android:textColor="#19BEF1"
             app:ellipsize="end"
             app:lines="1"
-            app:minWidth="30dp"
+            app:textFontWeight="500"
             app:textSize="14sp" />
 
         <FrameLayout
@@ -49,6 +49,7 @@
             android:layout_marginEnd="4dp">
 
             <one.mixin.android.widget.CaptionLayout
+                android:id="@+id/caption_layout"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content">
 
@@ -103,6 +104,7 @@
                 </FrameLayout>
 
                 <one.mixin.android.widget.MessageLayout
+                    android:id="@+id/chat_caption_layout"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content">
 

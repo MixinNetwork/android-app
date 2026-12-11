@@ -14,6 +14,9 @@ import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class ContactCardHolder(val binding: ItemChatContactCardBinding) : BaseViewHolder(binding.root), Terminable {
     fun bind(
@@ -38,10 +41,17 @@ class ContactCardHolder(val binding: ItemChatContactCardBinding) : BaseViewHolde
             messageItem.sharedUserId
                 ?: "0",
         )
+        val isMe = Session.getAccountId() == messageItem.userId
+        binding.nameTv.setOnBrandBadge(isMe)
         binding.nameTv.setName(messageItem)
         binding.idTv.text = messageItem.sharedUserIdentityNumber
 
-        val isMe = Session.getAccountId() == messageItem.userId
+        ChatBubbleStyle.applyPrimaryTextColor(binding.nameTv.textView, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.idTv,
+            onBrand = isMe,
+            defaultColorRes = R.color.gray_50,
+        )
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -58,6 +68,7 @@ class ContactCardHolder(val binding: ItemChatContactCardBinding) : BaseViewHolde
             messageItem.isPin ?: false,
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         chatLayout(isMe, isLast)
@@ -99,38 +110,14 @@ class ContactCardHolder(val binding: ItemChatContactCardBinding) : BaseViewHolde
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        if (isMe) {
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatContentLayout,
-                    R.drawable.bill_bubble_me_last,
-                    R.drawable.bill_bubble_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatContentLayout,
-                    R.drawable.bill_bubble_me,
-                    R.drawable.bill_bubble_me_night,
-                )
-            }
-            (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
-        } else {
-            (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 8.dp
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatContentLayout,
-                    R.drawable.chat_bubble_other_last,
-                    R.drawable.chat_bubble_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatContentLayout,
-                    R.drawable.chat_bubble_other,
-                    R.drawable.chat_bubble_other_night,
-                )
-            }
-        }
+        (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
+            if (isMe) 1f else 0f
+        setBubbleBackground(
+            view = binding.chatContentLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.CARD,
+            useBrandFill = isMe,
+        )
     }
 }

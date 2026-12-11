@@ -22,6 +22,9 @@ import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.isSecret
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
 
 class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(binding.root) {
@@ -46,37 +49,14 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(
     ) {
         super.chatLayout(isMe, isLast, isBlink)
         val lp = (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams)
-        if (isMe) {
-            lp.horizontalBias = 1f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_me_last,
-                    R.drawable.chat_bubble_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_me,
-                    R.drawable.chat_bubble_me_night,
-                )
-            }
-        } else {
-            lp.horizontalBias = 0f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_other_last,
-                    R.drawable.chat_bubble_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_other,
-                    R.drawable.chat_bubble_other_night,
-                )
-            }
-        }
+        lp.horizontalBias = if (isMe) 1f else 0f
+        setBubbleBackground(
+            view = binding.chatLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.TEXT,
+            useBrandFill = isMe,
+        )
     }
 
     fun bind(
@@ -85,6 +65,8 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(
         isFirst: Boolean = false,
         onItemListener: ChatHistoryAdapter.OnItemListener,
     ) {
+        val isMe = messageItem.userId == Session.getAccountId()
+        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
         if (messageItem.mentions?.isNotBlank() == true) {
             val mentionRenderContext =
                 MentionRenderCache.singleton.getMentionRenderContext(
@@ -141,7 +123,6 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(
         }
         binding.chatLayout.listener = textGestureListener
 
-        val isMe = messageItem.userId == Session.getAccountId()
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -158,6 +139,7 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(
             isPin = false,
             isRepresentative = false,
             isSecret = messageItem.isSecret(),
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
         chatLayout(isMe, isLast)
 

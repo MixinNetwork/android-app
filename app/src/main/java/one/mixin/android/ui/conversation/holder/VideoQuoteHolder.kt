@@ -22,6 +22,7 @@ import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.absolutePath
 import one.mixin.android.vo.isSecret
+import one.mixin.android.widget.bubble.BubblePadding
 
 class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
     BaseViewHolder(binding.root),
@@ -29,6 +30,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
     MediaThumbViewHolder {
         private val dp16 = itemView.context.dpToPx(16f)
         private val cornerRadiusPx = itemView.context.dpToPx(4f).toFloat()
+        private val timeRadiusPx = itemView.context.dpToPx(9f).toFloat()
         private val minWidth: Int
             get() = (itemView.context.messageAreaWidth() * 0.5).toInt()
 
@@ -45,7 +47,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
 
         init {
             binding.chatImageLayout.round(cornerRadiusPx)
-            binding.chatTime.round(cornerRadiusPx)
+            binding.chatTime.round(timeRadiusPx)
         }
 
         override fun chatLayout(
@@ -54,37 +56,15 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
             isBlink: Boolean,
         ) {
             super.chatLayout(isMe, isLast, isBlink)
-            if (isMe) {
-                (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-                if (isLast) {
-                    setItemBackgroundResource(
-                        binding.chatLayout,
-                        R.drawable.chat_bubble_reply_me_last,
-                        R.drawable.chat_bubble_reply_me_last_night,
-                    )
-                } else {
-                    setItemBackgroundResource(
-                        binding.chatLayout,
-                        R.drawable.chat_bubble_reply_me,
-                        R.drawable.chat_bubble_reply_me_night,
-                    )
-                }
-            } else {
-                (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-                if (isLast) {
-                    setItemBackgroundResource(
-                        binding.chatLayout,
-                        R.drawable.chat_bubble_reply_other_last,
-                        R.drawable.chat_bubble_reply_other_last_night,
-                    )
-                } else {
-                    setItemBackgroundResource(
-                        binding.chatLayout,
-                        R.drawable.chat_bubble_reply_other,
-                        R.drawable.chat_bubble_reply_other_night,
-                    )
-                }
-            }
+            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
+                if (isMe) 1f else 0f
+            setBubbleBackground(
+                view = binding.chatLayout,
+                isMe = isMe,
+                isLast = isLast,
+                padding = BubblePadding.COMPACT,
+                useBrandFill = false,
+            )
         }
 
         private var onItemListener: MessageAdapter.OnItemListener? = null

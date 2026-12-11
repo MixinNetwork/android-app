@@ -46,12 +46,12 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
-        android:layout_marginBottom="1.5dp"
+        android:layout_marginBottom="4dp"
         android:gravity="start|center_vertical"
         android:textColor="#19BEF1"
         app:ellipsize="end"
         app:lines="1"
-        app:minWidth="30dp"
+        app:textFontWeight="500"
         app:textSize="14sp"
         app:layout_constraintBottom_toTopOf="@id/chat_msg_layout"
         app:layout_constraintStart_toStartOf="@id/chat_msg_layout" />
@@ -76,8 +76,8 @@
             android:id="@+id/chat_layout"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="3dp"
-            android:layout_marginEnd="3dp">
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp">
 
             <one.mixin.android.widget.QuoteLayout
                 android:id="@+id/chat_quote_layout"
@@ -92,11 +92,7 @@
                 <androidx.constraintlayout.widget.ConstraintLayout
                     android:layout_width="240dp"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="end"
-                    android:layout_marginStart="4dp"
-                    android:layout_marginTop="1.5dp"
-                    android:layout_marginEnd="4dp"
-                    android:padding="4dp">
+                    android:layout_gravity="end">
 
                     <one.mixin.android.widget.CircleProgress
                         android:id="@+id/file_progress"
@@ -157,7 +153,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="bottom|end"
-                    android:layout_marginEnd="4dp"
+                    android:layout_marginEnd="10dp"
                     android:layout_marginBottom="4dp" />
 
             </one.mixin.android.widget.QuoteLayout>

@@ -11,6 +11,9 @@ import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.recalledText
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class RecallHolder constructor(val binding: ItemChatRecallBinding) : BaseViewHolder(binding.root), Terminable {
     fun bind(
@@ -32,7 +35,17 @@ class RecallHolder constructor(val binding: ItemChatRecallBinding) : BaseViewHol
             binding.chatName.visibility = View.GONE
         }
         chatLayout(isMe, isLast)
-        binding.chatTime.load(messageItem.createdAt)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.recallTv, onBrand = isMe)
+        ChatBubbleStyle.applyCompoundDrawableTint(binding.recallTv, onBrand = isMe)
+        binding.chatTime.load(
+            isMe = false,
+            createdAt = messageItem.createdAt,
+            status = null,
+            isPin = false,
+            isRepresentative = false,
+            isSecret = false,
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
+        )
         binding.recallTv.text = messageItem.recalledText(ctx, meId) + " "
 
         itemView.setOnLongClickListener {
@@ -76,36 +89,13 @@ class RecallHolder constructor(val binding: ItemChatRecallBinding) : BaseViewHol
     ) {
         super.chatLayout(isMe, isLast, isBlink)
         val lp = (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams)
-        if (isMe) {
-            lp.horizontalBias = 1f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatMsgLayout,
-                    R.drawable.chat_bubble_me_last,
-                    R.drawable.chat_bubble_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatMsgLayout,
-                    R.drawable.chat_bubble_me,
-                    R.drawable.chat_bubble_me_night,
-                )
-            }
-        } else {
-            lp.horizontalBias = 0f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatMsgLayout,
-                    R.drawable.chat_bubble_other_last,
-                    R.drawable.chat_bubble_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatMsgLayout,
-                    R.drawable.chat_bubble_other,
-                    R.drawable.chat_bubble_other_night,
-                )
-            }
-        }
+        lp.horizontalBias = if (isMe) 1f else 0f
+        setBubbleBackground(
+            view = binding.chatMsgLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.TEXT,
+            useBrandFill = isMe,
+        )
     }
 }

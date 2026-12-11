@@ -42,14 +42,14 @@
         android:id="@+id/chat_name"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="17dp"
+        android:layout_marginStart="16dp"
         android:gravity="start|center_vertical"
         android:textColor="#19BEF1"
-        android:layout_marginBottom="1.5dp"
+        android:layout_marginBottom="4dp"
         app:maxWidth="280dp"
-        app:minWidth="30dp"
         app:ellipsize="end"
         app:lines="1"
+        app:textFontWeight="500"
         app:textSize="14sp"
         app:layout_constraintBottom_toTopOf="@id/chat_layout"
         app:layout_constraintStart_toStartOf="@id/chat_layout" />
@@ -71,9 +71,8 @@
             android:id="@+id/chat_content_layout"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/chat_bubble_post_me"
             android:layout_marginEnd="4dp"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="4dp"
             android:layout_marginTop="1.5dp">
 
             <one.mixin.android.widget.InscriptionView
@@ -111,16 +110,16 @@
                 android:src="@drawable/ic_inscription_icon"
                 android:layout_width="20dp"
                 android:layout_height="20dp"
-                android:layout_marginEnd="16dp"
-                android:layout_marginBottom="12dp"
-                app:layout_constraintBottom_toBottomOf="@id/chat_inscription_iv"
+                android:layout_marginEnd="12dp"
+                android:layout_marginBottom="4dp"
+                app:layout_constraintBottom_toTopOf="@id/chat_time"
                 app:layout_constraintEnd_toEndOf="parent" />
 
             <TextView
                 android:id="@+id/chat_title_tv"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="14dp"
+                android:layout_marginEnd="12dp"
                 android:layout_marginTop="10dp"
                 android:layout_marginStart="10dp"
                 android:maxLines="2"
@@ -134,7 +133,7 @@
                 android:id="@+id/chat_number_tv"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="14dp"
+                android:layout_marginEnd="12dp"
                 android:layout_marginTop="4dp"
                 android:layout_marginStart="10dp"
                 android:maxLines="1"
@@ -144,12 +143,15 @@
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toEndOf="@id/chat_inscription_iv" />
 
-        </androidx.constraintlayout.widget.ConstraintLayout>
+            <one.mixin.android.widget.bubble.TimeBubble
+                android:id="@+id/chat_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="12dp"
+                android:layout_marginBottom="6dp"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent" />
 
-        <one.mixin.android.widget.bubble.TimeBubble
-            android:id="@+id/chat_time"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="end|bottom" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
     </LinearLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

@@ -9,6 +9,7 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.util.AttributeSet
 import android.view.View
 import android.widget.TextView
@@ -41,6 +42,8 @@ open class AutoLinkTextView(context: Context, attrs: AttributeSet?) :
     private var customRegex: String? = null
 
     private var isUnderLineEnabled = false
+    @ColorInt
+    private var keywordForegroundColor: Int? = null
 
     private var mentionModeColor = DEFAULT_COLOR
     private var hashtagModeColor = DEFAULT_COLOR
@@ -99,6 +102,14 @@ open class AutoLinkTextView(context: Context, attrs: AttributeSet?) :
                     start + keyWord.length,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                 )
+                keywordForegroundColor?.let { fgColor ->
+                    sp.setSpan(
+                        ForegroundColorSpan(fgColor),
+                        start,
+                        start + keyWord.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                }
             }
         }
     }
@@ -369,6 +380,16 @@ open class AutoLinkTextView(context: Context, attrs: AttributeSet?) :
 
     fun enableUnderLine() {
         isUnderLineEnabled = true
+    }
+
+    fun setUnderLineEnabled(enabled: Boolean) {
+        isUnderLineEnabled = enabled
+    }
+
+    fun setKeywordForegroundColor(
+        @ColorInt color: Int?,
+    ) {
+        keywordForegroundColor = color
     }
 
     companion object {

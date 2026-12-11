@@ -14,6 +14,9 @@ import one.mixin.android.extension.round
 import one.mixin.android.ui.conversation.chathistory.ChatHistoryAdapter
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageStatus
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(binding.root) {
     init {
@@ -30,53 +33,28 @@ class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(
         super.chatLayout(isMe, isLast, isBlink)
         if (isMe) {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 12.dp
-            (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 12.dp
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 18.dp
+            (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 18.dp
             (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                marginStart = 8.dp
-                marginEnd = 14.dp
+                marginStart = 12.dp
+                marginEnd = 20.dp
             }
         } else {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 6.dp
-            (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 6.dp
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
+            (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
             (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                marginStart = 14.dp
-                marginEnd = 8.dp
+                marginStart = 20.dp
+                marginEnd = 12.dp
             }
         }
-        val lp = (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams)
-        if (isMe) {
-            lp.horizontalBias = 1f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_post_me_last,
-                    R.drawable.chat_bubble_post_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_post_me,
-                    R.drawable.chat_bubble_post_me_night,
-                )
-            }
-        } else {
-            lp.horizontalBias = 0f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_post_other_last,
-                    R.drawable.chat_bubble_post_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_post_other,
-                    R.drawable.chat_bubble_post_other_night,
-                )
-            }
-        }
+        setBubbleBackground(
+            view = binding.chatLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.NONE,
+            useBrandFill = isMe,
+        )
     }
 
     fun bind(
@@ -85,22 +63,26 @@ class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(
         isFirst: Boolean = false,
         onItemListener: ChatHistoryAdapter.OnItemListener,
         miniMarkwon: Markwon,
+        miniMarkwonOnBrand: Markwon = miniMarkwon,
     ) {
         super.bind(messageItem)
-        if (binding.chatTv.tag != messageItem.content.hashCode()) {
+        val isMe = meId == messageItem.userId
+        ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = isMe)
+        val activeMarkwon = if (isMe) miniMarkwonOnBrand else miniMarkwon
+        val renderKey = Pair(messageItem.content.hashCode(), isMe)
+        if (binding.chatTv.tag != renderKey) {
             if (!messageItem.thumbImage.isNullOrEmpty()) {
-                miniMarkwon.setMarkdown(binding.chatTv, messageItem.thumbImage.postLengthOptimize())
-                binding.chatTv.tag = messageItem.content.hashCode()
+                activeMarkwon.setMarkdown(binding.chatTv, messageItem.thumbImage.postLengthOptimize())
+                binding.chatTv.tag = renderKey
             } else if (!messageItem.content.isNullOrEmpty()) {
-                miniMarkwon.setMarkdown(binding.chatTv, messageItem.content.postOptimize())
-                binding.chatTv.tag = messageItem.content.hashCode()
+                activeMarkwon.setMarkdown(binding.chatTv, messageItem.content.postOptimize())
+                binding.chatTv.tag = renderKey
             } else {
                 binding.chatTv.text = null
                 binding.chatTv.tag = null
             }
         }
 
-        val isMe = meId == messageItem.userId
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -120,7 +102,7 @@ class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(
             false,
             isRepresentative = false,
             isSecret = false,
-            isWhite = true,
+            style = TimeStyle.ON_MEDIA,
         )
 
         chatLayout(isMe, isLast)

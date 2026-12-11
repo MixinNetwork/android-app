@@ -14,6 +14,9 @@ import one.mixin.android.util.AudioPlayer
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageStatus
+import one.mixin.android.widget.bubble.BubblePadding
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 import kotlin.math.min
 
 class AudioHolder constructor(val binding: ItemChatAudioBinding) : BaseViewHolder(binding.root) {
@@ -71,12 +74,20 @@ class AudioHolder constructor(val binding: ItemChatAudioBinding) : BaseViewHolde
             false,
             isRepresentative = false,
             isSecret = false,
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
+
+        ChatBubbleStyle.applyCircleProgressStyle(binding.audioProgress, onBrand = isMe)
+        ChatBubbleStyle.applyWaveformStyle(binding.audioWaveform, onBrand = isMe)
+        ChatBubbleStyle.applyIconTint(binding.audioExpired, onBrand = isMe)
 
         messageItem.mediaWaveform?.let {
             binding.audioWaveform.setWaveform(it)
         }
-        if (!isMe && messageItem.mediaStatus != MediaStatus.READ.name) {
+        if (isMe) {
+            ChatBubbleStyle.applySecondaryTextColor(binding.audioDuration, onBrand = true)
+            binding.audioWaveform.isFresh = false
+        } else if (messageItem.mediaStatus != MediaStatus.READ.name) {
             binding.audioDuration.setTextColor(itemView.context.getColor(R.color.colorBlue))
             binding.audioWaveform.isFresh = true
         } else {
@@ -182,36 +193,14 @@ class AudioHolder constructor(val binding: ItemChatAudioBinding) : BaseViewHolde
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        if (isMe) {
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.bill_bubble_me_last,
-                    R.drawable.bill_bubble_me_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.bill_bubble_me,
-                    R.drawable.bill_bubble_me_night,
-                )
-            }
-            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-        } else {
-            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            if (isLast) {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_other_last,
-                    R.drawable.chat_bubble_other_last_night,
-                )
-            } else {
-                setItemBackgroundResource(
-                    binding.chatLayout,
-                    R.drawable.chat_bubble_other,
-                    R.drawable.chat_bubble_other_night,
-                )
-            }
-        }
+        (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
+            if (isMe) 1f else 0f
+        setBubbleBackground(
+            view = binding.chatLayout,
+            isMe = isMe,
+            isLast = isLast,
+            padding = BubblePadding.CARD,
+            useBrandFill = isMe,
+        )
     }
 }

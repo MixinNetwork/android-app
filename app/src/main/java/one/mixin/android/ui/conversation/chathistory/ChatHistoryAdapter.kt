@@ -73,6 +73,7 @@ import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isText
 import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.isVideo
+import one.mixin.android.widget.MixinHeadersDecoration
 import one.mixin.android.widget.MixinStickyRecyclerHeadersAdapter
 import kotlin.math.abs
 
@@ -272,11 +273,15 @@ class ChatHistoryAdapter(
                         false,
                     ),
                 )
-        }
+        }.also { MixinHeadersDecoration.applySelectionInset(it.itemView) }
     }
 
     private val miniMarkwon by lazy {
         MarkwonUtil.getMiniMarkwon(context)
+    }
+
+    private val miniMarkwonOnBrand by lazy {
+        MarkwonUtil.getMiniMarkwonOnBrand(context)
     }
 
     override fun onBindViewHolder(
@@ -411,6 +416,7 @@ class ChatHistoryAdapter(
                     isFirst = isFirst(position),
                     onItemListener,
                     miniMarkwon,
+                    miniMarkwonOnBrand,
                 )
             13 ->
                 (holder as TranscriptHolder).bind(
