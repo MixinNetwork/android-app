@@ -112,10 +112,15 @@ object WalletBalanceCalculator {
     fun buildCategoryBreakdown(
         holdingsByCategory: Map<WalletAssetCategory, List<WalletAssetHolding>>,
     ): List<WalletAssetCategorySummary> {
-        val rawByCategory = WalletAssetCategory.entries.map { category ->
-            val (change, value) = todayChange(holdingsByCategory[category].orEmpty())
-            Triple(category, value, change)
-        }
+        val hasCollectibles = holdingsByCategory[WalletAssetCategory.COLLECTIBLES]
+            .orEmpty()
+            .any { it.amount.signum() > 0 }
+        val rawByCategory = WalletAssetCategory.entries
+            .filter { it != WalletAssetCategory.COLLECTIBLES || hasCollectibles }
+            .map { category ->
+                val (change, value) = todayChange(holdingsByCategory[category].orEmpty())
+                Triple(category, value, change)
+            }
         val totalValue = rawByCategory.fold(ZERO) { acc, (_, value, _) -> acc + value }
         return rawByCategory.map { (category, value, change) ->
             val percentage = if (totalValue.signum() > 0) {

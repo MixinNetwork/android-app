@@ -306,6 +306,27 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
+    fun categoryBreakdownOmitsCollectiblesOnlyWhenAbsent() {
+        val emptyBreakdown = WalletBalanceCalculator.buildCategoryBreakdown(
+            mapOf(
+                WalletAssetCategory.ASSETS to listOf(WalletAssetHolding("btc", BigDecimal("1"), BigDecimal("100"), BigDecimal("0.1"))),
+                WalletAssetCategory.COLLECTIBLES to emptyList(),
+            ),
+        )
+        assertEquals(listOf(WalletAssetCategory.ASSETS), emptyBreakdown.map { it.category })
+        assertAmount("100.00", emptyBreakdown.single().percentage)
+
+        val unpricedBreakdown = WalletBalanceCalculator.buildCategoryBreakdown(
+            mapOf(
+                WalletAssetCategory.ASSETS to listOf(WalletAssetHolding("btc", BigDecimal("1"), BigDecimal("100"), BigDecimal("0.1"))),
+                WalletAssetCategory.COLLECTIBLES to listOf(WalletAssetHolding("nft", BigDecimal("1"), BigDecimal.ZERO, null)),
+            ),
+        )
+        assertEquals(listOf(WalletAssetCategory.ASSETS, WalletAssetCategory.COLLECTIBLES), unpricedBreakdown.map { it.category })
+        assertAmount("0", unpricedBreakdown[1].valueUsd)
+    }
+
+    @Test
     fun syncStoresFourGranularitiesFillsGapsAndCapsRowsPerAsset() = runBlocking {
         var now = base + 30 * MINUTE
         val cache = PriceCache()

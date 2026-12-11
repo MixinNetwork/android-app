@@ -110,13 +110,12 @@ internal fun balanceHeaderInfo(state: WalletBalanceChartState, highlightedIndex:
         }
         return BalanceHeaderInfo(null, change, periodLabel(state.selectedRange))
     }
-    val timeLabel = formatBalanceTime(point.timestamp, state.selectedRange)
     return if (state.chartMode == BalanceChartMode.PNL) {
         val pnl = data?.pnlPoints?.getOrNull(highlightedIndex)?.valueUsd ?: BigDecimal.ZERO
-        BalanceHeaderInfo(null, balanceChangeWithPercentage(pnl, start) ?: (pnl to BigDecimal.ZERO), timeLabel)
+        BalanceHeaderInfo(null, balanceChangeWithPercentage(pnl, start) ?: (pnl to BigDecimal.ZERO), null)
     } else {
         val diff = point.valueUsd - (start ?: point.valueUsd)
-        BalanceHeaderInfo(point.valueUsd, balanceChangeWithPercentage(diff, start) ?: (diff to BigDecimal.ZERO), timeLabel)
+        BalanceHeaderInfo(point.valueUsd, balanceChangeWithPercentage(diff, start) ?: (diff to BigDecimal.ZERO), null)
     }
 }
 

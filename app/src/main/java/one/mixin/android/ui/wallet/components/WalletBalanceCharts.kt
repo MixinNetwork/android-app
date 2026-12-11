@@ -277,7 +277,7 @@ internal fun WalletBalanceTimeTicks(timestamps: List<Long>, range: BalanceHistor
 
 internal fun formatBalanceTime(timestamp: Long, range: BalanceHistoryRange, tick: Boolean = false): String {
     val skeleton = when (range) {
-        BalanceHistoryRange.D1 -> "Hm"
+        BalanceHistoryRange.D1 -> if (tick) "Hm" else "MMMd Hm"
         BalanceHistoryRange.W1 -> if (tick) "Md" else "MMMd Hm"
         BalanceHistoryRange.M1 -> if (tick) "Md" else "yMMMd"
         BalanceHistoryRange.Y1, BalanceHistoryRange.ALL -> if (tick) "yM" else "yMMMd"
