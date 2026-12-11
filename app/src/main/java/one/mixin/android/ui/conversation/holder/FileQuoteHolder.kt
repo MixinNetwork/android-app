@@ -40,7 +40,7 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
             view = binding.chatLayout,
             isMe = isMe,
             isLast = isLast,
-            padding = BubblePadding.COMPACT,
+            padding = BubblePadding.QUOTE,
             useBrandFill = isMe,
         )
     }

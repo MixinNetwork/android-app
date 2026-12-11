@@ -136,6 +136,30 @@ class MessageLayoutTest {
         assertTrue(timeView.top >= textView.bottom)
     }
 
+    @Test
+    fun goneFirstChildCollapsesToTimeView() {
+        val layout = MessageLayout(themedContext).apply {
+            setMaxWidth(240)
+        }
+        val textView = FixedTextView(themedContext, fixedWidth = 100, fixedHeight = 24).apply {
+            visibility = View.GONE
+        }
+        val timeView = FixedView(themedContext, fixedWidth = 50, fixedHeight = 14)
+        layout.addView(textView)
+        layout.addView(timeView)
+
+        layout.measure(
+            MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(200, MeasureSpec.AT_MOST),
+        )
+        layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
+
+        assertEquals(200, layout.measuredWidth)
+        assertEquals(14, layout.measuredHeight)
+        assertEquals(150, timeView.left)
+        assertEquals(0, timeView.top)
+    }
+
     private class FixedTextView(
         context: Context,
         var fixedWidth: Int,

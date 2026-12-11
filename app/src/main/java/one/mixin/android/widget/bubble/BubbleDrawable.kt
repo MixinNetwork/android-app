@@ -28,6 +28,7 @@ enum class BubblePadding(
 ) {
     TEXT(12f, 8f, 6f),
     CARD(8f, 6f, 6f),
+    QUOTE(6f, 6f, 6f),
     COMPACT(0f, 0f, 0f),
     BOTTOM_INFO(12f, 8f, 6f),
     NONE(0f, 0f, 0f),

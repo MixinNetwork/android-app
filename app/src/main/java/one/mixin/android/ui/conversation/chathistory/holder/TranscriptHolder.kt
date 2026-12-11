@@ -37,7 +37,7 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
     BaseViewHolder(binding.root) {
         init {
             binding.chatTv.layoutParams.width = itemView.context.maxItemWidth()
-            binding.chatTv.round(3.dp)
+            binding.chatTv.round(12.dp)
         }
 
         override fun chatLayout(

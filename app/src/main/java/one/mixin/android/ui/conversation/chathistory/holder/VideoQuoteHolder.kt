@@ -27,7 +27,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) : Bas
     private val minWidth by lazy {
         (itemView.context.messageAreaWidth() * 0.5).toInt()
     }
-    private val cornerRadiusPx = itemView.context.dpToPx(4f).toFloat()
+    private val cornerRadiusPx = itemView.context.dpToPx(10f).toFloat()
     private val timeRadiusPx = itemView.context.dpToPx(9f).toFloat()
 
     override val thumbMessageId: String? get() = currentMessageId
@@ -58,7 +58,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) : Bas
             view = binding.chatLayout,
             isMe = isMe,
             isLast = isLast,
-            padding = BubblePadding.COMPACT,
+            padding = BubblePadding.QUOTE,
             useBrandFill = false,
         )
     }

@@ -29,7 +29,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
     Terminable,
     MediaThumbViewHolder {
         private val dp16 = itemView.context.dpToPx(16f)
-        private val cornerRadiusPx = itemView.context.dpToPx(4f).toFloat()
+        private val cornerRadiusPx = itemView.context.dpToPx(10f).toFloat()
         private val timeRadiusPx = itemView.context.dpToPx(9f).toFloat()
         private val minWidth: Int
             get() = (itemView.context.messageAreaWidth() * 0.5).toInt()
@@ -62,7 +62,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
                 view = binding.chatLayout,
                 isMe = isMe,
                 isLast = isLast,
-                padding = BubblePadding.COMPACT,
+                padding = BubblePadding.QUOTE,
                 useBrandFill = false,
             )
         }

@@ -4,9 +4,12 @@ import android.graphics.Color
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.RelativeLayout
+import androidx.core.view.isVisible
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatSafeSnapshotBinding
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.messageAreaWidth
 import one.mixin.android.extension.numberFormat8
@@ -21,7 +24,8 @@ import one.mixin.android.widget.bubble.TimeStyle
 
 class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) : BaseViewHolder(binding.root) {
     init {
-        binding.chatLayout.layoutParams.width = (itemView.context.messageAreaWidth() * 0.6).toInt()
+        binding.chatLayout.layoutParams.width =
+            minOf(208.dp, (itemView.context.messageAreaWidth() * 0.6).toInt())
     }
 
     private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -81,7 +85,18 @@ class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) :
             }
         }
 
-        binding.billMemo.text = messageItem.formatMemo?.utf
+        val memo = messageItem.formatMemo?.utf
+        val memoLp = binding.billMemoLayout.layoutParams as RelativeLayout.LayoutParams
+        if (memo.isNullOrBlank()) {
+            binding.billMemo.isVisible = false
+            binding.billMemo.text = null
+            memoLp.topMargin = 2.dp
+        } else {
+            binding.billMemo.isVisible = true
+            binding.billMemo.text = memo
+            memoLp.topMargin = 6.dp
+        }
+        binding.billMemoLayout.layoutParams = memoLp
         binding.chatTime.load(
             isMe,
             messageItem.createdAt,

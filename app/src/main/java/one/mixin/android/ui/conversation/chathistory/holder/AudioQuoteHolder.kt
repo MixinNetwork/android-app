@@ -42,7 +42,7 @@ class AudioQuoteHolder constructor(val binding: ItemChatAudioQuoteBinding) : Med
             view = binding.chatLayout,
             isMe = isMe,
             isLast = isLast,
-            padding = BubblePadding.COMPACT,
+            padding = BubblePadding.QUOTE,
             useBrandFill = isMe,
         )
     }

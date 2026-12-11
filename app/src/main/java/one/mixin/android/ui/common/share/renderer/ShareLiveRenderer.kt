@@ -31,12 +31,12 @@ class ShareLiveRenderer(val context: Context) {
         binding.progress.visibility = View.GONE
         binding.play.isVisible = true
         binding.liveTv.visibility = View.VISIBLE
-        (binding.liveTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 10.dp
+        (binding.liveTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 8.dp
         (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0.5f
         (binding.durationTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 0
         (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 0
-        binding.chatImage.setShape(R.drawable.chat_mark_image_me)
-        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 14.dp
+        binding.chatImage.setBubbleMask(isMe = true, isLast = true, reserveTailSpace = true)
+        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
     }
 
     fun render(data: LiveMessagePayload) {

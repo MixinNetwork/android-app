@@ -112,7 +112,7 @@ fun AppCard(
             val coverTrailingModifier =
                 Modifier
                     .wrapContentHeight()
-                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .graphicsLayer { alpha = coverAlpha() }
                     .onGloballyPositioned { coords ->
                         onCoverPositioned?.let { callback ->

@@ -24,7 +24,7 @@ import kotlin.math.min
 
 class ImageQuoteHolder constructor(val binding: ItemChatImageQuoteBinding) : MediaHolder(binding.root), Terminable, MediaThumbViewHolder {
     private val dp16 = itemView.context.dpToPx(16f)
-    private val cornerRadiusPx = itemView.context.dpToPx(4f).toFloat()
+    private val cornerRadiusPx = itemView.context.dpToPx(10f).toFloat()
     private val timeRadiusPx = itemView.context.dpToPx(9f).toFloat()
 
     override val thumbMessageId: String? get() = currentMessageId
@@ -55,7 +55,7 @@ class ImageQuoteHolder constructor(val binding: ItemChatImageQuoteBinding) : Med
             view = binding.chatLayout,
             isMe = isMe,
             isLast = isLast,
-            padding = BubblePadding.COMPACT,
+            padding = BubblePadding.QUOTE,
             useBrandFill = false,
         )
     }

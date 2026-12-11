@@ -92,7 +92,7 @@
                 app:textMaxLines="2"
                 app:iconSize="40dp"
                 app:iconRound="start"
-                app:iconRoundSize="6dp" />
+                app:iconRoundSize="16dp" />
 
             <one.mixin.android.widget.BarcodeView
                 android:id="@+id/chat_barcode"

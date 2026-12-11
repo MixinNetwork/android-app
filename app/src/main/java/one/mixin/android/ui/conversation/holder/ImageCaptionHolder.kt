@@ -36,7 +36,7 @@ import kotlin.math.min
 
 class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
     MediaHolder(binding.root), MediaThumbViewHolder {
-    private val radius = 6.dp.toFloat()
+    private val radius = 16.dp.toFloat()
     private var hasQuote = false
 
     override val thumbMessageId: String? get() = currentMessageId
@@ -274,7 +274,7 @@ class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
 
         val dataWidth = messageItem.mediaWidth
         val dataHeight = messageItem.mediaHeight
-        val width = mediaWidth - dp6
+        val width = mediaWidth - dp8
         if (dataWidth!! <= 0 || dataHeight!! <= 0) {
             binding.chatImageLayout.layoutParams.width = width
             binding.chatImageLayout.layoutParams.height = width

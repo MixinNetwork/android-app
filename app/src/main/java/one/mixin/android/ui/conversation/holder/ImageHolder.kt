@@ -8,6 +8,7 @@ import androidx.core.view.isVisible
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatImageBinding
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.loadGifMark
 import one.mixin.android.extension.loadImageMark
@@ -27,7 +28,7 @@ import one.mixin.android.widget.gallery.MimeType
 import kotlin.math.min
 
 class ImageHolder constructor(val binding: ItemChatImageBinding) : MediaHolder(binding.root), Terminable, MediaThumbViewHolder {
-    private val cornerRadiusPx = itemView.context.dpToPx(4f).toFloat()
+    private val cornerRadiusPx = itemView.context.dpToPx(16f).toFloat()
     private val timeRadiusPx = itemView.context.dpToPx(9f).toFloat()
 
     override val thumbMessageId: String? get() = currentMessageId
@@ -218,14 +219,14 @@ class ImageHolder constructor(val binding: ItemChatImageBinding) : MediaHolder(b
         if (isMe) {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
             (binding.chatImageLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp10
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
         } else {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
             (binding.chatImageLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp3
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp8
         }
 
-        var width = mediaWidth - dp6
+        var width = mediaWidth - dp8
         when {
             isLast -> {
                 width = mediaWidth
@@ -233,12 +234,12 @@ class ImageHolder constructor(val binding: ItemChatImageBinding) : MediaHolder(b
                 (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 0
             }
             isMe -> {
-                (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp6
+                (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp8
                 (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 0
             }
             else -> {
                 (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 0
-                (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp6
+                (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp8
             }
         }
         if (dataWidth == null || dataHeight == null ||
@@ -259,7 +260,7 @@ class ImageHolder constructor(val binding: ItemChatImageBinding) : MediaHolder(b
                 else -> R.drawable.chat_mark_image
             }
 
-        binding.chatImage.setShape(mark)
+        binding.chatImage.setBubbleMask(isMe = isMe, isLast = isLast, reserveTailSpace = isLast)
         binding.largeImageIv.isVisible = binding.chatImage.layoutParams.height == mediaHeight
         if (isBlink) {
             when {

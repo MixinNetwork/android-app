@@ -33,6 +33,8 @@ import one.mixin.android.vo.MessageCategory
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.create
+import one.mixin.android.widget.bubble.BubbleDrawable
+import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.TimeBubble
 import org.junit.After
 import org.junit.Before
@@ -91,7 +93,13 @@ class ChatBubbleHoldersTest {
         holder.bind(outgoing, null, isLast = true, isFirst = true, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
 
         assertEquals(View.GONE, binding.chatName.visibility)
-        assertEquals(R.drawable.chat_bubble_me_last, shadowOf(binding.chatLayout.background).createdFromResId)
+        val brandColor = ContextCompat.getColor(themedContext, R.color.chat_bubble_me_brand)
+        val otherColor = ContextCompat.getColor(themedContext, R.color.chat_bubble_other_day)
+        val outBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+        assertTrue(outBubble.isMe)
+        assertTrue(outBubble.hasTail)
+        assertEquals(brandColor, outBubble.fillColor)
+        assertEquals(BubblePadding.TEXT, outBubble.paddingStyle)
         assertEquals(white, binding.chatTv.currentTextColor)
         assertEquals(R.drawable.ic_status_read_white, shadowOf(binding.chatTime.chatStatus.drawable).createdFromResId)
         assertEquals(1f, binding.chatTime.chatStatus.alpha)
@@ -105,7 +113,11 @@ class ChatBubbleHoldersTest {
         holder.bind(incoming, null, isLast = false, isFirst = true, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
 
         assertEquals(View.VISIBLE, binding.chatName.visibility)
-        assertEquals(R.drawable.chat_bubble_other, shadowOf(binding.chatLayout.background).createdFromResId)
+        val inBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+        assertSame(outBubble, inBubble)
+        assertFalse(inBubble.isMe)
+        assertFalse(inBubble.hasTail)
+        assertEquals(otherColor, inBubble.fillColor)
         assertNotEquals(white, binding.chatTv.currentTextColor)
         assertEquals(View.GONE, binding.chatTime.chatStatus.visibility)
         assertEquals(1f, binding.chatTime.chatSecret.alpha)
@@ -128,7 +140,14 @@ class ChatBubbleHoldersTest {
         holder.bind(outgoing, isLast = true, hasSelect = false, isSelect = false, onItemListener = listener, isFirst = true, isRepresentative = false)
 
         assertEquals(View.GONE, binding.chatName.visibility)
-        assertEquals(R.drawable.chat_bubble_me_last, shadowOf(binding.chatLayout.background).createdFromResId)
+        val brandColor = ContextCompat.getColor(themedContext, R.color.chat_bubble_me_brand)
+        val otherColor = ContextCompat.getColor(themedContext, R.color.chat_bubble_other_day)
+        val outBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+        assertTrue(outBubble.isMe)
+        assertTrue(outBubble.hasTail)
+        assertEquals(brandColor, outBubble.fillColor)
+        assertEquals(BubblePadding.CARD, outBubble.paddingStyle)
+        assertEquals(View.VISIBLE, binding.billMemo.visibility)
         assertEquals(white, binding.billTv.currentTextColor)
         assertEquals(white, binding.billSymbolTv.currentTextColor)
         assertEquals(white60, binding.billMemo.currentTextColor)
@@ -140,13 +159,20 @@ class ChatBubbleHoldersTest {
         holder.bind(incoming, isLast = false, hasSelect = false, isSelect = false, onItemListener = listener, isFirst = true, isRepresentative = false)
 
         assertEquals(View.VISIBLE, binding.chatName.visibility)
-        assertEquals(R.drawable.chat_bubble_other, shadowOf(binding.chatLayout.background).createdFromResId)
+        val inBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+        assertSame(outBubble, inBubble)
+        assertFalse(inBubble.isMe)
+        assertFalse(inBubble.hasTail)
+        assertEquals(otherColor, inBubble.fillColor)
         assertNotEquals(white, binding.billTv.currentTextColor)
         assertEquals(ContextCompat.getColor(themedContext, R.color.snapshot_memo), binding.billMemo.currentTextColor)
         assertEquals(R.drawable.bg_snapshot, shadowOf(binding.chatSnapshotBg.drawable).createdFromResId)
         assertEquals(View.GONE, binding.chatTime.chatStatus.visibility)
-    }
 
+        val plain = outgoing.copy(snapshotMemo = null)
+        holder.bind(plain, isLast = true, hasSelect = false, isSelect = false, onItemListener = listener, isFirst = false, isRepresentative = false)
+        assertEquals(View.GONE, binding.billMemo.visibility)
+    }
     @Test
     fun audioHolderRecycleResetsDurationAndIconTint() {
         val binding = ItemChatAudioBinding.inflate(inflater, null, false)
@@ -160,14 +186,18 @@ class ChatBubbleHoldersTest {
         )
         holder.bind(outgoing, isFirst = true, isLast = true, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
 
-        assertEquals(R.drawable.chat_bubble_me_last, shadowOf(binding.chatLayout.background).createdFromResId)
+        val outBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+        assertTrue(outBubble.isMe)
+        assertTrue(outBubble.hasTail)
         assertEquals(white60, binding.audioDuration.currentTextColor)
         assertEquals(Color.WHITE, ImageViewCompat.getImageTintList(binding.audioExpired)?.defaultColor)
 
         val incoming = outgoing.copy(userId = "alice", userFullName = "Alice")
         holder.bind(incoming, isFirst = true, isLast = false, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
 
-        assertEquals(R.drawable.chat_bubble_other, shadowOf(binding.chatLayout.background).createdFromResId)
+        val inBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+        assertFalse(inBubble.isMe)
+        assertFalse(inBubble.hasTail)
         assertNotEquals(white60, binding.audioDuration.currentTextColor)
         assertNull(ImageViewCompat.getImageTintList(binding.audioExpired))
         assertEquals(View.VISIBLE, binding.chatName.visibility)
@@ -187,7 +217,9 @@ class ChatBubbleHoldersTest {
         )
         holder.bind(outgoing, keyword = "report", isFirst = true, isLast = true, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
 
-        assertEquals(R.drawable.chat_bubble_me_last, shadowOf(binding.chatLayout.background).createdFromResId)
+        val outBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+        assertTrue(outBubble.isMe)
+        assertTrue(outBubble.hasTail)
         assertEquals(white, binding.fileNameTv.currentTextColor)
         assertEquals(Color.WHITE, ImageViewCompat.getImageTintList(binding.fileExpired)?.defaultColor)
         val outSpanned = assertIs<Spanned>(binding.fileNameTv.text)
@@ -196,7 +228,9 @@ class ChatBubbleHoldersTest {
         val incoming = outgoing.copy(userId = "alice", userFullName = "Alice")
         holder.bind(incoming, keyword = "report", isFirst = true, isLast = false, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
 
-        assertEquals(R.drawable.chat_bubble_other, shadowOf(binding.chatLayout.background).createdFromResId)
+        val inBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+        assertFalse(inBubble.isMe)
+        assertFalse(inBubble.hasTail)
         assertNotEquals(white, binding.fileNameTv.currentTextColor)
         assertNull(ImageViewCompat.getImageTintList(binding.fileExpired))
         val inSpanned = assertIs<Spanned>(binding.fileNameTv.text)
@@ -219,14 +253,18 @@ class ChatBubbleHoldersTest {
         )
         holder.bind(outgoing, isFirst = true, isLast = true, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
 
-        assertEquals(R.drawable.chat_bubble_me_last, shadowOf(binding.chatContentLayout.background).createdFromResId)
+        val outBubble = assertIs<BubbleDrawable>(binding.chatContentLayout.background)
+        assertTrue(outBubble.isMe)
+        assertTrue(outBubble.hasTail)
         assertEquals(white60, binding.idTv.currentTextColor)
         assertEquals(R.drawable.ic_status_read_white, shadowOf(binding.chatTime.chatStatus.drawable).createdFromResId)
 
         val incoming = outgoing.copy(userId = "alice", userFullName = "Alice")
         holder.bind(incoming, isFirst = true, isLast = false, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
 
-        assertEquals(R.drawable.chat_bubble_other, shadowOf(binding.chatContentLayout.background).createdFromResId)
+        val inBubble = assertIs<BubbleDrawable>(binding.chatContentLayout.background)
+        assertFalse(inBubble.isMe)
+        assertFalse(inBubble.hasTail)
         assertEquals(ContextCompat.getColor(themedContext, R.color.gray_50), binding.idTv.currentTextColor)
         assertEquals(View.VISIBLE, binding.chatName.visibility)
     }
@@ -249,7 +287,10 @@ class ChatBubbleHoldersTest {
             )
             holder.bind(outgoing, isLast = true, isFirst = true, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener, miniMarkwon = regularMarkwon, miniMarkwonOnBrand = brandMarkwon)
 
-            assertEquals(R.drawable.chat_bubble_reply_me_last, shadowOf(binding.chatLayout.background).createdFromResId)
+            val outBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+            assertTrue(outBubble.isMe)
+            assertTrue(outBubble.hasTail)
+            assertEquals(BubblePadding.NONE, outBubble.paddingStyle)
             assertEquals(white, binding.chatTv.currentTextColor)
             assertEquals(Pair(content.hashCode(), true), binding.chatTv.tag)
             assertNotNull(binding.chatTv.text)
@@ -257,7 +298,9 @@ class ChatBubbleHoldersTest {
             val incoming = outgoing.copy(userId = "alice", userFullName = "Alice")
             holder.bind(incoming, isLast = false, isFirst = true, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener, miniMarkwon = regularMarkwon, miniMarkwonOnBrand = brandMarkwon)
 
-            assertEquals(R.drawable.chat_bubble_reply_other, shadowOf(binding.chatLayout.background).createdFromResId)
+            val inBubble = assertIs<BubbleDrawable>(binding.chatLayout.background)
+            assertFalse(inBubble.isMe)
+            assertFalse(inBubble.hasTail)
             assertNotEquals(white, binding.chatTv.currentTextColor)
             assertEquals(Pair(content.hashCode(), false), binding.chatTv.tag)
             assertEquals(View.VISIBLE, binding.chatName.visibility)

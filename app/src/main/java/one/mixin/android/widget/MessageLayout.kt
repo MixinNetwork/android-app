@@ -72,7 +72,10 @@ open class MessageLayout : ViewGroup {
             paddingHeight,
             LayoutParams.WRAP_CONTENT,
         )
-        firstView.measure(firstWidthSpec, childHeightSpec)
+        val firstGone = firstView.visibility == View.GONE
+        if (!firstGone) {
+            firstView.measure(firstWidthSpec, childHeightSpec)
+        }
         secondView.measure(
             MeasureSpec.makeMeasureSpec(maxContentWidth, MeasureSpec.AT_MOST),
             childHeightSpec,
@@ -87,28 +90,31 @@ open class MessageLayout : ViewGroup {
             third.measure(thirdWidthSpec, childHeightSpec)
         }
 
-        initTextParams(firstView)
-
         val layoutHeight: Int
         val layoutWidth: Int
-        val inlineWidthNeeded = lastLineWidth + offset + secondView.measuredWidth
-        val singleLineText = firstView.lineCount <= 1
-
-        if (isRtl) {
-            layoutWidth = max(firstView.measuredWidth, secondView.measuredWidth) + contentPadding * 2
-            layoutHeight = firstView.measuredHeight + timeVerticalGap + secondView.measuredHeight + contentPadding * 2
-        } else if (inlineWidthNeeded <= firstView.measuredWidth) {
-            layoutWidth = firstView.measuredWidth + contentPadding * 2
-            layoutHeight = max(firstView.measuredHeight, secondView.measuredHeight) + contentPadding * 2
-        } else if (singleLineText && inlineWidthNeeded <= maxContentWidth) {
-            layoutWidth = max(ceil(inlineWidthNeeded).toInt(), secondView.measuredWidth) + contentPadding * 2
-            layoutHeight = max(firstView.measuredHeight, secondView.measuredHeight) + contentPadding * 2
-        } else if (third != null && inlineWidthNeeded <= (third.measuredWidth - contentPadding * 2)) {
-            layoutWidth = max(firstView.measuredWidth + contentPadding * 2, third.measuredWidth)
-            layoutHeight = max(firstView.measuredHeight, secondView.measuredHeight) + contentPadding * 2
+        if (firstGone) {
+            layoutWidth = secondView.measuredWidth + contentPadding * 2
+            layoutHeight = secondView.measuredHeight + contentPadding * 2
         } else {
-            layoutWidth = max(firstView.measuredWidth, secondView.measuredWidth) + contentPadding * 2
-            layoutHeight = firstView.measuredHeight + timeVerticalGap + secondView.measuredHeight + contentPadding * 2
+            initTextParams(firstView)
+            val inlineWidthNeeded = lastLineWidth + offset + secondView.measuredWidth
+            val singleLineText = firstView.lineCount <= 1
+            if (isRtl) {
+                layoutWidth = max(firstView.measuredWidth, secondView.measuredWidth) + contentPadding * 2
+                layoutHeight = firstView.measuredHeight + timeVerticalGap + secondView.measuredHeight + contentPadding * 2
+            } else if (inlineWidthNeeded <= firstView.measuredWidth || (isExactWidth && inlineWidthNeeded <= maxContentWidth)) {
+                layoutWidth = firstView.measuredWidth + contentPadding * 2
+                layoutHeight = max(firstView.measuredHeight, secondView.measuredHeight) + contentPadding * 2
+            } else if (singleLineText && inlineWidthNeeded <= maxContentWidth) {
+                layoutWidth = max(ceil(inlineWidthNeeded).toInt(), secondView.measuredWidth) + contentPadding * 2
+                layoutHeight = max(firstView.measuredHeight, secondView.measuredHeight) + contentPadding * 2
+            } else if (third != null && inlineWidthNeeded <= (third.measuredWidth - contentPadding * 2)) {
+                layoutWidth = max(firstView.measuredWidth + contentPadding * 2, third.measuredWidth)
+                layoutHeight = max(firstView.measuredHeight, secondView.measuredHeight) + contentPadding * 2
+            } else {
+                layoutWidth = max(firstView.measuredWidth, secondView.measuredWidth) + contentPadding * 2
+                layoutHeight = firstView.measuredHeight + timeVerticalGap + secondView.measuredHeight + contentPadding * 2
+            }
         }
 
         if (third != null) {
@@ -166,15 +172,38 @@ open class MessageLayout : ViewGroup {
         } else {
             paddingLeft + contentPadding
         }
-        if (thirdView == null) {
-            val firstTop = paddingTop + contentPadding
-            firstView.layout(
-                firstLeft,
-                firstTop,
-                firstLeft + firstView.measuredWidth,
-                firstTop + firstView.measuredHeight,
-            )
-        } else {
+        if (firstView.visibility != View.GONE) {
+            if (thirdView == null) {
+                val firstTop = paddingTop + contentPadding
+                firstView.layout(
+                    firstLeft,
+                    firstTop,
+                    firstLeft + firstView.measuredWidth,
+                    firstTop + firstView.measuredHeight,
+                )
+            } else {
+                val lp = thirdView.layoutParams as MarginLayoutParams
+                val thirdTop = paddingTop + lp.topMargin
+                val thirdLeft = if (isLayoutRtl) {
+                    measuredWidth - paddingRight - thirdView.measuredWidth
+                } else {
+                    paddingLeft
+                }
+                thirdView.layout(
+                    thirdLeft,
+                    thirdTop,
+                    thirdLeft + thirdView.measuredWidth,
+                    thirdTop + thirdView.measuredHeight,
+                )
+                val firstTop = thirdTop + thirdView.measuredHeight + lp.bottomMargin + contentPadding
+                firstView.layout(
+                    firstLeft,
+                    firstTop,
+                    firstLeft + firstView.measuredWidth,
+                    firstTop + firstView.measuredHeight,
+                )
+            }
+        } else if (thirdView != null) {
             val lp = thirdView.layoutParams as MarginLayoutParams
             val thirdTop = paddingTop + lp.topMargin
             val thirdLeft = if (isLayoutRtl) {
@@ -187,13 +216,6 @@ open class MessageLayout : ViewGroup {
                 thirdTop,
                 thirdLeft + thirdView.measuredWidth,
                 thirdTop + thirdView.measuredHeight,
-            )
-            val firstTop = thirdTop + thirdView.measuredHeight + lp.bottomMargin + contentPadding
-            firstView.layout(
-                firstLeft,
-                firstTop,
-                firstLeft + firstView.measuredWidth,
-                firstTop + firstView.measuredHeight,
             )
         }
         val secondTop = measuredHeight - paddingBottom - secondView.measuredHeight - contentPadding
