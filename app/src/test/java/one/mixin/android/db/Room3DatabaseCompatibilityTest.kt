@@ -7,6 +7,7 @@ import androidx.room3.RoomDatabase
 import androidx.room3.migration.Migration
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonParser
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,6 +16,15 @@ import kotlin.test.assertTrue
 import one.mixin.android.crypto.db.SignalDatabase
 import one.mixin.android.db.datasource.RoomDatabaseCompat
 import one.mixin.android.db.pending.PendingDatabaseImp
+import one.mixin.android.db.web3.vo.AssetPriceHistory
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
+import one.mixin.android.db.web3.vo.AssetPriceSyncState
+import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
+import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
+import java.math.BigDecimal
 import one.mixin.android.fts.FtsDatabase
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -56,6 +66,94 @@ class Room3DatabaseCompatibilityTest {
             "SELECT hash || ':' || raw || ':' || nonce FROM raw_transactions",
             "hash:signed-wallet:7",
         )
+    }
+
+    @Test
+    fun walletDatabaseMigration8To9CreatesAssetPriceTables() {
+        verifyLegacyDatabase(
+            WalletDatabase::class.java,
+            "INSERT INTO raw_transactions(hash, chain_id, account, nonce, raw, state, created_at, updated_at) VALUES('hash', 'chain', 'account', '7', 'signed-wallet', 'pending', '2026-09-08T00:00:00Z', '2026-09-08T00:00:00Z')",
+            "SELECT hash || ':' || raw || ':' || nonce FROM raw_transactions",
+            "hash:signed-wallet:7",
+            schemaVersion = 8,
+            migrations = arrayOf(WalletDatabase.MIGRATION_8_9),
+        ) { database ->
+            assertScalar(
+                database,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('asset_price_histories', 'privacy_balance_hourly_deltas')",
+                "2",
+            )
+            assertScalar(
+                database,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('wallet_balance_histories', 'asset_price_sync_states', 'privacy_balance_sync_states')",
+                "0",
+            )
+            runBlocking {
+                val dao = database.assetPriceHistoryDao()
+                val hourly = AssetPriceHistory("asset", GRANULARITY_HOURLY, 100L, "10")
+                val hour6 = AssetPriceHistory("asset", GRANULARITY_HOUR_6, 100L, "10.5")
+                val daily = AssetPriceHistory("asset", GRANULARITY_DAILY, 100L, "11")
+                val weekly = AssetPriceHistory("asset", GRANULARITY_WEEKLY, 100L, "12")
+                val state = AssetPriceSyncState("asset", 100L, 100L, 100L, 100L)
+                dao.saveSyncResult(
+                    assetId = "asset",
+                    clearGranularities = setOf(GRANULARITY_HOURLY),
+                    upsertItems = listOf(hourly),
+                    insertIgnoreItems = listOf(hour6, daily, weekly),
+                    syncState = state,
+                )
+                val laterHourly = hourly.copy(bucketAt = 200L, priceUsd = "13")
+                val updated = state.copy(hourlySyncedTo = 200L)
+                dao.saveSyncResult(
+                    assetId = "asset",
+                    insertIgnoreItems = listOf(laterHourly, daily.copy(priceUsd = "999")),
+                    pruneCutoffs = mapOf(GRANULARITY_HOURLY to 200L),
+                    syncState = updated,
+                )
+                assertEquals(listOf(laterHourly), dao.pricesSince(listOf("asset"), GRANULARITY_HOURLY, 0L))
+                assertEquals(listOf(hour6), dao.pricesSince(listOf("asset"), GRANULARITY_HOUR_6, 0L))
+                assertEquals(listOf(daily), dao.pricesSince(listOf("asset"), GRANULARITY_DAILY, 0L))
+                assertEquals(listOf(weekly), dao.pricesSince(listOf("asset"), GRANULARITY_WEEKLY, 0L))
+                assertEquals(listOf(updated), dao.syncStates(listOf("asset")))
+
+                val historyDao = database.privacyBalanceHistoryDao()
+                val historyState = PrivacyBalanceSyncState(
+                    userId = "user-1",
+                    lastSequence = 10L,
+                    anchorHour = 1000L,
+                    syncedToHour = 2000L,
+                    lastPrunedAt = 2000L,
+                    completed = true,
+                )
+                historyDao.applyPageDeltas(
+                    pageDeltas = mapOf(
+                        ("k-btc" to 0L) to BigDecimal("1.5"),
+                        ("k-btc" to 1000L) to BigDecimal("0.25"),
+                        ("k-btc" to 2000L) to BigDecimal("-0.5"),
+                    ),
+                    state = historyState,
+                )
+                assertEquals(historyState, historyDao.getSyncState("user-1"))
+                assertEquals(3, historyDao.allDeltas().size)
+
+                historyDao.applyReconcileDeltas(
+                    diffs = mapOf("k-btc" to BigDecimal("0.75")),
+                    bucketHour = 2000L,
+                    userId = "user-1",
+                )
+                assertEquals("0.25", historyDao.allDeltas().single { it.bucketHour == 2000L }.deltaAmount)
+
+                historyDao.foldBefore(cutoffHour = 1500L, userId = "user-1", prunedAt = 3000L)
+                val afterFold = historyDao.allDeltas()
+                assertEquals(2, afterFold.size)
+                assertEquals(PrivacyBalanceHourlyDelta("k-btc", 0L, "1.75"), afterFold.single { it.bucketHour == 0L })
+                assertEquals(3000L, historyDao.getSyncState("user-1")?.lastPrunedAt)
+
+                historyDao.clearAll()
+                assertTrue(historyDao.allDeltas().isEmpty())
+                assertEquals(null, historyDao.getSyncState("user-1"))
+            }
+        }
     }
 
     @Test
@@ -151,6 +249,7 @@ class Room3DatabaseCompatibilityTest {
         schemaName: String = databaseClass.name,
         schemaVersion: Int? = null,
         migrations: Array<Migration> = emptyArray(),
+        verify: (T) -> Unit = {},
     ) {
         val schemaDirectory = listOf(File("schemas/googlePlay/$schemaName"), File("app/schemas/googlePlay/$schemaName"))
             .firstOrNull(File::isDirectory)
@@ -194,6 +293,7 @@ class Room3DatabaseCompatibilityTest {
                 assertScalar(database, "PRAGMA user_version", targetVersion.toString())
                 assertScalar(database, "PRAGMA integrity_check", "ok")
                 RoomDatabaseCompat.query(database, "PRAGMA foreign_key_check").use { assertFalse(it.moveToFirst()) }
+                verify(database)
             } finally {
                 database.close()
             }

@@ -1308,4 +1308,11 @@
     <string name="network_fee_independent_of_amount">Las comisiones de red no dependen del importe de la transferencia.</string>
     <string name="mixin_support">Soporte de Mixin</string>
     <string name="real_people_real_support">Personas reales. Soporte real.</string>
+    <string name="wallet_balance_no_data">No hay historial de saldo disponible</string>
+    <string name="This_Week">Esta semana</string>
+    <string name="This_Month">Este mes</string>
+    <string name="This_Year">Este año</string>
+    <string name="Cash">Efectivo</string>
+    <string name="Today_PnL">PnL de hoy</string>
+    <string name="today_pnl_desc">Cambio en el valor total de tus activos desde las 00:00 en tu zona horaria local, incluidas las transferencias entrantes y salientes.</string>
 </resources>

@@ -76,6 +76,7 @@ import one.mixin.android.db.TranscriptMessageDao
 import one.mixin.android.db.UserDao
 import one.mixin.android.db.pending.PendingDatabase
 import one.mixin.android.db.web3.SafeWalletsDao
+import one.mixin.android.db.web3.PrivacyBalanceHistoryDao
 import one.mixin.android.db.web3.WalletOutputDao
 import one.mixin.android.db.web3.Web3AddressDao
 import one.mixin.android.db.web3.Web3ChainDao
@@ -397,6 +398,10 @@ abstract class BaseJob(params: Params) : Job(params) {
     @Inject
     @Transient
     lateinit var web3RawTransactionDao: Web3RawTransactionDao
+
+    @Inject
+    @Transient
+    lateinit var privacyBalanceHistoryDao: PrivacyBalanceHistoryDao
 
     @Inject
     @Transient

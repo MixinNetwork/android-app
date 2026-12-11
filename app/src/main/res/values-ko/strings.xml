@@ -2739,4 +2739,11 @@
     <string name="network_fee_description">네트워크 수수료는 블록체인에서 거래를 처리하고 확인하는 채굴자 또는 검증자에게 지불되는 거래 수수료입니다.</string>
     <string name="network_fee_charged_by">네트워크 수수료는 %1$s 네트워크에서 부과합니다.</string>
     <string name="network_fee_independent_of_amount">네트워크 수수료는 전송 금액과 관계없습니다.</string>
+    <string name="wallet_balance_no_data">잔액 기록이 없습니다</string>
+    <string name="This_Week">이번 주</string>
+    <string name="This_Month">이번 달</string>
+    <string name="This_Year">올해</string>
+    <string name="Cash">현금</string>
+    <string name="Today_PnL">오늘 손익</string>
+    <string name="today_pnl_desc">현지 시간대 00:00 이후 입출금을 포함한 총 자산 가치 변동입니다.</string>
 </resources>

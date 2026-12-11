@@ -2699,4 +2699,11 @@
     <string name="network_fee_description">网络费是区块链处理交易时产生的手续费，用于支付矿工或验证节点处理和确认交易的费用。</string>
     <string name="network_fee_charged_by">网络费由 %1$s 网络收取</string>
     <string name="network_fee_independent_of_amount">网络费与转账金额无关</string>
+    <string name="wallet_balance_no_data">暂无余额历史数据</string>
+    <string name="This_Week">本周</string>
+    <string name="This_Month">本月</string>
+    <string name="This_Year">今年</string>
+    <string name="Cash">现金</string>
+    <string name="Today_PnL">今日盈亏</string>
+    <string name="today_pnl_desc">您的总资产价值相较于所在时区的 00:00 的涨跌幅变化，包含转入与转出。</string>
 </resources>

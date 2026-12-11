@@ -46,16 +46,20 @@ import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshTokensJob
 import one.mixin.android.job.RefreshTopAssetsJob
 import one.mixin.android.job.RefreshUserJob
+import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
 import one.mixin.android.repository.AccountRepository
 import one.mixin.android.repository.CashRepository
 import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.TokenRepository
 import one.mixin.android.repository.UserRepository
+import one.mixin.android.repository.WalletBalanceHistoryRepository
 import one.mixin.android.repository.Web3Repository
+import one.mixin.android.session.Session
 import one.mixin.android.tip.TipBody
 import one.mixin.android.tip.wc.SortOrder
 import one.mixin.android.ui.home.web3.widget.MarketSort
 import one.mixin.android.ui.oldwallet.AssetRepository
+import one.mixin.android.ui.wallet.components.WalletBalanceChartController
 import one.mixin.android.util.SINGLE_DB_THREAD
 import one.mixin.android.vo.SnapshotItem
 import one.mixin.android.vo.User
@@ -79,9 +83,21 @@ internal constructor(
     private val tokenRepository: TokenRepository,
     private val referralRepository: ReferralRepository,
     private val assetRepository: AssetRepository,
+    private val walletBalanceHistoryRepository: WalletBalanceHistoryRepository,
     private val jobManager: MixinJobManager,
     private val pinCipher: PinCipher,
 ) : ViewModel() {
+
+    val balanceChart = WalletBalanceChartController(
+        scope = viewModelScope,
+        historyRepository = walletBalanceHistoryRepository,
+        onScheduleHistorySync = { jobManager.addJobInBackground(SyncPrivacyBalanceHistoryJob()) },
+    )
+
+    suspend fun refreshPrivacyBalanceHistory(): List<Float> {
+        balanceChart.bindPrivacy(Session.getAccountId())
+        return balanceChart.refreshSummary()
+    }
 
     private val _walletsFlow = MutableStateFlow<List<WalletItem>>(emptyList())
     val walletsFlow: StateFlow<List<WalletItem>> = _walletsFlow

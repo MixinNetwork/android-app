@@ -1249,4 +1249,11 @@
     <string name="network_fee_independent_of_amount">Сетевая комиссия не зависит от суммы перевода.</string>
     <string name="mixin_support">Поддержка Mixin</string>
     <string name="real_people_real_support">Живые люди. Настоящая поддержка.</string>
+    <string name="wallet_balance_no_data">История баланса недоступна</string>
+    <string name="This_Week">На этой неделе</string>
+    <string name="This_Month">В этом месяце</string>
+    <string name="This_Year">В этом году</string>
+    <string name="Cash">Наличные</string>
+    <string name="Today_PnL">PnL за сегодня</string>
+    <string name="today_pnl_desc">Изменение общей стоимости ваших активов с 00:00 по местному часовому поясу, включая входящие и исходящие переводы.</string>
 </resources>

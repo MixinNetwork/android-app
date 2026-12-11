@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.ui.home.homeNavigationInset
 import one.mixin.android.ui.home.homeNavigationScroll
+import one.mixin.android.ui.wallet.components.WalletBalanceChartController
 import one.mixin.android.ui.wallet.home.components.BannerPager
 import one.mixin.android.ui.wallet.home.components.ImportSafetyFooter
 import one.mixin.android.ui.wallet.home.components.SupportCard
@@ -30,6 +31,7 @@ import one.mixin.android.ui.wallet.home.components.WalletHomeCard
 fun WalletHomePage(
     state: WalletHomeState,
     callbacks: WalletHomeCallbacks,
+    balanceChart: WalletBalanceChartController? = null,
 ) {
     MixinAppTheme {
         Column(
@@ -62,7 +64,7 @@ fun WalletHomePage(
                     WalletHomeCardType.BANNER -> BannerPager(state, callbacks)
                     WalletHomeCardType.SUPPORT -> SupportCard(callbacks)
                     WalletHomeCardType.ACCOUNTS -> WalletHomeAccountCards(state, callbacks)
-                    else -> WalletHomeCard(card, state, callbacks)
+                    else -> WalletHomeCard(card, state, callbacks, balanceChart)
                 }
                 if (index != state.cards.lastIndex || !state.showImportSafetyFooter) {
                     Spacer(modifier = Modifier.height(10.dp))
