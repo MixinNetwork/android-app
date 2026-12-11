@@ -155,6 +155,7 @@ import one.mixin.android.job.RefreshUserJob
 import one.mixin.android.job.RefreshWeb3Job
 import one.mixin.android.job.RestoreTransactionJob
 import one.mixin.android.job.SyncOutputJob
+import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
 import one.mixin.android.job.TranscriptAttachmentMigrationJob
 import one.mixin.android.repository.AccountRepository
 import one.mixin.android.repository.ReferralRepository
@@ -682,7 +683,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     private fun canShowPendingReferral(): Boolean {
         if (!::binding.isInitialized || isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return false
         if (!Session.checkToken() || !Session.hasSafe() || Session.getAccount()?.hasPin != true) return false
-        if (MixinApplication.get().isAppAuthShown()) return false
+        if (MixinApplication.get().appAuth.isLocked) return false
         if (defaultSharedPreferences.getBoolean(PREF_LOGIN_VERIFY, false) || hasPendingImportMnemonic(this)) return false
         if (findLoginPinGate() != null) return false
         if (supportFragmentManager.findFragmentByTag(CheckRegisterBottomSheetDialogFragment.TAG) != null) return false
@@ -874,6 +875,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             jobManager.addJobInBackground(CleanupMarketJob())
 
             jobManager.addJobInBackground(RefreshWeb3Job())
+            jobManager.addJobInBackground(SyncPrivacyBalanceHistoryJob())
         }
 
     private suspend fun updateSessionIfNeeded() {

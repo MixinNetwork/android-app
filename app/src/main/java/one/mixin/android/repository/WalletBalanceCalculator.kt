@@ -1,0 +1,246 @@
+package one.mixin.android.repository
+
+import one.mixin.android.db.web3.vo.AssetPriceHistory
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
+import one.mixin.android.vo.market.Price
+import java.math.BigDecimal
+import java.math.BigDecimal.ZERO
+import java.math.RoundingMode
+
+enum class BalanceHistoryRange(val label: String, val priceHistoryType: String, val granularity: Int) {
+    D1("1D", "1D", GRANULARITY_HOURLY),
+    W1("1W", "1W", GRANULARITY_HOUR_6),
+    M1("1M", "1M", GRANULARITY_DAILY),
+    Y1("1Y", "1Y", GRANULARITY_WEEKLY),
+}
+
+enum class BalanceChartMode {
+    VALUE,
+    PNL,
+}
+
+enum class WalletAssetCategory {
+    ASSETS,
+    COLLECTIBLES,
+}
+
+data class WalletAssetCategorySummary(
+    val category: WalletAssetCategory,
+    val valueUsd: BigDecimal,
+    val percentage: BigDecimal,
+    val todayChangeUsd: BigDecimal,
+)
+
+data class WalletAssetHolding(
+    val assetId: String,
+    val amount: BigDecimal,
+    val priceUsd: BigDecimal,
+    val changeRatio: BigDecimal?,
+)
+
+data class AssetBalanceSeries(
+    val assetId: String,
+    val liveAmount: BigDecimal,
+    val livePriceUsd: BigDecimal,
+    val sortedDeltas: List<Pair<Long, BigDecimal>>,
+)
+
+data class BalanceHistoryPoint(
+    val timestamp: Long,
+    val valueUsd: BigDecimal,
+)
+
+data class WalletBalanceDetailData(
+    val currentTotalUsd: BigDecimal,
+    val todayChange: Pair<BigDecimal, BigDecimal>?,
+    val valuePoints: List<BalanceHistoryPoint> = emptyList(),
+    val pnlPoints: List<BalanceHistoryPoint> = emptyList(),
+    val categoryBreakdown: List<WalletAssetCategorySummary> = emptyList(),
+)
+
+internal fun balanceChangeWithPercentage(change: BigDecimal, openingValue: BigDecimal?): Pair<BigDecimal, BigDecimal>? =
+    openingValue?.takeIf { it.signum() > 0 }?.let {
+        change to change.movePointRight(2).divide(it, 2, RoundingMode.HALF_UP)
+    }
+
+object WalletBalanceCalculator {
+    private const val HOUR_MILLIS = 60 * 60 * 1000L
+
+    fun totalValueUsd(holdings: List<WalletAssetHolding>): BigDecimal {
+        var total = ZERO
+        for (holding in holdings) {
+            if (holding.amount.signum() <= 0 || holding.priceUsd.signum() <= 0) continue
+            total += holding.amount * holding.priceUsd
+        }
+        return total
+    }
+
+    /**
+     * Computes today's 24h value change and current total in USD:
+     *   value_i = amount_i * price_i
+     *   change_i = value_i - value_i / (1 + r_i)
+     * Assets with r_i == null, r_i == 0, or (1 + r_i) <= 0 contribute 0 to change but still count toward total.
+     */
+    fun todayChange(holdings: List<WalletAssetHolding>): Pair<BigDecimal, BigDecimal> {
+        var change = ZERO
+        var total = ZERO
+        for (holding in holdings) {
+            if (holding.amount.signum() <= 0 || holding.priceUsd.signum() <= 0) continue
+            val value = holding.amount * holding.priceUsd
+            total += value
+            val ratio = holding.changeRatio ?: continue
+            if (ratio.signum() == 0) continue
+            val base = BigDecimal.ONE + ratio
+            if (base.signum() > 0) {
+                change += value - value.divide(base, 8, RoundingMode.HALF_UP)
+            }
+        }
+        return change to total
+    }
+
+    fun todayChangeWithPercentage(change: BigDecimal, total: BigDecimal): Pair<BigDecimal, BigDecimal>? {
+        val opening = total - change
+        if (total.signum() <= 0 || opening.signum() <= 0) return null
+        return change to change.movePointRight(2).divide(opening, 2, RoundingMode.HALF_UP)
+    }
+
+    fun buildCategoryBreakdown(
+        holdingsByCategory: Map<WalletAssetCategory, List<WalletAssetHolding>>,
+    ): List<WalletAssetCategorySummary> {
+        val rawByCategory = WalletAssetCategory.entries.map { category ->
+            val (change, value) = todayChange(holdingsByCategory[category].orEmpty())
+            Triple(category, value, change)
+        }
+        val totalValue = rawByCategory.fold(ZERO) { acc, (_, value, _) -> acc + value }
+        return rawByCategory.map { (category, value, change) ->
+            val percentage = if (totalValue.signum() > 0) {
+                value.movePointRight(2).divide(totalValue, 2, RoundingMode.HALF_UP)
+            } else {
+                ZERO
+            }
+            WalletAssetCategorySummary(
+                category = category,
+                valueUsd = value,
+                percentage = percentage,
+                todayChangeUsd = change,
+            )
+        }
+    }
+
+    fun alignPricesToBuckets(prices: List<Price>, buckets: List<Long>): List<Pair<Long, BigDecimal>> =
+        alignQuotesToBuckets(validQuotes(prices), buckets)
+
+    private fun validQuotes(prices: List<Price>): List<Pair<Long, BigDecimal>> = prices.mapNotNull { quote ->
+        if (quote.unix <= 0L) return@mapNotNull null
+        quote.price.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }?.let { quote.unix to it }
+    }.sortedBy { it.first }
+
+    private fun alignQuotesToBuckets(prices: List<Pair<Long, BigDecimal>>, buckets: List<Long>): List<Pair<Long, BigDecimal>> {
+        var priceIndex = 0
+        return buckets.mapNotNull { bucket ->
+            while (priceIndex < prices.size && prices[priceIndex].first <= bucket) priceIndex++
+            prices.getOrNull(priceIndex - 1)?.let { bucket to it.second }
+        }
+    }
+
+    /**
+     * Returns the peak non-negative holding amount for an asset at or after [windowStart].
+     */
+    fun peakAmountInWindow(
+        sortedDeltas: List<Pair<Long, BigDecimal>>,
+        liveAmount: BigDecimal,
+        windowStart: Long,
+    ): BigDecimal {
+        var running = ZERO
+        var peak = liveAmount.coerceAtLeast(ZERO)
+        var deltaIdx = 0
+        while (deltaIdx < sortedDeltas.size && sortedDeltas[deltaIdx].first <= windowStart) {
+            running += sortedDeltas[deltaIdx].second
+            deltaIdx++
+        }
+        if (running > peak) peak = running
+        while (deltaIdx < sortedDeltas.size) {
+            running += sortedDeltas[deltaIdx].second
+            if (running > peak) peak = running
+            deltaIdx++
+        }
+        return peak
+    }
+
+    /**
+     * Computes historical portfolio values and cumulative price-only PnL from hourly UTXO deltas
+     * and historical asset prices:
+     *   value(t_k) = Σ_i amount_i(floorToHour(t_k)) * price_i(t_k)
+     *   pnl(t_k)   = pnl(t_{k-1}) + Σ_i amount_i(t_{k-1}) * (price_i(t_k) - price_i(t_{k-1}))
+     * Deposits and withdrawals change value(t_k) without fabricating gains or losses in pnl(t_k).
+     */
+    fun computeValueAndPnlSeries(
+        assets: List<AssetBalanceSeries>,
+        storedPricesByAsset: Map<String, List<AssetPriceHistory>>,
+        timestamps: List<Long>,
+        endTime: Long,
+    ): Pair<List<BalanceHistoryPoint>, List<BalanceHistoryPoint>> {
+        if (assets.isEmpty() || timestamps.size < 2) return emptyList<BalanceHistoryPoint>() to emptyList()
+        require(timestamps.last() == endTime && (1..timestamps.lastIndex).all { timestamps[it - 1] < timestamps[it] })
+
+        val values = Array(timestamps.size) { ZERO }
+        val pnls = Array(timestamps.size) { ZERO }
+
+        for (asset in assets) {
+            val history = storedPricesByAsset[asset.assetId].orEmpty().mapNotNull { row ->
+                row.priceUsd.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }?.let { row.bucketAt to it }
+            }.sortedBy { it.first }
+            val livePrice = asset.livePriceUsd.takeIf { it.signum() > 0 }
+            if (history.isEmpty() && livePrice == null) continue
+
+            val deltas = asset.sortedDeltas
+            var deltaIdx = 0
+            var runningAmount = ZERO
+            var priceIdx = 0
+            var prevPrice: BigDecimal? = null
+            var prevAmount = ZERO
+            var cumulativeAssetPnl = ZERO
+
+            for (index in timestamps.indices) {
+                val time = timestamps[index]
+                val sampleHour = Math.floorDiv(time, HOUR_MILLIS) * HOUR_MILLIS
+                while (deltaIdx < deltas.size && deltas[deltaIdx].first <= sampleHour) {
+                    runningAmount += deltas[deltaIdx].second
+                    deltaIdx++
+                }
+                val amountAtTime = if (time == endTime) {
+                    asset.liveAmount.coerceAtLeast(ZERO)
+                } else {
+                    runningAmount.coerceAtLeast(ZERO)
+                }
+
+                val priceAtTime = when {
+                    time == endTime && livePrice != null -> livePrice
+                    history.isNotEmpty() -> {
+                        while (priceIdx < history.lastIndex && history[priceIdx + 1].first <= time) {
+                            priceIdx++
+                        }
+                        history[priceIdx].second
+                    }
+                    else -> livePrice
+                }
+
+                if (index > 0 && prevPrice != null && priceAtTime != null && prevAmount.signum() > 0) {
+                    cumulativeAssetPnl += prevAmount * (priceAtTime - prevPrice)
+                }
+                if (priceAtTime != null && amountAtTime.signum() > 0) {
+                    values[index] += amountAtTime * priceAtTime
+                }
+                pnls[index] += cumulativeAssetPnl
+                prevPrice = priceAtTime
+                prevAmount = amountAtTime
+            }
+        }
+
+        return timestamps.mapIndexed { index, time -> BalanceHistoryPoint(time, values[index]) } to
+            timestamps.mapIndexed { index, time -> BalanceHistoryPoint(time, pnls[index]) }
+    }
+}

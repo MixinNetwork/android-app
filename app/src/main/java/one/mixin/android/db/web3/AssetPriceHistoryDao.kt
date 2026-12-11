@@ -1,0 +1,58 @@
+package one.mixin.android.db.web3
+
+import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
+import androidx.room3.Query
+import androidx.room3.Transaction
+import one.mixin.android.db.BaseDao
+import one.mixin.android.db.web3.vo.AssetPriceHistory
+import one.mixin.android.db.web3.vo.AssetPriceSyncState
+
+@Dao
+interface AssetPriceHistoryDao : BaseDao<AssetPriceHistory> {
+    @Query("SELECT * FROM asset_price_sync_states WHERE asset_id IN (:assetIds)")
+    suspend fun syncStates(assetIds: List<String>): List<AssetPriceSyncState>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncState(state: AssetPriceSyncState)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnoreListSuspend(items: List<AssetPriceHistory>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    override suspend fun upsertList(obj: List<AssetPriceHistory>)
+
+    @Query("SELECT * FROM asset_price_histories WHERE asset_id IN (:assetIds) AND granularity = :granularity AND bucket_at >= :fromBucket ORDER BY bucket_at ASC")
+    suspend fun pricesSince(assetIds: List<String>, granularity: Int, fromBucket: Long): List<AssetPriceHistory>
+
+    @Query("DELETE FROM asset_price_histories WHERE asset_id = :assetId AND granularity = :granularity AND bucket_at < :cutoffBucket")
+    suspend fun pruneBefore(assetId: String, granularity: Int, cutoffBucket: Long)
+
+    @Query("DELETE FROM asset_price_histories WHERE asset_id = :assetId AND granularity = :granularity")
+    suspend fun clearGranularity(assetId: String, granularity: Int)
+
+    @Transaction
+    suspend fun saveSyncResult(
+        assetId: String,
+        clearGranularities: Set<Int> = emptySet(),
+        upsertItems: List<AssetPriceHistory> = emptyList(),
+        insertIgnoreItems: List<AssetPriceHistory> = emptyList(),
+        pruneCutoffs: Map<Int, Long> = emptyMap(),
+        syncState: AssetPriceSyncState,
+    ) {
+        for (granularity in clearGranularities) {
+            clearGranularity(assetId, granularity)
+        }
+        if (insertIgnoreItems.isNotEmpty()) {
+            insertIgnoreListSuspend(insertIgnoreItems)
+        }
+        if (upsertItems.isNotEmpty()) {
+            upsertList(upsertItems)
+        }
+        for ((granularity, cutoff) in pruneCutoffs) {
+            pruneBefore(assetId, granularity, cutoff)
+        }
+        upsertSyncState(syncState)
+    }
+}
