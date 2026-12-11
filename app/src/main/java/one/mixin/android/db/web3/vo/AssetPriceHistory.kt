@@ -19,6 +19,7 @@ data class AssetPriceHistory(
         const val GRANULARITY_HOUR_6 = 2
         const val GRANULARITY_DAILY = 3
         const val GRANULARITY_WEEKLY = 4
+        const val GRANULARITY_ALL = 5
     }
 }
 
@@ -28,6 +29,7 @@ data class AssetPriceSyncState(
     val hour6SyncedTo: Long,
     val dailySyncedTo: Long,
     val weeklySyncedTo: Long,
+    val allSyncedTo: Long = 0L,
 )
 
 data class AssetBalance(

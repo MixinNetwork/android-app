@@ -8,7 +8,6 @@ import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.ServerErrorException
 import one.mixin.android.db.web3.vo.OutputAmount
 import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
-import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
 import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
 import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
@@ -39,8 +38,6 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
 
         const val HOUR_MILLIS = 60 * 60 * 1000L
         const val DAY_MILLIS = 24 * HOUR_MILLIS
-        const val WINDOW_DAYS = 365L
-        const val WINDOW_MILLIS = WINDOW_DAYS * DAY_MILLIS
 
         private const val PAGE_LIMIT = 500
         private const val MAX_RATE_LIMIT_RETRIES = 5
@@ -51,8 +48,7 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         internal fun floorToHour(timeMillis: Long): Long =
             Math.floorDiv(timeMillis, HOUR_MILLIS) * HOUR_MILLIS
 
-        internal fun bucketForTime(timeMillis: Long, windowStart: Long): Long =
-            if (timeMillis < windowStart) BASELINE_BUCKET else floorToHour(timeMillis)
+        internal fun bucketForTime(timeMillis: Long): Long = floorToHour(timeMillis)
 
         internal fun parseValidTimestamp(raw: String?): Long? {
             val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -63,7 +59,6 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         internal fun accumulateOutputDeltas(
             outputs: List<Output>,
             lastSequence: Long,
-            windowStart: Long,
         ): Pair<Map<Pair<String, Long>, BigDecimal>, Set<String>> {
             val deltas = linkedMapOf<Pair<String, Long>, BigDecimal>()
             val touchedKernelAssets = linkedSetOf<String>()
@@ -72,7 +67,7 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
                 if (output.sequence <= lastSequence) continue
                 val amount = output.amount.toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: continue
                 val createdMs = parseValidTimestamp(output.createdAt) ?: continue
-                val createdBucket = bucketForTime(createdMs, windowStart)
+                val createdBucket = bucketForTime(createdMs)
 
                 val spentMs = parseValidTimestamp(output.spentAt)
                 val signedMs = parseValidTimestamp(output.signedAt)
@@ -85,9 +80,8 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
                         ?: signedMs
                         ?: parseValidTimestamp(output.updatedAt)
                         ?: createdMs
-                    val spentBucket = bucketForTime(effectiveSpentMs, windowStart)
-                    // Outputs both created and spent before windowStart (both -> BASELINE_BUCKET)
-                    // or within the same UTC hour net to zero.
+                    val spentBucket = bucketForTime(effectiveSpentMs)
+                    // Outputs created and spent within the same UTC hour net to zero.
                     if (createdBucket == spentBucket) continue
                     addDelta(deltas, output.asset, createdBucket, amount)
                     addDelta(deltas, output.asset, spentBucket, amount.negate())
@@ -151,22 +145,24 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         val startElapsedMs = SystemClock.elapsedRealtime()
         val now = System.currentTimeMillis()
         val currentHour = floorToHour(now)
-        val rollingWindowStart = currentHour - WINDOW_MILLIS
-
-        val existing = privacyBalanceHistoryDao.getSyncState(userId)
+        var existing = privacyBalanceHistoryDao.getSyncState(userId)
+        // Reset earlier 1-year windowed dev state so full UTXO history is backfilled.
+        if (existing != null && existing.anchorHour > 0L) {
+            privacyBalanceHistoryDao.clearAll()
+            existing = null
+        }
         val wasAlreadyCompleted = existing?.completed == true
         var state = existing ?: PrivacyBalanceSyncState(
             userId = userId,
             lastSequence = -1L,
-            anchorHour = rollingWindowStart,
+            anchorHour = 0L,
             syncedToHour = 0L,
-            lastPrunedAt = now,
+            lastPrunedAt = 0L,
             completed = false,
         )
         val mode = if (wasAlreadyCompleted) "incremental" else "init"
         Timber.i("$TAG start mode=$mode startSequence=${state.lastSequence}")
 
-        val effectiveWindowStart = if (wasAlreadyCompleted) rollingWindowStart else state.anchorHour
         val members = buildHashMembers(listOf(userId))
         val touchedKernelAssets = linkedSetOf<String>()
         var changed = false
@@ -194,7 +190,6 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
             val (pageDeltas, pageAssets) = accumulateOutputDeltas(
                 outputs = rawOutputs,
                 lastSequence = state.lastSequence,
-                windowStart = effectiveWindowStart,
             )
             touchedKernelAssets.addAll(pageAssets)
             totalPageDeltas += pageDeltas.size
@@ -242,11 +237,6 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
                 changed = true
             }
             state = state.copy(syncedToHour = currentHour)
-        }
-
-        // Slide the 1-year window forward once per day by folding older buckets into baseline (bucket_hour = 0).
-        if (state.completed && now - state.lastPrunedAt >= DAY_MILLIS) {
-            privacyBalanceHistoryDao.foldBefore(rollingWindowStart, userId, now)
         }
 
         val totalElapsedMs = SystemClock.elapsedRealtime() - startElapsedMs

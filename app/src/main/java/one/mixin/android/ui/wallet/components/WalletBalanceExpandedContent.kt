@@ -78,18 +78,18 @@ private fun periodLabel(range: BalanceHistoryRange): String = stringResource(
         BalanceHistoryRange.W1 -> R.string.This_Week
         BalanceHistoryRange.M1 -> R.string.This_Month
         BalanceHistoryRange.Y1 -> R.string.This_Year
+        BalanceHistoryRange.ALL -> R.string.All
     },
 )
 
 @Composable
-private fun rangeLabel(range: BalanceHistoryRange): String = stringResource(
-    when (range) {
-        BalanceHistoryRange.D1 -> R.string.wallet_balance_range_1d
-        BalanceHistoryRange.W1 -> R.string.wallet_balance_range_1w
-        BalanceHistoryRange.M1 -> R.string.wallet_balance_range_1m
-        BalanceHistoryRange.Y1 -> R.string.wallet_balance_range_1y
-    },
-)
+private fun rangeLabel(range: BalanceHistoryRange): String = when (range) {
+    BalanceHistoryRange.D1 -> stringResource(R.string.wallet_balance_range_1d)
+    BalanceHistoryRange.W1 -> stringResource(R.string.wallet_balance_range_1w)
+    BalanceHistoryRange.M1 -> stringResource(R.string.wallet_balance_range_1m)
+    BalanceHistoryRange.Y1 -> stringResource(R.string.wallet_balance_range_1y)
+    BalanceHistoryRange.ALL -> stringResource(R.string.All).uppercase()
+}
 
 @Composable
 internal fun balanceHeaderInfo(state: WalletBalanceChartState, highlightedIndex: Int): BalanceHeaderInfo {

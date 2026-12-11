@@ -14,6 +14,7 @@ import one.mixin.android.db.web3.AssetPriceHistoryDao
 import one.mixin.android.db.web3.PrivacyBalanceHistoryDao
 import one.mixin.android.db.web3.vo.AssetBalance
 import one.mixin.android.db.web3.vo.AssetPriceHistory
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_ALL
 import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
 import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
 import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
@@ -61,6 +62,7 @@ class WalletBalanceHistoryRepository internal constructor(
         const val HOUR_6_MAX_BUCKETS = 28
         const val DAILY_MAX_BUCKETS = 30
         const val WEEKLY_MAX_BUCKETS = 52
+        const val ALL_MAX_BUCKETS = 52
 
         private const val PRICE_FETCH_PARALLELISM = 4
         private const val SQLITE_BIND_CHUNK_SIZE = 500
@@ -90,12 +92,20 @@ class WalletBalanceHistoryRepository internal constructor(
             maxBuckets = WEEKLY_MAX_BUCKETS,
             apiType = BalanceHistoryRange.Y1.priceHistoryType,
         )
+        private val allSpec = GranularitySpec(
+            granularity = GRANULARITY_ALL,
+            bucketMillis = WEEK_MILLIS,
+            maxBuckets = ALL_MAX_BUCKETS,
+            apiType = BalanceHistoryRange.ALL.priceHistoryType,
+            pruneWindow = false,
+        )
 
         private val granularityMutexes = mapOf(
             GRANULARITY_HOURLY to Mutex(),
             GRANULARITY_HOUR_6 to Mutex(),
             GRANULARITY_DAILY to Mutex(),
             GRANULARITY_WEEKLY to Mutex(),
+            GRANULARITY_ALL to Mutex(),
         )
         private val syncStateMutex = Mutex()
         private val priceFetchPermits = Semaphore(PRICE_FETCH_PARALLELISM)
@@ -109,6 +119,7 @@ class WalletBalanceHistoryRepository internal constructor(
         val bucketMillis: Long,
         val maxBuckets: Int,
         val apiType: String,
+        val pruneWindow: Boolean = true,
     ) {
         fun lastBucket(now: Long): Long = bucketStart(now, bucketMillis)
         fun windowStart(lastBucket: Long): Long = lastBucket - (maxBuckets - 1) * bucketMillis
@@ -119,6 +130,23 @@ class WalletBalanceHistoryRepository internal constructor(
         BalanceHistoryRange.W1 -> hour6Spec
         BalanceHistoryRange.M1 -> dailySpec
         BalanceHistoryRange.Y1 -> weeklySpec
+        BalanceHistoryRange.ALL -> allSpec
+    }
+
+    private fun resolveWindowStart(
+        spec: GranularitySpec,
+        assets: List<AssetBalanceSeries>,
+        lastBucket: Long,
+    ): Long {
+        if (spec.pruneWindow) return spec.windowStart(lastBucket)
+        val earliest = assets
+            .asSequence()
+            .flatMap { it.sortedDeltas.asSequence() }
+            .map { it.first }
+            .filter { it > 0L }
+            .minOrNull()
+            ?: return weeklySpec.windowStart(lastBucket)
+        return bucketStart(earliest, spec.bucketMillis).coerceAtMost(lastBucket)
     }
 
     /**
@@ -192,7 +220,7 @@ class WalletBalanceHistoryRepository internal constructor(
         return granularityMutexes.getValue(spec.granularity).withLock {
             val now = clock()
             val lastBucket = spec.lastBucket(now)
-            val windowStart = spec.windowStart(lastBucket)
+            val windowStart = resolveWindowStart(spec, assets, lastBucket)
             val tracked = assets.mapNotNull { asset ->
                 val peakValue = trackedPeakValueUsd(asset, windowStart) ?: return@mapNotNull null
                 asset to peakValue
@@ -207,7 +235,7 @@ class WalletBalanceHistoryRepository internal constructor(
             if (pending.isEmpty()) return@withLock false
 
             syncAssets(pending) { asset ->
-                syncAssetForSpec(asset, spec, now, states[asset.assetId], forceRefresh)
+                syncAssetForSpec(asset, spec, now, windowStart, states[asset.assetId], forceRefresh)
             }
         }
     }
@@ -270,7 +298,7 @@ class WalletBalanceHistoryRepository internal constructor(
         val spec = specFor(range)
         val now = clock()
         val lastBucket = spec.lastBucket(now)
-        val windowStart = spec.windowStart(lastBucket)
+        val windowStart = resolveWindowStart(spec, assets, lastBucket)
         val trackedAssetIds = assets
             .filter { trackedPeakValueUsd(it, windowStart) != null }
             .map { it.assetId }
@@ -292,7 +320,7 @@ class WalletBalanceHistoryRepository internal constructor(
         }
 
         val gridBuckets = buildBuckets(windowStart, lastBucket, spec.bucketMillis)
-        val timestamps = chartTimestamps(gridBuckets, now, spec.maxBuckets)
+        val timestamps = chartTimestamps(gridBuckets, now, spec.maxBuckets, downsample = !spec.pruneWindow)
         return WalletBalanceCalculator.computeValueAndPnlSeries(
             assets = assets,
             storedPricesByAsset = prices.groupBy { it.assetId },
@@ -305,12 +333,12 @@ class WalletBalanceHistoryRepository internal constructor(
         asset: AssetBalanceSeries,
         spec: GranularitySpec,
         now: Long,
+        windowStart: Long,
         initialState: AssetPriceSyncState?,
         forceRefresh: Boolean,
     ): Boolean {
         val assetId = asset.assetId
         val lastBucket = spec.lastBucket(now)
-        val windowStart = spec.windowStart(lastBucket)
         val syncedTo = initialState?.syncedTo(spec.granularity) ?: 0L
 
         if (spec.granularity == GRANULARITY_HOURLY &&
@@ -341,9 +369,9 @@ class WalletBalanceHistoryRepository internal constructor(
             val pruneCutoffs = mutableMapOf<Int, Long>()
             var nextState = latest
 
-            fun applyGranularity(targetSpec: GranularitySpec, force: Boolean) {
+            fun applyGranularity(targetSpec: GranularitySpec, targetWindowStart: Long, force: Boolean) {
                 val targetLast = targetSpec.lastBucket(now)
-                val targetStart = targetSpec.windowStart(targetLast)
+                val targetStart = targetWindowStart
                 val currentLast = targetSpec.lastBucket(clock())
                 val prevSynced = nextState.syncedTo(targetSpec.granularity)
                 val targetRolledBack = prevSynced > currentLast
@@ -369,18 +397,19 @@ class WalletBalanceHistoryRepository internal constructor(
                 } else {
                     insertIgnoreItems.addAll(rows)
                 }
-                pruneCutoffs[targetSpec.granularity] = targetStart
+                if (targetSpec.pruneWindow) {
+                    pruneCutoffs[targetSpec.granularity] = targetStart
+                }
                 nextState = nextState.withSyncedTo(targetSpec.granularity, targetLast)
             }
 
-            applyGranularity(spec, force = forceRefresh)
+            applyGranularity(spec, targetWindowStart = windowStart, force = forceRefresh)
             if (apiType == BalanceHistoryRange.W1.priceHistoryType && spec.granularity != GRANULARITY_HOURLY) {
-                applyGranularity(hourlySpec, force = false)
+                applyGranularity(hourlySpec, targetWindowStart = hourlySpec.windowStart(hourlySpec.lastBucket(now)), force = false)
             }
             if (apiType == BalanceHistoryRange.Y1.priceHistoryType && spec.granularity != GRANULARITY_DAILY) {
-                applyGranularity(dailySpec, force = false)
+                applyGranularity(dailySpec, targetWindowStart = dailySpec.windowStart(dailySpec.lastBucket(now)), force = false)
             }
-
             if (clearGranularities.isEmpty() &&
                 upsertItems.isEmpty() &&
                 insertIgnoreItems.isEmpty() &&
@@ -418,12 +447,14 @@ class WalletBalanceHistoryRepository internal constructor(
             var nextState = latest.copy(hourlySyncedTo = lastHour)
 
             // Promote the live boundary price to coarser granularities only when contiguous.
-            for (coarser in listOf(hour6Spec, dailySpec, weeklySpec)) {
+            for (coarser in listOf(hour6Spec, dailySpec, weeklySpec, allSpec)) {
                 if (lastHour % coarser.bucketMillis == 0L &&
                     latest.syncedTo(coarser.granularity) == lastHour - coarser.bucketMillis
                 ) {
                     insertIgnoreItems.add(AssetPriceHistory(assetId, coarser.granularity, lastHour, priceText))
-                    pruneCutoffs[coarser.granularity] = coarser.windowStart(lastHour)
+                    if (coarser.pruneWindow) {
+                        pruneCutoffs[coarser.granularity] = coarser.windowStart(lastHour)
+                    }
                     nextState = nextState.withSyncedTo(coarser.granularity, lastHour)
                 }
             }
@@ -543,13 +574,14 @@ class WalletBalanceHistoryRepository internal constructor(
             assetPriceHistoryDao.pricesSince(chunk, granularity, fromBucket)
         }
 
-    private fun emptySyncState(assetId: String) = AssetPriceSyncState(assetId, 0L, 0L, 0L, 0L)
+    private fun emptySyncState(assetId: String) = AssetPriceSyncState(assetId, 0L, 0L, 0L, 0L, 0L)
 
     private fun AssetPriceSyncState.syncedTo(granularity: Int): Long = when (granularity) {
         GRANULARITY_HOURLY -> hourlySyncedTo
         GRANULARITY_HOUR_6 -> hour6SyncedTo
         GRANULARITY_DAILY -> dailySyncedTo
         GRANULARITY_WEEKLY -> weeklySyncedTo
+        GRANULARITY_ALL -> allSyncedTo
         else -> 0L
     }
 
@@ -559,17 +591,28 @@ class WalletBalanceHistoryRepository internal constructor(
             GRANULARITY_HOUR_6 -> copy(hour6SyncedTo = syncedTo)
             GRANULARITY_DAILY -> copy(dailySyncedTo = syncedTo)
             GRANULARITY_WEEKLY -> copy(weeklySyncedTo = syncedTo)
+            GRANULARITY_ALL -> copy(allSyncedTo = syncedTo)
             else -> this
         }
 
-    private fun chartTimestamps(buckets: List<Long>, now: Long, maxBuckets: Int): List<Long> {
-        val historical = buckets
+    private fun chartTimestamps(
+        buckets: List<Long>,
+        now: Long,
+        maxBuckets: Int,
+        downsample: Boolean = false,
+    ): List<Long> {
+        val ordered = buckets
             .asSequence()
             .filter { it < now }
             .distinct()
             .sorted()
             .toList()
-            .takeLast(maxBuckets)
+        val historical = if (downsample && ordered.size > maxBuckets && maxBuckets >= 2) {
+            val lastIdx = ordered.lastIndex
+            List(maxBuckets) { i -> ordered[i * lastIdx / (maxBuckets - 1)] }.distinct()
+        } else {
+            ordered.takeLast(maxBuckets)
+        }
         return historical + now
     }
 

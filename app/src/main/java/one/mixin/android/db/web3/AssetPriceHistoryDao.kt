@@ -80,19 +80,20 @@ interface AssetPriceHistoryDao : BaseDao<AssetPriceHistory> {
         private fun syncStateKey(assetId: String): String = "$SYNC_STATE_KEY_PREFIX$assetId"
 
         private fun encodeSyncState(state: AssetPriceSyncState): String =
-            "${state.hourlySyncedTo},${state.hour6SyncedTo},${state.dailySyncedTo},${state.weeklySyncedTo}"
+            "${state.hourlySyncedTo},${state.hour6SyncedTo},${state.dailySyncedTo},${state.weeklySyncedTo},${state.allSyncedTo}"
 
         private fun decodeSyncState(property: Property): AssetPriceSyncState? {
             if (!property.key.startsWith(SYNC_STATE_KEY_PREFIX)) return null
             val assetId = property.key.removePrefix(SYNC_STATE_KEY_PREFIX)
             val parts = property.value.split(',')
-            if (parts.size != 4) return null
+            if (parts.size != 4 && parts.size != 5) return null
             return AssetPriceSyncState(
                 assetId = assetId,
                 hourlySyncedTo = parts[0].toLongOrNull() ?: return null,
                 hour6SyncedTo = parts[1].toLongOrNull() ?: return null,
                 dailySyncedTo = parts[2].toLongOrNull() ?: return null,
                 weeklySyncedTo = parts[3].toLongOrNull() ?: return null,
+                allSyncedTo = if (parts.size == 5) parts[4].toLongOrNull() ?: return null else 0L,
             )
         }
     }

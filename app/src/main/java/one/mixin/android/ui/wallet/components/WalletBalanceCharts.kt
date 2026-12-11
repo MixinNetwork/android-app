@@ -280,7 +280,7 @@ internal fun formatBalanceTime(timestamp: Long, range: BalanceHistoryRange, tick
         BalanceHistoryRange.D1 -> "Hm"
         BalanceHistoryRange.W1 -> if (tick) "Md" else "MMMd Hm"
         BalanceHistoryRange.M1 -> if (tick) "Md" else "yMMMd"
-        BalanceHistoryRange.Y1 -> if (tick) "yM" else "yMMMd"
+        BalanceHistoryRange.Y1, BalanceHistoryRange.ALL -> if (tick) "yM" else "yMMMd"
     }
     val locale = Locale.getDefault()
     return SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(Date(timestamp))

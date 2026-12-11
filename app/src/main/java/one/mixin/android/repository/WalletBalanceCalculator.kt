@@ -1,6 +1,7 @@
 package one.mixin.android.repository
 
 import one.mixin.android.db.web3.vo.AssetPriceHistory
+import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_ALL
 import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
 import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
 import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
@@ -15,6 +16,7 @@ enum class BalanceHistoryRange(val label: String, val priceHistoryType: String, 
     W1("1W", "1W", GRANULARITY_HOUR_6),
     M1("1M", "1M", GRANULARITY_DAILY),
     Y1("1Y", "1Y", GRANULARITY_WEEKLY),
+    ALL("ALL", "ALL", GRANULARITY_ALL),
 }
 
 enum class BalanceChartMode {
