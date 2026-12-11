@@ -3,17 +3,18 @@ package one.mixin.android.widget.bubble
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Rect
 import android.view.View
 import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.ColorInt
+import androidx.annotation.DrawableRes
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.content.ContextCompat
 import androidx.core.widget.ImageViewCompat
 import androidx.core.widget.TextViewCompat
 import one.mixin.android.Constants.Colors.LINK_COLOR
+import kotlin.math.roundToInt
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.extension.colorFromAttribute
@@ -22,6 +23,10 @@ import one.mixin.android.widget.WaveformView
 import one.mixin.android.widget.linktext.AutoLinkTextView
 
 object ChatBubbleStyle {
+    private const val NINE_PATCH_NON_TAIL_DP = 1.25f
+    private const val NINE_PATCH_TAIL_DP = 7.5f
+    private const val NINE_PATCH_BOTTOM_SHADOW_DP = 2f
+
     @ColorInt
     fun resolveFillColor(
         context: Context,
@@ -36,6 +41,55 @@ object ChatBubbleStyle {
         return ContextCompat.getColor(context, colorRes)
     }
 
+    @DrawableRes
+    fun resolveBubbleDrawableRes(
+        isMe: Boolean,
+        isLast: Boolean,
+        isNightMode: Boolean,
+        padding: BubblePadding = BubblePadding.TEXT,
+        useBrandFill: Boolean = isMe,
+    ): Int {
+        val useReplyPatch = padding == BubblePadding.COMPACT || padding == BubblePadding.NONE
+        return when {
+            isMe && useBrandFill && useReplyPatch -> when {
+                isLast && isNightMode -> R.drawable.chat_bubble_reply_me_last_night
+                isLast -> R.drawable.chat_bubble_reply_me_last
+                isNightMode -> R.drawable.chat_bubble_reply_me_night
+                else -> R.drawable.chat_bubble_reply_me
+            }
+            isMe && !useBrandFill && useReplyPatch -> when {
+                isLast && isNightMode -> R.drawable.chat_bubble_reply_me_white_last_night
+                isLast -> R.drawable.chat_bubble_reply_me_white_last
+                isNightMode -> R.drawable.chat_bubble_reply_me_white_night
+                else -> R.drawable.chat_bubble_reply_me_white
+            }
+            !isMe && useReplyPatch -> when {
+                isLast && isNightMode -> R.drawable.chat_bubble_reply_other_last_night
+                isLast -> R.drawable.chat_bubble_reply_other_last
+                isNightMode -> R.drawable.chat_bubble_reply_other_night
+                else -> R.drawable.chat_bubble_reply_other
+            }
+            isMe && useBrandFill -> when {
+                isLast && isNightMode -> R.drawable.chat_bubble_me_last_night
+                isLast -> R.drawable.chat_bubble_me_last
+                isNightMode -> R.drawable.chat_bubble_me_night
+                else -> R.drawable.chat_bubble_me
+            }
+            isMe -> when {
+                isLast && isNightMode -> R.drawable.bill_bubble_me_last_night
+                isLast -> R.drawable.bill_bubble_me_last
+                isNightMode -> R.drawable.bill_bubble_me_night
+                else -> R.drawable.bill_bubble_me
+            }
+            else -> when {
+                isLast && isNightMode -> R.drawable.chat_bubble_other_last_night
+                isLast -> R.drawable.chat_bubble_other_last
+                isNightMode -> R.drawable.chat_bubble_other_night
+                else -> R.drawable.chat_bubble_other
+            }
+        }
+    }
+
     fun applyBubbleBackground(
         view: View,
         isMe: Boolean,
@@ -46,42 +100,33 @@ object ChatBubbleStyle {
         useBrandFill: Boolean = isMe,
         reserveTailSpace: Boolean = true,
     ) {
-        val fillColor = resolveFillColor(view.context, isNightMode, useBrandFill)
-        val existing = view.background as? BubbleDrawable
-        if (existing != null) {
-            val directionChanged = existing.layoutDirection != view.layoutDirection
-            if (directionChanged) {
-                existing.layoutDirection = view.layoutDirection
-            }
-            val paddingChanged = existing.update(
-                isMe = isMe,
-                hasTail = isLast,
-                fillColor = fillColor,
-                corners = corners,
-                paddingStyle = padding,
-                reserveTailSpace = reserveTailSpace,
-            )
-            if (paddingChanged || directionChanged) {
-                val rect = Rect()
-                existing.getPadding(rect)
-                view.setPadding(rect.left, rect.top, rect.right, rect.bottom)
-                view.requestLayout()
-            }
-            return
-        }
-        val drawable = BubbleDrawable(
-            context = view.context,
+        val resId = resolveBubbleDrawableRes(
             isMe = isMe,
-            hasTail = isLast,
-            fillColor = fillColor,
-            corners = corners,
-            paddingStyle = padding,
-            reserveTailSpace = reserveTailSpace,
+            isLast = isLast,
+            isNightMode = isNightMode,
+            padding = padding,
+            useBrandFill = useBrandFill,
         )
-        drawable.layoutDirection = view.layoutDirection
+        val drawable = AppCompatResources.getDrawable(view.context, resId)?.mutate()?.apply {
+            isAutoMirrored = true
+        }
         view.background = drawable
         if (padding == BubblePadding.NONE) {
             view.setPadding(0, 0, 0, 0)
+            return
+        }
+        val density = view.context.resources.displayMetrics.density
+        val nonTail = (NINE_PATCH_NON_TAIL_DP * density).roundToInt()
+        val tail = if (reserveTailSpace) (NINE_PATCH_TAIL_DP * density).roundToInt() else nonTail
+        val horiz = (padding.contentHorizontalDp * density).roundToInt()
+        val top = (padding.contentTopDp * density).roundToInt()
+        val bottom = ((NINE_PATCH_BOTTOM_SHADOW_DP + padding.contentBottomDp) * density).roundToInt()
+        val isRtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val tailOnRight = if (isRtl) !isMe else isMe
+        if (tailOnRight) {
+            view.setPadding(nonTail + horiz, top, tail + horiz, bottom)
+        } else {
+            view.setPadding(tail + horiz, top, nonTail + horiz, bottom)
         }
     }
 

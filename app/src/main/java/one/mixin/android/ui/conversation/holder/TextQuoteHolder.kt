@@ -64,7 +64,7 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) :
                 view = binding.chatContentLayout,
                 isMe = isMe,
                 isLast = isLast,
-                padding = BubblePadding.QUOTE,
+                padding = BubblePadding.COMPACT,
                 useBrandFill = isMe,
             )
         }

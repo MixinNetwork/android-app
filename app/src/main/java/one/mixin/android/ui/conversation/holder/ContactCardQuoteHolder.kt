@@ -38,7 +38,7 @@ class ContactCardQuoteHolder constructor(val binding: ItemChatContactCardQuoteBi
                 view = binding.chatLayout,
                 isMe = isMe,
                 isLast = isLast,
-                padding = BubblePadding.QUOTE,
+                padding = BubblePadding.COMPACT,
                 useBrandFill = isMe,
             )
         }

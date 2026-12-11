@@ -2,7 +2,6 @@ package one.mixin.android.widget
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
@@ -11,9 +10,6 @@ import android.util.AttributeSet
 import androidx.annotation.DrawableRes
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.collection.ArrayMap
-import one.mixin.android.widget.bubble.BubbleCorners
-import one.mixin.android.widget.bubble.BubbleDrawable
-import one.mixin.android.widget.bubble.BubblePadding
 
 class PorterShapeImageView : PorterImageView {
     private var shape: Drawable? = null
@@ -56,48 +52,6 @@ class PorterShapeImageView : PorterImageView {
     fun setShape(drawable: Drawable) {
         this.shape = drawable
         super.createMaskCanvas()
-    }
-
-    fun setBubbleMask(
-        isMe: Boolean,
-        isLast: Boolean,
-        corners: BubbleCorners = BubbleCorners.ALL,
-        reserveTailSpace: Boolean = true,
-    ) {
-        val existing = shape as? BubbleDrawable
-        if (existing != null) {
-            val directionChanged = existing.layoutDirection != layoutDirection
-            if (directionChanged) {
-                existing.layoutDirection = layoutDirection
-            }
-            val changed = existing.isMe != isMe ||
-                existing.hasTail != isLast ||
-                existing.corners != corners ||
-                existing.reserveTailSpace != reserveTailSpace
-            existing.update(
-                isMe = isMe,
-                hasTail = isLast,
-                fillColor = Color.BLACK,
-                corners = corners,
-                paddingStyle = BubblePadding.NONE,
-                reserveTailSpace = reserveTailSpace,
-            )
-            if (changed || directionChanged) {
-                super.createMaskCanvas()
-            }
-            return
-        }
-        val drawable = BubbleDrawable(
-            context = context,
-            isMe = isMe,
-            hasTail = isLast,
-            fillColor = Color.BLACK,
-            corners = corners,
-            paddingStyle = BubblePadding.NONE,
-            reserveTailSpace = reserveTailSpace,
-        )
-        drawable.layoutDirection = layoutDirection
-        setShape(drawable)
     }
 
     override fun paintMaskCanvas(

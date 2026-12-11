@@ -25,12 +25,12 @@ class ShareImageRenderer(val context: Context) {
     }
 
     init {
-        binding.chatImage.setBubbleMask(isMe = true, isLast = true, reserveTailSpace = true)
+        binding.chatImage.setShape(R.drawable.chat_mark_image_me)
         binding.chatName.visibility = View.GONE
         binding.chatWarning.visibility = View.GONE
         binding.progress.visibility = View.GONE
         (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0.5f
-        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
+        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 14.dp
         binding.chatImage.layoutParams.width = mediaWidth
         binding.chatImage.adjustViewBounds = true
         binding.chatImage.scaleType = ImageView.ScaleType.FIT_XY

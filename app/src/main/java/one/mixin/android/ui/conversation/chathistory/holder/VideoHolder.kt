@@ -8,7 +8,6 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatVideoBinding
-import one.mixin.android.extension.dp
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.fileSize
 import one.mixin.android.extension.formatMillis
@@ -29,7 +28,7 @@ import one.mixin.android.vo.isLive
 import one.mixin.android.vo.isSecret
 
 class VideoHolder constructor(val binding: ItemChatVideoBinding) : MediaHolder(binding.root), MediaThumbViewHolder {
-    private val cornerRadiusPx = itemView.context.dpToPx(16f).toFloat()
+    private val cornerRadiusPx = itemView.context.dpToPx(4f).toFloat()
     private val timeRadiusPx = itemView.context.dpToPx(9f).toFloat()
 
     override val thumbMessageId: String? get() = currentMessageId
@@ -235,18 +234,18 @@ class VideoHolder constructor(val binding: ItemChatVideoBinding) : MediaHolder(b
         if (isMe) {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
             (binding.chatImageLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-            (binding.durationTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp8
-            (binding.liveTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp8
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
+            (binding.durationTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp4
+            (binding.liveTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp4
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp10
         } else {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
             (binding.chatImageLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            (binding.durationTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 16.dp
-            (binding.liveTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 16.dp
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp8
+            (binding.durationTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp10
+            (binding.liveTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp10
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp3
         }
 
-        var width = mediaWidth - dp8
+        var width = mediaWidth - dp6
         when {
             isLast -> {
                 width = mediaWidth
@@ -254,12 +253,12 @@ class VideoHolder constructor(val binding: ItemChatVideoBinding) : MediaHolder(b
                 (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 0
             }
             isMe -> {
-                (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp8
+                (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp6
                 (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 0
             }
             else -> {
                 (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 0
-                (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp8
+                (binding.chatImage.layoutParams as ViewGroup.MarginLayoutParams).marginStart = dp6
             }
         }
         if (dataWidth == null || dataHeight == null ||
@@ -280,7 +279,7 @@ class VideoHolder constructor(val binding: ItemChatVideoBinding) : MediaHolder(b
                 else -> R.drawable.chat_mark_image
             }
 
-        binding.chatImage.setBubbleMask(isMe = isMe, isLast = isLast, reserveTailSpace = isLast)
+        binding.chatImage.setShape(mark)
         if (type == MessageCategory.PLAIN_LIVE.name || type == MessageCategory.SIGNAL_LIVE.name || type == MessageCategory.ENCRYPTED_LIVE.name) {
             binding.chatImage.loadImageMark(dataUrl, R.drawable.image_holder, mark)
         } else {

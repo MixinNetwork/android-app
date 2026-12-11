@@ -41,7 +41,7 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
     OnMapReadyCallback,
     Terminable {
         private val dp16 = itemView.context.dpToPx(16f)
-        private val bubbleRadius = 16.dp.toFloat()
+        private val bubbleRadius = 6.dp.toFloat()
 
         private var mixinMapView: MixinMapView
         private var onResumeCalled = false

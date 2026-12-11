@@ -45,7 +45,7 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
         private val binding = ViewQuoteBinding.inflate(LayoutInflater.from(context), this)
 
         init {
-            round(10.dp)
+            round(4.dp)
         }
 
         private var iconSize = context.dpToPx(10f)
