@@ -1,5 +1,6 @@
 package one.mixin.android.ui.wallet.home.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.ui.home.web3.trade.perps.TopMoversCard
 import one.mixin.android.ui.landing.components.HighlightedTextWithClick
 import one.mixin.android.ui.wallet.alert.components.cardBackground
+import one.mixin.android.ui.wallet.components.WalletBalanceChartController
 import one.mixin.android.ui.wallet.home.PositionRecycler
 import one.mixin.android.ui.wallet.home.PrivacyTokenRecycler
 import one.mixin.android.ui.wallet.home.PrivacyTransactionRecycler
@@ -61,6 +63,7 @@ internal fun WalletHomeCard(
     card: WalletHomeCardType,
     state: WalletHomeState,
     callbacks: WalletHomeCallbacks,
+    balanceChart: WalletBalanceChartController? = null,
 ) {
     state.importKeyAction?.let { importKeyAction ->
         if (card == WalletHomeCardType.BALANCE) {
@@ -83,6 +86,13 @@ internal fun WalletHomeCard(
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
             .then(
+                if (card == WalletHomeCardType.BALANCE && balanceChart != null) {
+                    Modifier.animateContentSize()
+                } else {
+                    Modifier
+                },
+            )
+            .then(
                 if (card == WalletHomeCardType.CASH && state.cashAccount != null) {
                     Modifier.clickable { callbacks.onCashClicked() }
                 } else {
@@ -97,6 +107,7 @@ internal fun WalletHomeCard(
                 state,
                 callbacks,
                 contentHorizontalPadding = 16.dp,
+                balanceChart = balanceChart,
             )
             WalletHomeCardType.BANNER -> Unit
             WalletHomeCardType.CASH -> CashAccountCard(

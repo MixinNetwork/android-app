@@ -865,4 +865,11 @@
     <string name="network_fee_independent_of_amount">Biaya jaringan tidak bergantung pada jumlah transfer.</string>
     <string name="mixin_support">Dukungan Mixin</string>
     <string name="real_people_real_support">Orang Sungguhan. Dukungan Nyata.</string>
+    <string name="wallet_balance_no_data">Riwayat saldo tidak tersedia</string>
+    <string name="This_Week">Minggu ini</string>
+    <string name="This_Month">Bulan ini</string>
+    <string name="This_Year">Tahun ini</string>
+    <string name="Cash">Tunai</string>
+    <string name="Today_PnL">PnL Hari Ini</string>
+    <string name="today_pnl_desc">Perubahan total nilai aset Anda sejak 00:00 di zona waktu lokal Anda, termasuk transfer masuk dan keluar.</string>
 </resources>

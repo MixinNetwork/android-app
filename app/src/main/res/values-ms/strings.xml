@@ -930,4 +930,11 @@
     <string name="network_fee_independent_of_amount">Yuran rangkaian tidak bergantung pada jumlah pemindahan.</string>
     <string name="mixin_support">Sokongan Mixin</string>
     <string name="real_people_real_support">Orang Sebenar. Sokongan Sebenar.</string>
+    <string name="wallet_balance_no_data">Tiada sejarah baki tersedia</string>
+    <string name="This_Week">Minggu ini</string>
+    <string name="This_Month">Bulan ini</string>
+    <string name="This_Year">Tahun ini</string>
+    <string name="Cash">Tunai</string>
+    <string name="Today_PnL">PnL Hari Ini</string>
+    <string name="today_pnl_desc">Perubahan jumlah nilai aset anda sejak 00:00 mengikut zon waktu tempatan anda, termasuk pemindahan masuk dan keluar.</string>
 </resources>

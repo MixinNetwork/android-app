@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +22,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -37,9 +45,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import one.mixin.android.R
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.extension.numberFormat2
+import one.mixin.android.ui.home.market.LineChart
+import one.mixin.android.ui.wallet.components.BalanceChangeLine
+import one.mixin.android.ui.wallet.components.BalanceChartModeToggle
+import one.mixin.android.ui.wallet.components.WalletBalanceChartController
+import one.mixin.android.ui.wallet.components.WalletBalanceCollapseArrow
+import one.mixin.android.ui.wallet.components.WalletBalanceExpandedBody
+import one.mixin.android.ui.wallet.components.balanceHeaderInfo
+import one.mixin.android.ui.wallet.components.showTodayPnlInfo
 import one.mixin.android.ui.wallet.home.WalletHomeCallbacks
 import one.mixin.android.ui.wallet.home.WalletHomeImportKeyAction
 import one.mixin.android.ui.wallet.home.WalletHomePendingIndicator
@@ -135,10 +153,24 @@ internal fun BalanceCard(
     state: WalletHomeState,
     callbacks: WalletHomeCallbacks,
     contentHorizontalPadding: Dp = 0.dp,
+    balanceChart: WalletBalanceChartController? = null,
 ) {
     val compactTextStyle = TextStyle(
         platformStyle = PlatformTextStyle(includeFontPadding = false),
     )
+    val activeChart = balanceChart.takeIf {
+        state.walletType == WalletHomeType.PRIVACY &&
+            !state.isWatchWallet &&
+            state.importKeyAction == null
+    }
+    val chartState = activeChart?.state?.collectAsStateWithLifecycle()?.value?.takeIf { it.expandable }
+    val expanded = chartState?.expanded == true
+    var highlightedIndex by remember(chartState?.selectedRange, chartState?.chartMode, expanded) { mutableIntStateOf(-1) }
+    val headerInfo = chartState?.let { balanceHeaderInfo(it, highlightedIndex) }
+    val context = LocalContext.current
+    val balanceText = headerInfo?.valueUsd?.let { valueUsd ->
+        valueUsd.multiply(Fiats.getRate().toBigDecimal()).numberFormat2().uppercase()
+    } ?: state.fiatTotal.uppercase()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -151,43 +183,120 @@ internal fun BalanceCard(
                 .padding(horizontal = contentHorizontalPadding),
             horizontalAlignment = Alignment.Start,
         ) {
-            Text(
-            text = stringResource(R.string.Total_Balance),
-            color = MixinAppTheme.colors.textMinor,
-            fontSize = 14.sp,
-            lineHeight = 14.sp,
-            style = compactTextStyle,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = state.fiatTotal.uppercase(),
-                color = MixinAppTheme.colors.textPrimary,
-                fontSize = 30.sp,
-                lineHeight = 30.sp,
-                fontFamily = FontFamily(Font(R.font.mixin_font)),
-                style = compactTextStyle,
-                modifier = Modifier.alignByBaseline(),
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            Text(
-                text = Fiats.getAccountCurrencyAppearance(),
-                color = MixinAppTheme.colors.textPrimary,
-                fontSize = 14.sp,
-                lineHeight = 14.sp,
-                style = compactTextStyle,
-                modifier = Modifier.alignByBaseline(),
-            )
-        }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = "${state.btcTotal} BTC",
-            color = MixinAppTheme.colors.textRemarks,
-            fontSize = 13.sp,
-            lineHeight = 13.sp,
-            style = compactTextStyle,
-        )
-        state.watchIndicator?.let {
+            if (activeChart != null && chartState != null && headerInfo != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = activeChart::toggleExpanded,
+                        ),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.Total_Balance),
+                            color = MixinAppTheme.colors.textMinor,
+                            fontSize = 14.sp,
+                            lineHeight = 14.sp,
+                            style = compactTextStyle,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = balanceText,
+                                color = MixinAppTheme.colors.textPrimary,
+                                fontSize = 30.sp,
+                                lineHeight = 30.sp,
+                                fontFamily = FontFamily(Font(R.font.mixin_font)),
+                                style = compactTextStyle,
+                                modifier = Modifier.alignByBaseline(),
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                text = Fiats.getAccountCurrencyAppearance(),
+                                color = MixinAppTheme.colors.textPrimary,
+                                fontSize = 14.sp,
+                                lineHeight = 14.sp,
+                                style = compactTextStyle,
+                                modifier = Modifier.alignByBaseline(),
+                            )
+                        }
+                        BalanceChangeLine(
+                            info = headerInfo,
+                            reserveSpace = expanded,
+                            onTodayClick = { showTodayPnlInfo(context) },
+                        )
+                    }
+                    if (expanded) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        BalanceChartModeToggle(chartState.chartMode, activeChart::selectChartMode)
+                    } else if (chartState.sparkline.size > 1) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(modifier = Modifier.size(width = 102.dp, height = 56.dp)) {
+                            LineChart(
+                                dataPointsData = chartState.sparkline,
+                                smooth = false,
+                                isRisingOverride = chartState.todayChange?.first?.let { it.signum() >= 0 },
+                                gradientStartAlpha = 0.2f,
+                                strokeWidth = 2.dp,
+                                strokeCap = StrokeCap.Round,
+                                strokeJoin = StrokeJoin.Round,
+                                leftFadeWidth = 19.dp,
+                            )
+                        }
+                    }
+                }
+                if (expanded) {
+                    WalletBalanceExpandedBody(
+                        state = chartState,
+                        highlightedIndex = highlightedIndex,
+                        onHighlightChange = { highlightedIndex = it },
+                        onRangeSelected = activeChart::selectRange,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    WalletBalanceCollapseArrow(activeChart::toggleExpanded)
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.Total_Balance),
+                    color = MixinAppTheme.colors.textMinor,
+                    fontSize = 14.sp,
+                    lineHeight = 14.sp,
+                    style = compactTextStyle,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = state.fiatTotal.uppercase(),
+                        color = MixinAppTheme.colors.textPrimary,
+                        fontSize = 30.sp,
+                        lineHeight = 30.sp,
+                        fontFamily = FontFamily(Font(R.font.mixin_font)),
+                        style = compactTextStyle,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text(
+                        text = Fiats.getAccountCurrencyAppearance(),
+                        color = MixinAppTheme.colors.textPrimary,
+                        fontSize = 14.sp,
+                        lineHeight = 14.sp,
+                        style = compactTextStyle,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${state.btcTotal} BTC",
+                    color = MixinAppTheme.colors.textRemarks,
+                    fontSize = 13.sp,
+                    lineHeight = 13.sp,
+                    style = compactTextStyle,
+                )
+            }
+            state.watchIndicator?.let {
             Spacer(modifier = Modifier.height(28.dp))
             WatchIndicator(
                 indicator = it,
@@ -232,7 +341,7 @@ internal fun BalanceCard(
             !state.hideActions &&
             !(state.walletType == WalletHomeType.CLASSIC && state.isWatchWallet)
         if (showActions) {
-            Spacer(modifier = Modifier.height(19.5.dp))
+            Spacer(modifier = Modifier.height(if (expanded) 12.dp else 19.5.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

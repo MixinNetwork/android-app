@@ -2747,4 +2747,11 @@
     <string name="network_fee_description">網路費是區塊鏈處理交易時產生的手續費，用於支付礦工或驗證節點處理和確認交易的費用。</string>
     <string name="network_fee_charged_by">網路費由 %1$s 網路收取</string>
     <string name="network_fee_independent_of_amount">網路費與轉帳金額無關</string>
+    <string name="wallet_balance_no_data">暫無餘額歷史數據</string>
+    <string name="This_Week">本週</string>
+    <string name="This_Month">本月</string>
+    <string name="This_Year">今年</string>
+    <string name="Cash">現金</string>
+    <string name="Today_PnL">今日盈虧</string>
+    <string name="today_pnl_desc">您的總資產價值相較於所在時區的 00:00 的漲跌幅變化，包含轉入與轉出。</string>
 </resources>

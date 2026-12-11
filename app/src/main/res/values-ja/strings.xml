@@ -1257,4 +1257,11 @@
     <string name="network_fee_independent_of_amount">ネットワーク手数料は送金額に関係ありません。</string>
     <string name="mixin_support">Mixin サポート</string>
     <string name="real_people_real_support">本物の人による、本物のサポート。</string>
+    <string name="wallet_balance_no_data">残高履歴がありません</string>
+    <string name="This_Week">今週</string>
+    <string name="This_Month">今月</string>
+    <string name="This_Year">今年</string>
+    <string name="Cash">現金</string>
+    <string name="Today_PnL">本日の損益</string>
+    <string name="today_pnl_desc">現地時間の 00:00 以降における総資産価値の変動です（入出金を含みます）。</string>
 </resources>

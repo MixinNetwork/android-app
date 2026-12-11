@@ -2783,4 +2783,15 @@
     <string name="network_fee_description">Network fees are transaction fees paid to miners or validators for processing and confirming transactions on the blockchain.</string>
     <string name="network_fee_charged_by">Network fees are charged by the %1$s network.</string>
     <string name="network_fee_independent_of_amount">Network fees are independent of the transfer amount.</string>
+    <string name="wallet_balance_no_data">No balance history available</string>
+    <string name="wallet_balance_range_1d" translatable="false">1D</string>
+    <string name="wallet_balance_range_1w" translatable="false">1W</string>
+    <string name="wallet_balance_range_1m" translatable="false">1M</string>
+    <string name="wallet_balance_range_1y" translatable="false">1Y</string>
+    <string name="This_Week">This Week</string>
+    <string name="This_Month">This Month</string>
+    <string name="This_Year">This Year</string>
+    <string name="Cash">Cash</string>
+    <string name="Today_PnL">Today\'s PnL</string>
+    <string name="today_pnl_desc">Your total asset value change since 00:00 in your local time zone, including transfers in and out.</string>
 </resources>
