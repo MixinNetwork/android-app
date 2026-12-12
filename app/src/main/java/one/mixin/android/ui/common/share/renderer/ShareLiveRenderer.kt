@@ -14,7 +14,6 @@ import one.mixin.android.extension.nowInUtc
 import one.mixin.android.extension.messageAreaWidth
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.websocket.LiveMessagePayload
-import one.mixin.android.widget.bubble.TimeStyle
 
 class ShareLiveRenderer(val context: Context) {
     private val binding = ItemChatVideoBinding.inflate(LayoutInflater.from(context), null, false)
@@ -36,7 +35,7 @@ class ShareLiveRenderer(val context: Context) {
         (binding.durationTv.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 0
         (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 0
         binding.chatImage.setShape(R.drawable.chat_mark_image_me)
-        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 14.dp
+        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
     }
 
     fun render(data: LiveMessagePayload) {
@@ -50,7 +49,7 @@ class ShareLiveRenderer(val context: Context) {
             isPin = false,
             isRepresentative = false,
             isSecret = true,
-            style = TimeStyle.ON_MEDIA,
+            isWhite = true,
         )
     }
 }

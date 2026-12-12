@@ -18,7 +18,6 @@ import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
 import one.mixin.android.vo.mediaDownloaded
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.widget.bubble.TimeStyle
 import kotlin.math.min
@@ -226,14 +225,37 @@ class AudioHolder constructor(val binding: ItemChatAudioBinding) : BaseViewHolde
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
-            if (isMe) 1f else 0f
-        setBubbleBackground(
-            view = binding.chatLayout,
-            isMe = isMe,
-            isLast = isLast,
-            padding = BubblePadding.CARD,
-            useBrandFill = isMe,
-        )
+        if (isMe) {
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.bill_bubble_me_last,
+                    R.drawable.bill_bubble_me_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.bill_bubble_me,
+                    R.drawable.bill_bubble_me_night,
+                )
+            }
+            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
+        } else {
+            (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_other_last,
+                    R.drawable.chat_bubble_other_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_other,
+                    R.drawable.chat_bubble_other_night,
+                )
+            }
+        }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 }

@@ -98,8 +98,6 @@
     <color name="gray_light">#757575</color>
     <color name="color_chat_date">#83919E</color>
     <color name="chat_bubble_me_brand">#3D75E3</color>
-    <color name="chat_bubble_other_day">#FFFFFF</color>
-    <color name="chat_bubble_other_night">#3A3F45</color>
     <color name="chat_bubble_on_brand_primary">#FFFFFF</color>
     <color name="chat_bubble_on_brand_secondary">#99FFFFFF</color>
     <color name="chat_bubble_on_brand_quote_bg">#26FFFFFF</color>

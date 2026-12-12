@@ -9,8 +9,6 @@ import one.mixin.android.databinding.ItemChatActionCardBinding
 import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadRoundImage
 import one.mixin.android.vo.AppCardData
-import one.mixin.android.widget.bubble.BubblePadding
-import one.mixin.android.widget.bubble.ChatBubbleStyle
 
 open class ShareAppCardRenderer(context: Context) {
     private val binding = ItemChatActionCardBinding.inflate(LayoutInflater.from(context), null, false)
@@ -29,13 +27,12 @@ open class ShareAppCardRenderer(context: Context) {
         binding.chatTitle.text = actionCard.title
         binding.chatDescription.text = actionCard.description
         binding.chatTime.isVisible = false
-        ChatBubbleStyle.applyBubbleBackground(
-            view = binding.chatContentLayout,
-            isMe = false,
-            isLast = false,
-            isNightMode = isNightMode,
-            padding = BubblePadding.CARD,
-            useBrandFill = false,
+        binding.chatContentLayout.setBackgroundResource(
+            if (!isNightMode) {
+                R.drawable.chat_bubble_other
+            } else {
+                R.drawable.chat_bubble_other_night
+            },
         )
     }
 }

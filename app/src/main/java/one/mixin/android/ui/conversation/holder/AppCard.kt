@@ -109,6 +109,12 @@ fun AppCard(
             val coverModifierBase =
                 Modifier
                     .fillMaxWidth()
+                    .padding(
+                        start = if (isMe) 0.dp else 7.dp,
+                        end = if (isMe) {
+                            if (isLast) 6.dp else 7.dp
+                        } else 0.dp,
+                    )
             val coverTrailingModifier =
                 Modifier
                     .wrapContentHeight()
@@ -177,7 +183,13 @@ fun AppCard(
             Spacer(modifier = Modifier.height(8.dp))
             Column(modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp)) {
+                .run {
+                    if (isMe) {
+                        padding(start = 10.dp, end = 16.dp)
+                    } else {
+                        padding(start = 16.dp, end = 10.dp)
+                    }
+                }) {
                 if (
                     !appCardData.title.isNullOrBlank()
                 ) {

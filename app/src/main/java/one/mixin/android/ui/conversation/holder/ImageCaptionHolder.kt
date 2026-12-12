@@ -27,8 +27,6 @@ import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.QuoteMessageItem
 import one.mixin.android.vo.absolutePath
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.BubbleCorners
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
@@ -37,7 +35,6 @@ import kotlin.math.min
 class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
     MediaHolder(binding.root), MediaThumbViewHolder {
     private val radius = 6.dp.toFloat()
-    private var hasQuote = false
 
     override val thumbMessageId: String? get() = currentMessageId
 
@@ -67,17 +64,39 @@ class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
 
     override fun chatLayout(isMe: Boolean, isLast: Boolean, isBlink: Boolean) {
         super.chatLayout(isMe, isLast, isBlink)
-        binding.chatMsgLayout.gravity = if (isMe) Gravity.END else Gravity.START
-        binding.captionLayout.setIsMe(isMe)
-        setBubbleBackground(
-            view = binding.chatLayout,
-            isMe = isMe,
-            isLast = isLast,
-            padding = BubblePadding.COMPACT,
-            useBrandFill = isMe,
-        )
-        binding.chatCaptionLayout.background = null
-        binding.chatCaptionLayout.setPadding(dp12, dp8, dp12, 6.dp)
+        if (isMe) {
+            binding.chatMsgLayout.gravity = Gravity.END
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_reply_me_last,
+                    R.drawable.chat_bubble_reply_me_last_night
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_reply_me,
+                    R.drawable.chat_bubble_reply_me_night
+                )
+            }
+        } else {
+            binding.chatMsgLayout.gravity = Gravity.START
+
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_reply_other_last,
+                    R.drawable.chat_bubble_reply_other_last_night
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_reply_other,
+                    R.drawable.chat_bubble_reply_other_night
+                )
+            }
+        }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 
     private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -302,8 +321,7 @@ class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
             binding.chatName.visibility = View.GONE
         }
 
-        hasQuote = !messageItem.quoteContent.isNullOrEmpty()
-        if (!hasQuote) {
+        if (messageItem.quoteContent.isNullOrEmpty()) {
             binding.chatQuote.isVisible = false
             binding.chatImageLayout.roundTopOrBottom(radius, top = true, bottom = false)
         } else {

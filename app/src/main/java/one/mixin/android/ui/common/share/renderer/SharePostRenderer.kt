@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.constraintlayout.widget.ConstraintLayout
+import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatPostBinding
 import one.mixin.android.extension.dp
 import one.mixin.android.extension.maxItemWidth
@@ -14,7 +15,6 @@ import one.mixin.android.extension.round
 import one.mixin.android.ui.conversation.markdown.MarkdownActivity
 import one.mixin.android.util.markdown.MarkwonUtil
 import one.mixin.android.vo.MessageStatus
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.widget.bubble.TimeStyle
 
@@ -24,15 +24,15 @@ open class SharePostRenderer(val context: Activity) {
 
     init {
         binding.chatTv.layoutParams.width = context.maxItemWidth() * 2 / 3
-        binding.chatTv.maxHeight = context.maxItemWidth() * 2 / 3
+        binding.chatTv.maxHeight = context.maxItemWidth() / 2 * 10 / 16
         binding.chatTv.round(3.dp)
         binding.chatName.visibility = View.GONE
         (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0.5f
-        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
-        (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
+        (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 12.dp
+        (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 12.dp
         (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
-            marginStart = 12.dp
-            marginEnd = 20.dp
+            marginStart = 8.dp
+            marginEnd = 14.dp
         }
     }
 
@@ -58,13 +58,13 @@ open class SharePostRenderer(val context: Activity) {
         binding.chatTv.setOnClickListener {
             MarkdownActivity.show(context, content)
         }
-        ChatBubbleStyle.applyBubbleBackground(
-            view = binding.chatLayout,
-            isMe = true,
-            isLast = true,
-            isNightMode = isNightMode,
-            padding = BubblePadding.NONE,
-            useBrandFill = true,
+        binding.chatLayout.setBackgroundResource(
+            if (!isNightMode) {
+                R.drawable.chat_bubble_post_me_last
+            } else {
+                R.drawable.chat_bubble_post_me_last_night
+            },
         )
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe = true)
     }
 }

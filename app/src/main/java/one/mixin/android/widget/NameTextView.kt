@@ -83,12 +83,15 @@ class NameTextView : LinearLayoutCompat {
         textView.setTextColor(textColor)
 
         val textFontWeight = a.getInt(R.styleable.NameTextView_textFontWeight, Typeface.NORMAL)
-        if (VERSION.SDK_INT >= VERSION_CODES.P && textFontWeight >= 100) {
-            textView.typeface = Typeface.create(textView.typeface, textFontWeight, false)
-        } else if (textFontWeight >= 500) {
-            textView.setTypeface(textView.typeface, Typeface.BOLD)
+        if (VERSION.SDK_INT >= VERSION_CODES.P) {
+            val typeface = Typeface.create(textView.typeface, textFontWeight)
+            textView.typeface = typeface
         } else {
-            textView.setTypeface(textView.typeface, Typeface.NORMAL)
+            if (textFontWeight >= 500) {
+                textView.setTypeface(textView.typeface, Typeface.BOLD)
+            } else {
+                textView.setTypeface(textView.typeface, Typeface.NORMAL)
+            }
         }
 
         val ellipsize = a.getString(R.styleable.NameTextView_ellipsize)

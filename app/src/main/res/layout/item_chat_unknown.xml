@@ -11,7 +11,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="start"
-        android:layout_marginStart="20dp"
+        android:layout_marginStart="4dp"
         android:layout_marginEnd="16dp"
         android:layout_marginBottom="4dp"
         android:textColor="#19BEF1"
@@ -19,7 +19,7 @@
         app:lines="1"
         app:ellipsize="end"
         app:maxWidth="280dp"
-        app:textFontWeight="500"
+        app:minWidth="30dp"
         app:textSize="15sp"/>
 
     <RelativeLayout

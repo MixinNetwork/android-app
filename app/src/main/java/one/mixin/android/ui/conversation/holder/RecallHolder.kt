@@ -11,7 +11,6 @@ import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.recalledText
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.widget.bubble.TimeStyle
 
@@ -89,13 +88,38 @@ class RecallHolder constructor(val binding: ItemChatRecallBinding) : BaseViewHol
     ) {
         super.chatLayout(isMe, isLast, isBlink)
         val lp = (binding.chatMsgLayout.layoutParams as ConstraintLayout.LayoutParams)
-        lp.horizontalBias = if (isMe) 1f else 0f
-        setBubbleBackground(
-            view = binding.chatMsgLayout,
-            isMe = isMe,
-            isLast = isLast,
-            padding = BubblePadding.TEXT,
-            useBrandFill = isMe,
-        )
+        if (isMe) {
+            lp.horizontalBias = 1f
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatMsgLayout,
+                    R.drawable.chat_bubble_me_last,
+                    R.drawable.chat_bubble_me_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatMsgLayout,
+                    R.drawable.chat_bubble_me,
+                    R.drawable.chat_bubble_me_night,
+                )
+            }
+        } else {
+            lp.horizontalBias = 0f
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatMsgLayout,
+                    R.drawable.chat_bubble_other_last,
+                    R.drawable.chat_bubble_other_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatMsgLayout,
+                    R.drawable.chat_bubble_other,
+                    R.drawable.chat_bubble_other_night,
+                )
+            }
+        }
+        ChatBubbleStyle.applyBubbleColor(binding.chatMsgLayout, isMe)
+        ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatMsgLayout)
     }
 }

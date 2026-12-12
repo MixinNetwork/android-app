@@ -29,7 +29,6 @@ import one.mixin.android.vo.isSecret
 
 class VideoHolder constructor(val binding: ItemChatVideoBinding) : MediaHolder(binding.root), MediaThumbViewHolder {
     private val cornerRadiusPx = itemView.context.dpToPx(4f).toFloat()
-    private val timeRadiusPx = itemView.context.dpToPx(9f).toFloat()
 
     override val thumbMessageId: String? get() = currentMessageId
 
@@ -44,7 +43,7 @@ class VideoHolder constructor(val binding: ItemChatVideoBinding) : MediaHolder(b
 
     init {
         binding.chatImage.round(cornerRadiusPx)
-        binding.chatTime.round(timeRadiusPx)
+        binding.chatTime.round(cornerRadiusPx)
         binding.progress.round(cornerRadiusPx)
     }
 

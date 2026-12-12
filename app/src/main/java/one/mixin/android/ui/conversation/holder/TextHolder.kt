@@ -24,7 +24,6 @@ import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
@@ -51,14 +50,39 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHold
     ) {
         super.chatLayout(isMe, isLast, isBlink)
         val lp = (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams)
-        lp.horizontalBias = if (isMe) 1f else 0f
-        setBubbleBackground(
-            view = binding.chatLayout,
-            isMe = isMe,
-            isLast = isLast,
-            padding = BubblePadding.TEXT,
-            useBrandFill = isMe,
-        )
+        if (isMe) {
+            lp.horizontalBias = 1f
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_me_last,
+                    R.drawable.chat_bubble_me_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_me,
+                    R.drawable.chat_bubble_me_night,
+                )
+            }
+        } else {
+            lp.horizontalBias = 0f
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_other_last,
+                    R.drawable.chat_bubble_other_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_other,
+                    R.drawable.chat_bubble_other_night,
+                )
+            }
+        }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
+        ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatLayout)
     }
 
     private var onItemListener: MessageAdapter.OnItemListener? = null

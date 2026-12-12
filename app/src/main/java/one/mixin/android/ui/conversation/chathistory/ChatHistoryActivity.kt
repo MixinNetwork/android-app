@@ -117,6 +117,10 @@ class ChatHistoryActivity : BaseActivity() {
 
     override fun getDefaultThemeId(): Int = R.style.AppTheme_NoActionBar
 
+    private val decoration by lazy {
+        MixinHeadersDecoration(chatHistoryAdapter)
+    }
+
     @Inject
     lateinit var userRepositoryProvider: Provider<UserRepository>
 
@@ -184,7 +188,7 @@ class ChatHistoryActivity : BaseActivity() {
             ),
             "",
         )
-        MixinHeadersDecoration(chatHistoryAdapter).attachToRecyclerView(binding.recyclerView)
+        binding.recyclerView.addItemDecoration(decoration)
         binding.recyclerView.itemAnimator = null
         binding.recyclerView.layoutManager =
             object : LinearLayoutManager(this) {

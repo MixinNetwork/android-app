@@ -29,15 +29,13 @@ class QuoteLayoutTest {
     }
 
     @Test
-    fun quoteLayoutAppliesOuterPaddingGapAndThirdViewInLtrAndRtl() {
-        val pad = 8.dp
+    fun quoteLayoutKeepsOriginalInsetAndTimeMargins() {
+        val pad = themedContext.dpToPx(1.5f)
         val gap = themedContext.dpToPx(1.5f)
-        val bottomPad = 6.dp
+        val bottomPad = pad
         val marginEnd = 4.dp
 
-        val layout = QuoteLayout(themedContext).apply {
-            setPadding(pad, pad, pad, bottomPad)
-        }
+        val layout = QuoteLayout(themedContext)
         val quote = FixedView(themedContext, fixedWidth = 100, fixedHeight = 40)
         val content = FixedView(themedContext, fixedWidth = 240, fixedHeight = 56)
         val time = FixedView(themedContext, fixedWidth = 48, fixedHeight = 14)
@@ -68,16 +66,6 @@ class QuoteLayoutTest {
         assertEquals(quote.bottom + gap, content.top)
         assertEquals(layout.measuredHeight - bottomPad, content.bottom)
         assertEquals(layout.measuredWidth - pad - marginEnd, time.right)
-        assertEquals(layout.measuredHeight - bottomPad, time.bottom)
-
-        layout.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        layout.measure(
-            MeasureSpec.makeMeasureSpec(500, MeasureSpec.AT_MOST),
-            MeasureSpec.makeMeasureSpec(500, MeasureSpec.AT_MOST),
-        )
-        layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
-
-        assertEquals(pad + marginEnd, time.left)
         assertEquals(layout.measuredHeight - bottomPad, time.bottom)
     }
 

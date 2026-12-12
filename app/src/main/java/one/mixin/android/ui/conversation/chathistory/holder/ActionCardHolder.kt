@@ -15,9 +15,7 @@ import one.mixin.android.util.mention.rendMentionContent
 import one.mixin.android.vo.AppCardData
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageStatus
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 class ActionCardHolder(val binding: ItemChatActionCardBinding) :
     BaseViewHolder(binding.root) {
@@ -47,7 +45,6 @@ class ActionCardHolder(val binding: ItemChatActionCardBinding) :
                 false,
                 isRepresentative = false,
                 isSecret = false,
-                style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
             )
             if (isFirst && !isMe) {
                 binding.chatName.visibility = View.VISIBLE
@@ -89,14 +86,40 @@ class ActionCardHolder(val binding: ItemChatActionCardBinding) :
             isBlink: Boolean,
         ) {
             super.chatLayout(isMe, isLast, isBlink)
-            (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
-                if (isMe) 1f else 0f
-            setBubbleBackground(
-                view = binding.chatContentLayout,
-                isMe = isMe,
-                isLast = isLast,
-                padding = BubblePadding.CARD,
-                useBrandFill = isMe,
-            )
+            if (isMe) {
+                if (isLast) {
+                    setItemBackgroundResource(
+                        binding.chatContentLayout,
+                        R.drawable.bill_bubble_me_last,
+                        R.drawable.bill_bubble_me_last_night,
+                    )
+                } else {
+                    setItemBackgroundResource(
+                        binding.chatContentLayout,
+                        R.drawable.bill_bubble_me,
+                        R.drawable.bill_bubble_me_night,
+                    )
+                }
+                (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd =
+                    16.dp
+            } else {
+                (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 8.dp
+                if (isLast) {
+                    setItemBackgroundResource(
+                        binding.chatContentLayout,
+                        R.drawable.chat_bubble_other_last,
+                        R.drawable.chat_bubble_other_last_night,
+                    )
+                } else {
+                    setItemBackgroundResource(
+                        binding.chatContentLayout,
+                        R.drawable.chat_bubble_other,
+                        R.drawable.chat_bubble_other_night,
+                    )
+                }
+            }
+            ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe)
         }
     }

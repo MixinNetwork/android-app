@@ -40,14 +40,14 @@ class ShadowLayoutTest {
     }
 
     @Test
-    fun rtlMirrorsTimeToBottomStartAndExpandToTopStart() {
+    fun rtlKeepsOriginalTimeAndExpandPositions() {
         val (layout, children) = layout(View.LAYOUT_DIRECTION_RTL)
         val (content, time, expand) = children
 
         assertEquals(212, layout.width)
-        assertEquals(listOf(4, 0, 204, 100), bounds(content))
-        assertEquals(listOf(6, 75, 56, 95), bounds(time))
-        assertEquals(listOf(10, 7, 34, 31), bounds(expand))
+        assertEquals(listOf(8, 0, 208, 100), bounds(content))
+        assertEquals(listOf(156, 75, 206, 95), bounds(time))
+        assertEquals(listOf(178, 7, 202, 31), bounds(expand))
     }
 
     private fun layout(direction: Int): Pair<ShadowLayout, List<View>> {

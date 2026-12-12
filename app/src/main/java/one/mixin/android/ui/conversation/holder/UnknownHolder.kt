@@ -13,7 +13,6 @@ import one.mixin.android.extension.highlightStarTag
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.vo.MessageItem
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 
 class UnknownHolder constructor(val binding: ItemChatUnknownBinding) : BaseViewHolder(binding.root) {
@@ -23,15 +22,39 @@ class UnknownHolder constructor(val binding: ItemChatUnknownBinding) : BaseViewH
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        (binding.chatLayout.layoutParams as LinearLayout.LayoutParams).gravity =
-            if (isMe) Gravity.END else Gravity.START
-        setBubbleBackground(
-            view = binding.chatLayout,
-            isMe = isMe,
-            isLast = isLast,
-            padding = BubblePadding.TEXT,
-            useBrandFill = isMe,
-        )
+        if (isMe) {
+            (binding.chatLayout.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.END
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_me_last,
+                    R.drawable.chat_bubble_me_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_me,
+                    R.drawable.chat_bubble_me_night,
+                )
+            }
+        } else {
+            (binding.chatLayout.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.START
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_other_last,
+                    R.drawable.chat_bubble_other_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatLayout,
+                    R.drawable.chat_bubble_other,
+                    R.drawable.chat_bubble_other_night,
+                )
+            }
+        }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
+        ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatLayout)
     }
 
     fun bind(

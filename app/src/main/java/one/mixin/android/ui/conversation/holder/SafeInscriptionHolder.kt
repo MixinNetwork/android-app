@@ -18,9 +18,7 @@ import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
 import one.mixin.android.vo.safe.SafeCollectible
 import one.mixin.android.widget.CoilRoundedHexagonTransformation
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 class SafeInscriptionHolder(val binding: ItemChatSafeInscriptionBinding) : BaseViewHolder(binding.root) {
 
@@ -79,7 +77,6 @@ class SafeInscriptionHolder(val binding: ItemChatSafeInscriptionBinding) : BaseV
             messageItem.isPin ?: false,
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
-            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         chatLayout(isMe, isLast)
@@ -121,14 +118,19 @@ class SafeInscriptionHolder(val binding: ItemChatSafeInscriptionBinding) : BaseV
         isBlink: Boolean,
     ) {
         super.chatLayout(isMe, isLast, isBlink)
-        (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias =
-            if (isMe) 1f else 0f
-        setBubbleBackground(
-            view = binding.chatContentLayout,
-            isMe = isMe,
-            isLast = isLast,
-            padding = BubblePadding.COMPACT,
-            useBrandFill = isMe,
+        if (isMe) {
+            (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 12.dp
+        } else {
+            (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
+            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 6.dp
+        }
+
+        setItemBackgroundResource(
+            binding.chatContentLayout,
+            R.drawable.chat_bubble_post_me,
+            R.drawable.chat_bubble_post_me_night,
         )
+        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe)
     }
 }

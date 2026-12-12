@@ -2,7 +2,6 @@ package one.mixin.android.widget
 
 import android.content.Context
 import android.util.AttributeSet
-import android.view.View
 import android.view.ViewGroup
 
 class ShadowLayout : ViewGroup {
@@ -40,38 +39,23 @@ class ShadowLayout : ViewGroup {
         val firstLp = firstView.layoutParams as MarginLayoutParams
         val secondView = getChildAt(1)
         val secondLp = secondView.layoutParams as MarginLayoutParams
-        val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
-        val parentWidth = width
-        // Lays out a child horizontally from its LTR left edge, mirroring it under RTL.
-        fun View.layoutMirrored(
-            ltrLeft: Int,
-            top: Int,
-            ltrRight: Int,
-            bottom: Int,
-        ) {
-            if (isRtl) {
-                layout(parentWidth - ltrRight, top, parentWidth - ltrLeft, bottom)
-            } else {
-                layout(ltrLeft, top, ltrRight, bottom)
-            }
-        }
         when {
             childCount == 3 -> {
                 val thirdView = getChildAt(2)
                 val thirdLp = thirdView.layoutParams as MarginLayoutParams
-                firstView.layoutMirrored(
+                firstView.layout(
                     firstLp.marginStart,
                     firstLp.topMargin,
                     width - firstLp.marginEnd,
                     height - firstLp.bottomMargin,
                 )
-                secondView.layoutMirrored(
+                secondView.layout(
                     width - secondView.measuredWidth - secondLp.marginEnd,
                     height - secondView.measuredHeight - secondLp.bottomMargin,
                     width - secondLp.marginEnd,
                     height - secondLp.bottomMargin,
                 )
-                thirdView.layoutMirrored(
+                thirdView.layout(
                     width - thirdView.measuredWidth - thirdLp.marginEnd,
                     thirdLp.topMargin,
                     width - thirdLp.marginEnd,
@@ -79,13 +63,13 @@ class ShadowLayout : ViewGroup {
                 )
             }
             firstLp.marginStart > 0 -> {
-                firstView.layoutMirrored(
+                firstView.layout(
                     firstLp.marginStart,
                     0,
                     firstLp.marginStart + firstView.measuredWidth,
                     firstView.measuredHeight,
                 )
-                secondView.layoutMirrored(
+                secondView.layout(
                     width - secondView.measuredWidth - secondLp.marginEnd,
                     height - secondView.measuredHeight - secondLp.bottomMargin,
                     width - secondLp.marginEnd,
@@ -93,13 +77,13 @@ class ShadowLayout : ViewGroup {
                 )
             }
             firstLp.marginEnd > 0 -> {
-                firstView.layoutMirrored(
+                firstView.layout(
                     width - firstLp.marginEnd - firstView.measuredWidth,
                     0,
                     width - firstLp.marginEnd,
                     firstView.measuredHeight,
                 )
-                secondView.layoutMirrored(
+                secondView.layout(
                     width - secondView.measuredWidth - secondLp.marginEnd,
                     height - secondView.measuredHeight - secondLp.bottomMargin,
                     width - secondLp.marginEnd,
@@ -108,7 +92,7 @@ class ShadowLayout : ViewGroup {
             }
             else -> {
                 firstView.layout(0, 0, width, height)
-                secondView.layoutMirrored(
+                secondView.layout(
                     width - secondView.measuredWidth - secondLp.marginEnd,
                     height - secondView.measuredHeight - secondLp.bottomMargin,
                     width - secondLp.marginEnd,

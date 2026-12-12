@@ -990,6 +990,10 @@ class ConversationFragment() :
         }
     }
 
+    private val decoration by lazy {
+        MixinHeadersDecoration(messageAdapter)
+    }
+
     private val mentionAdapter: MentionAdapter by lazy {
         MentionAdapter(
             object : OnUserClickListener {
@@ -2103,7 +2107,7 @@ class ConversationFragment() :
     }
 
     private fun initMessageRecyclerView() {
-        viewLifecycleOwner.lifecycleScope.launch {
+        lifecycleScope.launch {
             // init message data
             val (position, data, unreadMessageId) =
                 messageFetcher.initMessages(
@@ -2148,7 +2152,7 @@ class ConversationFragment() :
                 binding.actionBar.setExpireIconVisible(expireIn > 0L)
                 messageAdapter.expireIn = expireIn
             }
-            MixinHeadersDecoration(messageAdapter).attachToRecyclerView(binding.messageRv)
+            binding.messageRv.addItemDecoration(decoration)
             binding.messageRv.itemAnimator = null
             binding.messageRv.layoutManager = messageLayoutManager
             // Initialization RecyclerView position

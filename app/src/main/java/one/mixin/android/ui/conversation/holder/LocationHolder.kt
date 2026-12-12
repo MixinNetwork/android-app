@@ -17,7 +17,6 @@ import one.mixin.android.extension.dp
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.maxItemWidth
 import one.mixin.android.extension.round
-import one.mixin.android.extension.roundTopOrBottom
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.ui.conversation.holder.base.Terminable
@@ -28,8 +27,6 @@ import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
 import one.mixin.android.websocket.LocationPayload
 import one.mixin.android.websocket.toLocationData
-import one.mixin.android.widget.bubble.BubbleCorners
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.widget.bubble.TimeStyle
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -41,11 +38,9 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
     OnMapReadyCallback,
     Terminable {
         private val dp16 = itemView.context.dpToPx(16f)
-        private val bubbleRadius = 6.dp.toFloat()
 
         private var mixinMapView: MixinMapView
         private var onResumeCalled = false
-        private var isMapOnly = false
 
         private val dp36 by lazy {
             36.dp
@@ -59,6 +54,7 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
 
         init {
             binding.chatName.setMaxWidth(itemView.context.maxItemWidth() - dp16)
+            binding.locationLayout.round(6.dp)
             var osmMapView: MapView? = null
             if (useMapbox) {
                 val stub = binding.mapboxStub
@@ -148,27 +144,40 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
         ) {
             super.chatLayout(isMe, isLast, isBlink)
             val lp = (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams)
-            lp.horizontalBias = if (isMe) 1f else 0f
-            setBubbleBackground(
-                view = binding.chatLayout,
-                isMe = isMe,
-                isLast = isLast,
-                padding = BubblePadding.COMPACT,
-                useBrandFill = isMe,
-            )
-            val mapLp = binding.locationMapContainer.layoutParams as ViewGroup.MarginLayoutParams
-            mapLp.marginStart = 0
-            mapLp.marginEnd = 0
-            binding.locationMapContainer.layoutParams = mapLp
-            binding.locationBottom.background = null
-            if (isMapOnly) {
-                binding.locationMapContainer.round(bubbleRadius)
-                binding.locationBottom.setPaddingRelative(dp8, dp8, dp8, dp8)
+            if (isMe) {
+                lp.horizontalBias = 1f
+                if (isLast) {
+                    setItemBackgroundResource(
+                        binding.chatLayout,
+                        R.drawable.chat_bubble_reply_me_last,
+                        R.drawable.chat_bubble_reply_me_last_night,
+                    )
+                } else {
+                    setItemBackgroundResource(
+                        binding.chatLayout,
+                        R.drawable.chat_bubble_reply_me,
+                        R.drawable.chat_bubble_reply_me_night,
+                    )
+                }
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 0
             } else {
-                binding.locationMapContainer.roundTopOrBottom(bubbleRadius, top = true, bottom = false)
-                binding.locationBottom.setPaddingRelative(dp12, dp8, dp12, 6.dp)
+                lp.horizontalBias = 0f
+                if (isLast) {
+                    setItemBackgroundResource(
+                        binding.chatLayout,
+                        R.drawable.chat_bubble_reply_other_last,
+                        R.drawable.chat_bubble_reply_other_last_night,
+                    )
+                } else {
+                    setItemBackgroundResource(
+                        binding.chatLayout,
+                        R.drawable.chat_bubble_reply_other,
+                        R.drawable.chat_bubble_reply_other_night,
+                    )
+                }
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp3
             }
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 0
+            ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         }
 
         private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -196,7 +205,7 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
                 binding.locationTitle.text = location?.name
                 binding.locationSubTitle.text = location?.address
             }
-            isMapOnly = location?.name == null && location?.address == null
+            val isMapOnly = location?.name == null && location?.address == null
             if (isMapOnly) {
                 (binding.locationBottom.layoutParams as ViewGroup.MarginLayoutParams).topMargin = -dp36
                 binding.chatTime.setBackgroundResource(R.drawable.bg_bubble_shadow)

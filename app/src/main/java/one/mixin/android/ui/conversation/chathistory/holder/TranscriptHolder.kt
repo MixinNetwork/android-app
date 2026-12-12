@@ -29,7 +29,6 @@ import one.mixin.android.vo.isPost
 import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.isVideo
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.widget.bubble.TimeStyle
 
@@ -46,26 +45,58 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
             isBlink: Boolean,
         ) {
             super.chatLayout(isMe, isLast, isBlink)
+            if (isMe) {
+                (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 12.dp
+                (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 8.dp
+                (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 10.dp
+                (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                    marginStart = 4.dp
+                    marginEnd = 10.dp
+                }
+            } else {
+                (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 6.dp
+                (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 14.dp
+                (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 2.dp
+                (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                    marginStart = 10.dp
+                    marginEnd = 4.dp
+                }
+            }
             val lp = (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams)
-            lp.horizontalBias = if (isMe) 1f else 0f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 6.dp
-            (binding.chatTitle.layoutParams as ViewGroup.MarginLayoutParams).marginStart = 8.dp
-            (binding.chatPost.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                topMargin = 4.dp
-                marginEnd = 4.dp
+            if (isMe) {
+                lp.horizontalBias = 1f
+                if (isLast) {
+                    setItemBackgroundResource(
+                        binding.chatLayout,
+                        R.drawable.chat_bubble_transcript_me_last,
+                        R.drawable.chat_bubble_transcript_me_last_night,
+                    )
+                } else {
+                    setItemBackgroundResource(
+                        binding.chatLayout,
+                        R.drawable.chat_bubble_transcript_me,
+                        R.drawable.chat_bubble_transcript_me_night,
+                    )
+                }
+            } else {
+                lp.horizontalBias = 0f
+                if (isLast) {
+                    setItemBackgroundResource(
+                        binding.chatLayout,
+                        R.drawable.chat_bubble_post_other_last,
+                        R.drawable.chat_bubble_post_other_last_night,
+                    )
+                } else {
+                    setItemBackgroundResource(
+                        binding.chatLayout,
+                        R.drawable.chat_bubble_post_other,
+                        R.drawable.chat_bubble_post_other_night,
+                    )
+                }
             }
-            (binding.chatTv.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                marginStart = 2.dp
-                marginEnd = 2.dp
-                bottomMargin = 2.dp
-            }
-            setBubbleBackground(
-                view = binding.chatLayout,
-                isMe = isMe,
-                isLast = isLast,
-                padding = BubblePadding.COMPACT,
-                useBrandFill = isMe,
-            )
+            ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         }
 
         fun bind(

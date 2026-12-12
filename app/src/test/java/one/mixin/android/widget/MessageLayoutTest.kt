@@ -50,12 +50,12 @@ class MessageLayoutTest {
         layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
 
         // Short single-line text fits inline beside time without wrapping.
-        val expectedInlineHeight = maxOf(textView.measuredHeight, timeView.measuredHeight) + 8 + 6
+        val expectedInlineHeight = textView.measuredHeight + 8 + 6
         assertEquals(expectedInlineHeight, layout.measuredHeight)
         assertTrue(timeView.left >= textView.right)
         assertEquals(layout.measuredWidth - 20, timeView.right)
 
-        // Restrict maxWidth so text + gap + time cannot fit on one line -> time wraps below with gap.
+        // Restrict maxWidth so text + gap + time cannot fit on one line -> time wraps below.
         val tightMaxWidth = textView.measuredWidth + 12 + 20 + 20
         layout.setMaxWidth(tightMaxWidth)
         layout.measure(
@@ -100,7 +100,7 @@ class MessageLayoutTest {
         // Height includes quoteView (44) + bottomMargin (6) + text (24) + padding (14) = 88.
         assertEquals(88, layout.measuredHeight)
         assertEquals(8, quoteView.top)
-        assertEquals(quoteView.bottom + 6, textView.top)
+        assertEquals(quoteView.top + quoteView.measuredHeight + 6, textView.top)
 
         // Hiding third child collapses back to 2-child measurement.
         quoteView.visibility = View.GONE
@@ -109,55 +109,6 @@ class MessageLayoutTest {
             MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
         )
         assertEquals(38, layout.measuredHeight)
-    }
-
-    @Test
-    fun rtlAndExactWidthRespectPadding() {
-        val layout = MessageLayout(themedContext).apply {
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setMaxWidth(320)
-            setPadding(20, 8, 12, 6)
-        }
-        val textView = FixedTextView(themedContext, fixedWidth = 90, fixedHeight = 24)
-        val timeView = FixedView(themedContext, fixedWidth = 44, fixedHeight = 14)
-        layout.addView(textView)
-        layout.addView(timeView)
-
-        layout.measure(
-            MeasureSpec.makeMeasureSpec(260, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
-        )
-        layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
-
-        assertEquals(260, layout.measuredWidth)
-        // In RTL, text aligns to right padding and time aligns to left padding without touching tail gutter.
-        assertEquals(260 - 12, textView.right)
-        assertEquals(20, timeView.left)
-        assertTrue(timeView.top >= textView.bottom)
-    }
-
-    @Test
-    fun goneFirstChildCollapsesToTimeView() {
-        val layout = MessageLayout(themedContext).apply {
-            setMaxWidth(240)
-        }
-        val textView = FixedTextView(themedContext, fixedWidth = 100, fixedHeight = 24).apply {
-            visibility = View.GONE
-        }
-        val timeView = FixedView(themedContext, fixedWidth = 50, fixedHeight = 14)
-        layout.addView(textView)
-        layout.addView(timeView)
-
-        layout.measure(
-            MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(200, MeasureSpec.AT_MOST),
-        )
-        layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
-
-        assertEquals(200, layout.measuredWidth)
-        assertEquals(14, layout.measuredHeight)
-        assertEquals(150, timeView.left)
-        assertEquals(0, timeView.top)
     }
 
     private class FixedTextView(

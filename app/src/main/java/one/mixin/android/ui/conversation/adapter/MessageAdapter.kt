@@ -110,7 +110,6 @@ import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isText
 import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.isVideo
-import one.mixin.android.widget.MixinHeadersDecoration
 import one.mixin.android.widget.MixinStickyRecyclerHeadersAdapter
 import one.mixin.android.db.fetcher.MessageFetcher.Companion.MAX_LOADED_MESSAGES
 import kotlin.math.abs
@@ -288,7 +287,7 @@ class MessageAdapter(
             else -> {
                 TransparentHolder(ItemChatTransparentBinding.inflate(LayoutInflater.from(parent.context), parent, false))
             }
-        }.also { MixinHeadersDecoration.applySelectionInset(it.itemView) }
+        }
 
     override fun onBindViewHolder(
         holder: RecyclerView.ViewHolder,
@@ -441,8 +440,6 @@ class MessageAdapter(
                         selectSet.size > 0,
                         isSelect(position),
                         onItemListener,
-                        isFirst = isFirst(position),
-                        isRepresentative = isRepresentative(it),
                     )
                 }
 
@@ -453,8 +450,6 @@ class MessageAdapter(
                         selectSet.size > 0,
                         isSelect(position),
                         onItemListener,
-                        isFirst = isFirst(position),
-                        isRepresentative = isRepresentative(it),
                     )
                 }
 
@@ -616,7 +611,7 @@ class MessageAdapter(
                 CALL_TYPE -> {
                     (holder as CallHolder).bind(
                         it,
-                        isLast(position),
+                        isFirst(position),
                         selectSet.size > 0,
                         isSelect(position),
                         onItemListener,

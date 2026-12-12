@@ -32,7 +32,6 @@ import one.mixin.android.ui.conversation.chathistory.holder.TextHolder
 import one.mixin.android.ui.conversation.holder.TimeHolder
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.MessageStatus
-import one.mixin.android.widget.bubble.BubblePadding
 import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.widget.bubble.TimeStyle
 
@@ -127,13 +126,12 @@ class SettingSizeFragment : BaseFragment(R.layout.fragment_size) {
                                 )
                                 binding.chatTime.changeSize(textSize - 4f)
                                 binding.chatTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, textSize)
-                                setBubbleBackground(
-                                    view = binding.chatLayout,
-                                    isMe = false,
-                                    isLast = true,
-                                    padding = BubblePadding.TEXT,
-                                    useBrandFill = false,
+                                setItemBackgroundResource(
+                                    binding.chatLayout,
+                                    R.drawable.chat_bubble_other_last,
+                                    R.drawable.chat_bubble_other_last_night,
                                 )
+                                ChatBubbleStyle.applyBubbleColor(binding.chatLayout, false)
                             }
 
                         2 ->
@@ -154,13 +152,12 @@ class SettingSizeFragment : BaseFragment(R.layout.fragment_size) {
                                 binding.chatTv.text = requireContext().getString(R.string.i_am_good)
                                 ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true)
                                 binding.chatTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, textSize)
-                                setBubbleBackground(
-                                    view = binding.chatLayout,
-                                    isMe = true,
-                                    isLast = true,
-                                    padding = BubblePadding.TEXT,
-                                    useBrandFill = true,
+                                setItemBackgroundResource(
+                                    binding.chatLayout,
+                                    R.drawable.chat_bubble_me_last,
+                                    R.drawable.chat_bubble_me_last_night,
                                 )
+                                ChatBubbleStyle.applyBubbleColor(binding.chatLayout, true)
                             }
 
                         else ->
