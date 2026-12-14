@@ -19,6 +19,7 @@ import one.mixin.android.extension.heavyClickVibrate
 import one.mixin.android.extension.maxCardWidth
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
+import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.ui.media.pager.overlay.MediaThumbLocation
 import one.mixin.android.ui.media.pager.overlay.MediaThumbViewHolder
 import one.mixin.android.util.ColorUtil
@@ -31,6 +32,7 @@ import one.mixin.android.widget.ActionButton
 
 class ActionsCardHolder(val binding: ItemChatActionsCardBinding) :
     BaseViewHolder(binding.root),
+    Terminable,
     MediaThumbViewHolder {
     private val coverHiddenState = mutableStateOf(false)
     private var coverScreenRect: RectF? = null
