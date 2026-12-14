@@ -6,6 +6,7 @@ import android.widget.FrameLayout
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatSafeSnapshotBinding
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.messageAreaWidth
@@ -44,8 +45,11 @@ class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) :
             if (isMe) R.drawable.bg_snapshot_me else R.drawable.bg_snapshot,
         )
         if (messageItem.assetCollectionHash.isNullOrEmpty()) {
+            binding.billIv.borderColor = Color.WHITE
+            binding.billIv.borderWidth = 1.dp
             binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder)
         } else {
+            binding.billIv.borderWidth = 0
             binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder, transformation = CoilRoundedHexagonTransformation())
         }
         val amount = messageItem.snapshotAmount

@@ -6,6 +6,7 @@ import android.widget.FrameLayout
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatSnapshotBinding
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.messageAreaWidth
@@ -38,6 +39,8 @@ class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseVie
             onBrand = isMe,
             defaultColorRes = R.color.gray_50,
         )
+        binding.billIv.borderColor = Color.WHITE
+        binding.billIv.borderWidth = 1.dp
         binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder)
         val amount = messageItem.snapshotAmount
         if (!amount.isNullOrBlank()) {
