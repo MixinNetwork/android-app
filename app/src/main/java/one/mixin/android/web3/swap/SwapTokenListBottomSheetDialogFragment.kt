@@ -399,7 +399,13 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
 
             adapter.isSearch = true
             val total = search(s, assetList, inMixin())
-            adapter.tokens = ArrayList(total.sortByKeywordAndBalance(s))
+            adapter.tokens = ArrayList(
+                if (s.isBlank()) {
+                    total.sortByKeywordAndBalance()
+                } else {
+                    total
+                },
+            )
             if (!isAdded) {
                 return@launch
             }
@@ -451,9 +457,8 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         val filterLocal = localTokens.filter { token ->
             (inMixin() || isWeb3TransferSupported(token.chain.chainId)) &&
                 (token.name.containsIgnoreCase(s) ||
-                    token.symbol.containsIgnoreCase(s) ||
-                    token.chain.name.containsIgnoreCase(s))
-        }
+                    token.symbol.containsIgnoreCase(s))
+        }.sortByKeywordAndBalance()
         val remoteList = handleMixinResponse(
             invokeNetwork = { swapViewModel.searchTokens(s, inMixin) },
             successBlock = { resp ->
@@ -475,24 +480,28 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                     } else {
                         this
                     }
+                }?.filterNot { ra ->
+                    if (inMixin) {
+                        swapViewModel.findToken(ra.assetId)?.let { it.hidden == true && (it.level ?: Constants.AssetLevel.VERIFIED) < Constants.AssetLevel.UNKNOWN }
+                    } else {
+                        swapViewModel.web3TokenItemById(ra.walletId ?: "", ra.assetId)?.let { it.hidden == true && it.level < Constants.AssetLevel.UNKNOWN }
+                    } == true
                 }?.map { ra ->
-                    (localTokens.find { swapToken -> swapToken.assetId == ra.assetId && swapToken.chain.chainId == ra.chain.chainId } ?: (
-                            if (inMixin) {
-                                swapViewModel.findToken(ra.assetId)?.run {
-                                    if (hidden == false) null
-                                    else this
-                                }?.toSwapToken()
-                            } else {
-                                swapViewModel.web3TokenItemById(ra.walletId ?: "", ra.assetId)?.run {
-                                    if (hidden == false) null
-                                    else this
-                                }?.toSwapToken()
-                            }
-                            )
-                            )?.let {
-                            return@map ra.copy(price = it.price, balance = it.balance, collectionHash = it.collectionHash, level = it.level, isWeb3 = it.isWeb3)
+                    val local = localTokens.find { swapToken -> swapToken.assetId == ra.assetId && swapToken.chain.chainId == ra.chain.chainId }
+                        ?: if (inMixin) {
+                            swapViewModel.findToken(ra.assetId)?.toSwapToken()
+                        } else {
+                            swapViewModel.web3TokenItemById(ra.walletId ?: "", ra.assetId)?.toSwapToken()
                         }
-                    return@map ra
+                    local?.let {
+                        ra.copy(
+                            price = ra.price?.takeIf { price -> price.isNotBlank() && price != "0" } ?: it.price,
+                            balance = it.balance,
+                            collectionHash = ra.collectionHash ?: it.collectionHash,
+                            level = ra.level ?: it.level,
+                            isWeb3 = it.isWeb3,
+                        )
+                    } ?: ra
                 }
             },
             endBlock = {

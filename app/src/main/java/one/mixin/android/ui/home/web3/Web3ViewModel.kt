@@ -123,6 +123,10 @@ class Web3ViewModel @Inject constructor(
         return@withContext web3Repository.web3TokensExcludeHiddenRaw(walletId)
     }
 
+    suspend fun fuzzySearchAsset(walletId: String, query: String) = withContext(Dispatchers.IO) {
+        web3Repository.fuzzySearchAsset(walletId, query)
+    }
+
     fun hiddenAssetItems(walletId: String) = web3Repository.hiddenAssetItems(walletId)
 
     suspend fun updateTokenHidden(tokenId: String, walletId: String, hidden: Boolean) =
