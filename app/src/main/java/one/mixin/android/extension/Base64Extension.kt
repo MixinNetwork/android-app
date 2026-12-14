@@ -11,6 +11,8 @@ fun String.decodeBase64(): ByteArray = Base64.decode(this)
 
 fun ByteArray.base64RawURLEncode(): String = Base64RFC4648.getUrlEncoder().withoutPadding().encodeToString(this)
 
+fun String.base64RawURLEncode(): String = toByteArray().base64RawURLEncode()
+
 fun String.base64RawURLDecode(): ByteArray = Base64RFC4648.getUrlDecoder().decode(this)
 
 @JvmOverloads

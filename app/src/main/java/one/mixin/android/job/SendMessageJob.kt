@@ -11,6 +11,7 @@ import one.mixin.android.event.ExpiredEvent
 import one.mixin.android.event.RecallEvent
 import one.mixin.android.extension.base64Encode
 import one.mixin.android.extension.base64RawURLDecode
+import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.decodeBase64
 import one.mixin.android.extension.findLastUrl
@@ -218,45 +219,16 @@ open class SendMessageJob(
     ) {
         conversation ?: return
         val expireIn = checkConversationExist(conversation)
-        var content = message.content
-        if (message.category == MessageCategory.PLAIN_TEXT.name ||
-            message.category == MessageCategory.PLAIN_POST.name ||
-            message.category == MessageCategory.PLAIN_TRANSCRIPT.name ||
-            message.category == MessageCategory.PLAIN_LIVE.name ||
-            message.category == MessageCategory.PLAIN_LOCATION.name ||
-            message.isCall() ||
-            message.category == MessageCategory.APP_CARD.name
-        ) {
-            if (message.content != null) {
-                content = message.content!!.base64Encode()
-            }
-        }
-        val blazeParam =
-            BlazeMessageParam(
-                message.conversationId,
-                recipientId,
-                message.messageId,
-                message.category,
-                content,
-                quote_message_id = message.quoteMessageId,
-                mentions = getMentionData(message.messageId),
-                recipient_ids = recipientIds,
-                silent = isSilent,
-                expire_in = expireIn,
-            )
         val blazeMessage =
-            if (message.isCall()) {
-                if (message.isKraken()) {
-                    blazeParam.jsep = krakenParam?.jsep?.base64Encode()
-                    blazeParam.candidate = krakenParam?.candidate?.base64Encode()
-                    blazeParam.track_id = krakenParam?.track_id
-                    createKrakenMessage(blazeParam)
-                } else {
-                    createCallMessage(blazeParam)
-                }
-            } else {
-                createParamBlazeMessage(blazeParam)
-            }
+            createPlainBlazeMessage(
+                message = message,
+                recipientId = recipientId,
+                recipientIds = recipientIds,
+                mentions = getMentionData(message.messageId),
+                isSilent = isSilent,
+                expireIn = expireIn,
+                krakenParam = krakenParam,
+            )
         deliver(blazeMessage)
         callback(expireIn)
     }
@@ -303,11 +275,12 @@ open class SendMessageJob(
 
         val blazeParam =
             BlazeMessageParam(
-                message.conversationId,
-                recipientId,
-                message.messageId,
-                message.category,
-                encryptContent.base64Encode(),
+                conversation_id = message.conversationId,
+                recipient_id = recipientId,
+                message_id = message.messageId,
+                category = message.category,
+                data = null,
+                data_base64 = encryptContent.base64RawURLEncode(),
                 quote_message_id = message.quoteMessageId,
                 mentions = getMentionData(message.messageId),
                 recipient_ids = recipientIds,
@@ -383,6 +356,50 @@ open class SendMessageJob(
         }
     }
 }
+
+internal fun createPlainBlazeMessage(
+    message: Message,
+    recipientId: String? = null,
+    recipientIds: List<String>? = null,
+    mentions: List<String>? = null,
+    isSilent: Boolean? = null,
+    expireIn: Long? = null,
+    krakenParam: KrakenParam? = null,
+): BlazeMessage {
+    val isCall = message.isCall()
+    val params =
+        BlazeMessageParam(
+            conversation_id = message.conversationId,
+            recipient_id = recipientId,
+            message_id = message.messageId,
+            category = message.category,
+            data = if (isCall) message.content?.base64Encode() else null,
+            data_base64 = if (isCall) null else message.plainMessageData(),
+            quote_message_id = message.quoteMessageId,
+            mentions = mentions,
+            recipient_ids = recipientIds,
+            silent = isSilent,
+            expire_in = expireIn,
+        )
+    if (!isCall) return createParamBlazeMessage(params)
+    if (!message.isKraken()) return createCallMessage(params)
+    params.jsep = krakenParam?.jsep?.base64Encode()
+    params.candidate = krakenParam?.candidate?.base64Encode()
+    params.track_id = krakenParam?.track_id
+    return createKrakenMessage(params)
+}
+
+private fun Message.plainMessageData(): String? =
+    when (category) {
+        MessageCategory.PLAIN_TEXT.name,
+        MessageCategory.PLAIN_POST.name,
+        MessageCategory.PLAIN_TRANSCRIPT.name,
+        MessageCategory.PLAIN_LIVE.name,
+        MessageCategory.PLAIN_LOCATION.name,
+        MessageCategory.APP_CARD.name,
+        -> content?.base64RawURLEncode()
+        else -> content?.decodeBase64()?.base64RawURLEncode()
+    }
 
 internal fun outgoingMentionContent(
     category: ICategory,

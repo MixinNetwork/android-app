@@ -18,6 +18,8 @@ data class BlazeMessageParam(
     val category: String? = null,
     @SerializedName("data")
     val data: String? = null,
+    @SerializedName("data_base64")
+    val data_base64: String? = null,
     @SerializedName("status")
     val status: String? = null,
     @SerializedName("recipients")
@@ -89,12 +91,13 @@ fun createPlainJsonParam(
     sessionId: String? = null,
 ) =
     BlazeMessageParam(
-        conversationId,
-        userId,
-        UUID.randomUUID().toString(),
-        MessageCategory.PLAIN_JSON.name,
-        encoded,
-        MessageStatus.SENDING.name,
+        conversation_id = conversationId,
+        recipient_id = userId,
+        message_id = UUID.randomUUID().toString(),
+        category = MessageCategory.PLAIN_JSON.name,
+        data = null,
+        data_base64 = encoded,
+        status = MessageStatus.SENDING.name,
         session_id = sessionId,
     )
 
