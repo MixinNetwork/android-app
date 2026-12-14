@@ -1,16 +1,15 @@
 package one.mixin.android.ui.conversation.chathistory.holder
 
 import android.view.View
-import android.view.ViewGroup
 import androidx.constraintlayout.widget.ConstraintLayout
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatContactCardBinding
-import one.mixin.android.extension.dp
 import one.mixin.android.session.Session
 import one.mixin.android.ui.conversation.chathistory.ChatHistoryAdapter
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class ContactCardHolder(val binding: ItemChatContactCardBinding) : BaseViewHolder(binding.root) {
     fun bind(
@@ -52,6 +51,7 @@ class ContactCardHolder(val binding: ItemChatContactCardBinding) : BaseViewHolde
             false,
             isRepresentative = false,
             isSecret = false,
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         chatLayout(isMe, isLast)
@@ -92,10 +92,8 @@ class ContactCardHolder(val binding: ItemChatContactCardBinding) : BaseViewHolde
                 )
             }
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
         } else {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 8.dp
             if (isLast) {
                 setItemBackgroundResource(
                     binding.chatContentLayout,

@@ -237,10 +237,10 @@ class ChatBubbleHoldersTest {
     }
 
     @Test
-    fun contactCardHolderPreservesSeparateTimeAndResetsBrandColors() {
+    fun contactCardHolderPlacesTimeInsideAndResetsBrandColors() {
         val binding = ItemChatContactCardBinding.inflate(inflater, null, false)
         val holder = ContactCardHolder(binding)
-        assertSame(binding.chatLayout, binding.chatTime.parent)
+        assertSame(binding.chatContentLayout, binding.chatTime.parent)
 
         val white60 = ContextCompat.getColor(themedContext, R.color.chat_bubble_on_brand_secondary)
 
@@ -254,7 +254,7 @@ class ChatBubbleHoldersTest {
 
         assertEquals(R.drawable.bill_bubble_me_last, shadowOf(binding.chatContentLayout.background).createdFromResId)
         assertEquals(white60, binding.idTv.currentTextColor)
-        assertEquals(R.drawable.ic_status_read, shadowOf(binding.chatTime.chatStatus.drawable).createdFromResId)
+        assertEquals(R.drawable.ic_status_read_white, shadowOf(binding.chatTime.chatStatus.drawable).createdFromResId)
 
         val incoming = outgoing.copy(userId = "alice", userFullName = "Alice")
         holder.bind(incoming, isFirst = true, isLast = false, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
