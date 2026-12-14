@@ -2289,6 +2289,7 @@
     <string name="referral_banner">Invite friends and earn up to 60% of their trading fees!</string>
     <string name="Mixin_Referral">Mixin Referral</string>
     <string name="apply_referral_code">Apply Referral Code</string>
+    <string name="referred_by_a_friend">Referred by a friend?</string>
     <string name="bind_referral_code">Bind Referral Code</string>
     <string name="apply_referral_code_benefit">Apply a referral code to your account to unlock exclusive benefits on Mixin</string>
     <string name="referral_program_introduction_header">Join the referral program and invite friends to earn crypto together:</string>
@@ -2317,8 +2318,6 @@
     <string name="Trade_Limit_Orders">Limit Orders</string>
     <string name="Trade_Perpetual_Activity">Perpetual Activity</string>
     <string name="Trade_Pro_Description">Advanced charts, cross margin, and limit orders.</string>
-    <string name="Trade_Perps_Pro_Description">Advanced charts, cross margin, and limit orders</string>
-    <string name="trade_with_mixin_perps">Trade with Mixin Perps</string>
     <string name="Trade_Now">Trade Now</string>
     <string name="order_state_created">Created</string>
     <string name="order_state_pricing">Pricing</string>

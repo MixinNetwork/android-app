@@ -708,7 +708,7 @@ class ConversationViewModel
                         .toMutableList()
                         .also {
                             if (it.size >= Constants.RECENT_USED_BOTS_MAX_COUNT) {
-                                it.dropLast(1)
+                                it.removeAt(it.lastIndex)
                             }
                             it.add(0, userId)
                         }

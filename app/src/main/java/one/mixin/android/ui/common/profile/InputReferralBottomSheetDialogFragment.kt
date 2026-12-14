@@ -2,6 +2,7 @@ package one.mixin.android.ui.common.profile
 
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.DialogInterface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -45,6 +46,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import one.mixin.android.R
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.api.response.referral.ReferralCodeInfo
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.getSafeAreaInsetsTop
@@ -55,6 +57,7 @@ import one.mixin.android.ui.home.web3.components.ActionButton
 import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.util.ErrorHandler.Companion.errorHandler
 import one.mixin.android.util.SystemUIManager
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.getMixinErrorStringByCode
 import one.mixin.android.widget.bottomSheetHeight
 
@@ -69,11 +72,16 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     companion object {
         const val TAG = "InputReferralBottomSheetDialogFragment"
         private const val ARG_DEFAULT_VALUE = "default_value"
+        private const val ARG_IS_POST_SIGN_UP = "is_post_sign_up"
 
-        fun newInstance(defaultValue: String = "") =
+        fun newInstance(
+            defaultValue: String = "",
+            isPostSignUp: Boolean = false,
+        ) =
             InputReferralBottomSheetDialogFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARG_DEFAULT_VALUE, defaultValue)
+                    putBoolean(ARG_IS_POST_SIGN_UP, isPostSignUp)
                 }
             }
     }
@@ -81,13 +89,29 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     var onConfirm: ((String) -> Unit)? = null
     var onDismissCallback: (() -> Unit)? = null
 
+    private var navigatedToPreview = false
+    private var hasReportedEnd = false
+
+    private val isPostSignUp: Boolean
+        get() = arguments?.getBoolean(ARG_IS_POST_SIGN_UP, false) == true
+
     private val viewModel: BottomSheetViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            AnalyticsTracker.trackReferralInput()
+        }
+    }
 
     override fun getTheme() = R.style.AppTheme_Dialog
 
     @SuppressLint("RestrictedApi")
     override fun setupDialog(dialog: Dialog, style: Int) {
         super.setupDialog(dialog, R.style.MixinBottomSheet)
+        if (isPostSignUp) {
+            isCancelable = false
+        }
         dialog.window?.let { window ->
             SystemUIManager.lightUI(
                 window,
@@ -146,7 +170,7 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                         ) {
                             Spacer(Modifier.height(30.dp))
                             Text(
-                                text = stringResource(R.string.apply_referral_code),
+                                text = stringResource(if (isPostSignUp) R.string.referred_by_a_friend else R.string.apply_referral_code),
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.W600,
                                 color = MixinAppTheme.colors.textPrimary,
@@ -211,9 +235,15 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                                                 val inviter = viewModel.refreshUser(info.inviterUserId)
                                                 uiState = UiState.Initial
                                                 if (inviter != null) {
+                                                    navigatedToPreview = true
                                                     this@InputReferralBottomSheetDialogFragment.dismiss()
                                                     ReferralBindPreviewBottomSheetDialogFragment
-                                                        .newInstance(code, inviter, info.inviteePercent)
+                                                        .newInstance(
+                                                            code = code,
+                                                            inviter = inviter,
+                                                            inviteePercent = info.inviteePercent,
+                                                            clearPendingOnResult = isPostSignUp,
+                                                        )
                                                         .showNow(parentFragmentManager, ReferralBindPreviewBottomSheetDialogFragment.TAG)
                                                 } else {
                                                     uiState = UiState.Failure(getString(R.string.Data_error))
@@ -236,7 +266,7 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
 
                                 Spacer(Modifier.height(12.dp))
                                 Text(
-                                    text = stringResource(R.string.Later),
+                                    text = stringResource(if (isPostSignUp) R.string.Cancel else R.string.Later),
                                     color = MixinAppTheme.colors.accent,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.W500,
@@ -296,6 +326,19 @@ class InputReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     override fun onDestroyView() {
         behavior?.removeBottomSheetCallback(bottomSheetBehaviorCallback)
         super.onDestroyView()
+    }
+
+    override fun onDismiss(dialog: DialogInterface) {
+        super.onDismiss(dialog)
+        if (!navigatedToPreview && activity?.isChangingConfigurations != true) {
+            if (isPostSignUp) {
+                context?.let(PendingReferralStore::clear)
+            }
+            if (!hasReportedEnd) {
+                hasReportedEnd = true
+                AnalyticsTracker.trackReferralEnd(AnalyticsTracker.ReferralEndStatus.CANCEL)
+            }
+        }
     }
 
     override fun onDetach() {

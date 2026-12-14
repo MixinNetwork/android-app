@@ -179,7 +179,7 @@ class ReplyView constructor(context: Context, attrs: AttributeSet) : ConstraintL
                 } else if (messageItem.type == MessageCategory.APP_BUTTON_GROUP.name) {
                     val buttons = Gson().fromJson(messageItem.content, Array<ActionButtonData>::class.java)
                     var content = ""
-                    buttons.map { content += "[" + it.label + "]" }
+                    buttons.forEach { content += "[" + it.label + "]" }
                     binding.replyViewTv.text = content
                 }
                 setIcon(R.drawable.ic_type_touch_app)

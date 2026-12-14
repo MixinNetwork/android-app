@@ -72,8 +72,6 @@ class MediaOverlayDialog(
         if (keepScreenOn) {
             w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        w.statusBarColor = Color.TRANSPARENT
-        w.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             w.isStatusBarContrastEnforced = false
             w.isNavigationBarContrastEnforced = false

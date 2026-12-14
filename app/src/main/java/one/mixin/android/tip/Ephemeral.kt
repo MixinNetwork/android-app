@@ -63,7 +63,7 @@ class Ephemeral
             deviceId: String,
             seedBase64: String,
         ): ByteArray {
-            tipNetworkNullable { tipService.tipEphemeral(TipRequest(deviceId, seedBase64)) }.getOrThrow()
+            val _ = tipNetworkNullable { tipService.tipEphemeral(TipRequest(deviceId, seedBase64)) }.getOrThrow()
             val pinToken = Session.getPinToken()?.decodeBase64() ?: throw TipNullException("No pin token")
             val cipherText = seedBase64.base64RawURLDecode()
             val plain = aesDecrypt(pinToken, cipherText)

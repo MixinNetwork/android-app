@@ -136,10 +136,10 @@ class SearchInscriptionFragment : BaseFragment(R.layout.fragment_search_inscript
         if (botsList.isEmpty()) return
         val result = searchViewModel.findBotsByIds(botsList.take(RECENT_USED_BOTS_MAX_COUNT).toSet())
         if (result.isEmpty()) return
-        result.sortedBy {
-            botsList.indexOf(it.appId)
-        }
-        recentUsedBots = result
+        recentUsedBots =
+            result.sortedBy {
+                botsList.indexOf(it.appId)
+            }
     }
 
     private var recentUsedBots: List<User>? = null

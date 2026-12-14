@@ -749,7 +749,7 @@ class TradeFragment : BaseFragment() {
                         toast(R.string.Not_found)
                 }.onFailure {
                     ErrorHandler.handleError(it)
-                }.getOrNull()
+                }
 
                 dialog.dismiss()
             } else {

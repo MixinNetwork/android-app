@@ -431,19 +431,17 @@ fun LanguageRadioItemPreview() {
         Column(
             modifier = Modifier.background(MixinAppTheme.colors.background),
         ) {
-            listOf(
-                LanguageRadioItem(
-                    name = "name",
-                    selected = true,
-                    onOptionSelected = {
-                    },
-                ),
-                LanguageRadioItem(
-                    name = "name",
-                    selected = false,
-                    onOptionSelected = {
-                    },
-                ),
+            LanguageRadioItem(
+                name = "name",
+                selected = true,
+                onOptionSelected = {
+                },
+            )
+            LanguageRadioItem(
+                name = "name",
+                selected = false,
+                onOptionSelected = {
+                },
             )
         }
     }

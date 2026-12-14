@@ -96,17 +96,7 @@ class DecryptCallMessage(
             val isExpired = isExpired(data)
             if (isExpired) {
                 if (data.category == MessageCategory.KRAKEN_INVITE.name) {
-                    val message =
-                        createCallMessage(
-                            data.messageId,
-                            data.conversationId,
-                            data.userId,
-                            MessageCategory.KRAKEN_INVITE.name,
-                            null,
-                            data.createdAt,
-                            data.status,
-                        )
-                    insertCallMessage(message)
+                    insertGroupCallInvite(data)
                 } else if (data.category == MessageCategory.KRAKEN_PUBLISH.name || data.category == MessageCategory.KRAKEN_END.name) {
                     // ignore KRAKEN_PUBLISH, KRAKEN_END from listPending 1 hour away
                     if (!isIgnored(data)) {
@@ -160,7 +150,9 @@ class DecryptCallMessage(
                 receivePublish(ctx, data)
             }
             MessageCategory.KRAKEN_INVITE.name -> {
-                receiveInvite(ctx, data.conversationId, userId = data.userId, playRing = true)
+                if (!receiveInvite(ctx, data.conversationId, userId = data.userId, playRing = true)) {
+                    insertGroupCallInvite(data)
+                }
             }
             MessageCategory.KRAKEN_END.name -> {
                 receiveEnd(ctx, data.conversationId, data.userId)
@@ -176,6 +168,20 @@ class DecryptCallMessage(
                 receiveDecline(ctx, data.conversationId, data.userId)
             }
         }
+    }
+
+    private fun insertGroupCallInvite(data: BlazeMessageData) {
+        val message =
+            createCallMessage(
+                data.messageId,
+                data.conversationId,
+                data.userId,
+                MessageCategory.KRAKEN_INVITE.name,
+                null,
+                data.createdAt,
+                data.status,
+            )
+        insertCallMessage(message)
     }
 
     private fun processWebRTC(data: BlazeMessageData) {

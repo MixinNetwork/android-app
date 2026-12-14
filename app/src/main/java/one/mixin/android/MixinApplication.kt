@@ -33,8 +33,11 @@ import com.bugsnag.android.Configuration as BugsnagConfiguration
 import com.appsflyer.AppsFlyerLib
 import com.appsflyer.share.AppsFlyerConversionListener
 import com.appsflyer.share.attribution.AppsFlyerRequestListener
+import com.appsflyer.share.deeplink.DeepLinkListener
+import com.appsflyer.share.deeplink.DeepLinkResult
 import com.google.android.gms.net.CronetProviderInstaller
 import com.google.android.gms.tasks.Tasks
+import com.google.firebase.FirebaseApp
 import com.google.firebase.analytics.FirebaseAnalytics
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -50,6 +53,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import one.mixin.android.Constants.Account.PREF_APP_AUTH
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.clearPendingImportMnemonic
 import one.mixin.android.crypto.MixinSignalProtocolLogger
@@ -149,12 +153,27 @@ open class MixinApplication :
         lateinit var appContext: Context
 
         @JvmField
+        @Volatile
         var conversationId: String? = null
 
         fun get(): MixinApplication = appContext as MixinApplication
 
         internal fun appAuthOrNull(): AppAuthManager? =
             if (::appContext.isInitialized) (appContext as? MixinApplication)?.appAuth else null
+
+        internal fun ensureFirebaseInitialized(context: Context): Boolean {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                return true
+            }
+            return runCatching {
+                FirebaseApp.initializeApp(context) != null || FirebaseApp.getApps(context).isNotEmpty()
+            }.onFailure {
+                Log.e(TAG, "Failed to initialize FirebaseApp", it)
+            }.getOrDefault(false)
+        }
+
+        internal fun isFirebaseInitialized(): Boolean =
+            ::appContext.isInitialized && FirebaseApp.getApps(appContext).isNotEmpty()
 
         private const val TAG = "MixinApplication"
         private const val CLOSE_SCOPE_TIMEOUT_MILLIS = 3_000L
@@ -197,6 +216,7 @@ open class MixinApplication :
 
     override fun onCreate() {
         super.onCreate()
+        ensureFirebaseInitialized(this)
         ConversationEmbedding.initialize(this)
         initMnemonicCode()
         applicationScope = getAppScope()
@@ -320,10 +340,11 @@ open class MixinApplication :
     private fun unregisterUserUnlockedReceiverOnMain() {
         val receiver = userUnlockedReceiver ?: return
         userUnlockedReceiver = null
-        runCatching { unregisterReceiver(receiver) }
+        val _ = runCatching { unregisterReceiver(receiver) }
     }
 
     private fun initCredentialProtectedComponentsOnMain(): Boolean {
+        ensureFirebaseInitialized(this)
         if (!isFileLogTreePlanted) {
             runCatching {
                 Timber.plant(FileLogTree())
@@ -385,6 +406,35 @@ open class MixinApplication :
             return
         }
         AppsFlyerLib.getInstance().apply {
+            setDeepLinkTimeout(10_000L)
+            subscribeForDeepLink(
+                DeepLinkListener { result ->
+                    when (result.status) {
+                        DeepLinkResult.Status.FOUND -> {
+                            val deepLink = result.deepLink ?: return@DeepLinkListener
+                            Timber.d(
+                                "AppsFlyer UDL found: value=%s, sub1=%s, deferred=%s",
+                                deepLink.deepLinkValue,
+                                deepLink.getStringValue(PendingReferralStore.deepLinkSub1Key()),
+                                deepLink.isDeferred,
+                            )
+                            val referralCode = PendingReferralStore.extractCodeFromDeepLink(
+                                deepLinkValue = deepLink.deepLinkValue,
+                                deepLinkSub1 = deepLink.getStringValue(PendingReferralStore.deepLinkSub1Key()),
+                            )
+                            if (referralCode != null) {
+                                PendingReferralStore.save(this@MixinApplication, referralCode)
+                            }
+                        }
+                        DeepLinkResult.Status.NOT_FOUND -> {
+                            Timber.d("AppsFlyer UDL not found")
+                        }
+                        DeepLinkResult.Status.ERROR -> {
+                            Timber.e("AppsFlyer UDL error: %s", result.error)
+                        }
+                    }
+                },
+            )
             init(BuildConfig.APPSFLYER_DEV_KEY, object : AppsFlyerConversionListener {
                 override fun onConversionDataSuccess(conversionData: Map<String, Any>) {
                     Timber.d("AppsFlyer Conversion Data: $conversionData")
@@ -422,6 +472,10 @@ open class MixinApplication :
             return
         }
         val resolvedUserId = userId ?: Session.getAccountId()
+        if (!ensureFirebaseInitialized(this)) {
+            startAppsFlyerWithData(resolvedUserId, emptyMap())
+            return
+        }
         val firebaseAnalytics = FirebaseAnalytics.getInstance(this)
         val appInstanceIdTask = firebaseAnalytics.appInstanceId
         val sessionIdTask = firebaseAnalytics.sessionId
@@ -434,18 +488,25 @@ open class MixinApplication :
                 if (sessionIdTask.isSuccessful && sessionIdTask.result != null) {
                     additionalData["ga_session_id"] = sessionIdTask.result
                 }
-                AppsFlyerLib.getInstance().apply {
-                    resolvedUserId?.let { setCustomerUserId(ThirdPartyUserIdentity.appsFlyerCustomerUserId(it)) }
-                    setAdditionalData(additionalData)
-                    start(object : AppsFlyerRequestListener {
-                        override fun onSuccess() = Unit
-
-                        override fun onError(code: Int, error: String) {
-                            reportException(IllegalStateException("AppsFlyer start failed: code=$code, error=$error"))
-                        }
-                    })
-                }
+                startAppsFlyerWithData(resolvedUserId, additionalData)
             }
+    }
+
+    private fun startAppsFlyerWithData(
+        resolvedUserId: String?,
+        additionalData: Map<String, Any>,
+    ) {
+        AppsFlyerLib.getInstance().apply {
+            resolvedUserId?.let { setCustomerUserId(ThirdPartyUserIdentity.appsFlyerCustomerUserId(it)) }
+            setAdditionalData(additionalData)
+            start(object : AppsFlyerRequestListener {
+                override fun onSuccess() = Unit
+
+                override fun onError(code: Int, error: String) {
+                    reportException(IllegalStateException("AppsFlyer start failed: code=$code, error=$error"))
+                }
+            })
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

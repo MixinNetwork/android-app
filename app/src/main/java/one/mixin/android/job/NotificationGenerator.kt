@@ -28,7 +28,6 @@ import coil3.transform.CircleCropTransformation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.extension.dp
@@ -46,10 +45,12 @@ import one.mixin.android.util.ChannelManager.Companion.GROUP
 import one.mixin.android.util.ChannelManager.Companion.MESSAGES
 import one.mixin.android.util.ChannelManager.Companion.SILENCE
 import one.mixin.android.util.bubbleShortcutId
+import one.mixin.android.util.cancelConversationNotifications
 import one.mixin.android.util.conversationNotificationId
 import one.mixin.android.util.conversationSummaryNotificationId
 import one.mixin.android.util.mention.rendMentionContent
-import one.mixin.android.util.updateShortcuts
+import one.mixin.android.util.updateShortcutsLocked
+import one.mixin.android.util.withShortcutPublishLock
 import one.mixin.android.vo.App
 import one.mixin.android.vo.ConversationItem
 import one.mixin.android.vo.Message
@@ -78,6 +79,20 @@ const val KEY_REPLY = "key_reply"
 const val CONVERSATION_ID = "conversation_id"
 const val ENCRYPTED_CATEGORY = "encrypted_category"
 private const val BUBBLE_ICON_DIR = "bubble_icons"
+
+internal inline fun publishConversationNotification(
+    conversationId: String,
+    cancel: (String) -> Unit,
+    publish: () -> Unit,
+): Boolean {
+    if (MixinApplication.conversationId == conversationId) return false
+    publish()
+    if (MixinApplication.conversationId == conversationId) {
+        cancel(conversationId)
+        return false
+    }
+    return true
+}
 
 object NotificationGenerator : Injector() {
     private val notificationManager: NotificationManager by lazy {
@@ -527,12 +542,18 @@ object NotificationGenerator : Injector() {
             } else {
                 IconCompat.createWithBitmap(resource)
             }
-        // Shortcut publishing and notify() must not interleave with another conversation's,
-        // or a concurrent update can evict this conversation's bubble shortcut.
-        withContext(Dispatchers.Main) {
-            buildBubble(context, conversation, notificationBuilder, message, resource, bubbleIcon, person)
-            notificationManager.notify(conversationNotificationId(message.conversationId), notificationBuilder.build())
-        }
+        val conversationId = message.conversationId
+        val cancel = notificationManager::cancelConversationNotifications
+        // Keep forwarding and other notifications from evicting the bubble shortcut before notify().
+        val posted =
+            withShortcutPublishLock {
+                buildBubble(context, conversation, notificationBuilder, message, resource, bubbleIcon, person)
+                val notification = notificationBuilder.build()
+                publishConversationNotification(conversationId, cancel) {
+                    notificationManager.notify(conversationNotificationId(conversationId), notification)
+                }
+            }
+        if (!posted) return@launch
 
         supportsNougat {
             val summaryNotification =
@@ -547,7 +568,9 @@ object NotificationGenerator : Injector() {
                     .setGroup(conversation.conversationId)
                     .setGroupSummary(true)
                     .build()
-            notificationManager.notify(conversationSummaryNotificationId(conversation.conversationId), summaryNotification)
+            publishConversationNotification(conversationId, cancel) {
+                notificationManager.notify(conversationSummaryNotificationId(conversationId), summaryNotification)
+            }
         }
     }
 
@@ -581,7 +604,7 @@ object NotificationGenerator : Injector() {
                         person?.let { setPerson(it) }
                     }
                     .build()
-            updateShortcuts(mutableListOf(shortcut))
+            updateShortcutsLocked(mutableListOf(shortcut))
             notificationBuilder.setShortcutInfo(shortcut)
 
             val userId =
