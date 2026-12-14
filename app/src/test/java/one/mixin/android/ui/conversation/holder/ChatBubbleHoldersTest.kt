@@ -23,6 +23,7 @@ import one.mixin.android.databinding.ItemChatAudioBinding
 import one.mixin.android.databinding.ItemChatContactCardBinding
 import one.mixin.android.databinding.ItemChatFileBinding
 import one.mixin.android.databinding.ItemChatPostBinding
+import one.mixin.android.databinding.ItemChatSafeInscriptionBinding
 import one.mixin.android.databinding.ItemChatSafeSnapshotBinding
 import one.mixin.android.databinding.ItemChatTextBinding
 import one.mixin.android.databinding.ItemChatTranscriptBinding
@@ -321,6 +322,44 @@ class ChatBubbleHoldersTest {
             binding.chatTv.currentTextColor,
         )
         assertEquals(R.drawable.bg_transcript_shadow_on_brand, shadowOf(binding.chatTv.background).createdFromResId)
+    }
+
+    @Test
+    fun safeInscriptionHolderPlacesTimeInsideAndSwitchesBubbleOnRecycle() {
+        val binding = ItemChatSafeInscriptionBinding.inflate(inflater, null, false)
+        val holder = SafeInscriptionHolder(binding)
+        assertSame(binding.chatContentLayout, binding.chatTime.parent)
+        assertEquals(0.6f, binding.chatBarcode.alpha)
+
+        val white = ContextCompat.getColor(themedContext, R.color.chat_bubble_on_brand_primary)
+        val white60 = ContextCompat.getColor(themedContext, R.color.chat_bubble_on_brand_secondary)
+        val dateColor = ContextCompat.getColor(themedContext, R.color.color_chat_date)
+        assertEquals(0xFFB3B3B3.toInt(), dateColor)
+
+        val outgoing = baseMessage(MessageCategory.SYSTEM_SAFE_INSCRIPTION.name, userId = "me").copy(
+            content = null,
+            status = MessageStatus.READ.name,
+        )
+        holder.bind(outgoing, isFirst = true, isLast = true, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
+
+        assertEquals(R.drawable.chat_bubble_reply_me_last, shadowOf(binding.chatContentLayout.background).createdFromResId)
+        assertEquals(themedContext.getColor(R.color.chat_bubble_me_brand), binding.chatContentLayout.backgroundTintList?.defaultColor)
+        assertEquals(white, binding.chatTitleTv.currentTextColor)
+        assertEquals(white60, binding.chatNumberTv.currentTextColor)
+        assertEquals(white60, binding.chatTime.chatTime.currentTextColor)
+        assertEquals(R.drawable.ic_status_read_white, shadowOf(binding.chatTime.chatStatus.drawable).createdFromResId)
+        assertEquals(1f, binding.chatTime.chatStatus.alpha)
+
+        val incoming = outgoing.copy(userId = "alice", userFullName = "Alice")
+        holder.bind(incoming, isFirst = true, isLast = false, hasSelect = false, isSelect = false, isRepresentative = false, onItemListener = listener)
+
+        assertEquals(R.drawable.chat_bubble_reply_other, shadowOf(binding.chatContentLayout.background).createdFromResId)
+        assertNull(binding.chatContentLayout.backgroundTintList)
+        assertNotEquals(white, binding.chatTitleTv.currentTextColor)
+        assertEquals(dateColor, binding.chatNumberTv.currentTextColor)
+        assertEquals(dateColor, binding.chatTime.chatTime.currentTextColor)
+        assertEquals(View.GONE, binding.chatTime.chatStatus.visibility)
+        assertEquals(View.VISIBLE, binding.chatName.visibility)
     }
 
     private fun baseMessage(type: String, userId: String): MessageItem =
