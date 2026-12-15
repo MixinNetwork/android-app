@@ -12,7 +12,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.longbridge.nsh.NshView
 import dagger.hilt.android.AndroidEntryPoint
-import java.io.File
 import java.net.URI
 import javax.inject.Inject
 import kotlinx.serialization.Serializable
@@ -30,9 +29,7 @@ import timber.log.Timber
 private class OpenURL(val url: String)
 
 internal enum class NshModule(val bundle: String) {
-    Perps("nsh-perps");
-
-    fun useDevServer(context: Context) = BuildConfig.DEBUG && File(context.cacheDir, "$bundle.dev").isFile
+    Perps("nsh-perps"),
 }
 
 internal fun perpsAction(context: Context, wallet: WalletItem?): (() -> Unit)? {
@@ -46,10 +43,12 @@ class NshActivity : AppCompatActivity() {
         private const val MODULE = "module"
 
         internal fun show(context: Context, module: NshModule) {
-            val assets = context.assets.list(module.bundle).orEmpty().toList()
-            if (!module.useDevServer(context) && !assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
-                toast(R.string.Alert_Not_Support)
-                return
+            if (!BuildConfig.DEBUG) {
+                val assets = context.assets.list(module.bundle).orEmpty().toList()
+                if (!assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
+                    toast(R.string.Alert_Not_Support)
+                    return
+                }
             }
             context.startActivity(Intent(context, NshActivity::class.java).putExtra(MODULE, module.name))
         }
@@ -69,8 +68,8 @@ class NshActivity : AppCompatActivity() {
         val walletHost = WalletHost(this, page, wallets)
         walletHost.installSecureStorage(this, module)
         walletHost.installSigning(this)
-        if (module.useDevServer(this)) {
-            page.connectDevServer("ws://127.0.0.1:8791/ws")
+        if (BuildConfig.DEBUG) {
+            page.connectDevServer("ws://127.0.0.1:8790/ws")
         } else {
             page.loadAssetBundle(module.bundle)
         }
