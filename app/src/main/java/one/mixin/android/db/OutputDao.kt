@@ -6,6 +6,7 @@ import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.RoomWarnings
 import androidx.room3.Transaction
+import one.mixin.android.db.web3.vo.OutputAmount
 import one.mixin.android.ui.home.web3.components.InscriptionState
 import one.mixin.android.vo.UtxoItem
 import one.mixin.android.vo.safe.Output
@@ -34,6 +35,9 @@ interface OutputDao : BaseDao<Output> {
         asset: String,
         offset: Int,
     ): List<Output>
+
+    @Query("SELECT asset, amount, inscription_hash FROM outputs WHERE state = 'unspent' OR state = 'pending'")
+    suspend fun findUnspentOutputAmounts(): List<OutputAmount>
 
     @Query("SELECT * FROM outputs WHERE (state = 'unspent' OR state = 'pending') AND asset = :asset AND inscription_hash = :inscriptionHash ORDER BY CASE WHEN state = 'pending' THEN 1 ELSE 0 END, sequence ASC LIMIT :limit")
     suspend fun findUnspentInscriptionByAssetHash(
