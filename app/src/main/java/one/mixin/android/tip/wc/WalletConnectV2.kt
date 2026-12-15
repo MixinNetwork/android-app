@@ -981,7 +981,7 @@ object WalletConnectV2 : WalletConnect() {
     }
 
     suspend fun confirmPayment(paymentId: String, optionId: String, signatures: List<String>) {
-        WalletKit.Pay.confirmPayment(
+        val _ = WalletKit.Pay.confirmPayment(
             Wallet.Params.ConfirmPayment(
                 paymentId = paymentId,
                 optionId = optionId,

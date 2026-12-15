@@ -11,6 +11,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import one.mixin.android.Constants
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.extension.checkUserOrApp
 import one.mixin.android.extension.handleSchemeSend
 import one.mixin.android.extension.toast
@@ -27,6 +28,7 @@ import one.mixin.android.ui.oldwallet.OldTransferFragment
 import one.mixin.android.ui.tip.wc.WalletConnectActivity
 import one.mixin.android.ui.transfer.TransferActivity
 import one.mixin.android.ui.web.WebActivity
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.web3.convertWcLink
 import timber.log.Timber
 
@@ -82,7 +84,21 @@ class UrlInterpreterActivity : BaseActivity() {
             return
         }
         if (Session.getAccount() == null) {
-            toast(R.string.Not_logged_in)
+            val referralCode = PendingReferralStore.extractCodeFromUrl(data.toString())
+            if (referralCode != null) {
+                PendingReferralStore.save(this, referralCode)
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    },
+                )
+            } else {
+                toast(R.string.Not_logged_in)
+            }
+            finish()
+            return
+        }
+        if (MixinApplication.get().appAuth.checkAndShow(this)) {
             finish()
             return
         }
@@ -127,6 +143,7 @@ class UrlInterpreterActivity : BaseActivity() {
     private fun interpretIntent(uri: Uri) {
         when (uri.host) {
             REFERRALS -> {
+                AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.URL)
                 InputReferralBottomSheetDialogFragment.newInstance(uri.pathSegments.first()).showNow(supportFragmentManager, InputReferralBottomSheetDialogFragment.TAG)
             }
             USER, APPS -> uri.checkUserOrApp(this, supportFragmentManager, lifecycleScope)
@@ -169,6 +186,7 @@ class UrlInterpreterActivity : BaseActivity() {
             MIXIN -> {
                 val path = uri.pathSegments.first()
                 if (path.equals(REFERRALS,true)) {
+                    AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.URL)
                     InputReferralBottomSheetDialogFragment.newInstance(uri.pathSegments.last()).showNow(supportFragmentManager, InputReferralBottomSheetDialogFragment.TAG)
                 } else if (path.equals(BUY, true)) {
                     MainActivity.showWallet(this, buy = true)

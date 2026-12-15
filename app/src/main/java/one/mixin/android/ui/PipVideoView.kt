@@ -455,7 +455,7 @@ class PipVideoView {
         )
         val app = MixinApplication.get()
         val host = app.topActivity?.takeUnless { it.isFinishing || it.isDestroyed }
-        if (app.activityInForeground && host is FragmentActivity && host !is AppAuthActivity && host !is CallActivity && !app.isAppAuthShown()) {
+        if (app.activityInForeground && host is FragmentActivity && host !is AppAuthActivity && host !is CallActivity && !app.appAuth.isLocked) {
             MediaViewerOverlay.showFromPip(host, source, thumb)
         } else {
             pendingExpandRequest = PipExpandRequest(source, thumb)

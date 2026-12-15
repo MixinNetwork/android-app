@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -62,7 +64,6 @@ import one.mixin.android.api.response.WalletHomeBannerAction
 import one.mixin.android.ui.wallet.home.components.BannerPager
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.numberFormat2
-import one.mixin.android.extension.numberFormatCompact
 import one.mixin.android.ui.home.homeNavigationInset
 import one.mixin.android.ui.home.homeNavigationScroll
 import one.mixin.android.ui.wallet.components.AssetDistribution
@@ -298,7 +299,7 @@ private fun SubTabs(
     }
 }
 
-private suspend fun LazyListState.animateScrollToCenteredItem(index: Int) {
+internal suspend fun LazyListState.animateScrollToCenteredItem(index: Int) {
     if (index < 0) return
     var itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
     if (itemInfo == null) {
@@ -316,6 +317,7 @@ internal fun MarketChip(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
+    height: Dp? = null,
 ) {
     Surface(
         color =
@@ -339,7 +341,9 @@ internal fun MarketChip(
         Text(
             text = text,
             fontSize = 14.sp,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            modifier = Modifier
+                .then(if (height != null) Modifier.height(height).wrapContentHeight() else Modifier.padding(vertical = 7.dp))
+                .padding(horizontal = 14.dp),
         )
     }
 }
@@ -1151,12 +1155,3 @@ private fun formatPercent(change: BigDecimal): String {
     val prefix = if (change > BigDecimal.ZERO) "+" else ""
     return "$prefix${change.numberFormat2()}%"
 }
-
-private fun formatSpotVolume(
-    value: String,
-    fiatSymbol: String = Fiats.getSymbol(),
-    fiatRate: Double = Fiats.getRate(),
-): String =
-    runCatching {
-        "$fiatSymbol${BigDecimal(value).multiply(BigDecimal(fiatRate)).numberFormatCompact()}"
-    }.getOrDefault(value)

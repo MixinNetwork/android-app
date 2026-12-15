@@ -344,7 +344,7 @@ internal constructor(
                     .toMutableList()
                     .also {
                         if (it.size >= Constants.RECENT_SEARCH_ASSETS_MAX_COUNT) {
-                            it.dropLast(1)
+                            it.removeAt(it.lastIndex)
                         }
                         it.add(0, assetId)
                     }
@@ -388,7 +388,10 @@ internal constructor(
 
     suspend fun removeUtxo(outputId: String) = tokenRepository.removeUtxo(outputId)
 
-    suspend fun refreshUser(userId: String) = userRepository.refreshUser(userId)
+    suspend fun refreshUser(
+        userId: String,
+        quiet: Boolean = false,
+    ) = userRepository.refreshUser(userId, quiet)
 
     suspend fun findLatestOutputSequenceByAsset(asset: String) = tokenRepository.findLatestOutputSequenceByAsset(asset)
 

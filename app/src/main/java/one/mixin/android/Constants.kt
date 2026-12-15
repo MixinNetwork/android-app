@@ -151,6 +151,8 @@ object Constants {
         const val PREF_FROM_WEB3_SWAP = "pref_from_web3_swap"
         const val PREF_TO_WEB3_LIMIT_SWAP = "pref_to_web3_limit_swap"
         const val PREF_FROM_WEB3_LIMIT_SWAP = "pref_from_web3_limit_swap"
+        const val PREF_WALLET_SEARCH_RECENT = "pref_wallet_search_recent"
+        const val PREF_WEB3_WALLET_RECENT = "pref_web3_wallet_recent"
         const val PREF_WALLET_SEND = "pref_wallet_send"
         const val PREF_WALLET_RECEIVE = "pref_wallet_receive"
 
@@ -460,7 +462,7 @@ object Constants {
     const val INTERVAL_7_DAYS: Long = INTERVAL_24_HOURS * 7
     const val INTERVAL_60_DAYS: Long = INTERVAL_24_HOURS * 60
     const val DELAY_SECOND = 60
-    const val ALLOW_INTERVAL: Long = (5 * 60 * 1000).toLong()
+    const val ALLOW_INTERVAL: Long = (1 * 60 * 1000).toLong()
 
     const val SAFETY_NET_INTERVAL_KEY = "safety_net_interval_key"
 

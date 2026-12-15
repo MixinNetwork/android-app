@@ -275,11 +275,13 @@ internal fun BotsPage(favorites: List<ExploreApp>, apps: List<ExploreApp>, onBac
     val favoriteIds = remember(favorites) { favorites.map { it.appId }.toSet() }
     val filteredFavorites = remember(favorites, query) {
         val keyword = query.trim()
-        favorites.filter { it.name.contains(keyword, true) || it.appNumber.contains(keyword, true) }
+        favorites.distinctBy { it.appId }
+            .filter { it.name.contains(keyword, true) || it.appNumber.contains(keyword, true) }
     }
     val groups = remember(apps, favoriteIds, query) {
         val keyword = query.trim()
-        apps.filter { it.appId !in favoriteIds && (it.name.contains(keyword, true) || it.appNumber.contains(keyword, true)) }
+        apps.distinctBy { it.appId }
+            .filter { it.appId !in favoriteIds && (it.name.contains(keyword, true) || it.appNumber.contains(keyword, true)) }
             .groupBy { contactInitial(it.name) }
             .toSortedMap(compareBy { if (it == "#") "[" else it })
     }

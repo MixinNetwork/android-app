@@ -66,6 +66,7 @@ import io.reactivex.Maybe
 import io.reactivex.android.schedulers.AndroidSchedulers
 import io.reactivex.schedulers.Schedulers
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -93,6 +94,7 @@ import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.RxBus
 import one.mixin.android.api.MixinResponse
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.api.request.SessionRequest
 import one.mixin.android.api.service.ConversationService
 import one.mixin.android.api.service.UserService
@@ -158,6 +160,7 @@ import one.mixin.android.job.RestoreTransactionJob
 import one.mixin.android.job.SyncOutputJob
 import one.mixin.android.job.TranscriptAttachmentMigrationJob
 import one.mixin.android.repository.AccountRepository
+import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.UserRepository
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
@@ -177,6 +180,8 @@ import one.mixin.android.ui.common.PinCodeFragment.Companion.PREF_LOGIN_FROM
 import one.mixin.android.ui.common.QrScanBottomSheetDialogFragment
 import one.mixin.android.ui.common.VerifyFragment
 import one.mixin.android.ui.common.biometric.buildTransferBiometricItem
+import one.mixin.android.ui.common.profile.InputReferralBottomSheetDialogFragment
+import one.mixin.android.ui.common.profile.ReferralBindPreviewBottomSheetDialogFragment
 import one.mixin.android.ui.conversation.ConversationActivity
 import one.mixin.android.ui.conversation.link.LinkBottomSheetDialogFragment
 import one.mixin.android.ui.home.circle.CirclesFragment
@@ -273,6 +278,9 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     lateinit var accountRepoProvider: Provider<AccountRepository>
 
     @Inject
+    lateinit var referralRepositoryProvider: Provider<ReferralRepository>
+
+    @Inject
     lateinit var web3RepositoryProvider: Provider<Web3Repository>
 
     // Compose reads this, so the rail follows restores, reverts, and tab changes.
@@ -332,6 +340,8 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
     private lateinit var binding: ActivityMainBinding
 
+    private var pendingReferralCheckJob: Job? = null
+
     private var isBottomNavigationGlassEnabled: Boolean = false
         set(value) {
             if (field == value) return
@@ -346,6 +356,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         super.onResume()
         if (!::binding.isInitialized) return
         isBottomNavigationGlassEnabled = isGlassBottomNavigationEnabled()
+        maybeShowPendingReferral()
     }
 
     private fun updateBottomNavigationStyle() {
@@ -399,6 +410,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         }
 
         if (!Session.checkToken()) {
+            forwardOneLinkIfNeeded(intent)
             run {
                 startActivity(Intent(this, LandingActivity::class.java))
                 finish()
@@ -407,12 +419,14 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         }
 
         if (Session.getAccount()?.fullName.isNullOrBlank()) {
+            forwardOneLinkIfNeeded(intent)
             InitializeActivity.showSetupName(this)
             finish()
             return
         }
 
         if (Session.getAccount()?.hasPin == false) {
+            forwardOneLinkIfNeeded(intent)
             InitializeActivity.showSetupPin(this)
             finish()
             return
@@ -563,10 +577,20 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
         lifecycleScope.launch(Dispatchers.IO) {
             delay(10_000)
-            if (MixinApplication.get().isAppAuthShown()) {
+            if (MixinApplication.get().appAuth.isLocked) {
                 return@launch
             }
             checkUpdate()
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                PendingReferralStore.pendingCodeFlow.collect { code ->
+                    if (code != null) {
+                        maybeShowPendingReferral()
+                    }
+                }
+            }
         }
 
         jobManager.addJobInBackground(SyncOutputJob())
@@ -625,8 +649,55 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         dialog.onDismissCallback = { success, _ ->
             if (success) {
                 defaultSharedPreferences.putBoolean(PREF_LOGIN_VERIFY, false)
+                maybeShowPendingReferral()
             }
         }
+    }
+
+    private fun forwardOneLinkIfNeeded(intent: Intent?) {
+        val oneLinkUrl = intent?.dataString?.takeIf(PendingReferralStore::isOneLinkUrl) ?: return
+        forwardOneLinkUrl(oneLinkUrl)
+    }
+
+    private fun forwardOneLinkUrl(oneLinkUrl: String) {
+        if (BuildConfig.APPSFLYER_DEV_KEY.isBlank()) return
+        AppsFlyerLib.getInstance().performDeepLinking(oneLinkUrl, false)
+    }
+
+    private fun maybeShowPendingReferral() {
+        if (!canShowPendingReferral() || pendingReferralCheckJob?.isActive == true) return
+
+        PendingReferralStore.get(this) ?: return
+        pendingReferralCheckJob = lifecycleScope.launch {
+            try {
+                val hasBeenInvited = withContext(Dispatchers.IO) {
+                    referralRepositoryProvider.get().fetchHasBeenInvitedOrNull("post_sign_up_referral")
+                }
+
+                if (!canShowPendingReferral() || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    return@launch
+                }
+                val latestCode = PendingReferralStore.getAfterInvitedCheck(this@MainActivity, hasBeenInvited) ?: return@launch
+                AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.SIGNUP)
+                InputReferralBottomSheetDialogFragment
+                    .newInstance(defaultValue = latestCode, isPostSignUp = true)
+                    .showNow(supportFragmentManager, InputReferralBottomSheetDialogFragment.TAG)
+            } finally {
+                pendingReferralCheckJob = null
+            }
+        }
+    }
+
+    private fun canShowPendingReferral(): Boolean {
+        if (!::binding.isInitialized || isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return false
+        if (!Session.checkToken() || !Session.hasSafe() || Session.getAccount()?.hasPin != true) return false
+        if (MixinApplication.get().appAuth.isLocked) return false
+        if (defaultSharedPreferences.getBoolean(PREF_LOGIN_VERIFY, false) || hasPendingImportMnemonic(this)) return false
+        if (findLoginPinGate() != null) return false
+        if (supportFragmentManager.findFragmentByTag(CheckRegisterBottomSheetDialogFragment.TAG) != null) return false
+        if (supportFragmentManager.findFragmentByTag(InputReferralBottomSheetDialogFragment.TAG) != null) return false
+        if (supportFragmentManager.findFragmentByTag(ReferralBindPreviewBottomSheetDialogFragment.TAG) != null) return false
+        return true
     }
 
     private suspend fun openPendingMnemonicNext(pin: String? = null): Boolean {
@@ -1063,6 +1134,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handlerCode(intent)
     }
 
@@ -1091,6 +1163,17 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             clearCodeAfterConsume(intent, ConversationEmbedding.EXTRA_CONVERSATION)
             binding.bottomNav.selectedItemId = R.id.nav_chat
             ConversationEmbedding.conversationIntent(this, extras)?.let(::startActivity)
+            return
+        }
+        if (
+            consumeOneLinkIntentIfNeeded(
+                action = intent.action,
+                dataString = intent.dataString,
+                onForwardOneLink = ::forwardOneLinkUrl,
+                onClearData = { intent.data = null },
+            )
+        ) {
+            binding.bottomNav.selectedItemId = R.id.nav_chat
             return
         }
         if (intent.hasExtra(SCAN)) {
@@ -1929,6 +2012,20 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             }
         }
     }
+}
+
+internal fun consumeOneLinkIntentIfNeeded(
+    action: String?,
+    dataString: String?,
+    onForwardOneLink: (String) -> Unit,
+    onClearData: () -> Unit,
+): Boolean {
+    if (action != Intent.ACTION_VIEW) return false
+    val oneLinkUrl = dataString?.takeIf(PendingReferralStore::isOneLinkUrl) ?: return false
+    // Forward to AppsFlyer before clearing intent.data so warm-start onNewIntent() does not drop the URL before resume.
+    onForwardOneLink(oneLinkUrl)
+    onClearData()
+    return true
 }
 
 @Suppress("SameParameterValue")

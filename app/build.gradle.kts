@@ -36,8 +36,8 @@ apply(plugin = "com.google.firebase.crashlytics")
 
 val versionMajor = 7
 val versionMinor = 2
-val versionPatch = 1
-val versionBuild = 0
+val versionPatch = 2
+val versionBuild = 2
 
 val androidNdkVersion = rootProject.extra["androidNdkVersion"] as String
 val jetifierVersion = rootProject.extra["jetifierVersion"] as String
@@ -312,6 +312,9 @@ android {
             all { it.maxHeapSize = "2g" }
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            all {
+                it.maxHeapSize = "2g"
+            }
         }
     }
 
@@ -671,6 +674,7 @@ dependencies {
 
     testImplementation("junit:junit:$junitVersion")
     testImplementation("androidx.test:core:$testCoreVersion")
+    testImplementation("org.mockito:mockito-core:$mockitoVersion")
     androidTestImplementation("org.mockito:mockito-core:$mockitoVersion")
 
     testImplementation("org.robolectric:robolectric:$robolectricVersion") {

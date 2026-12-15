@@ -10,6 +10,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -83,6 +84,9 @@ class PerpetualViewModel @Inject constructor(
 
     private val _favoriteMarketIds = MutableStateFlow<List<String>>(emptyList())
     val favoriteMarketIds: StateFlow<List<String>> = _favoriteMarketIds.asStateFlow()
+
+    private val candleCache = ConcurrentHashMap<Pair<String, String>, List<CandleView>>()
+    private val candlePrefetchJobs = ConcurrentHashMap<Pair<String, String>, Job>()
 
     init {
         viewModelScope.launch {
@@ -314,6 +318,45 @@ class PerpetualViewModel @Inject constructor(
         }
     }
 
+    fun getCachedCandles(marketId: String, timeFrame: String): List<CandleView>? =
+        candleCache[marketId to timeFrame]?.takeIf { it.firstOrNull()?.items?.isNotEmpty() == true }
+
+    fun hasCachedCandles(marketId: String, timeFrame: String): Boolean =
+        getCachedCandles(marketId, timeFrame) != null
+
+    fun prefetchAdjacentCandles(
+        marketId: String,
+        timeFrames: List<String>,
+        currentTimeFrame: String,
+    ) {
+        val currentIndex = timeFrames.indexOf(currentTimeFrame)
+        if (currentIndex < 0) return
+        listOfNotNull(
+            timeFrames.getOrNull(currentIndex - 1),
+            timeFrames.getOrNull(currentIndex + 1),
+        ).forEach { target ->
+            val key = marketId to target
+            if (hasCachedCandles(marketId, target) || candlePrefetchJobs[key]?.isActive == true) return@forEach
+            candlePrefetchJobs[key] = viewModelScope.launch {
+                try {
+                    val response = withContext(Dispatchers.IO) {
+                        routeService.getPerpsCandles(marketId, target)
+                    }
+                    val data = response.data
+                    if (response.isSuccess && data != null && data.items.isNotEmpty()) {
+                        candleCache[key] = listOf(data)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.d(e, "Prefetch candles failed for %s %s", marketId, target)
+                } finally {
+                    candlePrefetchJobs.remove(key)
+                }
+            }
+        }
+    }
+
     fun loadCandles(
         marketId: String,
         timeFrame: String,
@@ -329,7 +372,11 @@ class PerpetualViewModel @Inject constructor(
                 val data = response.data
                 if (response.isSuccess && data != null) {
                     Timber.d("Candles loaded: ${data.items.size} items")
-                    onSuccess(listOf(data))
+                    val list = listOf(data)
+                    if (data.items.isNotEmpty()) {
+                        candleCache[marketId to timeFrame] = list
+                    }
+                    onSuccess(list)
                 } else {
                     val error = "Failed to load candles: ${response.errorDescription}"
                     Timber.e(error)

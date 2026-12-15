@@ -72,7 +72,7 @@ interface AppDao : BaseDao<App> {
     suspend fun getUnfavoriteApps(userId: String): List<ExploreApp>
 
     @Query(
-        "SELECT a.*, u.is_verified, u.membership FROM apps a LEFT JOIN users u ON a.app_id = u.app_id WHERE u.relationship = 'FRIEND' ORDER BY u.full_name ASC",
+        "SELECT a.*, u.is_verified, u.membership FROM apps a LEFT JOIN users u ON a.app_id = u.app_id WHERE u.relationship = 'FRIEND' GROUP BY a.app_id ORDER BY u.full_name ASC",
     )
     suspend fun getAllExploreApps(): List<ExploreApp>
 

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -32,8 +33,11 @@ import com.bugsnag.android.Configuration as BugsnagConfiguration
 import com.appsflyer.AppsFlyerLib
 import com.appsflyer.share.AppsFlyerConversionListener
 import com.appsflyer.share.attribution.AppsFlyerRequestListener
+import com.appsflyer.share.deeplink.DeepLinkListener
+import com.appsflyer.share.deeplink.DeepLinkResult
 import com.google.android.gms.net.CronetProviderInstaller
 import com.google.android.gms.tasks.Tasks
+import com.google.firebase.FirebaseApp
 import com.google.firebase.analytics.FirebaseAnalytics
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -49,6 +53,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import one.mixin.android.Constants.Account.PREF_APP_AUTH
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.clearPendingImportMnemonic
 import one.mixin.android.crypto.MixinSignalProtocolLogger
@@ -62,7 +67,6 @@ import one.mixin.android.extension.getStackTraceInfo
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.notificationManager
 import one.mixin.android.extension.putBoolean
-import one.mixin.android.extension.putLong
 import one.mixin.android.extension.remove
 import one.mixin.android.job.BlazeMessageService
 import one.mixin.android.job.MixinJobManager
@@ -71,6 +75,7 @@ import one.mixin.android.session.Session
 import androidx.fragment.app.FragmentActivity
 import one.mixin.android.ui.PipVideoView
 import one.mixin.android.ui.auth.AppAuthActivity
+import one.mixin.android.ui.auth.AppAuthManager
 import one.mixin.android.ui.call.CallActivity
 import one.mixin.android.ui.conversation.location.useOpenStreetMap
 import one.mixin.android.ui.landing.InitializeActivity
@@ -148,13 +153,33 @@ open class MixinApplication :
         lateinit var appContext: Context
 
         @JvmField
+        @Volatile
         var conversationId: String? = null
 
         fun get(): MixinApplication = appContext as MixinApplication
 
+        internal fun appAuthOrNull(): AppAuthManager? =
+            if (::appContext.isInitialized) (appContext as? MixinApplication)?.appAuth else null
+
+        internal fun ensureFirebaseInitialized(context: Context): Boolean {
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                return true
+            }
+            return runCatching {
+                FirebaseApp.initializeApp(context) != null || FirebaseApp.getApps(context).isNotEmpty()
+            }.onFailure {
+                Log.e(TAG, "Failed to initialize FirebaseApp", it)
+            }.getOrDefault(false)
+        }
+
+        internal fun isFirebaseInitialized(): Boolean =
+            ::appContext.isInitialized && FirebaseApp.getApps(appContext).isNotEmpty()
+
         private const val TAG = "MixinApplication"
         private const val CLOSE_SCOPE_TIMEOUT_MILLIS = 3_000L
     }
+
+    internal val appAuth by lazy { AppAuthManager(defaultSharedPreferences) }
 
     @Volatile
     private var isUserUnlockedInitialized = false
@@ -171,9 +196,6 @@ open class MixinApplication :
     private var userUnlockedReceiverRetryCount = 0
     private val userUnlockedInitPosted = AtomicBoolean(false)
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
-
-    private var activityReferences: Int = 0
-    private var isActivityChangingConfigurations = false
 
     @EntryPoint
     @InstallIn(SingletonComponent::class)
@@ -194,6 +216,7 @@ open class MixinApplication :
 
     override fun onCreate() {
         super.onCreate()
+        ensureFirebaseInitialized(this)
         ConversationEmbedding.initialize(this)
         initMnemonicCode()
         applicationScope = getAppScope()
@@ -213,6 +236,11 @@ open class MixinApplication :
 
         initBugsnag()
         ensureUserUnlockedInit()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && isUserUnlocked()) appAuth.onUiHidden()
     }
 
     private fun initMnemonicCode() {
@@ -312,10 +340,11 @@ open class MixinApplication :
     private fun unregisterUserUnlockedReceiverOnMain() {
         val receiver = userUnlockedReceiver ?: return
         userUnlockedReceiver = null
-        runCatching { unregisterReceiver(receiver) }
+        val _ = runCatching { unregisterReceiver(receiver) }
     }
 
     private fun initCredentialProtectedComponentsOnMain(): Boolean {
+        ensureFirebaseInitialized(this)
         if (!isFileLogTreePlanted) {
             runCatching {
                 Timber.plant(FileLogTree())
@@ -377,6 +406,35 @@ open class MixinApplication :
             return
         }
         AppsFlyerLib.getInstance().apply {
+            setDeepLinkTimeout(10_000L)
+            subscribeForDeepLink(
+                DeepLinkListener { result ->
+                    when (result.status) {
+                        DeepLinkResult.Status.FOUND -> {
+                            val deepLink = result.deepLink ?: return@DeepLinkListener
+                            Timber.d(
+                                "AppsFlyer UDL found: value=%s, sub1=%s, deferred=%s",
+                                deepLink.deepLinkValue,
+                                deepLink.getStringValue(PendingReferralStore.deepLinkSub1Key()),
+                                deepLink.isDeferred,
+                            )
+                            val referralCode = PendingReferralStore.extractCodeFromDeepLink(
+                                deepLinkValue = deepLink.deepLinkValue,
+                                deepLinkSub1 = deepLink.getStringValue(PendingReferralStore.deepLinkSub1Key()),
+                            )
+                            if (referralCode != null) {
+                                PendingReferralStore.save(this@MixinApplication, referralCode)
+                            }
+                        }
+                        DeepLinkResult.Status.NOT_FOUND -> {
+                            Timber.d("AppsFlyer UDL not found")
+                        }
+                        DeepLinkResult.Status.ERROR -> {
+                            Timber.e("AppsFlyer UDL error: %s", result.error)
+                        }
+                    }
+                },
+            )
             init(BuildConfig.APPSFLYER_DEV_KEY, object : AppsFlyerConversionListener {
                 override fun onConversionDataSuccess(conversionData: Map<String, Any>) {
                     Timber.d("AppsFlyer Conversion Data: $conversionData")
@@ -414,6 +472,10 @@ open class MixinApplication :
             return
         }
         val resolvedUserId = userId ?: Session.getAccountId()
+        if (!ensureFirebaseInitialized(this)) {
+            startAppsFlyerWithData(resolvedUserId, emptyMap())
+            return
+        }
         val firebaseAnalytics = FirebaseAnalytics.getInstance(this)
         val appInstanceIdTask = firebaseAnalytics.appInstanceId
         val sessionIdTask = firebaseAnalytics.sessionId
@@ -426,18 +488,25 @@ open class MixinApplication :
                 if (sessionIdTask.isSuccessful && sessionIdTask.result != null) {
                     additionalData["ga_session_id"] = sessionIdTask.result
                 }
-                AppsFlyerLib.getInstance().apply {
-                    resolvedUserId?.let { setCustomerUserId(ThirdPartyUserIdentity.appsFlyerCustomerUserId(it)) }
-                    setAdditionalData(additionalData)
-                    start(object : AppsFlyerRequestListener {
-                        override fun onSuccess() = Unit
-
-                        override fun onError(code: Int, error: String) {
-                            reportException(IllegalStateException("AppsFlyer start failed: code=$code, error=$error"))
-                        }
-                    })
-                }
+                startAppsFlyerWithData(resolvedUserId, additionalData)
             }
+    }
+
+    private fun startAppsFlyerWithData(
+        resolvedUserId: String?,
+        additionalData: Map<String, Any>,
+    ) {
+        AppsFlyerLib.getInstance().apply {
+            resolvedUserId?.let { setCustomerUserId(ThirdPartyUserIdentity.appsFlyerCustomerUserId(it)) }
+            setAdditionalData(additionalData)
+            start(object : AppsFlyerRequestListener {
+                override fun onSuccess() = Unit
+
+                override fun onError(code: Int, error: String) {
+                    reportException(IllegalStateException("AppsFlyer start failed: code=$code, error=$error"))
+                }
+            })
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -561,6 +630,7 @@ open class MixinApplication :
         // Clear biometric key material and prefs so a later relogin cannot reuse the old fingerprint state.
         BiometricUtil.deleteKey(this)
         defaultSharedPreferences.remove(PREF_APP_AUTH)
+        appAuth.reset()
         // Remove the in-memory and persisted account session, including session id and account profile.
         Session.clearAccount()
         // Remove locally cached mnemonic from encrypted storage during logout.
@@ -630,29 +700,18 @@ open class MixinApplication :
     ) {
         ensureUserUnlockedInit()
         createdActivities.add(activity)
+        appAuth.onActivityCreated(activity)
     }
 
     override fun onActivityStarted(activity: Activity) {
-        if (activity !is AppAuthActivity) {
-            activityReferences += 1
-        } else {
-            // Workaround when other Activities in this task were finished
-            // async and the AppAuthActivity became the task's root.
-            if (activity.isTaskRoot) {
-                activity.finish()
-                return
-            }
-            appAuthShown = true
-        }
-        if (activityReferences == 1 && activity !is AppAuthActivity && !isActivityChangingConfigurations) {
-            checkAndShowAppAuth(activity)
-        }
+        appAuth.onActivityStarted(activity)
     }
 
     private val resumedActivities = linkedSetOf<Activity>()
 
     override fun onActivityResumed(activity: Activity) {
         resumedActivities.add(activity)
+        appAuth.onActivityResumed(activity)
         contextWrapper.baseContext = activity
         topActivity = activity
         activityInForeground = true
@@ -663,7 +722,7 @@ open class MixinApplication :
     private fun resumePendingPip(activity: Activity?) {
         if (activity !is FragmentActivity || activity is AppAuthActivity || activity is CallActivity) return
         activity.window.decorView.post {
-            if (activity !in resumedActivities || appAuthShown || activity.isFinishing || activity.isDestroyed) return@post
+            if (activity !in resumedActivities || appAuth.isLocked || activity.isFinishing || activity.isDestroyed) return@post
             PipVideoView.consumePendingExpandRequest()?.let { request ->
                 MediaViewerOverlay.showFromPip(activity, request.source, request.thumbLocation)
             }
@@ -672,6 +731,7 @@ open class MixinApplication :
 
     override fun onActivityPaused(activity: Activity) {
         resumedActivities.remove(activity)
+        appAuth.onActivityPaused(activity)
         activityInForeground = resumedActivities.isNotEmpty()
         resumedActivities.lastOrNull()?.let {
             topActivity = it
@@ -686,23 +746,13 @@ open class MixinApplication :
         }
     }
 
-    private var appAuthShown = false
-
-    fun isAppAuthShown(): Boolean = appAuthShown
-
     override fun onActivityStopped(activity: Activity) {
-        isActivityChangingConfigurations = activity.isChangingConfigurations
         if (contextWrapper.baseContext == activity) {
             contextWrapper.baseContext = this@MixinApplication
         }
-        if (activity !is AppAuthActivity) {
-            activityReferences -= 1
-        } else {
-            appAuthShown = false
+        appAuth.onActivityStopped(activity)
+        if (activity is AppAuthActivity) {
             resumePendingPip(topActivity)
-        }
-        if (!appAuthShown && activity !is AppAuthActivity && activityReferences == 0 && !isActivityChangingConfigurations) {
-            defaultSharedPreferences.putLong(Constants.Account.PREF_APP_ENTER_BACKGROUND, System.currentTimeMillis())
         }
     }
 
@@ -714,6 +764,7 @@ open class MixinApplication :
 
     override fun onActivityDestroyed(activity: Activity) {
         createdActivities.remove(activity)
+        appAuth.onActivityDestroyed(activity)
         if (activity == currentActivity) currentActivity = null
         if (activity == topActivity) topActivity = null
     }
@@ -739,33 +790,6 @@ open class MixinApplication :
                 }
             }
         }
-    }
-
-    fun checkAndShowAppAuth(activity: Activity): Boolean {
-        val appAuth = defaultSharedPreferences.getInt(PREF_APP_AUTH, -1)
-        if (appAuth != -1) {
-            if (appAuth == 0) {
-                appAuthShown = true
-                AppAuthActivity.show(activity)
-                return true
-            } else {
-                val enterBackground =
-                    defaultSharedPreferences.getLong(Constants.Account.PREF_APP_ENTER_BACKGROUND, 0)
-                val now = System.currentTimeMillis()
-                val offset =
-                    if (appAuth == 1) {
-                        Constants.INTERVAL_1_MIN
-                    } else {
-                        Constants.INTERVAL_30_MINS
-                    }
-                if (now - enterBackground > offset) {
-                    appAuthShown = true
-                    AppAuthActivity.show(activity)
-                    return true
-                }
-            }
-        }
-        return false
     }
 
     @RequiresApi(Build.VERSION_CODES.P)
