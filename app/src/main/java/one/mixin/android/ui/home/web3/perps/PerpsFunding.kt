@@ -1,4 +1,4 @@
-package one.mixin.android.ui.home.web3
+package one.mixin.android.ui.home.web3.perps
 
 import android.content.Intent
 import one.mixin.android.Constants

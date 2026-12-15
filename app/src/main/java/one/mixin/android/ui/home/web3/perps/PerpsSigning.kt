@@ -1,4 +1,4 @@
-package one.mixin.android.ui.home.web3
+package one.mixin.android.ui.home.web3.perps
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser

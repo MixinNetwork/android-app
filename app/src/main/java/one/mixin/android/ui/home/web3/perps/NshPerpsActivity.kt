@@ -1,5 +1,7 @@
-package one.mixin.android.ui.home.web3
+package one.mixin.android.ui.home.web3.perps
 
+import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
@@ -15,13 +17,33 @@ import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.launch
 import one.mixin.android.BuildConfig
+import one.mixin.android.R
+import one.mixin.android.db.web3.vo.WalletItem
+import one.mixin.android.db.web3.vo.isClassic
 import one.mixin.android.extension.isNightMode
+import one.mixin.android.extension.toast
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.ui.common.BottomSheetViewModel
 import timber.log.Timber
 
 @AndroidEntryPoint
 class NshPerpsActivity : AppCompatActivity() {
+    companion object {
+        private const val BUNDLE = "nsh-perps"
+
+        fun action(context: Context, wallet: WalletItem?): (() -> Unit)? {
+            if (BuildConfig.BUILD_TYPE != "debug" || wallet?.isClassic() != true) return null
+            return {
+                val assets = context.assets.list(BUNDLE).orEmpty().toList()
+                if (assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
+                    context.startActivity(Intent(context, NshPerpsActivity::class.java))
+                } else {
+                    toast(R.string.Alert_Not_Support)
+                }
+            }
+        }
+    }
+
     @Inject lateinit var wallets: Provider<Web3Repository>
     internal val signingModel by viewModels<BottomSheetViewModel>()
     private lateinit var host: PerpsHost
@@ -59,7 +81,7 @@ class NshPerpsActivity : AppCompatActivity() {
                 lifecycleScope.launch { reply.resolve(host.call(method, data)) }
             }
         }
-        page.loadAssetBundle("nsh-perps")
+        page.loadAssetBundle(BUNDLE)
         setContentView(page)
     }
 

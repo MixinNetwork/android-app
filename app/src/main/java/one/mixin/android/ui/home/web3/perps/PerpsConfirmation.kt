@@ -1,4 +1,4 @@
-package one.mixin.android.ui.home.web3
+package one.mixin.android.ui.home.web3.perps
 
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment

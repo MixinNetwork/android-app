@@ -1,4 +1,4 @@
-package one.mixin.android.ui.home.web3
+package one.mixin.android.ui.home.web3.perps
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows

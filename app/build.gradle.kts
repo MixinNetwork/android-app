@@ -1,3 +1,5 @@
+import de.undercouch.gradle.tasks.download.Download
+import de.undercouch.gradle.tasks.download.Verify
 import java.io.BufferedOutputStream
 import java.io.FileOutputStream
 import java.util.TreeMap
@@ -146,9 +148,26 @@ val billingVersion = rootProject.extra["billingVersion"] as String
 
 val includeDebugX86_64 = project.findProperty("includeDebugX86_64")?.toString()?.toBoolean() ?: false
 
-val perpsSdk = file("libs/nsh/perps/nsh-dev.aar")
-val perpsAssets = file("src/debug/assets/nsh-perps")
-val hasPerps = perpsSdk.isFile && listOf("bundle.nshc", "app.json", "capabilities.json").all { perpsAssets.resolve(it).isFile }
+val nshVersion = "0.9.0"
+val nshArchive = layout.buildDirectory.file("downloads/nsh-embed-android-$nshVersion.zip")
+val downloadNsh = tasks.register<Download>("downloadNsh") {
+    src("https://github.com/longbridge/nsh/releases/download/v$nshVersion/nsh-embed-android.zip")
+    dest(nshArchive.get().asFile)
+    overwrite(false)
+    tempAndMove(true)
+}
+val verifyNsh = tasks.register<Verify>("verifyNsh") {
+    dependsOn(downloadNsh)
+    src(nshArchive.get().asFile)
+    algorithm("SHA-256")
+    checksum("aee36e3f63a01d04aee601e3437a744e6c2cc01aa27a85eaaf7c224f50f1e818")
+}
+val unpackNsh = tasks.register<Sync>("unpackNsh") {
+    dependsOn(verifyNsh)
+    from(zipTree(nshArchive))
+    into(layout.buildDirectory.dir("nsh"))
+}
+fun nshAar(name: String) = files(layout.buildDirectory.file("nsh/nsh-embed-android/$name.aar")).builtBy(unpackNsh)
 
 android {
     compileSdk {
@@ -159,6 +178,12 @@ android {
     ndkVersion = androidNdkVersion
     namespace = "one.mixin.android"
     defaultConfig {
+        val builder = providers.gradleProperty("perpsBuilder").orNull.orEmpty()
+        val fee = providers.gradleProperty("perpsBuilderFeeTenthBps").getOrElse("0").toInt()
+        require(fee in 0..100 && (builder.isEmpty() && fee == 0 || builder.matches(Regex("0x[0-9a-fA-F]{40}"))))
+        buildConfigField("String", "PERPS_BUILDER", "\"$builder\"")
+        buildConfigField("int", "PERPS_BUILDER_FEE", fee.toString())
+        buildConfigField("boolean", "PERPS_MAINNET", (providers.gradleProperty("perpsMainnet").orNull == "true").toString())
         applicationId = "one.mixin.messenger"
         minSdk = 26
         targetSdk = 37
@@ -210,14 +235,6 @@ android {
     }
 
     sourceSets {
-        if (hasPerps) {
-            matching { it.name == "debug" }.configureEach {
-                kotlin.directories.add("src/perps/java")
-            }
-            matching { it.name == "testDebug" }.configureEach {
-                kotlin.directories.add("src/perpsTest/java")
-            }
-        }
         val sharedTestDir = "src/sharedTest/java"
         getByName("test") {
             java.directories.add(sharedTestDir)
@@ -258,7 +275,7 @@ android {
     }
 
     // Instrumented tests install one.mixin.messenger.test, leaving the debug and release package in place.
-    testBuildType = if (providers.gradleProperty("testDebug").orNull == "true") "debug" else "staging"
+    testBuildType = "staging"
 
     signingConfigs {
         getByName("debug") {
@@ -299,12 +316,6 @@ android {
             }
         }
         debug {
-            val builder = providers.gradleProperty("perpsBuilder").orNull.orEmpty()
-            val fee = providers.gradleProperty("perpsBuilderFeeTenthBps").getOrElse("0").toInt()
-            require(fee in 0..100 && (builder.isEmpty() && fee == 0 || builder.matches(Regex("0x[0-9a-fA-F]{40}"))))
-            buildConfigField("String", "PERPS_BUILDER", "\"$builder\"")
-            buildConfigField("int", "PERPS_BUILDER_FEE", fee.toString())
-            buildConfigField("boolean", "PERPS_MAINNET", (providers.gradleProperty("perpsMainnet").orNull == "true").toString())
             signingConfig = signingConfigs.getByName("debug")
             isJniDebuggable = false
             configure<com.google.firebase.perf.plugin.FirebasePerfExtension> {
@@ -365,11 +376,6 @@ android {
 }
 
 androidComponents {
-    if (hasPerps) {
-        onVariants(selector().withBuildType("debug")) {
-            it.sources.manifests.addStaticManifestFile("src/perps/AndroidManifest.xml")
-        }
-    }
     onVariants { variant ->
         variant.hostTests.values.forEach { test ->
             test.manifestPlaceholders.putAll(
@@ -486,7 +492,9 @@ dependencies {
             because("protobuf-javalite 4.x bundles DescriptorProtos and descriptor.proto")
         }
     }
-    if (hasPerps) debugImplementation(files(perpsSdk))
+    debugImplementation(nshAar("nsh-dev"))
+    add("stagingImplementation", nshAar("nsh-dev"))
+    releaseImplementation(nshAar("nsh"))
     implementation(fileTree(mapOf("include" to listOf("*.aar"), "dir" to "libs")))
     implementation("androidx.fragment:fragment-ktx:$fragmentVersion")
     implementation("androidx.activity:activity-ktx:$activityVersion")
