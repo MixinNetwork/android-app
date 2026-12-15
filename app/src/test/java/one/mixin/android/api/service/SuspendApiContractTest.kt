@@ -51,8 +51,8 @@ class SuspendApiContractTest {
             assertEquals("verification-id", verification.data!!.id)
             assertTrue(verification.data!!.hasEmergencyContact)
 
-            val deactivate = service.deactiveVerification("verification-id", DeactivateVerificationRequest("DEACTIVATED", "123456"))
-            transport.assertRequest("POST", "/api/verifications/verification-id", """{"purpose":"DEACTIVATED","code":"123456"}""")
+            val deactivate = service.deactiveVerification("verification-id", DeactivateVerificationRequest("DEACTIVATION", "123456"))
+            transport.assertRequest("POST", "/api/verifications/verification-id", """{"purpose":"DEACTIVATION","code":"123456"}""")
             assertEquals("verification-id", deactivate.data!!.id)
 
             transport.json = """{"data":{"user_id":"user-id","full_name":"A & B","receive_message_source":"CONTACTS","transfer_confirmation_threshold":12.5}}"""
@@ -218,7 +218,7 @@ class SuspendApiContractTest {
         val user = retrofit.create(UserService::class.java)
         return listOf<Pair<String, suspend () -> MixinResponse<*>>>(
             "verification" to { account.verification(VerificationRequest(purpose = "SESSION", packageName = "example.test")) },
-            "deactiveVerification" to { account.deactiveVerification("verification-id", DeactivateVerificationRequest("DEACTIVATED", "123456")) },
+            "deactiveVerification" to { account.deactiveVerification("verification-id", DeactivateVerificationRequest("DEACTIVATION", "123456")) },
             "update" to { account.update(AccountUpdateRequest(fullName = "Example")) },
             "authorizations" to { authorization.authorizations() },
             "deAuthorize" to { authorization.deAuthorize(DeauthorRequest("app-id")) },
