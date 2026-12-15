@@ -12,9 +12,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.longbridge.nsh.NshView
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.File
 import java.net.URI
 import javax.inject.Inject
 import kotlinx.serialization.Serializable
+import one.mixin.android.BuildConfig
 import one.mixin.android.R
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.db.web3.vo.isClassic
@@ -28,7 +30,9 @@ import timber.log.Timber
 private class OpenURL(val url: String)
 
 internal enum class NshModule(val bundle: String) {
-    Perps("nsh-perps"),
+    Perps("nsh-perps");
+
+    fun useDevServer(context: Context) = BuildConfig.DEBUG && File(context.cacheDir, "$bundle.dev").isFile
 }
 
 internal fun perpsAction(context: Context, wallet: WalletItem?): (() -> Unit)? {
@@ -43,7 +47,7 @@ class NshActivity : AppCompatActivity() {
 
         internal fun show(context: Context, module: NshModule) {
             val assets = context.assets.list(module.bundle).orEmpty().toList()
-            if (!assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
+            if (!module.useDevServer(context) && !assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
                 toast(R.string.Alert_Not_Support)
                 return
             }
@@ -65,7 +69,11 @@ class NshActivity : AppCompatActivity() {
         val walletHost = WalletHost(this, page, wallets)
         walletHost.installSecureStorage(this, module)
         walletHost.installSigning(this)
-        page.loadAssetBundle(module.bundle)
+        if (module.useDevServer(this)) {
+            page.connectDevServer("ws://127.0.0.1:8791/ws")
+        } else {
+            page.loadAssetBundle(module.bundle)
+        }
         setContentView(page)
     }
 
