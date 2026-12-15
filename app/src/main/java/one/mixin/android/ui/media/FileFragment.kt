@@ -19,8 +19,10 @@ import one.mixin.android.extension.toast
 import one.mixin.android.extension.withArgs
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.conversation.markdown.MarkdownActivity
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.MediaStatus
+import one.mixin.android.vo.absolutePath
 
 @AndroidEntryPoint
 class FileFragment : BaseFragment(R.layout.layout_recycler_view) {
@@ -53,7 +55,12 @@ class FileFragment : BaseFragment(R.layout.layout_recycler_view) {
                     viewModel.cancel(messageItem.messageId, messageItem.conversationId)
                 }
                 MediaStatus.EXPIRED.name -> {}
-                else -> requireContext().openMedia(messageItem)
+                else -> {
+                    val handled = MarkdownActivity.showFileIfMarkdown(requireActivity(), messageItem.mediaName, conversationId) {
+                        messageItem.absolutePath()
+                    }
+                    if (!handled) requireContext().openMedia(messageItem)
+                }
             }
         }, { messageId ->
             onLongClickListener?.invoke(messageId)
