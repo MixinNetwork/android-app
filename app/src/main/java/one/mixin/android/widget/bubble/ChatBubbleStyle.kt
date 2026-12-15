@@ -1,5 +1,6 @@
 package one.mixin.android.widget.bubble
 
+import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.view.View
@@ -13,6 +14,7 @@ import androidx.core.widget.TextViewCompat
 import one.mixin.android.Constants.Colors.LINK_COLOR
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
+import one.mixin.android.extension.booleanFromAttribute
 import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.maxItemWidth
 import one.mixin.android.widget.CircleProgress
@@ -20,8 +22,18 @@ import one.mixin.android.widget.WaveformView
 import one.mixin.android.widget.linktext.AutoLinkTextView
 
 object ChatBubbleStyle {
-    fun applyBubbleColor(view: View, isMe: Boolean) {
-        view.backgroundTintList = if (isMe) {
+    fun isBrandBubble(
+        context: Context,
+        isMe: Boolean,
+        allowDarkMode: Boolean = false,
+    ): Boolean = isMe && (allowDarkMode || !context.booleanFromAttribute(R.attr.flag_night))
+
+    fun applyBubbleColor(
+        view: View,
+        isMe: Boolean,
+        allowDarkMode: Boolean = false,
+    ) {
+        view.backgroundTintList = if (isBrandBubble(view.context, isMe, allowDarkMode)) {
             ColorStateList.valueOf(view.context.getColor(R.color.chat_bubble_me_brand))
         } else {
             null
@@ -45,9 +57,11 @@ object ChatBubbleStyle {
     fun applyPrimaryTextColor(
         textView: TextView,
         onBrand: Boolean,
+        allowDarkMode: Boolean = false,
     ) {
+        val useBrand = isBrandBubble(textView.context, onBrand, allowDarkMode)
         textView.setTextColor(
-            if (onBrand) {
+            if (useBrand) {
                 ContextCompat.getColor(textView.context, R.color.chat_bubble_on_brand_primary)
             } else {
                 textView.context.colorFromAttribute(R.attr.text_primary)
@@ -59,9 +73,11 @@ object ChatBubbleStyle {
         textView: TextView,
         onBrand: Boolean,
         defaultColorRes: Int? = null,
+        allowDarkMode: Boolean = false,
     ) {
+        val useBrand = isBrandBubble(textView.context, onBrand, allowDarkMode)
         textView.setTextColor(
-            if (onBrand) {
+            if (useBrand) {
                 ContextCompat.getColor(textView.context, R.color.chat_bubble_on_brand_secondary)
             } else if (defaultColorRes != null) {
                 ContextCompat.getColor(textView.context, defaultColorRes)
@@ -74,9 +90,11 @@ object ChatBubbleStyle {
     fun applyAutoLinkStyle(
         textView: AutoLinkTextView,
         onBrand: Boolean,
+        allowDarkMode: Boolean = false,
     ) {
-        applyPrimaryTextColor(textView, onBrand)
-        val linkColor = if (onBrand) {
+        val useBrand = isBrandBubble(textView.context, onBrand, allowDarkMode)
+        applyPrimaryTextColor(textView, useBrand, allowDarkMode = allowDarkMode)
+        val linkColor = if (useBrand) {
             ContextCompat.getColor(textView.context, R.color.chat_bubble_on_brand_primary)
         } else {
             LINK_COLOR
@@ -86,10 +104,10 @@ object ChatBubbleStyle {
         textView.setBotModeColor(linkColor)
         textView.setEmailModeColor(linkColor)
         textView.setPhoneModeColor(linkColor)
-        textView.setUnderLineEnabled(onBrand)
-        textView.setKeywordForegroundColor(if (onBrand) Color.BLACK else null)
+        textView.setUnderLineEnabled(useBrand)
+        textView.setKeywordForegroundColor(if (useBrand) Color.BLACK else null)
         textView.setSelectedStateColor(
-            if (onBrand) {
+            if (useBrand) {
                 ContextCompat.getColor(textView.context, R.color.chat_bubble_on_brand_selected)
             } else {
                 SELECT_COLOR
@@ -102,7 +120,7 @@ object ChatBubbleStyle {
         onBrand: Boolean,
     ) {
         val context = progress.context
-        if (onBrand) {
+        if (isBrandBubble(context, onBrand)) {
             val iconColor = ContextCompat.getColor(context, R.color.chat_bubble_on_brand_icon)
             progress.setColors(
                 shadowColor = Color.WHITE,
@@ -126,7 +144,7 @@ object ChatBubbleStyle {
         onBrand: Boolean,
     ) {
         val context = waveformView.context
-        if (onBrand) {
+        if (isBrandBubble(context, onBrand)) {
             waveformView.setColors(
                 innerColor = ContextCompat.getColor(context, R.color.chat_bubble_on_brand_secondary),
                 outerColor = Color.WHITE,
@@ -147,7 +165,7 @@ object ChatBubbleStyle {
     ) {
         ImageViewCompat.setImageTintList(
             imageView,
-            if (onBrand) ColorStateList.valueOf(Color.WHITE) else null,
+            if (isBrandBubble(imageView.context, onBrand)) ColorStateList.valueOf(Color.WHITE) else null,
         )
     }
 
@@ -157,7 +175,7 @@ object ChatBubbleStyle {
     ) {
         TextViewCompat.setCompoundDrawableTintList(
             textView,
-            if (onBrand) ColorStateList.valueOf(Color.WHITE) else null,
+            if (isBrandBubble(textView.context, onBrand)) ColorStateList.valueOf(Color.WHITE) else null,
         )
     }
 
@@ -165,7 +183,7 @@ object ChatBubbleStyle {
         seekBar: SeekBar,
         onBrand: Boolean,
     ) {
-        if (onBrand) {
+        if (isBrandBubble(seekBar.context, onBrand)) {
             val white = ColorStateList.valueOf(Color.WHITE)
             val white60 = ColorStateList.valueOf(
                 ContextCompat.getColor(seekBar.context, R.color.chat_bubble_on_brand_secondary),

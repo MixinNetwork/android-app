@@ -33,6 +33,7 @@ import io.noties.markwon.syntax.SyntaxHighlightPlugin
 import io.noties.prism4j.Prism4j
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
+import one.mixin.android.extension.booleanFromAttribute
 import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.isActivityNotDestroyed
 import one.mixin.android.extension.isMixinUrl
@@ -148,16 +149,17 @@ class MarkwonUtil {
             context: Activity,
             onBrand: Boolean,
         ): Markwon {
-            val isNightMode = context.isNightMode()
+            val isNightMode = context.isNightMode() || context.booleanFromAttribute(R.attr.flag_night)
+            val effectiveOnBrand = onBrand && !isNightMode
             val prism4j = Prism4j(LanguageGrammerLocator())
             val prism4jTheme =
-                if (isNightMode || onBrand) {
+                if (isNightMode || effectiveOnBrand) {
                     Prism4jThemeDarkula.create()
                 } else {
                     Prism4jThemeDefault.create()
                 }
             val codeBg =
-                if (onBrand) {
+                if (effectiveOnBrand) {
                     ContextCompat.getColor(context, R.color.chat_bubble_on_brand_code_bg)
                 } else {
                     context.colorFromAttribute(R.attr.bg_block)
@@ -187,7 +189,7 @@ class MarkwonUtil {
                                         0.9F,
                                     ),
                                 )
-                            if (onBrand) {
+                            if (effectiveOnBrand) {
                                 builder.codeTextColor(Color.WHITE)
                                     .codeBlockTextColor(Color.WHITE)
                                     .blockQuoteColor(Color.WHITE)
@@ -203,7 +205,7 @@ class MarkwonUtil {
                         }
 
                         override fun configureSpansFactory(builder: MarkwonSpansFactory.Builder) {
-                            if (onBrand) {
+                            if (effectiveOnBrand) {
                                 val quoteFactory = builder.getFactory(BlockQuote::class.java)
                                 if (quoteFactory != null) {
                                     builder.setFactory(BlockQuote::class.java) { configuration, props ->

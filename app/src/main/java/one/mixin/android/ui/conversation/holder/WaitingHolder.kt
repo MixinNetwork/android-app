@@ -66,6 +66,7 @@ class WaitingHolder constructor(
         onItemListener: MessageAdapter.OnItemListener,
     ) {
         val isMe = meId == messageItem.userId
+        val onBrand = ChatBubbleStyle.isBrandBubble(itemView.context, isMe)
         ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = isMe)
         if (messageItem.isSignal()) {
             val learn: String = MixinApplication.get().getString(R.string.Learn_More)
@@ -83,9 +84,9 @@ class WaitingHolder constructor(
             binding.chatTv.highlightStarTag(
                 info,
                 arrayOf(learnUrl),
-                color = if (isMe) Color.WHITE else itemView.context.getColor(R.color.colorBlue),
+                color = if (onBrand) Color.WHITE else itemView.context.getColor(R.color.colorBlue),
                 onItemListener = onItemListener,
-                underline = isMe,
+                underline = onBrand,
             )
         } else {
             binding.chatTv.setText(R.string.chat_decryption_failed)

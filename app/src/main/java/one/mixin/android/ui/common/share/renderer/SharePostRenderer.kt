@@ -36,6 +36,10 @@ open class SharePostRenderer(val context: Activity) {
         }
     }
 
+    private val miniMarkwon by lazy {
+        MarkwonUtil.getMiniMarkwon(context)
+    }
+
     private val miniMarkwonOnBrand by lazy {
         MarkwonUtil.getMiniMarkwonOnBrand(context)
     }
@@ -44,8 +48,10 @@ open class SharePostRenderer(val context: Activity) {
         content: String,
         isNightMode: Boolean,
     ) {
-        ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true)
-        miniMarkwonOnBrand.setMarkdown(binding.chatTv, content.postOptimize())
+        val onBrand = !isNightMode
+        ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = onBrand)
+        val activeMarkwon = if (onBrand) miniMarkwonOnBrand else miniMarkwon
+        activeMarkwon.setMarkdown(binding.chatTv, content.postOptimize())
         binding.chatTime.load(
             true,
             nowInUtc(),
@@ -65,6 +71,6 @@ open class SharePostRenderer(val context: Activity) {
                 R.drawable.chat_bubble_post_me_last_night
             },
         )
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe = true)
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe = onBrand)
     }
 }

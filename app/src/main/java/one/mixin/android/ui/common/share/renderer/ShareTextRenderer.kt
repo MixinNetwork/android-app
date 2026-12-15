@@ -18,7 +18,7 @@ open class ShareTextRenderer(val context: Context, maxWidth: Int) {
 
     init {
         binding.chatTv.addAutoLinkMode(AutoLinkMode.MODE_URL)
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = true)
+        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = true, allowDarkMode = true)
         binding.chatLayout.setMaxWidth(maxWidth - 16.dp)
     }
 
@@ -35,8 +35,9 @@ open class ShareTextRenderer(val context: Context, maxWidth: Int) {
             isRepresentative = false,
             isSecret = true,
             style = TimeStyle.ON_BRAND,
+            allowDarkBrand = true,
         )
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = true)
+        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = true, allowDarkMode = true)
         binding.chatTv.text = content
         binding.chatLayout.setBackgroundResource(
             if (!isNightMode) {
@@ -45,6 +46,6 @@ open class ShareTextRenderer(val context: Context, maxWidth: Int) {
                 R.drawable.chat_bubble_me_last_night
             },
         )
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe = true)
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe = true, allowDarkMode = true)
     }
 }

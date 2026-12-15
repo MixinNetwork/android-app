@@ -3,7 +3,6 @@ package one.mixin.android.ui.common.share.renderer
 import android.content.Context
 import android.view.LayoutInflater
 import androidx.constraintlayout.widget.ConstraintLayout
-import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatContactCardBinding
@@ -26,17 +25,19 @@ open class ShareContactRenderer(val context: Context) {
         user: User,
         isNightMode: Boolean,
     ) {
+        val onBrand = !isNightMode
         binding.avatarIv.setInfo(
             user.fullName,
             user.avatarUrl,
             user.userId,
         )
+        binding.nameTv.setOnBrandBadge(onBrand)
         binding.nameTv.setName(user)
-        binding.nameTv.setTextColor(ContextCompat.getColor(context, R.color.chat_bubble_on_brand_primary))
+        ChatBubbleStyle.applyPrimaryTextColor(binding.nameTv.textView, onBrand = onBrand)
         binding.idTv.text = user.identityNumber
         ChatBubbleStyle.applySecondaryTextColor(
             binding.idTv,
-            onBrand = true,
+            onBrand = onBrand,
             defaultColorRes = R.color.gray_50,
         )
 
@@ -47,7 +48,7 @@ open class ShareContactRenderer(val context: Context) {
             isPin = false,
             isRepresentative = false,
             isSecret = true,
-            style = TimeStyle.ON_BRAND,
+            style = if (onBrand) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         binding.chatContentLayout.setBackgroundResource(
@@ -57,6 +58,6 @@ open class ShareContactRenderer(val context: Context) {
                 R.drawable.bill_bubble_me_last_night
             },
         )
-        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe = true)
+        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe = onBrand)
     }
 }

@@ -82,7 +82,7 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) : BaseV
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe)
+        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe, allowDarkMode = true)
     }
 
     fun bind(
@@ -122,7 +122,7 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) : BaseV
         }
 
         val isMe = messageItem.userId == Session.getAccountId()
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
+        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe, allowDarkMode = true)
         if (messageItem.mentions?.isNotBlank() == true) {
             val mentionRenderContext =
                 MentionRenderCache.singleton.getMentionRenderContext(
@@ -159,9 +159,10 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) : BaseV
             isRepresentative = false,
             isSecret = false,
             style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
+            allowDarkBrand = true,
         )
 
-        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
+        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe, allowDarkBrand = true)
 
         binding.chatContentLayout.setOnClickListener {
             onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

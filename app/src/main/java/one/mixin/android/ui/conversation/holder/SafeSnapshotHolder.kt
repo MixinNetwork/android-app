@@ -42,7 +42,11 @@ class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) :
             defaultColorRes = R.color.snapshot_memo,
         )
         binding.chatSnapshotBg.setImageResource(
-            if (isMe) R.drawable.bg_snapshot_me else R.drawable.bg_snapshot,
+            if (ChatBubbleStyle.isBrandBubble(itemView.context, isMe)) {
+                R.drawable.bg_snapshot_me
+            } else {
+                R.drawable.bg_snapshot
+            },
         )
         if (messageItem.assetCollectionHash.isNullOrEmpty()) {
             binding.billIv.borderColor = Color.WHITE

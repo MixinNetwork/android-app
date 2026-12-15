@@ -199,15 +199,16 @@ class SettingWallpaperFragment : BaseFragment(R.layout.fragment_setting_chat) {
                                     isRepresentative = false,
                                     isSecret = false,
                                     style = TimeStyle.ON_BRAND,
+                                    allowDarkBrand = true,
                                 )
                                 binding.chatTv.text = requireContext().getString(R.string.i_am_good)
-                                ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true)
+                                ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true, allowDarkMode = true)
                                 setItemBackgroundResource(
                                     binding.chatLayout,
                                     R.drawable.chat_bubble_me_last,
                                     R.drawable.chat_bubble_me_last_night,
                                 )
-                                ChatBubbleStyle.applyBubbleColor(binding.chatLayout, true)
+                                ChatBubbleStyle.applyBubbleColor(binding.chatLayout, true, allowDarkMode = true)
                             }
                         else ->
                             (holder as TimeHolder).binding.chatTime.text =

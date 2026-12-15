@@ -41,6 +41,7 @@ import one.mixin.android.vo.SearchMessageDetailItem
 import one.mixin.android.vo.SearchMessageItem
 import one.mixin.android.vo.User
 import one.mixin.android.vo.UserItem
+import one.mixin.android.widget.bubble.ChatBubbleStyle
 import one.mixin.android.vo.isBotIdentityNumber
 import one.mixin.android.vo.isGroupConversation
 import one.mixin.android.vo.membershipIcon
@@ -689,8 +690,11 @@ class NameTextView : LinearLayoutCompat {
     private var onBrandBadge = false
 
     // Call before setName; only the single-color verified and bot badges are whitened on brand fill.
-    fun setOnBrandBadge(onBrand: Boolean) {
-        onBrandBadge = onBrand
+    fun setOnBrandBadge(
+        onBrand: Boolean,
+        allowDarkMode: Boolean = false,
+    ) {
+        onBrandBadge = ChatBubbleStyle.isBrandBubble(context, onBrand, allowDarkMode = allowDarkMode)
     }
 
     private fun badgeDrawable(@DrawableRes res: Int): Drawable? {

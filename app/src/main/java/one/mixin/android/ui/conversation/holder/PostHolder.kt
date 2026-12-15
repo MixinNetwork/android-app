@@ -126,9 +126,10 @@ class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(
             }
         }
 
+        val onBrand = ChatBubbleStyle.isBrandBubble(itemView.context, isMe)
         ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = isMe)
-        val activeMarkwon = if (isMe) miniMarkwonOnBrand else miniMarkwon
-        val renderKey = Pair(messageItem.content.hashCode(), isMe)
+        val activeMarkwon = if (onBrand) miniMarkwonOnBrand else miniMarkwon
+        val renderKey = Pair(messageItem.content.hashCode(), onBrand)
         if (binding.chatTv.tag != renderKey) {
             if (!messageItem.thumbImage.isNullOrEmpty()) {
                 activeMarkwon.setMarkdown(binding.chatTv, messageItem.thumbImage.postLengthOptimize())
