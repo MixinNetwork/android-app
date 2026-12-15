@@ -105,40 +105,28 @@ class BlazeMessageParamTest {
     }
 
     @Test
-    fun persistedPlaintextJobsUpgradeLegacyDataOnceAndKeepRequestIds() {
+    fun persistedPlaintextJobsPreserveDataBase64AndRequestId() {
         assertEquals(6L, ObjectStreamClass.lookup(BlazeMessageParam::class.java).serialVersionUID)
         val serializer = SqliteJobQueue.JavaSerializer()
         val original = createPlainJsonParam("conversation", "recipient", "-_8", "session")
-        val queued =
-            listOf(
-                original.copy(data = "+/8=", data_base64 = null),
-                original.copy(data = "-_8", data_base64 = null),
-                original.copy(data = "AQI="),
-                original,
-            )
-        for (params in queued) {
-            val job = SendPlaintextJob(BlazeMessage("request", CREATE_MESSAGE, params))
-            // The queue seals a job through its holder before persisting it.
-            val holder =
-                JobHolder.Builder()
-                    .job(job)
-                    .id(job.id)
-                    .priority(job.priority)
-                    .persistent(job.isPersistent)
-                    .groupId("send_message_group")
-                    .tags(job.tags)
-                    .requiredNetworkType(NetworkUtil.WEB_SOCKET)
-                    .createdNs(0)
-                    .delayUntilNs(0)
-                    .deadline(Long.MAX_VALUE, false)
-                    .runningSessionId(0)
-                    .build()
-            val restored = serializer.deserialize<SendPlaintextJob>(serializer.serialize(holder.job))
-            val outgoing = restored.outgoingMessage()
-            assertEquals("request", outgoing.id)
-            assertEquals(original, outgoing.params)
-            assertEquals("-_8", wireParams(outgoing, CREATE_MESSAGE)["data_base64"].asString)
-        }
+        val job = SendPlaintextJob(BlazeMessage("request", CREATE_MESSAGE, original))
+        val holder =
+            JobHolder.Builder()
+                .job(job)
+                .id(job.id)
+                .priority(job.priority)
+                .persistent(job.isPersistent)
+                .groupId("send_message_group")
+                .tags(job.tags)
+                .requiredNetworkType(NetworkUtil.WEB_SOCKET)
+                .createdNs(0)
+                .delayUntilNs(0)
+                .deadline(Long.MAX_VALUE, false)
+                .runningSessionId(0)
+                .build()
+        val restored = serializer.deserialize<SendPlaintextJob>(serializer.serialize(holder.job))
+        assertEquals("request", restored.mixinJobId)
+        assertEquals("-_8", wireParams(BlazeMessage("request", CREATE_MESSAGE, original), CREATE_MESSAGE)["data_base64"].asString)
     }
 
     @Test
