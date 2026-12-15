@@ -25,19 +25,18 @@ open class ShareContactRenderer(val context: Context) {
         user: User,
         isNightMode: Boolean,
     ) {
-        val onBrand = !isNightMode
         binding.avatarIv.setInfo(
             user.fullName,
             user.avatarUrl,
             user.userId,
         )
-        binding.nameTv.setOnBrandBadge(onBrand)
+        binding.nameTv.setOnBrandBadge(true)
         binding.nameTv.setName(user)
-        ChatBubbleStyle.applyPrimaryTextColor(binding.nameTv.textView, onBrand = onBrand)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.nameTv.textView, onBrand = true)
         binding.idTv.text = user.identityNumber
         ChatBubbleStyle.applySecondaryTextColor(
             binding.idTv,
-            onBrand = onBrand,
+            onBrand = true,
             defaultColorRes = R.color.gray_50,
         )
 
@@ -48,7 +47,7 @@ open class ShareContactRenderer(val context: Context) {
             isPin = false,
             isRepresentative = false,
             isSecret = true,
-            style = if (onBrand) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
+            style = TimeStyle.ON_BRAND,
         )
 
         binding.chatContentLayout.setBackgroundResource(
@@ -58,6 +57,6 @@ open class ShareContactRenderer(val context: Context) {
                 R.drawable.bill_bubble_me_last_night
             },
         )
-        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe = onBrand)
+        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe = true)
     }
 }

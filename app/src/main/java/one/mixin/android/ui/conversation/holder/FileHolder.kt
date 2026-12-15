@@ -74,7 +74,7 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
                         start + keyword.length,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                     )
-                    if (ChatBubbleStyle.isBrandBubble(itemView.context, isMe)) {
+                    if (isMe) {
                         sp.setSpan(
                             ForegroundColorSpan(Color.BLACK),
                             start,

@@ -106,20 +106,15 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
             onItemListener: ChatHistoryAdapter.OnItemListener,
         ) {
             super.bind(messageItem)
-            val nightMode = isNightMode || itemView.context.isNightMode()
+            val nightMode = itemView.context.isNightMode()
             val isMe = messageItem.userId == Session.getAccountId()
-            val onBrand = ChatBubbleStyle.isBrandBubble(itemView.context, isMe)
             ChatBubbleStyle.applyPrimaryTextColor(binding.chatTitle, onBrand = isMe)
-            if (onBrand) {
+            if (isMe) {
                 binding.chatTv.textColorResource = R.color.chat_bubble_on_brand_transcript_text
                 binding.chatTv.setBackgroundResource(R.drawable.bg_transcript_shadow_on_brand)
             } else {
                 binding.chatTv.textColorResource =
-                    when {
-                        nightMode && isMe -> R.color.textTranscriptNight
-                        nightMode -> R.color.textTranscriptNightOther
-                        else -> R.color.textTranscript
-                    }
+                    if (nightMode) R.color.textTranscriptNightOther else R.color.textTranscript
                 binding.chatTv.setBackgroundResource(R.drawable.bg_transcript_shadow)
             }
             if (binding.chatTv.tag != messageItem.messageId) {

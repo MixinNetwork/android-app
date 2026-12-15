@@ -147,18 +147,17 @@ class SettingSizeFragment : BaseFragment(R.layout.fragment_size) {
                                     isRepresentative = false,
                                     isSecret = false,
                                     style = TimeStyle.ON_BRAND,
-                                    allowDarkBrand = true,
                                 )
                                 binding.chatTime.changeSize(textSize - 4f)
                                 binding.chatTv.text = requireContext().getString(R.string.i_am_good)
-                                ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true, allowDarkMode = true)
+                                ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true)
                                 binding.chatTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, textSize)
                                 setItemBackgroundResource(
                                     binding.chatLayout,
                                     R.drawable.chat_bubble_me_last,
                                     R.drawable.chat_bubble_me_last_night,
                                 )
-                                ChatBubbleStyle.applyBubbleColor(binding.chatLayout, true, allowDarkMode = true)
+                                ChatBubbleStyle.applyBubbleColor(binding.chatLayout, true)
                             }
 
                         else ->

@@ -369,16 +369,15 @@ class ChatBubbleHoldersTest {
     }
 
     @Test
-    fun nightThemeUsesBrandBlueForTextBubblesAndOriginalDarkColorsForOthers() {
+    fun nightThemeUsesBrandBlueForAllOutgoingBubbles() {
         val base = ApplicationProvider.getApplicationContext<Context>()
         val nightContext = ContextThemeWrapper(base, R.style.AppTheme_Night)
         val nightInflater = LayoutInflater.from(nightContext)
         val brandBlue = ContextCompat.getColor(nightContext, R.color.chat_bubble_me_brand)
         val white = ContextCompat.getColor(nightContext, R.color.chat_bubble_on_brand_primary)
         val white60 = ContextCompat.getColor(nightContext, R.color.chat_bubble_on_brand_secondary)
-        val dateColor = ContextCompat.getColor(nightContext, R.color.color_chat_date)
 
-        // 1. Outgoing text bubble in dark mode: keeps brand blue #3D75E3 and on-brand text/time.
+        // 1. Outgoing text bubble in dark mode: brand blue #3D75E3 and on-brand text/time.
         val textBinding = ItemChatTextBinding.inflate(nightInflater, null, false)
         TextHolder(textBinding).bind(
             baseMessage(MessageCategory.SIGNAL_TEXT.name, userId = "me").copy(
@@ -402,7 +401,7 @@ class ChatBubbleHoldersTest {
         assertEquals(R.drawable.ic_chat_secret_white, shadowOf(textBinding.chatTime.chatSecret.drawable).createdFromResId)
         assertEquals(TimeBubble.ON_BRAND_SECONDARY_ALPHA, textBinding.chatTime.chatSecret.alpha)
 
-        // 2. Outgoing hyperlink text bubble in dark mode: keeps brand blue #3D75E3 and white preview texts.
+        // 2. Outgoing hyperlink text bubble in dark mode: brand blue #3D75E3 and white preview texts.
         val linkBinding = ItemChatHyperlinkBinding.inflate(nightInflater, null, false)
         HyperlinkHolder(linkBinding).bind(
             baseMessage(MessageCategory.SIGNAL_TEXT.name, userId = "me").copy(
@@ -424,7 +423,7 @@ class ChatBubbleHoldersTest {
         assertEquals(white60, linkBinding.chatDescriptionTv.currentTextColor)
         assertEquals(R.drawable.ic_status_read_white, shadowOf(linkBinding.chatTime.chatStatus.drawable).createdFromResId)
 
-        // 3. Outgoing text quote bubble in dark mode: keeps brand blue #3D75E3 and on-brand quote/time.
+        // 3. Outgoing text quote bubble in dark mode: brand blue #3D75E3 and on-brand quote/time.
         val quoteBinding = ItemChatTextQuoteBinding.inflate(nightInflater, null, false)
         TextQuoteHolder(quoteBinding).bind(
             baseMessage(MessageCategory.SIGNAL_TEXT.name, userId = "me").copy(
@@ -445,7 +444,7 @@ class ChatBubbleHoldersTest {
         assertEquals(white, quoteBinding.chatTv.currentTextColor)
         assertEquals(R.drawable.ic_status_read_white, shadowOf(quoteBinding.chatTime.chatStatus.drawable).createdFromResId)
 
-        // 4. Outgoing snapshot bubble in dark mode: original dark colors.
+        // 4. Outgoing snapshot bubble in dark mode: brand blue #3D75E3 and on-brand colors.
         val snapshotBinding = ItemChatSafeSnapshotBinding.inflate(nightInflater, null, false)
         SafeSnapshotHolder(snapshotBinding).bind(
             baseMessage(MessageCategory.SYSTEM_SAFE_SNAPSHOT.name, userId = "me").copy(
@@ -460,12 +459,13 @@ class ChatBubbleHoldersTest {
             onItemListener = listener,
         )
         assertEquals(R.drawable.bill_bubble_me_last_night, shadowOf(snapshotBinding.chatLayout.background).createdFromResId)
-        assertNull(snapshotBinding.chatLayout.backgroundTintList)
-        assertEquals(R.drawable.bg_snapshot, shadowOf(snapshotBinding.chatSnapshotBg.drawable).createdFromResId)
-        assertEquals(ContextCompat.getColor(nightContext, R.color.snapshot_memo), snapshotBinding.billMemo.currentTextColor)
-        assertEquals(dateColor, snapshotBinding.chatTime.chatTime.currentTextColor)
+        assertEquals(brandBlue, snapshotBinding.chatLayout.backgroundTintList?.defaultColor)
+        assertEquals(R.drawable.bg_snapshot_me, shadowOf(snapshotBinding.chatSnapshotBg.drawable).createdFromResId)
+        assertEquals(white, snapshotBinding.billTv.currentTextColor)
+        assertEquals(white60, snapshotBinding.billMemo.currentTextColor)
+        assertEquals(white60, snapshotBinding.chatTime.chatTime.currentTextColor)
 
-        // 5. Outgoing transcript bubble in dark mode: original dark colors with updated inner box margins.
+        // 5. Outgoing transcript bubble in dark mode: brand blue #3D75E3 and on-brand inner box.
         val transcriptBinding = ItemChatTranscriptBinding.inflate(nightInflater, null, false)
         TranscriptHolder(transcriptBinding).bind(
             baseMessage(MessageCategory.SIGNAL_TRANSCRIPT.name, userId = "me").copy(
@@ -480,15 +480,15 @@ class ChatBubbleHoldersTest {
             onItemListener = listener,
         )
         assertEquals(R.drawable.chat_bubble_transcript_me_last_night, shadowOf(transcriptBinding.chatLayout.background).createdFromResId)
-        assertNull(transcriptBinding.chatLayout.backgroundTintList)
-        assertEquals(R.drawable.bg_transcript_shadow, shadowOf(transcriptBinding.chatTv.background).createdFromResId)
-        assertEquals(ContextCompat.getColor(nightContext, R.color.textTranscriptNight), transcriptBinding.chatTv.currentTextColor)
+        assertEquals(brandBlue, transcriptBinding.chatLayout.backgroundTintList?.defaultColor)
+        assertEquals(R.drawable.bg_transcript_shadow_on_brand, shadowOf(transcriptBinding.chatTv.background).createdFromResId)
+        assertEquals(ContextCompat.getColor(nightContext, R.color.chat_bubble_on_brand_transcript_text), transcriptBinding.chatTv.currentTextColor)
         val tvLp = transcriptBinding.chatTv.layoutParams as ViewGroup.MarginLayoutParams
         assertEquals(4.dp, tvLp.marginStart)
         assertEquals(10.dp, tvLp.marginEnd)
         assertEquals(2.dp, tvLp.bottomMargin)
 
-        // 6. Outgoing audio bubble in dark mode: original gray_50 duration and no white icon tint.
+        // 6. Outgoing audio bubble in dark mode: brand blue #3D75E3 and white/white-60% foregrounds.
         val audioBinding = ItemChatAudioBinding.inflate(nightInflater, null, false)
         AudioHolder(audioBinding).bind(
             baseMessage(MessageCategory.SIGNAL_AUDIO.name, userId = "me").copy(
@@ -504,11 +504,11 @@ class ChatBubbleHoldersTest {
             onItemListener = listener,
         )
         assertEquals(R.drawable.bill_bubble_me_last_night, shadowOf(audioBinding.chatLayout.background).createdFromResId)
-        assertNull(audioBinding.chatLayout.backgroundTintList)
-        assertEquals(ContextCompat.getColor(nightContext, R.color.gray_50), audioBinding.audioDuration.currentTextColor)
-        assertNull(ImageViewCompat.getImageTintList(audioBinding.audioExpired))
+        assertEquals(brandBlue, audioBinding.chatLayout.backgroundTintList?.defaultColor)
+        assertEquals(white60, audioBinding.audioDuration.currentTextColor)
+        assertEquals(Color.WHITE, ImageViewCompat.getImageTintList(audioBinding.audioExpired)?.defaultColor)
 
-        // 7. Outgoing NFT/Inscription bubble in dark mode: original dark bubble color, flush image, time inside.
+        // 7. Outgoing NFT/Inscription bubble in dark mode: brand blue #3D75E3, flush image, time inside.
         val inscriptionBinding = ItemChatSafeInscriptionBinding.inflate(nightInflater, null, false)
         SafeInscriptionHolder(inscriptionBinding).bind(
             baseMessage(MessageCategory.SYSTEM_SAFE_INSCRIPTION.name, userId = "me").copy(
@@ -524,10 +524,11 @@ class ChatBubbleHoldersTest {
         )
         assertSame(inscriptionBinding.chatContentLayout, inscriptionBinding.chatTime.parent)
         assertEquals(R.drawable.chat_bubble_reply_me_last_night, shadowOf(inscriptionBinding.chatContentLayout.background).createdFromResId)
-        assertNull(inscriptionBinding.chatContentLayout.backgroundTintList)
-        assertEquals(dateColor, inscriptionBinding.chatNumberTv.currentTextColor)
-        assertEquals(dateColor, inscriptionBinding.chatTime.chatTime.currentTextColor)
-        assertEquals(R.drawable.ic_status_read, shadowOf(inscriptionBinding.chatTime.chatStatus.drawable).createdFromResId)
+        assertEquals(brandBlue, inscriptionBinding.chatContentLayout.backgroundTintList?.defaultColor)
+        assertEquals(white, inscriptionBinding.chatTitleTv.currentTextColor)
+        assertEquals(white60, inscriptionBinding.chatNumberTv.currentTextColor)
+        assertEquals(white60, inscriptionBinding.chatTime.chatTime.currentTextColor)
+        assertEquals(R.drawable.ic_status_read_white, shadowOf(inscriptionBinding.chatTime.chatStatus.drawable).createdFromResId)
         val inscriptionIvLp = inscriptionBinding.chatInscriptionIv.layoutParams as ViewGroup.MarginLayoutParams
         assertEquals(0, inscriptionIvLp.marginStart)
         assertEquals(0, inscriptionIvLp.topMargin)

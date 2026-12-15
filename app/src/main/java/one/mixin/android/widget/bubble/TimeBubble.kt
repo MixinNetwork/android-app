@@ -99,21 +99,12 @@ class TimeBubble(context: Context, attributeSet: AttributeSet?) :
         isRepresentative: Boolean,
         isSecret: Boolean,
         style: TimeStyle,
-        allowDarkBrand: Boolean = false,
     ) {
-        val effectiveStyle = if (
-            style == TimeStyle.ON_BRAND &&
-            !ChatBubbleStyle.isBrandBubble(context, true, allowDarkMode = allowDarkBrand)
-        ) {
-            TimeStyle.DEFAULT
-        } else {
-            style
-        }
         binding.chatTime.timeAgoClock(createdAt)
         binding.chatTime.alpha = 1f
         binding.chatTime.setTextColor(
             context.getColor(
-                when (effectiveStyle) {
+                when (style) {
                     TimeStyle.DEFAULT -> R.color.color_chat_date
                     TimeStyle.ON_MEDIA -> R.color.white
                     TimeStyle.ON_BRAND -> R.color.chat_bubble_on_brand_secondary
@@ -121,8 +112,8 @@ class TimeBubble(context: Context, attributeSet: AttributeSet?) :
             ),
         )
 
-        val useWhiteIcons = effectiveStyle == TimeStyle.ON_MEDIA || effectiveStyle == TimeStyle.ON_BRAND
-        val secondaryIconAlpha = if (effectiveStyle == TimeStyle.ON_BRAND) ON_BRAND_SECONDARY_ALPHA else 1f
+        val useWhiteIcons = style == TimeStyle.ON_MEDIA || style == TimeStyle.ON_BRAND
+        val secondaryIconAlpha = if (style == TimeStyle.ON_BRAND) ON_BRAND_SECONDARY_ALPHA else 1f
 
         binding.chatPin.isVisible = isPin
         applyIcon(
@@ -156,11 +147,11 @@ class TimeBubble(context: Context, attributeSet: AttributeSet?) :
                 MessageStatus.DELIVERED.name ->
                     if (useWhiteIcons) R.drawable.ic_status_delivered_white else R.drawable.ic_status_delivered
                 MessageStatus.READ.name ->
-                    if (effectiveStyle == TimeStyle.ON_BRAND) R.drawable.ic_status_read_white else R.drawable.ic_status_read
+                    if (style == TimeStyle.ON_BRAND) R.drawable.ic_status_read_white else R.drawable.ic_status_read
                 else -> null
             }
             val statusAlpha = when {
-                effectiveStyle != TimeStyle.ON_BRAND -> 1f
+                style != TimeStyle.ON_BRAND -> 1f
                 status == MessageStatus.READ.name -> 1f
                 else -> ON_BRAND_SECONDARY_ALPHA
             }

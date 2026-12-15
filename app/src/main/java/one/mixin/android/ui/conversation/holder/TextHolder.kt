@@ -81,7 +81,7 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHold
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe, allowDarkMode = true)
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatLayout)
     }
 
@@ -173,7 +173,7 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHold
         binding.chatLayout.listener = textGestureListener
 
         val isMe = meId == messageItem.userId
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe, allowDarkMode = true)
+        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
         if (messageItem.mentions?.isNotBlank() == true) {
             val mentionRenderContext =
                 MentionRenderCache.singleton.getMentionRenderContext(
@@ -201,7 +201,6 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHold
             isRepresentative,
             messageItem.isSecret(),
             style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
-            allowDarkBrand = true,
         )
 
         chatJumpLayout(binding.chatJump, isMe, messageItem.expireIn, messageItem.expireAt, R.id.chat_layout)

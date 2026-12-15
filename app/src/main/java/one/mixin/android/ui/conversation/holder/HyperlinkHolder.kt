@@ -64,7 +64,7 @@ class HyperlinkHolder constructor(val binding: ItemChatHyperlinkBinding) : BaseV
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe, allowDarkMode = true)
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatLayout)
     }
 
@@ -147,11 +147,11 @@ class HyperlinkHolder constructor(val binding: ItemChatHyperlinkBinding) : BaseV
         }
 
         val isMe = meId == messageItem.userId
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe, allowDarkMode = true)
-        ChatBubbleStyle.applyPrimaryTextColor(binding.chatNameTv, onBrand = isMe, allowDarkMode = true)
-        ChatBubbleStyle.applySecondaryTextColor(binding.chatDescriptionTv, onBrand = isMe, allowDarkMode = true)
+        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.chatNameTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(binding.chatDescriptionTv, onBrand = isMe)
         binding.line.setBackgroundColor(
-            if (ChatBubbleStyle.isBrandBubble(itemView.context, isMe, allowDarkMode = true)) {
+            if (isMe) {
                 Color.WHITE
             } else {
                 itemView.context.getColor(R.color.colorBlue)
@@ -184,7 +184,6 @@ class HyperlinkHolder constructor(val binding: ItemChatHyperlinkBinding) : BaseV
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
             style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
-            allowDarkBrand = true,
         )
 
         itemView.setOnClickListener {

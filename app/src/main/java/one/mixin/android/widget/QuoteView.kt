@@ -37,7 +37,6 @@ import one.mixin.android.vo.AppCardData
 import one.mixin.android.vo.MessageCategory
 import one.mixin.android.vo.QuoteMessageItem
 import one.mixin.android.vo.recalledMessageText
-import one.mixin.android.widget.bubble.ChatBubbleStyle
 import timber.log.Timber
 import java.io.File
 
@@ -65,17 +64,15 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
         fun bind(
             quoteMessageItem: QuoteMessageItem?,
             isOnBrand: Boolean = false,
-            allowDarkBrand: Boolean = false,
         ) {
-            val effectiveOnBrand = ChatBubbleStyle.isBrandBubble(context, isOnBrand, allowDarkMode = allowDarkBrand)
-            onBrand = effectiveOnBrand
-            if (effectiveOnBrand) {
+            onBrand = isOnBrand
+            if (isOnBrand) {
                 binding.replyContentTv.setTextColor(context.getColor(R.color.chat_bubble_on_brand_quote_summary))
             } else {
                 binding.replyContentTv.setTextColor(context.colorFromAttribute(R.attr.text_assist))
             }
             if (quoteMessageItem == null) {
-                if (effectiveOnBrand) {
+                if (isOnBrand) {
                     setBackgroundColor(context.getColor(R.color.chat_bubble_on_brand_quote_bg))
                     background?.alpha = 0xFF
                     binding.startView.setBackgroundColor(Color.WHITE)
@@ -94,9 +91,9 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
             }
             binding.replyContentTv.setTypeface(null, Typeface.NORMAL)
             binding.replyNameTv.visibility = View.VISIBLE
-            binding.replyNameTv.setOnBrandBadge(effectiveOnBrand, allowDarkMode = allowDarkBrand)
+            binding.replyNameTv.setOnBrandBadge(isOnBrand)
             binding.replyNameTv.setName(quoteMessageItem)
-            if (effectiveOnBrand) {
+            if (isOnBrand) {
                 binding.replyNameTv.setTextColor(Color.WHITE)
                 setBackgroundColor(context.getColor(R.color.chat_bubble_on_brand_quote_bg))
                 background?.alpha = 0xFF

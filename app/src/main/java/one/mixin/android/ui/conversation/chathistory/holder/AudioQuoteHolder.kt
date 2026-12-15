@@ -115,11 +115,7 @@ class AudioQuoteHolder constructor(val binding: ItemChatAudioQuoteBinding) : Med
         }
 
         if (isMe) {
-            ChatBubbleStyle.applySecondaryTextColor(
-                binding.audioDuration,
-                onBrand = true,
-                defaultColorRes = R.color.gray_50,
-            )
+            ChatBubbleStyle.applySecondaryTextColor(binding.audioDuration, onBrand = true)
             binding.audioWaveform.isFresh = false
         } else if (messageItem.mediaStatus != MediaStatus.READ.name) {
             binding.audioDuration.setTextColor(itemView.context.getColor(R.color.colorBlue))

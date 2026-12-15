@@ -124,7 +124,7 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
                         start + keyword.length,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                     )
-                    if (ChatBubbleStyle.isBrandBubble(itemView.context, isMe)) {
+                    if (isMe) {
                         sp.setSpan(
                             ForegroundColorSpan(Color.BLACK),
                             start,

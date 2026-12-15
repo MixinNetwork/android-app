@@ -63,7 +63,6 @@ class UnknownHolder constructor(val binding: ItemChatUnknownBinding) : BaseViewH
         onItemListener: ChatHistoryAdapter.OnItemListener,
     ) {
         val isMe = messageItem.userId == Session.getAccountId()
-        val onBrand = ChatBubbleStyle.isBrandBubble(itemView.context, isMe)
         ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = isMe)
         val learn: String = MixinApplication.get().getString(R.string.Learn_More)
         val info = MixinApplication.get().getString(R.string.chat_not_support, "**$learn**")
@@ -71,8 +70,8 @@ class UnknownHolder constructor(val binding: ItemChatUnknownBinding) : BaseViewH
         binding.chatTv.highlightStarTag(
             info,
             arrayOf(learnUrl),
-            color = if (onBrand) Color.WHITE else itemView.context.getColor(R.color.colorBlue),
-            underline = onBrand,
+            color = if (isMe) Color.WHITE else itemView.context.getColor(R.color.colorBlue),
+            underline = isMe,
         )
 
         if (isFirst && !isMe) {
