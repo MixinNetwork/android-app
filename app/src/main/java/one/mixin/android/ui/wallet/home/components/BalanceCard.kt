@@ -202,7 +202,7 @@ internal fun BalanceCard(
             )
         }
         }
-        val actions = listOf(
+        val actions = listOfNotNull(
             WalletHomeAction(
                 iconRes = R.drawable.ic_wallet_buy,
                 labelRes = R.string.Buy,
@@ -227,6 +227,9 @@ internal fun BalanceCard(
                 showBadge = state.showSwapBadge,
                 onClick = callbacks::onSwapClicked,
             ),
+            callbacks.perpsAction?.let {
+                WalletHomeAction(R.drawable.ic_wallet_perps, R.string.Perps, showBadge = false, onClick = it)
+            },
         )
         val showActions = state.importKeyAction == null &&
             !state.hideActions &&
@@ -245,7 +248,7 @@ internal fun BalanceCard(
                         iconRes = action.iconRes,
                         labelRes = action.labelRes,
                         showBadge = action.showBadge,
-                        modifier = Modifier.width(WalletHomeActionWidth),
+                        modifier = if (actions.size == 5) Modifier.weight(1f) else Modifier.width(WalletHomeActionWidth),
                         onClick = action.onClick,
                     )
                 }

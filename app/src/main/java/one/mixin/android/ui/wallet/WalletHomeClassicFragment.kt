@@ -9,6 +9,9 @@ import android.view.View.VISIBLE
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -171,6 +174,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         set(value) {
             if (value != field) {
                 field = value
+                walletHomeCallbacks.perpsAction = null
                 walletHomeDataState = WalletHomeDataState.EMPTY
                 dynamicBanners = emptyList()
                 currentWalletHomeBannerChains = emptySet()
@@ -584,6 +588,9 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
 
     private suspend fun refreshWalletHomeMetadata(id: String) {
         val wallet = web3ViewModel.findWalletById(id)
+        if (id != walletId || _headBinding == null) return
+        walletHomeCallbacks.perpsAction = PerpsEntry.action(requireContext(), wallet)
+        _headBinding?.sendReceiveView?.enablePerps(walletHomeCallbacks.perpsAction)
         isWatchWallet = wallet?.isWatch() == true
         importKeyAction = wallet?.let { walletHomeImportKeyAction(it.category, it.hasLocalPrivateKey) }
         importKeyChainId = if (importKeyAction?.kind == WalletHomeImportKeyKind.PRIVATE_KEY) {
@@ -736,6 +743,8 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     }
 
     private val walletHomeCallbacks = object : WalletHomeCallbacks {
+        override var perpsAction by mutableStateOf<(() -> Unit)?>(null)
+
         override fun onAddWalletClicked() {
             AddWalletBottomSheetDialogFragment.show(this@WalletHomeClassicFragment)
         }
@@ -999,6 +1008,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         assetsAdapter.headerView = null
         assetsAdapter.onItemListener = null
         _binding = null
+        walletHomeCallbacks.perpsAction = null
         _headBinding = null
         super.onDestroyView()
     }

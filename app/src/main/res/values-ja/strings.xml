@@ -1257,4 +1257,5 @@
     <string name="network_fee_independent_of_amount">ネットワーク手数料は送金額に関係ありません。</string>
     <string name="mixin_support">Mixin サポート</string>
     <string name="real_people_real_support">本物の人による、本物のサポート。</string>
+    <string name="Perps">無期限</string>
 </resources>

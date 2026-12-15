@@ -146,6 +146,10 @@ val billingVersion = rootProject.extra["billingVersion"] as String
 
 val includeDebugX86_64 = project.findProperty("includeDebugX86_64")?.toString()?.toBoolean() ?: false
 
+val perpsSdk = file("libs/nsh/perps/nsh-dev.aar")
+val perpsAssets = file("src/debug/assets/nsh-perps")
+val hasPerps = perpsSdk.isFile && listOf("bundle.nshc", "app.json", "capabilities.json").all { perpsAssets.resolve(it).isFile }
+
 android {
     compileSdk {
         version = release(37) {
@@ -206,6 +210,14 @@ android {
     }
 
     sourceSets {
+        matching { it.name in setOf("debug", "staging", "release") }.configureEach {
+            kotlin.directories.add(if (name == "debug" && hasPerps) "src/perps/java" else "src/noPerps/java")
+        }
+        if (hasPerps) {
+            matching { it.name == "testDebug" }.configureEach {
+                kotlin.directories.add("src/perpsTest/java")
+            }
+        }
         val sharedTestDir = "src/sharedTest/java"
         getByName("test") {
             java.directories.add(sharedTestDir)
@@ -246,7 +258,7 @@ android {
     }
 
     // Instrumented tests install one.mixin.messenger.test, leaving the debug and release package in place.
-    testBuildType = "staging"
+    testBuildType = if (providers.gradleProperty("testDebug").orNull == "true") "debug" else "staging"
 
     signingConfigs {
         getByName("debug") {
@@ -287,6 +299,12 @@ android {
             }
         }
         debug {
+            val builder = providers.gradleProperty("perpsBuilder").orNull.orEmpty()
+            val fee = providers.gradleProperty("perpsBuilderFeeTenthBps").getOrElse("0").toInt()
+            require(fee in 0..100 && (builder.isEmpty() && fee == 0 || builder.matches(Regex("0x[0-9a-fA-F]{40}"))))
+            buildConfigField("String", "PERPS_BUILDER", "\"$builder\"")
+            buildConfigField("int", "PERPS_BUILDER_FEE", fee.toString())
+            buildConfigField("boolean", "PERPS_MAINNET", (providers.gradleProperty("perpsMainnet").orNull == "true").toString())
             signingConfig = signingConfigs.getByName("debug")
             isJniDebuggable = false
             configure<com.google.firebase.perf.plugin.FirebasePerfExtension> {
@@ -347,6 +365,11 @@ android {
 }
 
 androidComponents {
+    if (hasPerps) {
+        onVariants(selector().withBuildType("debug")) {
+            it.sources.manifests.addStaticManifestFile("src/perps/AndroidManifest.xml")
+        }
+    }
     onVariants { variant ->
         variant.hostTests.values.forEach { test ->
             test.manifestPlaceholders.putAll(
@@ -463,6 +486,7 @@ dependencies {
             because("protobuf-javalite 4.x bundles DescriptorProtos and descriptor.proto")
         }
     }
+    if (hasPerps) debugImplementation(files(perpsSdk))
     implementation(fileTree(mapOf("include" to listOf("*.aar"), "dir" to "libs")))
     implementation("androidx.fragment:fragment-ktx:$fragmentVersion")
     implementation("androidx.activity:activity-ktx:$activityVersion")
