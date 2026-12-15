@@ -210,10 +210,10 @@ android {
     }
 
     sourceSets {
-        matching { it.name in setOf("debug", "staging", "release") }.configureEach {
-            kotlin.directories.add(if (name == "debug" && hasPerps) "src/perps/java" else "src/noPerps/java")
-        }
         if (hasPerps) {
+            matching { it.name == "debug" }.configureEach {
+                kotlin.directories.add("src/perps/java")
+            }
             matching { it.name == "testDebug" }.configureEach {
                 kotlin.directories.add("src/perpsTest/java")
             }
