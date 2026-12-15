@@ -1,4 +1,4 @@
-package one.mixin.android.ui.home.web3.perps
+package one.mixin.android.ui.nsh
 
 import android.content.Context
 import android.content.Intent
@@ -8,81 +8,89 @@ import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.longbridge.nsh.NshView
 import dagger.hilt.android.AndroidEntryPoint
+import java.net.URI
 import javax.inject.Inject
-import javax.inject.Provider
-import kotlinx.coroutines.launch
-import one.mixin.android.BuildConfig
+import kotlinx.serialization.Serializable
 import one.mixin.android.R
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.db.web3.vo.isClassic
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.toast
 import one.mixin.android.repository.Web3Repository
-import one.mixin.android.ui.common.BottomSheetViewModel
+import one.mixin.android.ui.web.WebActivity
 import timber.log.Timber
 
-@AndroidEntryPoint
-class NshPerpsActivity : AppCompatActivity() {
-    companion object {
-        private const val BUNDLE = "nsh-perps"
+@Serializable
+private class OpenURL(val url: String)
 
-        fun action(context: Context, wallet: WalletItem?): (() -> Unit)? {
-            if (BuildConfig.BUILD_TYPE != "debug" || wallet?.isClassic() != true) return null
-            return {
-                val assets = context.assets.list(BUNDLE).orEmpty().toList()
-                if (assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
-                    context.startActivity(Intent(context, NshPerpsActivity::class.java))
-                } else {
-                    toast(R.string.Alert_Not_Support)
-                }
+internal enum class NshModule(val bundle: String) {
+    Perps("nsh-perps"),
+}
+
+internal fun perpsAction(context: Context, wallet: WalletItem?): (() -> Unit)? {
+    if (wallet?.isClassic() != true) return null
+    return { NshActivity.show(context, NshModule.Perps) }
+}
+
+@AndroidEntryPoint
+class NshActivity : AppCompatActivity() {
+    companion object {
+        private const val MODULE = "module"
+
+        internal fun show(context: Context, module: NshModule) {
+            val assets = context.assets.list(module.bundle).orEmpty().toList()
+            if (!assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
+                toast(R.string.Alert_Not_Support)
+                return
             }
+            context.startActivity(Intent(context, NshActivity::class.java).putExtra(MODULE, module.name))
         }
     }
 
-    @Inject lateinit var wallets: Provider<Web3Repository>
-    internal val signingModel by viewModels<BottomSheetViewModel>()
-    private lateinit var host: PerpsHost
+    @Inject lateinit var wallets: Web3Repository
     private lateinit var page: NshView
     private var foreground = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val module = NshModule.valueOf(requireNotNull(intent.getStringExtra(MODULE)))
         configureSystemBars()
         page = NshView(this)
-        page.setErrorListener { Timber.e("NSH Perps: %s", it) }
-        val network = if (BuildConfig.PERPS_MAINNET) "mainnet" else "testnet"
-        host = PerpsHost(this, { wallets.get() }, network) { event, payload -> page.send(event, payload) }
+        page.setErrorListener { Timber.e("NSH %s: %s", module, it) }
+        installMixinHost()
+        val walletHost = WalletHost(this, page, wallets)
+        walletHost.installSecureStorage(this, module)
+        walletHost.installSigning(this)
+        page.loadAssetBundle(module.bundle)
+        setContentView(page)
+    }
+
+    private fun installMixinHost() {
         page.setParams(
             mapOf(
-                "v" to 1,
-                "network" to network,
                 "locale" to resources.configuration.locales[0].toLanguageTag(),
                 "theme" to themeName(),
-                "initialMarket" to mapOf("network" to network, "dex" to "", "coin" to "BTC"),
             ),
         )
         onBackPressedDispatcher.addCallback(this) {
             if (!page.handleBack()) finish()
         }
-        page.handle("perps.close") { _, _ -> runOnUiThread { finish() } }
-        page.handle("perps.ready") { _, _ ->
+        page.handleRequest<OpenURL>("mixin.openURL", lifecycleScope) { request ->
+            val uri = URI(request.url)
+            require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
+            if (!foreground) fail("STALE_SESSION")
+            WebActivity.show(this, request.url, null)
+            mapOf("opened" to true)
+        }
+        page.handle("mixin.close") { _, _ -> runOnUiThread { finish() } }
+        page.handle("mixin.ready") { _, _ ->
             sendConfiguration()
             sendLifecycle()
         }
-        for (method in listOf(
-            "bootstrap", "selectWallet", "signUserAction", "agentKey.store", "agentKey.load", "agentKey.clear", "deposit", "openSwap",
-        )) {
-            page.handle("perps.$method") { data, reply ->
-                lifecycleScope.launch { reply.resolve(host.call(method, data)) }
-            }
-        }
-        page.loadAssetBundle(BUNDLE)
-        setContentView(page)
     }
 
     private fun configureSystemBars() {
@@ -96,8 +104,8 @@ class NshPerpsActivity : AppCompatActivity() {
     private fun sendConfiguration() {
         val locale = resources.configuration.locales[0]
         page.setLocale(locale)
-        page.send("perps.theme", mapOf("scheme" to themeName()))
-        page.send("perps.locale", mapOf("locale" to locale.toLanguageTag()))
+        page.send("mixin.theme", mapOf("scheme" to themeName()))
+        page.send("mixin.locale", mapOf("locale" to locale.toLanguageTag()))
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -107,19 +115,17 @@ class NshPerpsActivity : AppCompatActivity() {
     }
 
     private fun sendLifecycle() {
-        page.send("perps.lifecycle", mapOf("state" to if (foreground) "foreground" else "background"))
+        page.send("mixin.lifecycle", mapOf("state" to if (foreground) "foreground" else "background"))
     }
 
     override fun onStart() {
         super.onStart()
         foreground = true
-        host.resume()
         sendLifecycle()
     }
 
     override fun onStop() {
         foreground = false
-        host.invalidate()
         sendLifecycle()
         super.onStop()
     }

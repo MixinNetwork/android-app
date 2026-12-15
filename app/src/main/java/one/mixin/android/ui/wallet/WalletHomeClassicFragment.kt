@@ -72,7 +72,7 @@ import one.mixin.android.ui.common.recyclerview.HeaderAdapter
 import one.mixin.android.ui.home.bot.INTERNAL_REFERRAL_ID
 import one.mixin.android.ui.home.reminder.RecoveryReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.Web3ViewModel
-import one.mixin.android.ui.home.web3.perps.NshPerpsActivity
+import one.mixin.android.ui.nsh.perpsAction
 import one.mixin.android.ui.home.web3.trade.SwapActivity
 import one.mixin.android.ui.wallet.home.WalletHomeBuilder
 import one.mixin.android.ui.wallet.home.WalletHomeCallbacks
@@ -590,7 +590,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     private suspend fun refreshWalletHomeMetadata(id: String) {
         val wallet = web3ViewModel.findWalletById(id)
         if (id != walletId || _headBinding == null) return
-        walletHomeCallbacks.perpsAction = NshPerpsActivity.action(requireContext(), wallet)
+        walletHomeCallbacks.perpsAction = perpsAction(requireContext(), wallet)
         _headBinding?.sendReceiveView?.enablePerps(walletHomeCallbacks.perpsAction)
         isWatchWallet = wallet?.isWatch() == true
         importKeyAction = wallet?.let { walletHomeImportKeyAction(it.category, it.hasLocalPrivateKey) }

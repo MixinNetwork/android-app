@@ -178,12 +178,6 @@ android {
     ndkVersion = androidNdkVersion
     namespace = "one.mixin.android"
     defaultConfig {
-        val builder = providers.gradleProperty("perpsBuilder").orNull.orEmpty()
-        val fee = providers.gradleProperty("perpsBuilderFeeTenthBps").getOrElse("0").toInt()
-        require(fee in 0..100 && (builder.isEmpty() && fee == 0 || builder.matches(Regex("0x[0-9a-fA-F]{40}"))))
-        buildConfigField("String", "PERPS_BUILDER", "\"$builder\"")
-        buildConfigField("int", "PERPS_BUILDER_FEE", fee.toString())
-        buildConfigField("boolean", "PERPS_MAINNET", (providers.gradleProperty("perpsMainnet").orNull == "true").toString())
         applicationId = "one.mixin.messenger"
         minSdk = 26
         targetSdk = 37

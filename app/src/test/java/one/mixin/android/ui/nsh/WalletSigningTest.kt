@@ -1,5 +1,6 @@
-package one.mixin.android.ui.home.web3.perps
+package one.mixin.android.ui.nsh
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -9,7 +10,7 @@ import org.web3j.crypto.Sign
 import org.web3j.utils.Numeric
 import java.math.BigInteger
 
-class PerpsSigningTest {
+class WalletSigningTest {
     private val owner = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"
     private val agent = "0x14791697260e4c9a71f18484c9f997b308e59325"
     private val now = 1687816341423L
@@ -24,7 +25,7 @@ class PerpsSigningTest {
              "types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},
              {"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],
              "$primary":[{"name":"hyperliquidChain","type":"string"},$schema]},
-             "primaryType":"$primary","message":{"hyperliquidChain":"Testnet","signatureChainId":"0x66eee",$message}}
+             "primaryType":"$primary","message":{"hyperliquidChain":"Testnet",$message}}
         """.trimIndent()
     }
 
@@ -33,49 +34,40 @@ class PerpsSigningTest {
     private val withdraw = typed("Withdraw", "destination:string amount:string time:uint64",
         """"destination":"$agent","amount":"1","time":$now""")
 
-    @Test
-    fun agentStateUsesRemoteExpiryAndAddress() {
-        val json = """[{"name":"Mixin","address":"$agent","validUntil":$now}]"""
-        assertEquals("active", agentState(agent.uppercase(), json, now - 1)["state"])
-        assertEquals("expired", agentState(agent, json, now)["state"])
-        assertEquals("replaced", agentState(owner, json, now)["state"])
-        assertEquals("replaced", agentState(agent, "[]", now)["state"])
-    }
+    private fun prepare(json: String, address: String = owner) =
+        Json.decodeFromString<TypedData>(json).prepare(address)
 
     @Test
     fun sdkDigestsAndRecoveredSigner() {
         val fee = typed("ApproveBuilderFee", "maxFeeRate:string builder:address nonce:uint64",
             """"maxFeeRate":"0.01%","builder":"$agent","nonce":$now""")
         mapOf(
+            approval.replace("Testnet", "Mainnet") to "24fcaf723e61060ba7d5aef2a4eabce87d0485097702d06cc94d44cb0b50c5db",
             approval to "3fafe76dd2d7b5b06d6bdfdc51a7e58021a24cd2da4e2b8bf74575d61b865314",
             withdraw to "077bbe73eb5cfc8d6cd96366fb3fa32890e33d8d42fd308ba44b093a2b0e2f9d",
             fee to "10530fe053ce780aa22643577b352f01a5bd3f323f2f600df3a2ef629980fc09",
         ).forEach { (json, expected) ->
-            assertEquals(expected, Numeric.toHexStringNoPrefix(PerpsSigning.validate(json, agent, now, agent, 10).digest))
+            assertEquals(expected, Numeric.toHexStringNoPrefix(prepare(json).digest))
         }
-        assertThrows(IllegalArgumentException::class.java) { PerpsSigning.validate(fee, owner, now) }
-        assertThrows(IllegalArgumentException::class.java) { PerpsSigning.validate(fee, owner, now, owner, 10) }
-        assertThrows(IllegalArgumentException::class.java) { PerpsSigning.validate(fee, owner, now, agent, 1) }
-        val action = PerpsSigning.validate(approval, owner, now)
+        val action = prepare(approval)
         val key = Numeric.toBytesPadded(BigInteger.ONE, 32)
         val signature = action.sign(key)
         assertEquals(owner, "0x" + Keys.getAddress(Sign.signedMessageHashToKey(action.digest, signature)))
-        assertThrows(IllegalArgumentException::class.java) { PerpsSigning.validate(approval, agent, now).sign(key) }
-        assertTrue(PerpsSigning.validate(approval.replace(agent, ZERO_ADDRESS), owner, now).summary.contains("Revoke"))
+        assertThrows(IllegalArgumentException::class.java) { prepare(approval, agent).sign(key) }
     }
 
     @Test
-    fun rejectsForeignWithdrawalAndUntrustedFields() {
-        val transfer = typed("UsdClassTransfer", "amount:string toPerp:bool nonce:uint64",
-            """"amount":"3","toPerp":true,"nonce":$now""")
-        listOf(
-            transfer, withdraw, withdraw.replace(agent, owner).replace("\"1\",\"time\"", "\"-1\",\"time\""),
-            approval.replace("421614", "42161"), approval.replace("Testnet", "Mainnet"),
-            approval.replace("ApproveAgent", "UsdSend"), approval.replace("uint64", "string"),
-            approval.replace("device", "device\\nWithdraw"), approval.replace("$now", "0"),
-            approval.replace("\"agentName\":", "\"extra\":true,\"agentName\":"),
-        ).forEach { json ->
-            assertThrows(RuntimeException::class.java) { PerpsSigning.validate(json, owner, now) }
+    fun signsOtherDomainsAndShowsTheActualPayload() {
+        val json = approval.replace("HyperliquidSignTransaction", "Example")
+            .replace("HyperliquidTransaction:ApproveAgent", "RegisterDevice")
+            .replace("hyperliquidChain", "environment").replace("Testnet", "Production")
+            .replace("421614", "1")
+        val action = prepare(json)
+        for (value in listOf(owner, agent, "Example", "Production", "RegisterDevice", now.toString())) {
+            assertTrue(action.summary.contains(value))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            prepare(json.replace("\"agentName\":", "\"extra\":true,\"agentName\":"))
         }
     }
 }

@@ -186,7 +186,7 @@
             android:theme="@style/AppTheme.NoActionBar"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
         <activity
-            android:name=".ui.home.web3.perps.NshPerpsActivity"
+            android:name=".ui.nsh.NshActivity"
             android:configChanges="uiMode|locale|layoutDirection|orientation|screenSize"
             android:exported="false"
             android:theme="@style/AppTheme.NoActionBar"
