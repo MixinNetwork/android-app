@@ -142,26 +142,26 @@ class BlazeMessageParamTest {
     }
 
     @Test
-    fun callsKeepStandardBase64AndKrakenFields() {
+    fun callsUseDataBase64AndKeepKrakenFields() {
         val call = createPlainBlazeMessage(message(MessageCategory.WEBRTC_AUDIO_OFFER, "💿"))
         val params = wireParams(call, CREATE_CALL)
-        assertEquals(messageKeys + "data", params.keySet())
-        assertEquals("8J+Svw==", params["data"].asString)
+        assertEquals(messageKeys + "data_base64", params.keySet())
+        assertEquals("8J-Svw", params["data_base64"].asString)
         val kraken =
             createPlainBlazeMessage(
                 message(MessageCategory.KRAKEN_TRICKLE, "💿"),
                 krakenParam = KrakenParam("offer", "ice", "track"),
             )
         val fields = wireParams(kraken, CREATE_KRAKEN)
-        assertEquals(messageKeys + setOf("data", "jsep", "candidate", "track_id"), fields.keySet())
-        assertEquals("8J+Svw==", fields["data"].asString)
+        assertEquals(messageKeys + setOf("data_base64", "jsep", "candidate", "track_id"), fields.keySet())
+        assertEquals("8J-Svw", fields["data_base64"].asString)
         assertEquals("b2ZmZXI=", fields["jsep"].asString)
         assertEquals("aWNl", fields["candidate"].asString)
         assertEquals("track", fields["track_id"].asString)
     }
 
     @Test
-    fun signalEncodersPreserveHeaderOptionalResendIdAndCipher() {
+    fun signalEncodersAndDecodersPreserveHeaderOptionalResendIdAndCipher() {
         val cipher = byteArrayOf(0, -5, -1)
         for (resendId in listOf(null, "00000000-0000-0000-0000-000000000001")) {
             val type = if (resendId == null) CiphertextMessage.SENDERKEY_TYPE else CiphertextMessage.WHISPER_TYPE
@@ -175,19 +175,46 @@ class BlazeMessageParamTest {
             assertEquals(Base64.getUrlEncoder().withoutPadding().encodeToString(expected), url)
             assertContentEquals(expected, Base64.getDecoder().decode(standard))
             assertContentEquals(expected, Base64.getUrlDecoder().decode(url))
+
+            val decodedUrl = SignalProtocol.decodeMessageData(url)
+            assertEquals(type, decodedUrl.keyType)
+            assertEquals(resendId, decodedUrl.resendMessageId)
+            assertContentEquals(cipher, decodedUrl.cipher)
+
+            val decodedStd = SignalProtocol.decodeMessageData(standard)
+            assertEquals(type, decodedStd.keyType)
+            assertEquals(resendId, decodedStd.resendMessageId)
+            assertContentEquals(cipher, decodedStd.cipher)
         }
     }
 
     @Test
-    fun signalKeyMessagesKeepNestedStandardData() {
+    fun signalKeyMessagesUseNestedDataBase64() {
         val data = SignalProtocol.ComposeMessageData(CiphertextMessage.PREKEY_TYPE, byteArrayOf(0, -5, -1))
-        val key = createBlazeSignalKeyMessage("recipient", SignalProtocol.encodeMessageData(data), "session")
+        val key = createBlazeSignalKeyMessage("recipient", SignalProtocol.encodeMessageDataBase64Url(data), "session")
         val request = createSignalKeyMessage(createSignalKeyMessageParam("conversation", arrayListOf(key), "checksum"))
         val params = wireParams(request, CREATE_SIGNAL_KEY_MESSAGES)
         assertEquals(setOf("conversation_id", "messages", "conversation_checksum"), params.keySet())
         val nested = params["messages"].asJsonArray.single().asJsonObject
-        assertEquals(setOf("recipient_id", "message_id", "session_id", "data"), nested.keySet())
-        assertEquals("+/8=", nested["data"].asString.takeLast(4))
+        assertEquals(setOf("recipient_id", "message_id", "session_id", "data_base64"), nested.keySet())
+        assertEquals("-_8", nested["data_base64"].asString.takeLast(3))
+    }
+
+    @Test
+    fun incomingBlazeMessageDataReadsDataBase64AndLegacyData() {
+        val fromDataBase64 =
+            Gson().fromJson(
+                """{"conversation_id":"c","user_id":"u","message_id":"m","category":"PLAIN_TEXT","data_base64":"8J-Svw","status":"SENT","created_at":"t","updated_at":"t","source":"CREATE_MESSAGE","session_id":"s"}""",
+                BlazeMessageData::class.java,
+            )
+        assertEquals("8J-Svw", fromDataBase64.data)
+
+        val fromLegacyData =
+            Gson().fromJson(
+                """{"conversation_id":"c","user_id":"u","message_id":"m","category":"PLAIN_TEXT","data":"8J+Svw==","status":"SENT","created_at":"t","updated_at":"t","source":"CREATE_MESSAGE","session_id":"s"}""",
+                BlazeMessageData::class.java,
+            )
+        assertEquals("8J+Svw==", fromLegacyData.data)
     }
 
     @Test

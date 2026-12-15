@@ -14,6 +14,7 @@ import one.mixin.android.extension.base64RawURLDecode
 import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.findLastUrl
 import one.mixin.android.extension.getFilePath
 import one.mixin.android.extension.notNullWithElse
@@ -373,8 +374,8 @@ internal fun createPlainBlazeMessage(
             recipient_id = recipientId,
             message_id = message.messageId,
             category = message.category,
-            data = if (isCall) message.content?.base64Encode() else null,
-            data_base64 = if (isCall) null else message.plainMessageData(),
+            data = null,
+            data_base64 = if (isCall) message.content?.base64RawURLEncode() else message.plainMessageData(),
             quote_message_id = message.quoteMessageId,
             mentions = mentions,
             recipient_ids = recipientIds,
@@ -398,7 +399,7 @@ private fun Message.plainMessageData(): String? =
         MessageCategory.PLAIN_LOCATION.name,
         MessageCategory.APP_CARD.name,
         -> content?.base64RawURLEncode()
-        else -> content?.decodeBase64()?.base64RawURLEncode()
+        else -> content?.decodeBase64UrlOrStd()?.base64RawURLEncode()
     }
 
 internal fun outgoingMentionContent(

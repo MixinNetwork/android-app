@@ -8,6 +8,7 @@ import one.mixin.android.crypto.storage.MixinSenderKeyStore
 import one.mixin.android.crypto.storage.SignalProtocolStoreImpl
 import one.mixin.android.extension.base64Encode
 import one.mixin.android.extension.base64RawURLEncode
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.getDeviceId
 import one.mixin.android.session.Session
 import one.mixin.android.vo.Message
@@ -64,7 +65,7 @@ class SignalProtocol(ctx: Context) {
         fun encodeMessageDataBase64Url(data: ComposeMessageData): String = composeMessageData(data).base64RawURLEncode()
 
         fun decodeMessageData(encoded: String): ComposeMessageData {
-            val cipherText = Base64.decode(encoded)
+            val cipherText = encoded.decodeBase64UrlOrStd()
             val header = cipherText.sliceArray(IntRange(0, 7))
             val version = header[0].toInt()
             if (version != CURRENT_VERSION) {
@@ -119,7 +120,7 @@ class SignalProtocol(ctx: Context) {
         return try {
             val cipherMessage = encryptSession(senderKeyDistributionMessage.serialize(), recipientId, deviceId)
             val compose = ComposeMessageData(cipherMessage.type, cipherMessage.serialize())
-            val cipher = encodeMessageData(compose)
+            val cipher = encodeMessageDataBase64Url(compose)
             EncryptResult(cipher, false)
         } catch (e: UntrustedIdentityException) {
             val remoteAddress = SignalProtocolAddress(recipientId, deviceId)

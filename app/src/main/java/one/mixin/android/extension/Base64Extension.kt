@@ -15,6 +15,13 @@ fun String.base64RawURLEncode(): String = toByteArray().base64RawURLEncode()
 
 fun String.base64RawURLDecode(): ByteArray = Base64RFC4648.getUrlDecoder().decode(this)
 
+fun String.decodeBase64UrlOrStd(): ByteArray =
+    if ('+' in this || '/' in this || endsWith('=') || '\n' in this || '\r' in this) {
+        decodeBase64()
+    } else {
+        base64RawURLDecode()
+    }
+
 @JvmOverloads
 fun ByteArray.toIntString(
     separator: CharSequence = " ",
