@@ -2699,5 +2699,4 @@
     <string name="network_fee_description">网络费是区块链处理交易时产生的手续费，用于支付矿工或验证节点处理和确认交易的费用。</string>
     <string name="network_fee_charged_by">网络费由 %1$s 网络收取</string>
     <string name="network_fee_independent_of_amount">网络费与转账金额无关</string>
-    <string name="Perps">合约</string>
 </resources>

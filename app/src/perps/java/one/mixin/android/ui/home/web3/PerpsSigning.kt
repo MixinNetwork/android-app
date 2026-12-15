@@ -63,7 +63,6 @@ internal class PerpsSigning private constructor(val summary: String, val digest:
                 "HyperliquidTransaction:ApproveAgent" -> "approveAgent" to listOf("agentAddress:address", "agentName:string", "nonce:uint64")
                 "HyperliquidTransaction:ApproveBuilderFee" -> "approveBuilderFee" to listOf("maxFeeRate:string", "builder:address", "nonce:uint64")
                 "HyperliquidTransaction:Withdraw" -> "withdraw3" to listOf("destination:string", "amount:string", "time:uint64")
-                "HyperliquidTransaction:UsdClassTransfer" -> "usdClassTransfer" to listOf("amount:string", "toPerp:bool", "nonce:uint64")
                 else -> error("Unsupported action")
             }
             val schema = listOf("hyperliquidChain:string") + fields
@@ -93,15 +92,10 @@ internal class PerpsSigning private constructor(val summary: String, val digest:
                     require(rate.dropLast(1).toBigDecimal().movePointRight(3).intValueExact() == fee)
                     "Approve builder fee\nMaximum rate: $rate\nBuilder: $address"
                 }
-                "withdraw3" -> {
+                else -> {
                     val destination = m.text("destination")
                     require(destination.equals(owner, true))
                     "Withdraw ${m.text("amount").usdc()} USDC\nDestination: $destination"
-                }
-                else -> {
-                    require(m.getAsJsonPrimitive("toPerp").isBoolean)
-                    val direction = if (m["toPerp"].asBoolean) "Spot → Perps" else "Perps → Spot"
-                    "Transfer ${m.text("amount").usdc()} USDC\n$direction"
                 }
             }
             return PerpsSigning("$details\n\nWallet: $owner", hashEip712Message(root.toString()), owner)

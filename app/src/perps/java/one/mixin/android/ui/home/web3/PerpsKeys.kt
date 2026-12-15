@@ -5,19 +5,17 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import androidx.core.util.writeBytes
 import java.io.File
 import java.security.KeyStore
-import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import org.bouncycastle.asn1.sec.SECNamedCurves
-import org.web3j.crypto.ECKeyPair
-import org.web3j.crypto.Keys
+import one.mixin.android.crypto.EthKeyGenerator
+import one.mixin.android.crypto.validateSecp256k1PrivateKey
+import one.mixin.android.extension.sha256
 import org.web3j.utils.Numeric
-
-private fun String.sha256() = MessageDigest.getInstance("SHA-256").digest(toByteArray())
 
 internal class PerpsKeys(context: Context, owner: Owner, network: String) {
     private val alias = "perps." + Numeric.toHexStringNoPrefix(
@@ -46,9 +44,8 @@ internal class PerpsKeys(context: Context, owner: Owner, network: String) {
         require(address.matches(evmAddress) && privateKey.matches(Regex("0x[0-9a-fA-F]{64}")))
         val bytes = Numeric.hexStringToByteArray(privateKey)
         try {
-            val scalar = Numeric.toBigInt(bytes)
-            require(scalar.signum() > 0 && scalar < SECNamedCurves.getByName("secp256k1").n)
-            require(("0x" + Keys.getAddress(ECKeyPair.create(bytes))).equals(address, true))
+            validateSecp256k1PrivateKey(bytes)
+            require(EthKeyGenerator.privateKeyToAddress(bytes).equals(address, true))
             encrypt(address, bytes)
             return mapOf("stored" to true)
         } finally {
@@ -61,30 +58,19 @@ internal class PerpsKeys(context: Context, owner: Owner, network: String) {
         cipher.init(Cipher.ENCRYPT_MODE, key(true))
         require(cipher.iv.size == 12)
         cipher.updateAAD(address.toByteArray())
-        val sealed = address.toByteArray() + cipher.iv + cipher.doFinal(secret)
-        val out = file.startWrite()
-        try {
-            out.write(sealed)
-            file.finishWrite(out)
-        } catch (e: Exception) {
-            file.failWrite(out)
-            throw e
-        }
+        file.writeBytes(address.toByteArray() + cipher.iv + cipher.doFinal(secret))
     }
 
-    fun address(): String? = try {
-        file.readFully().also { require(it.size == 102) }.decodeToString(0, 42)
+    private fun read() = try {
+        file.readFully().also { require(it.size == 102) }
     } catch (_: java.io.FileNotFoundException) {
         null
     }
 
+    fun address(): String? = read()?.decodeToString(0, 42)
+
     fun load(): Fields {
-        val bytes = try {
-            file.readFully()
-        } catch (_: java.io.FileNotFoundException) {
-            return mapOf("address" to null, "privateKey" to null)
-        }
-        require(bytes.size == 102)
+        val bytes = read() ?: return mapOf("address" to null, "privateKey" to null)
         val expected = bytes.decodeToString(0, 42)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, bytes, 42, 12))

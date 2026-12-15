@@ -46,13 +46,10 @@ class PerpsSigningTest {
     fun sdkDigestsAndRecoveredSigner() {
         val fee = typed("ApproveBuilderFee", "maxFeeRate:string builder:address nonce:uint64",
             """"maxFeeRate":"0.01%","builder":"$agent","nonce":$now""")
-        val transfer = typed("UsdClassTransfer", "amount:string toPerp:bool nonce:uint64",
-            """"amount":"3","toPerp":true,"nonce":$now""")
         mapOf(
             approval to "3fafe76dd2d7b5b06d6bdfdc51a7e58021a24cd2da4e2b8bf74575d61b865314",
             withdraw to "077bbe73eb5cfc8d6cd96366fb3fa32890e33d8d42fd308ba44b093a2b0e2f9d",
             fee to "10530fe053ce780aa22643577b352f01a5bd3f323f2f600df3a2ef629980fc09",
-            transfer to "2ccdf5bc792b2de321293fab21088d490965d2705495eacf2756c63e8daa08d6",
         ).forEach { (json, expected) ->
             assertEquals(expected, Numeric.toHexStringNoPrefix(PerpsSigning.validate(json, agent, now, agent, 10).digest))
         }
@@ -69,8 +66,10 @@ class PerpsSigningTest {
 
     @Test
     fun rejectsForeignWithdrawalAndUntrustedFields() {
+        val transfer = typed("UsdClassTransfer", "amount:string toPerp:bool nonce:uint64",
+            """"amount":"3","toPerp":true,"nonce":$now""")
         listOf(
-            withdraw, withdraw.replace(agent, owner).replace("\"1\",\"time\"", "\"-1\",\"time\""),
+            transfer, withdraw, withdraw.replace(agent, owner).replace("\"1\",\"time\"", "\"-1\",\"time\""),
             approval.replace("421614", "42161"), approval.replace("Testnet", "Mainnet"),
             approval.replace("ApproveAgent", "UsdSend"), approval.replace("uint64", "string"),
             approval.replace("device", "device\\nWithdraw"), approval.replace("$now", "0"),

@@ -154,7 +154,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="@string/Perps"
+            android:text="@string/Perp"
             android:textColor="?attr/text_primary"
             android:textFontWeight="600"
             android:textSize="12sp" />
