@@ -274,20 +274,21 @@ internal fun WalletPnlBarChart(
     val fallColor = quoteColor(false)
     val ringColor = MixinAppTheme.colors.background
     val gridColor = MixinAppTheme.colors.borderColor.copy(alpha = 0.35f)
-    val zeroColor = MixinAppTheme.colors.borderColor
+    val zeroColor = MixinAppTheme.colors.textPrimary
     val axisStyle = TextStyle(
         color = MixinAppTheme.colors.textAssist,
         fontSize = 10.sp,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
     )
+    val zeroAxisStyle = axisStyle.copy(color = MixinAppTheme.colors.textPrimary)
     val scrubLineColor = MixinAppTheme.colors.textRemarks
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = scrubLabelStyle()
     val hapticFeedback = LocalHapticFeedback.current
     val step = remember(values) { nicePnlAxisStep(values.maxOfOrNull { abs(it) } ?: 0f) }
-    val ticks = remember(step, textMeasurer, axisStyle) {
+    val ticks = remember(step, textMeasurer, axisStyle, zeroAxisStyle) {
         listOf(2 * step, step, 0f, -step, -2 * step).map { tick ->
-            tick to textMeasurer.measure(formatPnlAxisLabel(tick, step), axisStyle)
+            tick to textMeasurer.measure(formatPnlAxisLabel(tick, step), if (tick == 0f) zeroAxisStyle else axisStyle)
         }
     }
     val maxLabelWidthPx = ticks.maxOf { (_, layout) -> layout.size.width }
@@ -312,13 +313,14 @@ internal fun WalletPnlBarChart(
         val gridStrokeWidth = 0.6.dp.toPx()
         ticks.forEach { (tick, layout) ->
             val tickY = y(tick)
-            val isZero = tick == 0f
-            drawLine(
-                color = if (isZero) zeroColor else gridColor,
-                start = Offset(0f, tickY),
-                end = Offset(plotWidth, tickY),
-                strokeWidth = gridStrokeWidth,
-            )
+            if (tick != 0f) {
+                drawLine(
+                    color = gridColor,
+                    start = Offset(0f, tickY),
+                    end = Offset(plotWidth, tickY),
+                    strokeWidth = gridStrokeWidth,
+                )
+            }
             val labelLeft = (size.width - layout.size.width).coerceAtLeast(0f)
             val labelTop = (tickY - layout.size.height / 2f).coerceIn(
                 (top - 6.dp.toPx()).coerceAtLeast(0f),
@@ -347,6 +349,13 @@ internal fun WalletPnlBarChart(
             val alpha = if (!hasHighlight || index <= highlightedIndex) 1f else 0.3f
             drawPath(Path().apply { addRoundRect(rect) }, barColor.copy(alpha = alpha))
         }
+
+        drawLine(
+            color = zeroColor,
+            start = Offset(0f, zeroY),
+            end = Offset(plotWidth, zeroY),
+            strokeWidth = gridStrokeWidth,
+        )
 
         values.getOrNull(highlightedIndex)?.let { value ->
             val x = slot * (highlightedIndex + 0.5f)
