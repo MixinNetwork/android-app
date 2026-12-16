@@ -64,7 +64,7 @@ class NshActivity : AppCompatActivity() {
         configureSystemBars()
         page = NshView(this)
         page.setErrorListener { Timber.e("NSH %s: %s", module, it) }
-        installMixinHost()
+        installMixinHost(module)
         val walletHost = WalletHost(this, page, wallets)
         walletHost.installSecureStorage(this, module)
         walletHost.installSigning(this)
@@ -76,7 +76,7 @@ class NshActivity : AppCompatActivity() {
         setContentView(page)
     }
 
-    private fun installMixinHost() {
+    private fun installMixinHost(module: NshModule) {
         page.registerComponent("MixinImage", ::NshImage)
         page.registerFont(resources.openRawResource(R.font.mixin_font).use { it.readBytes() })
         page.setParams(
@@ -95,6 +95,16 @@ class NshActivity : AppCompatActivity() {
             if (!foreground) fail("STALE_SESSION")
             WebActivity.show(this, request.url, null)
             mapOf("opened" to true)
+        }
+        // NSH only writes console output to logcat; copy it into the logs users export.
+        page.handle("mixin.log") { data, _ ->
+            val log = data as? Map<*, *> ?: return@handle
+            val message = log["message"] as? String ?: return@handle
+            when (log["level"]) {
+                "error" -> Timber.e("NSH %s: %s", module, message)
+                "warn" -> Timber.w("NSH %s: %s", module, message)
+                else -> Timber.i("NSH %s: %s", module, message)
+            }
         }
         page.handle("mixin.close") { _, _ -> runOnUiThread { finish() } }
         page.handle("mixin.ready") { _, _ ->
