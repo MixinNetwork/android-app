@@ -298,15 +298,11 @@ class WalletBalanceCalculatorTest {
         assertEquals(24, detail.valuePoints.size)
         assertAmount("300", detail.valuePoints.first { it.timestamp == t0 }.valueUsd)
         assertAmount("330", detail.valuePoints.last().valueUsd)
-        assertEquals(listOf(WalletAssetCategory.ASSETS, WalletAssetCategory.COLLECTIBLES), detail.categoryBreakdown.map { it.category })
-        val assetsSummary = detail.categoryBreakdown[0]
-        val collectiblesSummary = detail.categoryBreakdown[1]
-        assertAmount("110", assetsSummary.valueUsd)
-        assertAmount("33.33", assetsSummary.percentage)
-        assertAmount("10", assetsSummary.todayChangeUsd)
-        assertAmount("220", collectiblesSummary.valueUsd)
-        assertAmount("66.67", collectiblesSummary.percentage)
-        assertAmount("20", collectiblesSummary.todayChangeUsd)
+        assertEquals(listOf(WalletAssetCategory.ASSETS), detail.categoryBreakdown.map { it.category })
+        val assetsSummary = detail.categoryBreakdown.single()
+        assertAmount("330", assetsSummary.valueUsd)
+        assertAmount("100", assetsSummary.percentage)
+        assertAmount("30", assetsSummary.todayChangeUsd)
     }
 
     @Test

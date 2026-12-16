@@ -624,37 +624,27 @@ class WalletBalanceHistoryRepository internal constructor(
                 hasCollectibles = false,
             )
         }
-        val (collectibleOutputs, assetOutputs) = unspentOutputs.partition { it.isCollectible }
-        val assetBalancesByKernel = SyncPrivacyBalanceHistoryJob.sumOutputAmountsByKernel(assetOutputs)
-        val collectibleBalancesByKernel = SyncPrivacyBalanceHistoryJob.sumOutputAmountsByKernel(collectibleOutputs)
-        val kernelIds = linkedSetOf<String>().apply {
-            addAll(assetBalancesByKernel.keys)
-            addAll(collectibleBalancesByKernel.keys)
-        }
-        val metasByKernel = kernelIds.toList().chunked(SQLITE_BIND_CHUNK_SIZE)
+        val balancesByKernel = SyncPrivacyBalanceHistoryJob.sumOutputAmountsByKernel(unspentOutputs)
+        val metasByKernel = balancesByKernel.keys.chunked(SQLITE_BIND_CHUNK_SIZE)
             .flatMap { chunk -> tokenDao.findPrivacyAssetMetasByKernelIds(chunk) }
             .filter { it.hidden != true }
             .associateBy { it.kernelAssetId }
-
-        fun toCategoryHoldings(balances: Map<String, BigDecimal>): List<WalletAssetHolding> {
-            val items = balances.mapNotNull { (kernelId, balance) ->
-                val meta = metasByKernel[kernelId] ?: return@mapNotNull null
-                AssetBalance(
-                    assetId = meta.assetId,
-                    balance = balance.toPlainString(),
-                    priceUsd = meta.priceUsd,
-                    changeUsd = meta.changeUsd,
-                )
-            }
-            return toSpotHoldings(items)
+        val assets = balancesByKernel.mapNotNull { (kernelId, balance) ->
+            val meta = metasByKernel[kernelId] ?: return@mapNotNull null
+            AssetBalance(
+                assetId = meta.assetId,
+                balance = balance.toPlainString(),
+                priceUsd = meta.priceUsd,
+                changeUsd = meta.changeUsd,
+            )
         }
 
         return CategorizedPrivacySpotHoldings(
             holdingsByCategory = mapOf(
-                WalletAssetCategory.ASSETS to toCategoryHoldings(assetBalancesByKernel),
-                WalletAssetCategory.COLLECTIBLES to toCategoryHoldings(collectibleBalancesByKernel),
+                WalletAssetCategory.ASSETS to toSpotHoldings(assets),
+                WalletAssetCategory.COLLECTIBLES to emptyList(),
             ),
-            hasCollectibles = collectibleBalancesByKernel.isNotEmpty(),
+            hasCollectibles = false,
         )
     }
 
