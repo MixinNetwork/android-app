@@ -77,6 +77,7 @@ class NshActivity : AppCompatActivity() {
     }
 
     private fun installMixinHost() {
+        page.registerFont(resources.openRawResource(R.font.mixin_font).use { it.readBytes() })
         page.setParams(
             mapOf(
                 "locale" to resources.configuration.locales[0].toLanguageTag(),
