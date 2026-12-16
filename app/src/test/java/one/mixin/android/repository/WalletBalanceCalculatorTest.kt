@@ -19,7 +19,8 @@ import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
 import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
 import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
 import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
-import one.mixin.android.ui.wallet.components.compactAxisLabel
+import one.mixin.android.ui.wallet.components.formatPnlAxisLabel
+import one.mixin.android.ui.wallet.components.nicePnlAxisStep
 import one.mixin.android.ui.wallet.components.hasRenderableChart
 import one.mixin.android.ui.wallet.components.normalizeFiatDisplayChange
 import one.mixin.android.vo.market.HistoryPrice
@@ -872,16 +873,23 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun compactAxisLabelIncludesCurrencySymbol() {
-        assertEquals("$0", compactAxisLabel(0f, "$"))
-        assertEquals("$0", compactAxisLabel(-0.00001f, "$"))
-        assertEquals("$500", compactAxisLabel(500f, "$"))
-        assertEquals("-$500", compactAxisLabel(-500f, "$"))
-        assertEquals("$1.5K", compactAxisLabel(1500f, "$"))
-        assertEquals("-$1.5K", compactAxisLabel(-1500f, "$"))
-        assertEquals("¥2M", compactAxisLabel(2_000_000f, "¥"))
-        assertEquals("$1.2B", compactAxisLabel(1_200_000_000f, "$"))
-        assertEquals("$0.25", compactAxisLabel(0.25f, "$"))
+    fun pnlAxisStepAndDecimalRatioLabels() {
+        assertEquals(0.10f, nicePnlAxisStep(0f))
+        assertEquals(0.10f, nicePnlAxisStep(0.16f))
+        assertEquals(0.05f, nicePnlAxisStep(0.08f))
+        assertEquals(0.01f, nicePnlAxisStep(0.013f))
+        assertEquals(0.002f, nicePnlAxisStep(0.003f))
+        assertEquals(0.0002f, nicePnlAxisStep(0.0003f))
+
+        assertEquals("0", formatPnlAxisLabel(0f, 0.10f))
+        assertEquals("0", formatPnlAxisLabel(-0.0000001f, 0.10f))
+        assertEquals("0.20", formatPnlAxisLabel(0.20f, 0.10f))
+        assertEquals("0.10", formatPnlAxisLabel(0.10f, 0.10f))
+        assertEquals("-0.10", formatPnlAxisLabel(-0.10f, 0.10f))
+        assertEquals("-0.20", formatPnlAxisLabel(-0.20f, 0.10f))
+        assertEquals("0.004", formatPnlAxisLabel(0.004f, 0.002f))
+        assertEquals("-0.002", formatPnlAxisLabel(-0.002f, 0.002f))
+        assertEquals("0.0004", formatPnlAxisLabel(0.0004f, 0.0002f))
     }
 
     private fun output(

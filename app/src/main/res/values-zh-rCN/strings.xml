@@ -2705,5 +2705,5 @@
     <string name="Last_1Y">最近 1 年</string>
     <string name="Cash">现金</string>
     <string name="Today_PnL">今日盈亏</string>
-    <string name="today_pnl_desc">您的总资产价值相较于所在时区的 00:00 的涨跌幅变化，包含转入与转出。</string>
+    <string name="today_pnl_desc">您的资产价值相较于所在时区当日 00:00 的变化，包含转入与转出。\n\n注：现金账户、理财账户、仓位和藏品未纳入今日盈亏的统计。</string>
 </resources>

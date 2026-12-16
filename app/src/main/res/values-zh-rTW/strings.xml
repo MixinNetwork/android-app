@@ -2753,5 +2753,5 @@
     <string name="Last_1Y">最近 1 年</string>
     <string name="Cash">現金</string>
     <string name="Today_PnL">今日盈虧</string>
-    <string name="today_pnl_desc">您的總資產價值相較於所在時區的 00:00 的漲跌幅變化，包含轉入與轉出。</string>
+    <string name="today_pnl_desc">您的資產價值相較於所在時區當日 00:00 的變化，包含轉入與轉出。\n\n註：現金賬戶、理財賬戶、倉位和藏品未納入今日盈虧的統計。</string>
 </resources>

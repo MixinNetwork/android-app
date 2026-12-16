@@ -25,7 +25,7 @@ data class WalletBalanceChartState(
     val expanded: Boolean = false,
     val todayChange: Pair<BigDecimal, BigDecimal>? = null,
     val sparkline: List<Float> = emptyList(),
-    val selectedRange: BalanceHistoryRange = BalanceHistoryRange.D1,
+    val selectedRange: BalanceHistoryRange = BalanceHistoryRange.W1,
     val chartMode: BalanceChartMode = BalanceChartMode.VALUE,
     val isChartLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -51,8 +51,10 @@ class WalletBalanceChartController(
     private val scope: CoroutineScope,
     private val historyRepository: WalletBalanceHistoryRepository,
     private val onScheduleHistorySync: () -> Unit = {},
+    private val initialChartMode: () -> BalanceChartMode = { BalanceChartMode.VALUE },
+    private val onChartModeChanged: (BalanceChartMode) -> Unit = {},
 ) {
-    private val mutableState = MutableStateFlow(WalletBalanceChartState())
+    private val mutableState = MutableStateFlow(WalletBalanceChartState(chartMode = initialChartMode()))
     val state: StateFlow<WalletBalanceChartState> = mutableState.asStateFlow()
 
     private var boundUserId: String? = null
@@ -71,7 +73,7 @@ class WalletBalanceChartController(
         detailJob?.cancel()
         summaryJob = null
         detailJob = null
-        mutableState.value = WalletBalanceChartState()
+        mutableState.value = WalletBalanceChartState(chartMode = initialChartMode())
     }
 
     fun toggleExpanded() {
@@ -92,7 +94,9 @@ class WalletBalanceChartController(
     }
 
     fun selectChartMode(mode: BalanceChartMode) {
+        if (state.value.chartMode == mode) return
         mutableState.update { it.copy(chartMode = mode) }
+        onChartModeChanged(mode)
     }
 
     fun retry() = loadDetail(state.value.selectedRange, forceRefresh = true)
@@ -230,7 +234,11 @@ class WalletBalanceChartController(
                 if (updated || (!hasCurve && local.currentTotalUsd.signum() > 0)) {
                     val (fresh, freshSparkline) = withContext(Dispatchers.IO) {
                         historyRepository.loadLocalPrivacyBalanceDetail(privacyUserId, range) to
-                            if (range == BalanceHistoryRange.D1) historyRepository.privacySparkline(privacyUserId) else null
+                            if (range == BalanceHistoryRange.D1 || range == BalanceHistoryRange.W1) {
+                                historyRepository.privacySparkline(privacyUserId)
+                            } else {
+                                null
+                            }
                     }
                     if (boundUserId != privacyUserId || state.value.selectedRange != range) return@launch
                     mutableState.update {

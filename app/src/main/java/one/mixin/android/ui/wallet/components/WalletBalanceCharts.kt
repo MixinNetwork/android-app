@@ -54,11 +54,12 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 private val ScrubLabelHeight = 20.dp
+private val ScrubLabelGap = 4.dp
 private val ExtremumLabelHeight = 24.dp
 private val ExtremumDotOuterRadius = 5.dp
 private val ExtremumDotInnerRadius = 3.dp
 private val ExtremumLabelGap = 2.dp
-private val PnlAxisWidth = 44.dp
+private val PnlAxisWidth = 38.dp
 private const val TIME_TICK_COUNT = 5
 private const val SCRUB_LONG_PRESS_TIMEOUT_MS = 250L
 
@@ -127,7 +128,12 @@ private fun lineIndexAt(x: Float, width: Float, count: Int): Int =
     if (width <= 0f) 0 else (x / width * (count - 1)).roundToInt().coerceIn(0, count - 1)
 
 @Composable
-private fun scrubLabelStyle() = TextStyle(color = MixinAppTheme.colors.textAssist, fontSize = 11.sp, fontWeight = FontWeight.Normal)
+private fun scrubLabelStyle() = TextStyle(
+    color = MixinAppTheme.colors.textAssist,
+    fontSize = 12.sp,
+    fontWeight = FontWeight.Medium,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
 
 private fun extremumLabelStyle(color: Color) = TextStyle(
     color = color,
@@ -160,7 +166,8 @@ private fun DrawScope.drawScrubMarker(
     if (timeLabel != null) {
         val layout = textMeasurer.measure(timeLabel, labelStyle)
         val left = (x - layout.size.width / 2f).coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f))
-        drawText(layout, topLeft = Offset(left, ((lineTop - layout.size.height) / 2f).coerceAtLeast(0f)))
+        val top = (lineTop - ScrubLabelGap.toPx() - layout.size.height).coerceAtLeast(0f)
+        drawText(layout, topLeft = Offset(left, top))
     }
 }
 
@@ -222,7 +229,7 @@ internal fun WalletBalanceLineChart(
                 labelStyle = labelStyle,
                 lineColor = scrubLineColor,
                 lineTop = top,
-                lineBottom = bottom,
+                lineBottom = size.height,
             )
         } else if (span > 0f) {
             val dotOuterRadius = ExtremumDotOuterRadius.toPx()
@@ -261,7 +268,6 @@ internal fun WalletPnlBarChart(
     values: List<Float>,
     highlightedIndex: Int,
     timeLabel: String?,
-    currencySymbol: String,
     onHighlightChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -269,13 +275,22 @@ internal fun WalletPnlBarChart(
     val fallColor = quoteColor(false)
     val ringColor = MixinAppTheme.colors.background
     val gridColor = MixinAppTheme.colors.borderColor.copy(alpha = 0.35f)
-    val zeroColor = MixinAppTheme.colors.borderColor
-    val axisStyle = TextStyle(color = MixinAppTheme.colors.textAssist, fontSize = 10.sp)
+    val zeroColor = MixinAppTheme.colors.textPrimary
+    val axisStyle = TextStyle(
+        color = MixinAppTheme.colors.textAssist,
+        fontSize = 8.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
+    val zeroAxisStyle = TextStyle(
+        color = MixinAppTheme.colors.textPrimary,
+        fontSize = 8.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
     val scrubLineColor = MixinAppTheme.colors.textRemarks
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = scrubLabelStyle()
     val hapticFeedback = LocalHapticFeedback.current
-    val step = remember(values) { niceAxisStep(values.maxOfOrNull { abs(it) } ?: 0f) }
+    val step = remember(values) { nicePnlAxisStep(values.maxOfOrNull { abs(it) } ?: 0f) }
     val ticks = remember(step) { listOf(2 * step, step, 0f, -step, -2 * step) }
     val axisWidthPx = with(LocalDensity.current) { PnlAxisWidth.toPx() }
     val indexAt = remember(axisWidthPx) {
@@ -295,16 +310,21 @@ internal fun WalletPnlBarChart(
         fun y(value: Float) = zeroY - value / (2 * step) * halfHeight
 
         val labelPadding = 6.dp.toPx()
+        val gridStrokeWidth = 0.6.dp.toPx()
         ticks.forEach { tick ->
             val tickY = y(tick)
+            val isZero = tick == 0f
             drawLine(
-                color = if (tick == 0f) zeroColor else gridColor,
+                color = if (isZero) zeroColor else gridColor,
                 start = Offset(0f, tickY),
                 end = Offset(plotWidth, tickY),
-                strokeWidth = if (tick == 0f) 1.dp.toPx() else 0.5.dp.toPx(),
+                strokeWidth = gridStrokeWidth,
             )
-            val layout = textMeasurer.measure(compactAxisLabel(tick, currencySymbol), axisStyle)
-            val labelLeft = (size.width - layout.size.width).coerceAtLeast(plotWidth + labelPadding)
+            val layout = textMeasurer.measure(
+                formatPnlAxisLabel(tick, step),
+                if (isZero) zeroAxisStyle else axisStyle,
+            )
+            val labelLeft = plotWidth + labelPadding
             val labelTop = (tickY - layout.size.height / 2f).coerceIn(
                 (top - 6.dp.toPx()).coerceAtLeast(0f),
                 (size.height - layout.size.height).coerceAtLeast(0f),
@@ -329,7 +349,7 @@ internal fun WalletPnlBarChart(
                 RoundRect(centerX - barWidth / 2f, zeroY, centerX + barWidth / 2f, zeroY + height, bottomLeftCornerRadius = corner, bottomRightCornerRadius = corner)
             }
             val barColor = if (value > 0f) riseColor else fallColor
-            val alpha = if (!hasHighlight || highlightedIndex == index) 1f else 0.3f
+            val alpha = if (!hasHighlight || index <= highlightedIndex) 1f else 0.3f
             drawPath(Path().apply { addRoundRect(rect) }, barColor.copy(alpha = alpha))
         }
 
@@ -356,7 +376,14 @@ internal fun WalletBalanceTimeTicks(timestamps: List<Long>, range: BalanceHistor
     }
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         labels.forEach { label ->
-            Text(label, color = MixinAppTheme.colors.textAssist, fontSize = 11.sp, maxLines = 1)
+            Text(
+                label,
+                color = MixinAppTheme.colors.textAssist,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                maxLines = 1,
+            )
         }
     }
 }
@@ -372,33 +399,27 @@ internal fun formatBalanceTime(timestamp: Long, range: BalanceHistoryRange, tick
     return SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(Date(timestamp))
 }
 
-private fun niceAxisStep(maxAbs: Float): Float {
-    val raw = maxAbs / 2f
-    if (raw <= 0f || !raw.isFinite()) return 1f
-    val magnitude = 10.0.pow(floor(log10(raw.toDouble()))).toFloat()
+internal fun nicePnlAxisStep(maxAbs: Float): Float {
+    val raw = maxAbs.toDouble() / 2.0
+    if (raw <= 0.0 || !raw.isFinite()) return 0.10f
+    val magnitude = 10.0.pow(floor(log10(raw)))
     val fraction = raw / magnitude
     val nice = when {
-        fraction <= 1f -> 1f
-        fraction <= 2f -> 2f
-        fraction <= 5f -> 5f
-        else -> 10f
+        fraction <= 1.0 -> 1.0
+        fraction <= 2.0 -> 2.0
+        fraction <= 5.0 -> 5.0
+        else -> 10.0
     }
-    return (nice * magnitude).coerceAtLeast(0.01f)
+    return (nice * magnitude).coerceAtLeast(0.0001).toFloat()
 }
 
-internal fun compactAxisLabel(value: Float, currencySymbol: String): String {
-    val absValue = abs(value.toDouble())
-    if (absValue < 0.0001) return "${currencySymbol}0"
-    val signPrefix = if (value < 0f) "-" else ""
-    val (scaled, suffix, maxFraction) = when {
-        absValue >= 1e9 -> Triple(absValue / 1e9, "B", 1)
-        absValue >= 1e6 -> Triple(absValue / 1e6, "M", 1)
-        absValue >= 1e3 -> Triple(absValue / 1e3, "K", 1)
-        else -> Triple(absValue, "", 2)
+internal fun formatPnlAxisLabel(value: Float, step: Float): String {
+    if (!value.isFinite() || abs(value) < 1e-6f) return "0"
+    val decimals = when {
+        step < 0.001f -> 4
+        step < 0.01f -> 3
+        else -> 2
     }
-    val formatted = BigDecimal.valueOf(scaled)
-        .setScale(maxFraction, RoundingMode.HALF_UP)
-        .stripTrailingZeros()
-        .toPlainString()
-    return "$signPrefix$currencySymbol$formatted$suffix"
+    val scaled = BigDecimal.valueOf(value.toDouble()).setScale(decimals, RoundingMode.HALF_UP)
+    return if (scaled.signum() == 0) "0" else scaled.toPlainString()
 }

@@ -40,6 +40,7 @@ import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.Web3TransactionItem
 import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
+import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.escapeSql
 import one.mixin.android.extension.putString
 import one.mixin.android.job.MixinJobManager
@@ -48,6 +49,7 @@ import one.mixin.android.job.RefreshTopAssetsJob
 import one.mixin.android.job.RefreshUserJob
 import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
 import one.mixin.android.repository.AccountRepository
+import one.mixin.android.repository.BalanceChartMode
 import one.mixin.android.repository.CashRepository
 import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.TokenRepository
@@ -92,6 +94,16 @@ internal constructor(
         scope = viewModelScope,
         historyRepository = walletBalanceHistoryRepository,
         onScheduleHistorySync = { jobManager.addJobInBackground(SyncPrivacyBalanceHistoryJob()) },
+        initialChartMode = {
+            runCatching {
+                MixinApplication.appContext.defaultSharedPreferences
+                    .getString(Constants.Account.PREF_WALLET_BALANCE_CHART_MODE, null)
+                    ?.let(BalanceChartMode::valueOf)
+            }.getOrNull() ?: BalanceChartMode.VALUE
+        },
+        onChartModeChanged = { mode ->
+            MixinApplication.appContext.defaultSharedPreferences.putString(Constants.Account.PREF_WALLET_BALANCE_CHART_MODE, mode.name)
+        },
     )
 
     suspend fun refreshPrivacyBalanceHistory(): List<Float> {

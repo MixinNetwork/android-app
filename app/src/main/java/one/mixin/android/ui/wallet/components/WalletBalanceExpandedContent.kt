@@ -73,17 +73,6 @@ internal fun BigDecimal.fiatAmount(signed: Boolean = false): String {
 }
 
 @Composable
-private fun periodLabel(range: BalanceHistoryRange): String = stringResource(
-    when (range) {
-        BalanceHistoryRange.D1 -> R.string.Today
-        BalanceHistoryRange.W1 -> R.string.Last_1W
-        BalanceHistoryRange.M1 -> R.string.Last_1M
-        BalanceHistoryRange.Y1 -> R.string.Last_1Y
-        BalanceHistoryRange.ALL -> R.string.All
-    },
-)
-
-@Composable
 private fun rangeLabel(range: BalanceHistoryRange): String = when (range) {
     BalanceHistoryRange.D1 -> stringResource(R.string.days_count_short, 1).uppercase()
     BalanceHistoryRange.W1 -> stringResource(R.string.weeks_count_short, 1).uppercase()
@@ -94,25 +83,19 @@ private fun rangeLabel(range: BalanceHistoryRange): String = when (range) {
 
 @Composable
 internal fun balanceHeaderInfo(state: WalletBalanceChartState, highlightedIndex: Int): BalanceHeaderInfo {
-    if (!state.expanded) return BalanceHeaderInfo(null, state.todayChange, stringResource(R.string.Today))
     val data = state.data
     val valuePoints = data?.valuePoints.orEmpty()
     val pnlPoints = data?.pnlPoints.orEmpty()
     val activePoints = if (state.chartMode == BalanceChartMode.PNL) pnlPoints else valuePoints
-    val start = valuePoints.firstOrNull()?.valueUsd
     val isScrubbing = state.hasRenderableChart && highlightedIndex in activePoints.indices
-    if (!isScrubbing) {
-        val change = if (state.selectedRange == BalanceHistoryRange.D1) {
-            data?.todayChange ?: state.todayChange
-        } else if (state.chartMode == BalanceChartMode.PNL) {
-            val pnl = pnlPoints.lastOrNull()?.valueUsd
-            if (pnl != null) balanceChangeWithPercentage(pnl, start) else null
-        } else {
-            val end = valuePoints.lastOrNull()?.valueUsd
-            if (start != null && end != null) balanceChangeWithPercentage(end - start, start) else null
-        }
-        return BalanceHeaderInfo(null, change, periodLabel(state.selectedRange))
+    if (!state.expanded || !isScrubbing) {
+        return BalanceHeaderInfo(
+            valueUsd = null,
+            change = data?.todayChange ?: state.todayChange,
+            label = stringResource(R.string.Today),
+        )
     }
+    val start = valuePoints.firstOrNull()?.valueUsd
     return if (state.chartMode == BalanceChartMode.PNL) {
         val pnl = pnlPoints[highlightedIndex].valueUsd
         val valueUsd = valuePoints.getOrNull(highlightedIndex)?.valueUsd
@@ -131,8 +114,9 @@ internal fun BalanceChangeLine(
     onTodayClick: (() -> Unit)? = null,
 ) {
     val change = info.change
-    val isToday = info.label == stringResource(R.string.Today)
-    if (change != null || reserveSpace) {
+    val today = stringResource(R.string.Today)
+    val isToday = info.label == today
+    if (change != null || isToday || reserveSpace) {
         Spacer(modifier = Modifier.height(4.dp))
         if (change != null) {
             TodayChangeText(
@@ -143,6 +127,8 @@ internal fun BalanceChangeLine(
                 underlineLabel = isToday,
                 onLabelClick = if (isToday) onTodayClick else null,
             )
+        } else if (isToday) {
+            BalanceChangeLabel(today, underline = true, onClick = onTodayClick)
         } else {
             TodayChangeText(
                 change = BigDecimal.ZERO,
@@ -189,9 +175,9 @@ internal fun BalanceChartModeToggle(selectedMode: BalanceChartMode, onModeSelect
                 Text(
                     text = stringResource(if (mode == BalanceChartMode.VALUE) R.string.Value else R.string.PnL),
                     fontSize = 12.sp,
-                    lineHeight = 14.sp,
+                    lineHeight = 15.sp,
                     style = CompactTextStyle,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     color = if (selected) MixinAppTheme.colors.textPrimary else MixinAppTheme.colors.textAssist,
                 )
             }
@@ -220,10 +206,17 @@ internal fun WalletBalanceExpandedBody(
     Box(Modifier.fillMaxWidth().height(ChartAreaHeight), contentAlignment = Alignment.Center) {
         when {
             hasRenderableChart && isPnl -> {
-                val rate = Fiats.getRate().toFloat()
-                val symbol = Fiats.getSymbol()
-                val series = remember(points, rate) { points.map { it.valueUsd.toFloat() * rate } }
-                WalletPnlBarChart(series, highlightedIndex, timeLabel, symbol, onHighlightChange, Modifier.fillMaxSize())
+                val baseUsd = remember(valuePoints) {
+                    valuePoints.firstOrNull { it.valueUsd.signum() > 0 }?.valueUsd?.toDouble()
+                }
+                val series = remember(points, baseUsd) {
+                    if (baseUsd == null || baseUsd <= 0.0) {
+                        List(points.size) { 0f }
+                    } else {
+                        points.map { (it.valueUsd.toDouble() / baseUsd).toFloat() }
+                    }
+                }
+                WalletPnlBarChart(series, highlightedIndex, timeLabel, onHighlightChange, Modifier.fillMaxSize())
             }
             hasRenderableChart -> {
                 val series = remember(points) { points.map { it.valueUsd.toFloat() } }
@@ -291,9 +284,9 @@ private fun BalanceRangeRow(selectedRange: BalanceHistoryRange, onRangeSelected:
                 Text(
                     text = rangeLabel(range),
                     fontSize = 14.sp,
-                    lineHeight = 16.sp,
+                    lineHeight = 18.sp,
                     style = CompactTextStyle,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = FontWeight.Normal,
                     color = if (selected) MixinAppTheme.colors.textPrimary else MixinAppTheme.colors.textAssist,
                 )
             }
@@ -334,9 +327,9 @@ private fun BreakdownRow(item: WalletAssetCategorySummary) {
             Spacer(Modifier.width(8.dp))
             Text(
                 text = stringResource(nameRes),
-                color = MixinAppTheme.colors.textPrimary,
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
+                color = MixinAppTheme.colors.textMinor,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
                 style = CompactTextStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -345,9 +338,9 @@ private fun BreakdownRow(item: WalletAssetCategorySummary) {
             Spacer(Modifier.width(6.dp))
             Text(
                 text = "${item.percentage.numberFormat2()}%",
-                color = MixinAppTheme.colors.textAssist,
-                fontSize = 12.sp,
-                lineHeight = 14.sp,
+                color = MixinAppTheme.colors.textRemarks,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
                 style = CompactTextStyle,
                 maxLines = 1,
             )
@@ -359,7 +352,7 @@ private fun BreakdownRow(item: WalletAssetCategorySummary) {
                 color = changeColor,
                 fontSize = 12.sp,
                 lineHeight = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.Normal,
                 style = CompactTextStyle,
                 maxLines = 1,
                 modifier = Modifier
@@ -371,8 +364,8 @@ private fun BreakdownRow(item: WalletAssetCategorySummary) {
             Text(
                 text = item.valueUsd.fiatAmount(),
                 color = MixinAppTheme.colors.textPrimary,
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
                 style = CompactTextStyle,
                 maxLines = 1,
             )

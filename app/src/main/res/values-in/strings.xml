@@ -871,5 +871,5 @@
     <string name="Last_1Y">1 Tahun Terakhir</string>
     <string name="Cash">Tunai</string>
     <string name="Today_PnL">PnL Hari Ini</string>
-    <string name="today_pnl_desc">Perubahan total nilai aset Anda sejak 00:00 di zona waktu lokal Anda, termasuk transfer masuk dan keluar.</string>
+    <string name="today_pnl_desc">Perubahan nilai aset Anda dibandingkan pukul 00:00 hari ini di zona waktu lokal Anda, termasuk transfer masuk dan keluar.\n\nCatatan: Rekening Tunai, Akun Earn, Posisi, dan Barang koleksi tidak termasuk dalam perhitungan PnL Hari Ini.</string>
 </resources>

@@ -1263,5 +1263,5 @@
     <string name="Last_1Y">過去 1 年</string>
     <string name="Cash">現金</string>
     <string name="Today_PnL">本日の損益</string>
-    <string name="today_pnl_desc">現地時間の 00:00 以降における総資産価値の変動です（入出金を含みます）。</string>
+    <string name="today_pnl_desc">現地時間の当日 00:00 と比較した資産価値の変動です（入出金を含みます）。\n\n注：現金口座、Earnアカウント、ポジション、収集品は本日の損益の集計に含まれません。</string>
 </resources>

@@ -17,11 +17,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -30,7 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -218,37 +215,22 @@ internal fun BalanceCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
                         .clickable(
                             enabled = chartState.expandable,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = activeChart::toggleExpanded,
                         ),
+                    verticalAlignment = Alignment.Bottom,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = stringResource(R.string.Total_Balance),
-                                color = MixinAppTheme.colors.textMinor,
-                                fontSize = 14.sp,
-                                lineHeight = 14.sp,
-                                style = compactTextStyle,
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_tip),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { showTodayPnlInfo(context) },
-                                    ),
-                                tint = MixinAppTheme.colors.textAssist,
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.Total_Balance),
+                            color = MixinAppTheme.colors.textMinor,
+                            fontSize = 14.sp,
+                            lineHeight = 14.sp,
+                            style = compactTextStyle,
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
@@ -278,11 +260,11 @@ internal fun BalanceCard(
                     }
                     if (expanded || hasSparkline || toggleAlpha > 0f || sparklineAlpha > 0f) {
                         Spacer(modifier = Modifier.width(8.dp))
-                        Box(modifier = Modifier.fillMaxHeight()) {
+                        Box(contentAlignment = Alignment.BottomEnd) {
                             if (hasSparkline && sparklineAlpha > 0f) {
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.CenterEnd)
+                                        .align(Alignment.BottomEnd)
                                         .size(width = 102.dp, height = 56.dp)
                                         .alpha(sparklineAlpha),
                                 ) {

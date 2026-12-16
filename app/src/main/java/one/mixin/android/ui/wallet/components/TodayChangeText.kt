@@ -10,20 +10,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import one.mixin.android.Constants
@@ -34,6 +38,14 @@ import one.mixin.android.extension.numberFormat2
 import one.mixin.android.vo.Fiats
 import java.math.BigDecimal
 import java.math.RoundingMode
+
+private val BalanceChangeTextStyle = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.None,
+    ),
+)
 
 internal fun normalizeFiatDisplayChange(
     changeUsd: BigDecimal,
@@ -61,37 +73,14 @@ fun TodayChangeText(
     val isRising = displayFiatChange.signum() >= 0
     val changeColor = quoteColor(isRising)
     val sign = if (isRising) "+" else "-"
-    val labelColor = MixinAppTheme.colors.textAssist
-    val labelStyle = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-    val underlineModifier = Modifier.drawBehind {
-        drawLine(
-            color = labelColor,
-            start = Offset(0f, size.height - 0.5.dp.toPx()),
-            end = Offset(size.width, size.height - 0.5.dp.toPx()),
-            strokeWidth = 1.dp.toPx(),
-            cap = StrokeCap.Round,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 2.dp.toPx()), 0f),
-        )
-    }.padding(bottom = 2.dp)
-    val clickableUnderlineModifier = if (onLabelClick != null) {
-        Modifier
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onLabelClick,
-            )
-            .then(underlineModifier)
-    } else {
-        underlineModifier
-    }
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = "$sign${Fiats.getSymbol()}${displayFiatChange.abs().numberFormat2()} (${percentage.abs().numberFormat2()}%)",
             color = changeColor,
             fontSize = 12.sp,
             lineHeight = 14.sp,
-            fontWeight = FontWeight.Medium,
-            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            fontWeight = FontWeight.Normal,
+            style = BalanceChangeTextStyle,
             maxLines = 1,
             modifier = Modifier
                 .clip(RoundedCornerShape(4.dp))
@@ -100,29 +89,64 @@ fun TodayChangeText(
         )
         if (showToday) {
             Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                stringResource(R.string.Today),
-                color = labelColor,
-                fontSize = 12.sp,
-                lineHeight = 12.sp,
-                style = labelStyle,
-                maxLines = 1,
-                modifier = clickableUnderlineModifier,
-            )
+            BalanceChangeLabel(stringResource(R.string.Today), underline = true, onClick = onLabelClick)
         }
         if (label != null) {
             Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                label,
-                color = labelColor,
-                fontSize = 12.sp,
-                lineHeight = 12.sp,
-                style = labelStyle,
-                maxLines = 1,
-                modifier = if (underlineLabel) clickableUnderlineModifier else Modifier,
-            )
+            BalanceChangeLabel(label, underline = underlineLabel, onClick = onLabelClick)
         }
     }
+}
+
+@Composable
+internal fun BalanceChangeLabel(text: String, underline: Boolean, onClick: (() -> Unit)?) {
+    val labelColor = MixinAppTheme.colors.textAssist
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val clickableModifier = if (underline && onClick != null) {
+        Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+        )
+    } else {
+        Modifier
+    }
+    val paddedModifier = clickableModifier.padding(vertical = 2.dp)
+    val labelModifier = if (underline) {
+        paddedModifier.drawBehind {
+            val layout = textLayoutResult?.takeIf { it.lineCount > 0 }
+            val left = layout?.getLineLeft(0) ?: 0f
+            val right = layout?.getLineRight(0) ?: size.width
+            val y = (layout?.getLineBottom(0) ?: size.height) + 0.5.dp.toPx()
+            val strokeWidth = 1.dp.toPx()
+            val dashWidth = 2.dp.toPx()
+            val targetGap = 2.dp.toPx()
+            val spanWidth = right - left
+            if (spanWidth <= dashWidth) {
+                drawLine(labelColor, Offset(left, y), Offset(right, y), strokeWidth, cap = StrokeCap.Butt)
+                return@drawBehind
+            }
+            val count = ((spanWidth + targetGap) / (dashWidth + targetGap)).toInt().coerceAtLeast(2)
+            val gap = (spanWidth - count * dashWidth) / (count - 1)
+            for (i in 0 until count) {
+                val startX = left + i * (dashWidth + gap)
+                val endX = if (i == count - 1) right else startX + dashWidth
+                drawLine(labelColor, Offset(startX, y), Offset(endX, y), strokeWidth, cap = StrokeCap.Butt)
+            }
+        }
+    } else {
+        paddedModifier
+    }
+    Text(
+        text = text,
+        color = labelColor,
+        fontSize = 12.sp,
+        lineHeight = 14.sp,
+        style = BalanceChangeTextStyle,
+        maxLines = 1,
+        modifier = labelModifier,
+        onTextLayout = { textLayoutResult = it },
+    )
 }
 
 @Composable
