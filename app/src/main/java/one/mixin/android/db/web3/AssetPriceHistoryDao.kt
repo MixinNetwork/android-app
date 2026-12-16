@@ -13,6 +13,23 @@ import one.mixin.android.vo.Property
 
 @Dao
 interface AssetPriceHistoryDao : BaseDao<AssetPriceHistory> {
+    @Query("SELECT value FROM properties WHERE `key` = :key AND typeof(value) = 'text'")
+    suspend fun priceCacheVersion(key: String): String?
+
+    @Query("DELETE FROM asset_price_histories")
+    suspend fun clearPrices()
+
+    @Query("DELETE FROM properties WHERE `key` GLOB 'asset_price_sync_state:*'")
+    suspend fun clearPriceSyncStates()
+
+    @Transaction
+    suspend fun ensurePriceCacheVersion() {
+        if (priceCacheVersion(CACHE_VERSION_KEY) == CACHE_VERSION) return
+        clearPrices()
+        clearPriceSyncStates()
+        upsertProperty(Property(CACHE_VERSION_KEY, CACHE_VERSION, nowInUtc()))
+    }
+
     @Query("SELECT * FROM properties WHERE `key` IN (:keys)")
     suspend fun findPropertiesByKeys(keys: List<String>): List<Property>
 
@@ -36,10 +53,16 @@ interface AssetPriceHistoryDao : BaseDao<AssetPriceHistory> {
     }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIgnoreListSuspend(items: List<AssetPriceHistory>)
+    suspend fun insertIgnoreListSuspend(items: List<AssetPriceHistory>): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     override suspend fun upsertList(obj: List<AssetPriceHistory>)
+
+    @Query("SELECT * FROM asset_price_histories WHERE asset_id IN (:assetIds) AND bucket_at IN (:buckets)")
+    suspend fun pricesAtBuckets(assetIds: List<String>, buckets: List<Long>): List<AssetPriceHistory>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM asset_price_histories WHERE asset_id = :assetId AND granularity = :granularity)")
+    suspend fun hasPrices(assetId: String, granularity: Int): Boolean
 
     @Query("SELECT * FROM asset_price_histories WHERE asset_id IN (:assetIds) AND granularity = :granularity AND bucket_at >= :fromBucket ORDER BY bucket_at ASC")
     suspend fun pricesSince(assetIds: List<String>, granularity: Int, fromBucket: Long): List<AssetPriceHistory>
@@ -75,6 +98,8 @@ interface AssetPriceHistoryDao : BaseDao<AssetPriceHistory> {
     }
 
     companion object {
+        private const val CACHE_VERSION_KEY = "asset_price_cache_version"
+        private const val CACHE_VERSION = "2"
         private const val SYNC_STATE_KEY_PREFIX = "asset_price_sync_state:"
 
         private fun syncStateKey(assetId: String): String = "$SYNC_STATE_KEY_PREFIX$assetId"

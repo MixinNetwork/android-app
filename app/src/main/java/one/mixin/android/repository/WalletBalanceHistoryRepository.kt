@@ -1,13 +1,16 @@
 package one.mixin.android.repository
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import one.mixin.android.api.service.RouteService
+import one.mixin.android.api.request.TickersRequest
+import one.mixin.android.api.service.TokenService
 import one.mixin.android.db.OutputDao
 import one.mixin.android.db.TokenDao
 import one.mixin.android.db.web3.AssetPriceHistoryDao
@@ -21,11 +24,12 @@ import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR
 import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
 import one.mixin.android.db.web3.vo.AssetPriceSyncState
 import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
-import one.mixin.android.vo.market.Price
 import retrofit2.HttpException
 import timber.log.Timber
 import java.io.IOException
 import java.math.BigDecimal
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 class WalletBalanceHistoryRepository internal constructor(
@@ -33,8 +37,9 @@ class WalletBalanceHistoryRepository internal constructor(
     private val privacyBalanceHistoryDao: PrivacyBalanceHistoryDao,
     private val tokenDao: TokenDao,
     private val outputDao: OutputDao,
-    private val routeService: RouteService,
+    private val tokenService: TokenService,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val retryDelay: suspend (Long) -> Unit = { delay(it) },
 ) {
     @Inject
     constructor(
@@ -42,13 +47,13 @@ class WalletBalanceHistoryRepository internal constructor(
         privacyBalanceHistoryDao: PrivacyBalanceHistoryDao,
         tokenDao: TokenDao,
         outputDao: OutputDao,
-        routeService: RouteService,
+        tokenService: TokenService,
     ) : this(
         assetPriceHistoryDao = assetPriceHistoryDao,
         privacyBalanceHistoryDao = privacyBalanceHistoryDao,
         tokenDao = tokenDao,
         outputDao = outputDao,
-        routeService = routeService,
+        tokenService = tokenService,
         clock = System::currentTimeMillis,
     )
 
@@ -64,15 +69,16 @@ class WalletBalanceHistoryRepository internal constructor(
         const val WEEKLY_MAX_BUCKETS = 52
         const val ALL_MAX_BUCKETS = 52
 
-        // W1 populates D1 and Y1 populates M1 on initial sync; D1/M1 remain for incremental bucket updates.
         val PRE_SYNC_RANGES = listOf(
-            BalanceHistoryRange.W1,
             BalanceHistoryRange.D1,
-            BalanceHistoryRange.Y1,
+            BalanceHistoryRange.W1,
             BalanceHistoryRange.M1,
+            BalanceHistoryRange.Y1,
             BalanceHistoryRange.ALL,
         )
 
+        private const val TICKER_BATCH_SIZE = 100
+        private const val MAX_RATE_LIMIT_RETRIES = 3
         private const val PRICE_FETCH_PARALLELISM = 4
         private const val SQLITE_BIND_CHUNK_SIZE = 500
         private val MIN_TRACKED_VALUE_USD = BigDecimal("0.01")
@@ -81,31 +87,26 @@ class WalletBalanceHistoryRepository internal constructor(
             granularity = GRANULARITY_HOURLY,
             bucketMillis = HOUR_MILLIS,
             maxBuckets = HOURLY_MAX_BUCKETS,
-            apiType = BalanceHistoryRange.D1.priceHistoryType,
         )
         private val hour6Spec = GranularitySpec(
             granularity = GRANULARITY_HOUR_6,
             bucketMillis = HOUR_6_MILLIS,
             maxBuckets = HOUR_6_MAX_BUCKETS,
-            apiType = BalanceHistoryRange.W1.priceHistoryType,
         )
         private val dailySpec = GranularitySpec(
             granularity = GRANULARITY_DAILY,
             bucketMillis = DAY_MILLIS,
             maxBuckets = DAILY_MAX_BUCKETS,
-            apiType = BalanceHistoryRange.M1.priceHistoryType,
         )
         private val weeklySpec = GranularitySpec(
             granularity = GRANULARITY_WEEKLY,
             bucketMillis = WEEK_MILLIS,
             maxBuckets = WEEKLY_MAX_BUCKETS,
-            apiType = BalanceHistoryRange.Y1.priceHistoryType,
         )
         private val allSpec = GranularitySpec(
             granularity = GRANULARITY_ALL,
             bucketMillis = WEEK_MILLIS,
             maxBuckets = ALL_MAX_BUCKETS,
-            apiType = BalanceHistoryRange.ALL.priceHistoryType,
             pruneWindow = false,
         )
 
@@ -127,11 +128,19 @@ class WalletBalanceHistoryRepository internal constructor(
         val granularity: Int,
         val bucketMillis: Long,
         val maxBuckets: Int,
-        val apiType: String,
         val pruneWindow: Boolean = true,
     ) {
         fun lastBucket(now: Long): Long = bucketStart(now, bucketMillis)
         fun windowStart(lastBucket: Long): Long = lastBucket - (maxBuckets - 1) * bucketMillis
+
+        fun buckets(start: Long, last: Long): List<Long> =
+            List(((last - start) / bucketMillis).toInt() + 1) { start + it * bucketMillis }
+
+        fun sampleIndices(grid: List<Long>): List<Int> = if (grid.size <= maxBuckets) {
+            grid.indices.toList()
+        } else {
+            List(maxBuckets) { it * grid.lastIndex / (maxBuckets - 1) }.distinct()
+        }
     }
 
     private fun specFor(range: BalanceHistoryRange): GranularitySpec = when (range) {
@@ -241,6 +250,7 @@ class WalletBalanceHistoryRepository internal constructor(
             }
             if (tracked.isEmpty()) return@withLock false
 
+            assetPriceHistoryDao.ensurePriceCacheVersion()
             val states = loadSyncStates(tracked.map { it.first.assetId }).associateBy { it.assetId }
             val pending = tracked.filter { (asset, _) ->
                 val state = states[asset.assetId]
@@ -248,12 +258,10 @@ class WalletBalanceHistoryRepository internal constructor(
                 val needsEarlierAllBackfill = spec.granularity == GRANULARITY_ALL &&
                     ((state?.allSyncedFrom ?: 0L) <= 0L || windowStart < (state?.allSyncedFrom ?: 0L))
                 forceRefresh || syncedTo <= 0L || syncedTo != lastBucket || needsEarlierAllBackfill
-            }.sortedByDescending { it.second }.map { it.first }
+            }.sortedByDescending { it.second }.map { it.first }.distinctBy { it.assetId }
             if (pending.isEmpty()) return@withLock false
 
-            syncAssets(pending) { asset ->
-                syncAssetForSpec(asset, spec, now, windowStart, states[asset.assetId], forceRefresh)
-            }
+            syncPrices(pending, states, spec, windowStart, lastBucket, forceRefresh)
         }
     }
 
@@ -282,7 +290,7 @@ class WalletBalanceHistoryRepository internal constructor(
 
         val series = mutableListOf<AssetBalanceSeries>()
         for (meta in metas) {
-            if (meta.hidden == true) continue
+            if (meta.hidden == true || meta.assetId.isBlank()) continue
             val sortedDeltas = deltasByKernel[meta.kernelAssetId]
                 .orEmpty()
                 .mapNotNull { row ->
@@ -324,6 +332,7 @@ class WalletBalanceHistoryRepository internal constructor(
         val prices = if (trackedAssetIds.isEmpty()) {
             emptyList()
         } else {
+            assetPriceHistoryDao.ensurePriceCacheVersion()
             loadPricesSince(trackedAssetIds, spec.granularity, windowStart)
                 .filter { it.bucketAt <= lastBucket && it.bucketAt <= now }
         }
@@ -336,214 +345,164 @@ class WalletBalanceHistoryRepository internal constructor(
             }
         }
 
-        val gridBuckets = buildBuckets(windowStart, lastBucket, spec.bucketMillis)
-        val ordered = gridBuckets
-            .asSequence()
-            .filter { it < now }
-            .distinct()
-            .sorted()
-            .toList()
-        val fullHistorical = if (spec.pruneWindow) ordered.takeLast(spec.maxBuckets) else ordered
-        val fullTimestamps = fullHistorical + now
-        val (fullValues, fullPnls) = WalletBalanceCalculator.computeValueAndPnlSeries(
+        val grid = spec.buckets(windowStart, lastBucket)
+        val timestamps = grid.filter { it < now } + now
+        val (values, pnls) = WalletBalanceCalculator.computeValueAndPnlSeries(
             assets = assets,
             storedPricesByAsset = prices.groupBy { it.assetId },
-            timestamps = fullTimestamps,
+            timestamps = timestamps,
             endTime = now,
         )
-        if (!spec.pruneWindow && fullHistorical.size > spec.maxBuckets && spec.maxBuckets >= 2 && fullValues.size == fullTimestamps.size) {
-            val lastHistoricalIdx = fullHistorical.lastIndex
-            val sampledIndices = List(spec.maxBuckets) { i ->
-                i * lastHistoricalIdx / (spec.maxBuckets - 1)
-            }.distinct() + fullTimestamps.lastIndex
-            return sampledIndices.map { fullValues[it] } to sampledIndices.map { fullPnls[it] }
-        }
-        return fullValues to fullPnls
+        if (grid.size <= spec.maxBuckets || values.isEmpty()) return values to pnls
+
+        // Calculate PnL on the full weekly grid so holdings changes between samples still count.
+        val indices = spec.sampleIndices(grid) + listOfNotNull(timestamps.lastIndex.takeIf { now > lastBucket })
+        return indices.map { values[it] } to indices.map { pnls[it] }
     }
 
-    private suspend fun syncAssetForSpec(
-        asset: AssetBalanceSeries,
+    private suspend fun syncPrices(
+        assets: List<AssetBalanceSeries>,
+        states: Map<String, AssetPriceSyncState>,
         spec: GranularitySpec,
-        now: Long,
         windowStart: Long,
-        initialState: AssetPriceSyncState?,
+        lastBucket: Long,
         forceRefresh: Boolean,
     ): Boolean {
-        val assetId = asset.assetId
-        val lastBucket = spec.lastBucket(now)
-        val syncedTo = initialState?.syncedTo(spec.granularity) ?: 0L
-        val syncedFrom = initialState?.allSyncedFrom ?: 0L
-        val needsEarlierAllBackfill = spec.granularity == GRANULARITY_ALL &&
-            (syncedFrom <= 0L || windowStart < syncedFrom)
-
-        val clockRolledBack = syncedTo > lastBucket
-        val fullWindow = forceRefresh || syncedTo <= 0L || clockRolledBack || syncedTo < windowStart || needsEarlierAllBackfill
-        val gapStart = if (fullWindow) {
-            windowStart
-        } else {
-            maxOf(windowStart, bucketStart(syncedTo, spec.bucketMillis) + spec.bucketMillis).coerceAtMost(lastBucket)
+        val grid = spec.buckets(windowStart, lastBucket)
+        val buckets = spec.sampleIndices(grid).map { grid[it] }
+        val neededAssetsByBucket = mutableMapOf<Long, MutableSet<String>>()
+        for (asset in assets) {
+            val assetId = asset.assetId
+            val initialState = states[assetId]
+            val previous = initialState?.syncedTo(spec.granularity) ?: 0L
+            val allSyncedFrom = initialState?.allSyncedFrom ?: 0L
+            val fullWindow = forceRefresh || previous <= 0L || previous > lastBucket || previous < windowStart
+            // A successful zero quote leaves no row. Only long ALL can shift samples inside a synced interval.
+            val neededBuckets = when {
+                fullWindow -> buckets
+                spec.pruneWindow -> buckets.filter { it > previous }
+                grid.size <= spec.maxBuckets -> buckets.filter { it > previous || (allSyncedFrom > 0L && it < allSyncedFrom) }
+                else -> buckets
+            }
+            for (bucket in neededBuckets) {
+                neededAssetsByBucket.getOrPut(bucket) { linkedSetOf() }.add(assetId)
+            }
         }
-        val apiType = chooseApiType(spec, fullWindow, now - gapStart)
-        val prices = fetchPrices(assetId, apiType)
-
-        return syncStateMutex.withLock {
-            val latest = assetPriceHistoryDao.syncStates(listOf(assetId)).firstOrNull()
-                ?: emptySyncState(assetId)
-            val clearGranularities = mutableSetOf<Int>()
-            val upsertItems = mutableListOf<AssetPriceHistory>()
-            val insertIgnoreItems = mutableListOf<AssetPriceHistory>()
-            val pruneCutoffs = mutableMapOf<Int, Long>()
-            var nextState = latest
-
-            fun applyGranularity(targetSpec: GranularitySpec, targetWindowStart: Long, force: Boolean) {
-                val targetLast = targetSpec.lastBucket(now)
-                val targetStart = targetWindowStart
-                val currentLast = targetSpec.lastBucket(clock())
-                val prevSynced = nextState.syncedTo(targetSpec.granularity)
-                val targetRolledBack = prevSynced > currentLast
-                val targetEarlierAllBackfill = targetSpec.granularity == GRANULARITY_ALL &&
-                    (nextState.allSyncedFrom <= 0L || targetStart < nextState.allSyncedFrom)
-                if (!targetRolledBack && prevSynced > targetLast) return
-                if (!force && !targetEarlierAllBackfill && prevSynced == targetLast) return
-
-                val targetFull = force || prevSynced <= 0L || targetRolledBack || prevSynced < targetStart || targetEarlierAllBackfill
-                val nextBucket = bucketStart(prevSynced, targetSpec.bucketMillis) + targetSpec.bucketMillis
-                val targetGapStart = if (targetFull || nextBucket > targetLast) {
-                    targetStart
-                } else {
-                    maxOf(targetStart, nextBucket)
-                }
-                val buckets = buildBuckets(targetGapStart, targetLast, targetSpec.bucketMillis)
-                val aligned = alignWithLiveFallback(prices, buckets, targetLast, asset.livePriceUsd)
-                val rows = aligned.map { (time, price) ->
-                    AssetPriceHistory(assetId, targetSpec.granularity, time, price.toPlainString())
-                }
-                val shouldClear = force || targetRolledBack || (targetFull && prevSynced > 0L)
-                if (shouldClear) {
-                    clearGranularities.add(targetSpec.granularity)
-                    upsertItems.addAll(rows)
-                } else {
-                    insertIgnoreItems.addAll(rows)
-                }
-                if (targetSpec.pruneWindow) {
-                    pruneCutoffs[targetSpec.granularity] = targetStart
-                }
-                nextState = nextState.withSyncedTo(targetSpec.granularity, targetLast)
-                if (targetSpec.granularity == GRANULARITY_ALL) {
-                    val nextAllSyncedFrom = if (targetFull || nextState.allSyncedFrom <= 0L) {
-                        targetStart
-                    } else {
-                        minOf(nextState.allSyncedFrom, targetStart)
+        val neededBucketsUnion = neededAssetsByBucket.keys.sorted()
+        val prices = assets.associate { it.assetId to mutableMapOf<Long, AssetPriceHistory>() }
+        if (!forceRefresh && neededBucketsUnion.isNotEmpty()) {
+            val chunkSize = (SQLITE_BIND_CHUNK_SIZE - neededBucketsUnion.size).coerceAtLeast(1)
+            for (ids in prices.keys.chunked(chunkSize)) {
+                for (row in assetPriceHistoryDao.pricesAtBuckets(ids, neededBucketsUnion)) {
+                    if (row.assetId !in neededAssetsByBucket.getValue(row.bucketAt)) continue
+                    val byBucket = prices.getValue(row.assetId)
+                    if (row.granularity == spec.granularity || row.bucketAt !in byBucket) {
+                        byBucket[row.bucketAt] = row.copy(granularity = spec.granularity)
                     }
-                    nextState = nextState.copy(allSyncedFrom = nextAllSyncedFrom)
                 }
             }
-
-            applyGranularity(spec, targetWindowStart = windowStart, force = forceRefresh)
-            if (apiType == BalanceHistoryRange.W1.priceHistoryType && spec.granularity != GRANULARITY_HOURLY) {
-                applyGranularity(hourlySpec, targetWindowStart = hourlySpec.windowStart(hourlySpec.lastBucket(now)), force = false)
-            }
-            if (apiType == BalanceHistoryRange.Y1.priceHistoryType && spec.granularity != GRANULARITY_DAILY) {
-                applyGranularity(dailySpec, targetWindowStart = dailySpec.windowStart(dailySpec.lastBucket(now)), force = false)
-            }
-            if (clearGranularities.isEmpty() &&
-                upsertItems.isEmpty() &&
-                insertIgnoreItems.isEmpty() &&
-                pruneCutoffs.isEmpty() &&
-                nextState == latest
-            ) {
-                return@withLock false
-            }
-
-            assetPriceHistoryDao.saveSyncResult(
-                assetId = assetId,
-                clearGranularities = clearGranularities,
-                upsertItems = upsertItems,
-                insertIgnoreItems = insertIgnoreItems,
-                pruneCutoffs = pruneCutoffs,
-                syncState = nextState,
-            )
-            true
         }
-    }
 
-    private fun chooseApiType(spec: GranularitySpec, fullWindow: Boolean, lookbackMillis: Long): String {
-        if (spec.granularity == GRANULARITY_HOURLY) return BalanceHistoryRange.D1.priceHistoryType
-        if (fullWindow) return spec.apiType
-        return when {
-            lookbackMillis <= DAY_MILLIS - HOUR_MILLIS -> BalanceHistoryRange.D1.priceHistoryType
-            lookbackMillis <= 7 * DAY_MILLIS - HOUR_6_MILLIS -> BalanceHistoryRange.W1.priceHistoryType
-            lookbackMillis <= 30 * DAY_MILLIS - DAY_MILLIS && spec.granularity != GRANULARITY_HOUR_6 -> {
-                BalanceHistoryRange.M1.priceHistoryType
-            }
-            else -> spec.apiType
+        val batches = neededBucketsUnion.flatMap { bucket ->
+            neededAssetsByBucket.getValue(bucket)
+                .filter { bucket !in prices.getValue(it) }
+                .chunked(TICKER_BATCH_SIZE)
+                .map { bucket to it }
         }
-    }
-
-    private fun buildBuckets(startBucket: Long, endBucket: Long, stepMillis: Long): List<Long> {
-        if (startBucket > endBucket) return emptyList()
-        val count = ((endBucket - startBucket) / stepMillis).toInt() + 1
-        return List(count) { startBucket + it * stepMillis }
-    }
-
-    private fun alignWithLiveFallback(
-        prices: List<Price>,
-        buckets: List<Long>,
-        lastBucket: Long,
-        livePriceUsd: BigDecimal,
-    ): List<Pair<Long, BigDecimal>> {
-        val aligned = WalletBalanceCalculator.alignPricesToBuckets(prices, buckets)
-        return if (aligned.lastOrNull()?.first != lastBucket && prices.isNotEmpty() && livePriceUsd.signum() > 0) {
-            aligned + (lastBucket to livePriceUsd)
-        } else {
-            aligned
-        }
-    }
-
-    private suspend fun syncAssets(
-        assets: List<AssetBalanceSeries>,
-        sync: suspend (AssetBalanceSeries) -> Boolean,
-    ): Boolean {
-        var anyUpdated = false
-        var firstFailure: IOException? = null
-        for (chunk in assets.chunked(PRICE_FETCH_PARALLELISM)) {
+        var firstFailure: Throwable? = null
+        val failedAssets = mutableSetOf<String>()
+        for (group in batches.chunked(PRICE_FETCH_PARALLELISM)) {
             val results = coroutineScope {
-                chunk.map { asset ->
+                group.map { (bucket, ids) ->
                     async {
                         try {
-                            sync(asset) to null
-                        } catch (e: HttpException) {
-                            false to IOException("price history: HTTP ${e.code()}", e)
-                        } catch (e: IOException) {
-                            false to e
+                            Result.success(fetchPrices(bucket, ids, spec.granularity))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Result.failure(e)
                         }
                     }
                 }.awaitAll()
             }
-            for ((updated, failure) in results) {
-                if (updated) anyUpdated = true
-                if (firstFailure == null && failure != null) firstFailure = failure
+            results.forEachIndexed { index, result ->
+                result.onSuccess { rows ->
+                    for (row in rows) prices.getValue(row.assetId)[row.bucketAt] = row
+                }.onFailure { failure ->
+                    failedAssets.addAll(group[index].second)
+                    if (firstFailure == null) firstFailure = failure
+                }
             }
         }
-        if (anyUpdated) {
-            firstFailure?.let { Timber.e(it) }
-            return true
+
+        var anyUpdated = false
+        for (asset in assets) {
+            val assetId = asset.assetId
+            val rows = prices.getValue(assetId)
+            if (assetId in failedAssets) {
+                if (rows.isNotEmpty() && assetPriceHistoryDao.insertIgnoreListSuspend(rows.values.toList()).any { it != -1L }) {
+                    anyUpdated = true
+                }
+                continue
+            }
+            if (assetId in neededAssetsByBucket[lastBucket].orEmpty() && lastBucket !in rows && asset.livePriceUsd.signum() > 0 &&
+                (rows.isNotEmpty() || assetPriceHistoryDao.hasPrices(assetId, spec.granularity))
+            ) {
+                rows[lastBucket] = AssetPriceHistory(assetId, spec.granularity, lastBucket, asset.livePriceUsd.toPlainString())
+            }
+            syncStateMutex.withLock {
+                val latest = assetPriceHistoryDao.syncStates(listOf(assetId)).firstOrNull() ?: emptySyncState(assetId)
+                val previous = latest.syncedTo(spec.granularity)
+                val clear = forceRefresh || previous > lastBucket || (previous > 0L && previous < windowStart)
+                var next = latest.withSyncedTo(spec.granularity, lastBucket)
+                if (spec.granularity == GRANULARITY_ALL) {
+                    next = next.copy(allSyncedFrom = windowStart)
+                }
+                assetPriceHistoryDao.saveSyncResult(
+                    assetId = assetId,
+                    clearGranularities = if (clear) setOf(spec.granularity) else emptySet(),
+                    upsertItems = if (clear) rows.values.toList() else emptyList(),
+                    insertIgnoreItems = if (clear) emptyList() else rows.values.toList(),
+                    pruneCutoffs = if (spec.pruneWindow) mapOf(spec.granularity to windowStart) else emptyMap(),
+                    syncState = next,
+                )
+            }
+            anyUpdated = true
         }
-        firstFailure?.let { throw it }
-        return false
+        firstFailure?.let {
+            if (!anyUpdated) throw it
+            Timber.e(it)
+        }
+        return anyUpdated
     }
 
-    private suspend fun fetchPrices(assetId: String, apiType: String): List<Price> = priceFetchPermits.withPermit {
-        val response = try {
-            routeService.priceHistory(assetId, apiType)
-        } catch (e: HttpException) {
-            if (e.code() == 404) return@withPermit emptyList()
-            throw IOException("price history: HTTP ${e.code()}", e)
-        }
-        when {
-            response.isSuccess -> response.data?.data.orEmpty().sortedBy { it.unix }
-            response.errorCode == 404 -> emptyList()
-            else -> throw IOException("price history: ${response.errorCode}")
+    private suspend fun fetchPrices(bucket: Long, ids: List<String>, granularity: Int): List<AssetPriceHistory> {
+        val request = TickersRequest(ids, DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(bucket)))
+        var attempt = 0
+        while (true) {
+            try {
+                val response = priceFetchPermits.withPermit { tokenService.tickers(request) }
+                if (response.isSuccess) {
+                    val tickers = response.data
+                    if (tickers == null || tickers.size != ids.size) {
+                        throw IOException("Expected ${ids.size} tickers, got ${tickers?.size}")
+                    }
+                    return tickers.mapIndexedNotNull { index, ticker ->
+                        val price = ticker.priceUsd.toBigDecimalOrNull() ?: return@mapIndexedNotNull null
+                        if (price.signum() <= 0) return@mapIndexedNotNull null
+                        AssetPriceHistory(ids[index], granularity, bucket, price.toPlainString())
+                    }
+                }
+                if (response.errorCode != 429 || attempt >= MAX_RATE_LIMIT_RETRIES) {
+                    throw IOException("tickers: ${response.errorCode}")
+                }
+            } catch (e: HttpException) {
+                if (e.code() != 429 || attempt >= MAX_RATE_LIMIT_RETRIES) {
+                    throw IOException("tickers: HTTP ${e.code()}", e)
+                }
+            }
+            retryDelay(1000L shl attempt)
+            attempt++
         }
     }
 

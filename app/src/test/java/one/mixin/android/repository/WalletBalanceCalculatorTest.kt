@@ -1,10 +1,21 @@
 package one.mixin.android.repository
 
+import android.content.Context
+import androidx.room3.Room
+import androidx.sqlite.driver.AndroidSQLiteDriver
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import okhttp3.ResponseBody.Companion.toResponseBody
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.ResponseError
+import one.mixin.android.api.request.TickersRequest
+import one.mixin.android.api.response.web3.WalletOutput
+import one.mixin.android.db.WalletDatabase
+import one.mixin.android.db.web3.AssetPriceHistoryDao
 import one.mixin.android.db.web3.vo.AssetBalance
 import one.mixin.android.db.web3.vo.AssetPriceHistory
 import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_ALL
@@ -23,9 +34,12 @@ import one.mixin.android.ui.wallet.components.formatPnlAxisLabel
 import one.mixin.android.ui.wallet.components.nicePnlAxisStep
 import one.mixin.android.ui.wallet.components.hasRenderableChart
 import one.mixin.android.ui.wallet.components.normalizeFiatDisplayChange
-import one.mixin.android.vo.market.HistoryPrice
+import one.mixin.android.vo.Property
+import one.mixin.android.vo.Ticker
 import one.mixin.android.vo.market.Price
 import one.mixin.android.vo.safe.Output
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.IOException
@@ -42,12 +56,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@RunWith(RobolectricTestRunner::class)
 class WalletBalanceCalculatorTest {
     private val hour = WalletBalanceHistoryRepository.HOUR_MILLIS
     private val day = WalletBalanceHistoryRepository.DAY_MILLIS
     private val week = WalletBalanceHistoryRepository.WEEK_MILLIS
 
-    // Aligned to every bucket size so all four granularities share the same last bucket.
+    // Aligned to every bucket size so all five granularities share the same last bucket.
     private val base = 3000 * week
     private val userId = "privacy-user"
     private val btcMeta = PrivacyAssetMeta(
@@ -211,38 +226,46 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun allRangeSyncsMultiYearHistoryWithoutPruningAndCapsDisplayPoints() = runBlocking {
-        val now = base + 15 * MINUTE
-        val twoYearsAgo = base - 104 * 7 * day
+    fun allRangeSamplesTheSameWeeksForSyncAndDisplayAndBackfillsNewSamplesWhenRolling() = runBlocking {
+        var now = base + 15 * MINUTE
+        val start = base - 104 * week
         val cache = PriceCache()
-        val requestedTypes = mutableListOf<String>()
+        val requests = mutableListOf<Long>()
         val repo = createRepository(
             cache = cache,
             privacySyncState = completedState,
             privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", "1", "100", "0", false)),
-            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", twoYearsAgo, "1")),
+            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", start, "1")),
             unspentOutputs = listOf(OutputAmount("k-btc", "1")),
-            pricesFor = { _, type ->
-                requestedTypes.add(type)
-                (0..104).map { weekOffset ->
-                    val ts = twoYearsAgo + weekOffset * 7 * day
-                    Price((50 + weekOffset).toString(), ts)
-                }
+            tickers = {
+                requests.add(it.bucket)
+                it.reply((50 + (it.bucket - start) / week).toString())
             },
             clock = { now },
         )
 
+        val first = (0..51).map { start + (it * 104 / 51) * week }
         assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
-        assertEquals(listOf("ALL"), requestedTypes)
-        assertTrue(cache.rows(GRANULARITY_ALL).size > 52)
+        assertEquals(first, requests.sorted())
+        assertEquals(first, cache.rows(GRANULARITY_ALL).map { it.bucketAt })
         assertEquals(base, cache.states["btc"]?.allSyncedTo)
-
+        assertEquals(start, cache.states["btc"]?.allSyncedFrom)
         val detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.ALL)
-        assertTrue(detail.valuePoints.size in 2..53)
-        assertEquals(twoYearsAgo, detail.valuePoints.first().timestamp)
-        assertEquals(now, detail.valuePoints.last().timestamp)
+        assertEquals(first + now, detail.valuePoints.map { it.timestamp })
         assertAmount("50", detail.valuePoints.first().valueUsd)
         assertAmount("100", detail.valuePoints.last().valueUsd)
+
+        now = base + week
+        requests.clear()
+        val second = (0..51).map { start + (it * 105 / 51) * week }
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
+        assertEquals(second - first.toSet(), requests.sorted())
+        assertTrue(requests.any { it < base })
+        assertEquals(now, cache.states["btc"]?.allSyncedTo)
+        assertEquals(start, cache.states["btc"]?.allSyncedFrom)
+        val rolled = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.ALL)
+        assertEquals(second, rolled.valuePoints.map { it.timestamp })
+        assertEquals(second, rolled.pnlPoints.map { it.timestamp })
     }
 
     @Test
@@ -327,29 +350,37 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun syncStoresFourGranularitiesFillsGapsAndCapsRowsPerAsset() = runBlocking {
+    fun preSyncReusesAllOverlappingBucketsAndPrunesEachFixedWindow() = runBlocking {
         var now = base + 30 * MINUTE
         val cache = PriceCache()
         cache.put(AssetPriceHistory("btc", GRANULARITY_HOURLY, base - 100 * hour, "1"))
         cache.put(AssetPriceHistory("btc", GRANULARITY_WEEKLY, base - 80 * week, "1"))
-        val requests = mutableListOf<String>()
+        val requests = mutableListOf<Long>()
         val repository = createRepository(
             cache = cache,
             privacyMetas = listOf(btcMeta),
             privacyAssets = listOf(btcBalance),
             privacyDeltas = btcBaseline,
             privacySyncState = completedState,
-            pricesFor = { _, type ->
-                requests.add(type)
-                hourlyQuotes(now)
+            tickers = {
+                requests.add(it.bucket)
+                it.reply()
             },
             clock = { now },
         )
 
-        for (range in BalanceHistoryRange.entries) {
+        val ranges = WalletBalanceHistoryRepository.PRE_SYNC_RANGES
+        assertEquals(BalanceHistoryRange.entries.toList(), ranges)
+        val fetched = mutableSetOf<Long>()
+        for (range in ranges) {
+            requests.clear()
             assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, range))
+            val targets = cache.rows(range.granularity).map { it.bucketAt }
+            assertEquals(targets - fetched, requests.sorted(), range.label)
+            fetched.addAll(targets)
+            if (range == BalanceHistoryRange.D1) assertEquals(25, repository.privacySparkline(userId).size)
         }
-        assertEquals(listOf("1D", "1W", "1M", "1Y", "ALL"), requests)
+        assertTrue(requests.isEmpty())
         assertEquals(24, cache.rows(GRANULARITY_HOURLY).size)
         assertEquals(28, cache.rows(GRANULARITY_HOUR_6).size)
         assertEquals(30, cache.rows(GRANULARITY_DAILY).size)
@@ -362,7 +393,7 @@ class WalletBalanceCalculatorTest {
 
         now = base + 3 * hour + 30 * MINUTE
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(listOf("1D", "1W", "1M", "1Y", "ALL", "1D"), requests)
+        assertEquals((1..3).map { base + it * hour }, requests.sorted())
         val lastHour = base + 3 * hour
         assertEquals((0..23).map { lastHour - (23 - it) * hour }, cache.rows(GRANULARITY_HOURLY).map { it.bucketAt })
         assertEquals(lastHour, cache.states["btc"]?.hourlySyncedTo)
@@ -379,7 +410,7 @@ class WalletBalanceCalculatorTest {
             privacyAssets = listOf(btcBalance),
             privacyDeltas = btcBaseline,
             privacySyncState = completedState,
-            pricesFor = { _, _ -> hourlyQuotes(now) },
+            tickers = { it.reply() },
             clock = { now },
         )
         BalanceHistoryRange.entries.forEach { repository.syncMissingPrivacyPricesIfNeeded(userId, it) }
@@ -416,7 +447,7 @@ class WalletBalanceCalculatorTest {
             privacyAssets = listOf(btcBalance),
             privacyDeltas = btcBaseline,
             privacySyncState = completedState.copy(completed = false),
-            pricesFor = { _, _ -> hourlyQuotes(now) },
+            tickers = { it.reply() },
             clock = { now },
         )
         assertTrue(repository.shouldScheduleHistorySync(userId))
@@ -442,15 +473,15 @@ class WalletBalanceCalculatorTest {
                 PrivacyBalanceHourlyDelta("k-doge", BASELINE_BUCKET, "100"),
             ),
             privacySyncState = completedState,
-            pricesFor = { assetId, _ ->
-                requests.add(assetId)
-                hourlyQuotes(now)
+            tickers = {
+                requests.addAll(it.assetIds)
+                it.reply()
             },
             clock = { now },
         )
 
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(listOf("sol"), requests)
+        assertEquals(List(24) { "sol" }, requests)
         val detail = repository.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
         assertAmount("200", detail.valuePoints.first().valueUsd)
         assertAmount("0", detail.valuePoints.last().valueUsd)
@@ -466,15 +497,16 @@ class WalletBalanceCalculatorTest {
             privacyAssets = listOf(btcBalance),
             privacyDeltas = btcBaseline,
             privacySyncState = completedState,
-            pricesFor = { _, type ->
-                check(allowRequests) { "Unexpected $type request" }
-                requests.add(type)
-                hourlyQuotes(now)
+            tickers = {
+                check(allowRequests) { "Unexpected request $it" }
+                requests.add(it.offset)
+                it.reply()
             },
             clock = { now },
         )
         BalanceHistoryRange.entries.forEach { repository.syncMissingPrivacyPricesIfNeeded(userId, it) }
-        assertEquals(5, requests.size)
+        val initialRequests = requests.size
+        assertEquals(24 + 24 + 23 + 47, initialRequests)
 
         allowRequests = false
         assertEquals(25, repository.privacySparkline(userId).size)
@@ -482,7 +514,7 @@ class WalletBalanceCalculatorTest {
             assertTrue(repository.loadLocalPrivacyBalanceDetail(userId, range).valuePoints.size >= 2)
             assertFalse(repository.syncMissingPrivacyPricesIfNeeded(userId, range))
         }
-        assertEquals(5, requests.size)
+        assertEquals(initialRequests, requests.size)
     }
 
     @Test
@@ -497,100 +529,127 @@ class WalletBalanceCalculatorTest {
             privacyAssets = listOf(btcBalance),
             privacyDeltas = btcBaseline,
             privacySyncState = completedState,
-            pricesFor = { _, type ->
-                requests.add(type)
-                listOf(Price(remotePrice, base), Price(remotePrice, base + hour))
+            tickers = {
+                requests.add(it.offset)
+                it.reply(remotePrice)
             },
             clock = { now },
         )
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(listOf("1D"), requests)
+        assertEquals(24, requests.size)
+        requests.clear()
 
         now += hour
         remotePrice = "150"
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(listOf("1D", "1D"), requests)
+        assertEquals(listOf(Instant.ofEpochMilli(base + hour).toString()), requests)
         val tick = cache.prices[Triple("btc", GRANULARITY_HOURLY, base + hour)]
         assertEquals("150", tick?.priceUsd)
         assertEquals(base + hour, cache.states["btc"]?.hourlySyncedTo)
     }
 
     @Test
-    fun weekSyncWritesHourlyAndHour6AndYearSyncWritesDailyAndWeekly() = runBlocking {
-        val now = base + 30 * MINUTE
-        val weekCache = PriceCache()
-        val weekRequests = mutableListOf<String>()
-        createRepository(
-            cache = weekCache,
-            privacyMetas = listOf(btcMeta),
-            privacyAssets = listOf(btcBalance),
-            privacyDeltas = btcBaseline,
-            privacySyncState = completedState,
-            pricesFor = { _, type ->
-                weekRequests.add(type)
-                hourlyQuotes(now)
-            },
-            clock = { now },
-        ).syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.W1)
-        assertEquals(listOf("1W"), weekRequests)
-        assertEquals(24, weekCache.rows(GRANULARITY_HOURLY).size)
-        assertEquals(28, weekCache.rows(GRANULARITY_HOUR_6).size)
-        assertTrue(weekCache.rows(GRANULARITY_DAILY).isEmpty())
-        assertTrue(weekCache.rows(GRANULARITY_WEEKLY).isEmpty())
-        assertEquals(AssetPriceSyncState("btc", base, base, 0L, 0L), weekCache.states["btc"])
-
-        val yearCache = PriceCache()
-        val yearRequests = mutableListOf<String>()
-        createRepository(
-            cache = yearCache,
-            privacyMetas = listOf(btcMeta),
-            privacyAssets = listOf(btcBalance),
-            privacyDeltas = btcBaseline,
-            privacySyncState = completedState,
-            pricesFor = { _, type ->
-                yearRequests.add(type)
-                hourlyQuotes(now)
-            },
-            clock = { now },
-        ).syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.Y1)
-        assertEquals(listOf("1Y"), yearRequests)
-        assertEquals(30, yearCache.rows(GRANULARITY_DAILY).size)
-        assertEquals(52, yearCache.rows(GRANULARITY_WEEKLY).size)
-        assertTrue(yearCache.rows(GRANULARITY_HOURLY).isEmpty())
-        assertTrue(yearCache.rows(GRANULARITY_HOUR_6).isEmpty())
-        assertEquals(AssetPriceSyncState("btc", 0L, 0L, base, base), yearCache.states["btc"])
+    fun successfulZeroQuotesAreNotRequestedAgainWhenTheWindowAdvances() = runBlocking {
+        val periods = mapOf(
+            BalanceHistoryRange.D1 to hour,
+            BalanceHistoryRange.W1 to 6 * hour,
+            BalanceHistoryRange.M1 to day,
+            BalanceHistoryRange.Y1 to week,
+            BalanceHistoryRange.ALL to week,
+        )
+        for ((range, period) in periods) {
+            var now = base + MINUTE
+            val cache = PriceCache()
+            val requests = mutableListOf<TickersRequest>()
+            val repo = createRepository(
+                cache = cache,
+                privacyMetas = listOf(btcMeta),
+                privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", base - 5 * week, "2")),
+                privacySyncState = completedState,
+                tickers = {
+                    requests.add(it)
+                    it.reply(if (it.bucket < base - period) "0" else "10")
+                },
+                clock = { now },
+            )
+            assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, range))
+            assertTrue(requests.any { it.bucket == base - 2 * period })
+            assertEquals(listOf(base - period, base), cache.rows(range.granularity).map { it.bucketAt })
+            val state = assertNotNull(cache.states["btc"])
+            val syncedTo = when (range) {
+                BalanceHistoryRange.D1 -> state.hourlySyncedTo
+                BalanceHistoryRange.W1 -> state.hour6SyncedTo
+                BalanceHistoryRange.M1 -> state.dailySyncedTo
+                BalanceHistoryRange.Y1 -> state.weeklySyncedTo
+                BalanceHistoryRange.ALL -> state.allSyncedTo
+            }
+            assertEquals(base, syncedTo, range.label)
+            requests.clear()
+            cache.bucketQueries.clear()
+            now += period
+            assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, range))
+            val offset = Instant.ofEpochMilli(base + period).toString()
+            assertEquals(listOf(TickersRequest(listOf("btc"), offset)), requests, range.label)
+            assertEquals(listOf(base + period), cache.bucketQueries.single().second, range.label)
+            assertFalse(repo.syncMissingPrivacyPricesIfNeeded(userId, range))
+        }
     }
 
     @Test
-    fun forceRefreshRefetchesAndFailureWithoutUpdateThrows() = runBlocking {
-        val now = base + 30 * MINUTE
-        var failing = false
-        val requests = mutableListOf<String>()
+    fun forceRefreshBypassesCacheAndOnlyReplacesPricesOnSuccess() = runBlocking {
+        val cache = PriceCache()
+        var requests = 0
+        var remotePrice = "100"
         val repository = createRepository(
+            cache = cache,
             privacyMetas = listOf(btcMeta),
-            privacyAssets = listOf(btcBalance),
             privacyDeltas = btcBaseline,
             privacySyncState = completedState,
-            pricesFor = { _, type ->
-                requests.add(type)
-                if (failing) throw IOException("offline")
-                hourlyQuotes(now)
+            tickers = {
+                requests++
+                if (remotePrice.isEmpty()) {
+                    // Resume with the network error instead of throwing a checked exception through Proxy.
+                    yield()
+                    throw IOException("offline")
+                }
+                it.reply(remotePrice)
             },
-            clock = { now },
+            clock = { base + MINUTE },
         )
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
         assertFalse(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        remotePrice = "200"
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1, forceRefresh = true))
-        assertEquals(listOf("1D", "1D"), requests)
-
-        failing = true
+        assertEquals(48, requests)
+        val rows = cache.rows(GRANULARITY_HOURLY)
+        assertTrue(rows.all { it.priceUsd == "200" })
+        remotePrice = ""
         assertFailsWith<IOException> {
             repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1, forceRefresh = true)
         }
-        assertFailsWith<IOException> {
-            repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.M1)
+        assertEquals(72, requests)
+        assertEquals(rows, cache.rows(GRANULARITY_HOURLY))
+        assertEquals(base, cache.states["btc"]?.hourlySyncedTo)
+    }
+
+    @Test
+    fun partialForceRefreshDoesNotOverwriteExistingRowsOrAddLiveFallback() = runBlocking {
+        val cache = PriceCache()
+        val existing = AssetPriceHistory("btc", GRANULARITY_HOURLY, base - hour, "7")
+        cache.put(existing)
+        val repo = priceRepository(cache) {
+            if (it.bucket == base) throw HttpException(Response.error<Any>(500, "".toResponseBody()))
+            it.reply("20")
         }
-        assertEquals(listOf("1D", "1D", "1D", "1M"), requests)
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1, forceRefresh = true))
+        assertEquals(23, cache.assetRows("btc").size)
+        assertTrue(existing in cache.assetRows("btc"))
+        assertNull(cache.prices[Triple("btc", GRANULARITY_HOURLY, base)])
+        assertTrue(cache.states.isEmpty())
+        assertFailsWith<IOException> {
+            repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1, forceRefresh = true)
+        }
+        assertTrue(existing in cache.assetRows("btc"))
     }
 
     @Test
@@ -609,9 +668,9 @@ class WalletBalanceCalculatorTest {
                 PrivacyBalanceHourlyDelta("k-dust", BASELINE_BUCKET, "0.003"),
             ),
             privacySyncState = completedState,
-            pricesFor = { assetId, _ ->
-                requests.add(assetId)
-                listOf(Price("2", base))
+            tickers = {
+                requests.addAll(it.assetIds)
+                it.reply("2")
             },
             clock = { base + 30 * MINUTE },
         )
@@ -632,66 +691,255 @@ class WalletBalanceCalculatorTest {
                 PrivacyBalanceHourlyDelta("k-dust", BASELINE_BUCKET, "0.003"),
             ),
             privacySyncState = completedState,
-            pricesFor = { assetId, _ ->
-                requests.add(assetId)
-                listOf(Price("2", base))
+            tickers = {
+                requests.addAll(it.assetIds)
+                it.reply("2")
             },
             clock = { base + 30 * MINUTE },
         )
         assertTrue(mixedRepository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(listOf("cent"), requests)
+        assertEquals(List(24) { "cent" }, requests)
         val detail = mixedRepository.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
         assertAmount("0.029", detail.valuePoints.first().valueUsd)
         assertAmount("0.019", detail.valuePoints.last().valueUsd)
     }
 
     @Test
-    fun http500LeavesSiblingsAndLaterChunksFreeToPersistPrices() = runBlocking {
+    fun batchesMergeByUtcBucketAndMapEachPositionAcrossLargeAssetSets() = runBlocking {
         val cache = PriceCache()
-        val metas = (1..6).map { PrivacyAssetMeta("asset-$it", "k-$it", "$it", "1", "0", false) }
-        val deltas = (1..6).map { PrivacyBalanceHourlyDelta("k-$it", BASELINE_BUCKET, "$it") }
-        val repository = createRepository(
+        val metas = (1..1001).map { btcMeta.copy(assetId = "asset-$it", kernelAssetId = "k-$it") }
+        val requests = mutableListOf<TickersRequest>()
+        var active = 0
+        var peak = 0
+        val repo = createRepository(
             cache = cache,
-            privacyMetas = metas,
-            privacyDeltas = deltas,
+            privacyMetas = metas + metas.first() + btcMeta.copy(assetId = ""),
+            privacyDeltas = metas.map { PrivacyBalanceHourlyDelta(it.kernelAssetId, base - week, "2") } + btcBaseline,
             privacySyncState = completedState,
-            pricesFor = { assetId, _ ->
-                if (assetId == "asset-6") throw HttpException(Response.error<Any>(500, "".toResponseBody()))
+            tickers = { request ->
+                requests.add(request)
+                peak = maxOf(peak, ++active)
                 yield()
-                listOf(Price("2", base))
+                active--
+                MixinResponse<List<Ticker>>().apply {
+                    data = request.assetIds.map { Ticker(it.removePrefix("asset-"), "0") }
+                }
             },
-            clock = { base + 30 * MINUTE },
+            clock = { base + MINUTE },
         )
-        assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertNull(cache.states["asset-6"])
-        assertTrue(cache.assetRows("asset-6").isEmpty())
-        for (meta in metas.dropLast(1)) {
-            assertEquals(base, cache.states[meta.assetId]?.hourlySyncedTo)
-            assertEquals("2", cache.prices[Triple(meta.assetId, GRANULARITY_HOURLY, base)]?.priceUsd)
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
+        assertEquals(4, peak)
+        assertEquals(22, requests.size)
+        assertEquals(listOf(498, 498, 5), cache.bucketQueries.map { it.first })
+        assertTrue(cache.bucketQueries.all { it.second == listOf(base - week, base) })
+        for (time in listOf(base - week, base)) {
+            val batches = requests.filter { it.offset == Instant.ofEpochMilli(time).toString() }
+            assertEquals(List(10) { 100 } + 1, batches.map { it.assetIds.size }.sortedDescending())
+            assertEquals(metas.map { it.assetId }.sorted(), batches.flatMap { it.assetIds }.sorted())
+            for (meta in metas) {
+                val row = cache.prices[Triple(meta.assetId, GRANULARITY_ALL, time)]
+                assertEquals(meta.assetId.removePrefix("asset-"), row?.priceUsd)
+            }
         }
     }
 
     @Test
-    fun http404PersistsWatermarkAndSkipsSubsequentRequest() = runBlocking {
+    fun malformedTickerListsAndNonRateLimitErrorsNeverAdvanceState() = runBlocking {
+        for (case in listOf("null", "short", "long", "http404", "business500")) {
+            val cache = PriceCache()
+            var calls = 0
+            val repo = priceRepository(cache, metas = listOf(btcMeta, btcMeta.copy(assetId = "eth"))) {
+                calls++
+                when (case) {
+                    "http404" -> throw HttpException(Response.error<Any>(404, "".toResponseBody()))
+                    "business500" -> MixinResponse(ResponseError(500, 500, "server error"))
+                    else -> MixinResponse<List<Ticker>>().apply {
+                        data = when (case) {
+                            "short" -> listOf(Ticker("123", "0"))
+                            "long" -> List(3) { Ticker("456", "0") }
+                            else -> null
+                        }
+                    }
+                }
+            }
+            assertFailsWith<IOException>(case) { repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1) }
+            assertEquals(24, calls)
+            assertTrue(cache.prices.isEmpty())
+            assertTrue(cache.states.isEmpty())
+        }
+    }
+
+    @Test
+    fun invalidPricesAreSkippedWithoutShiftingValidEntriesOrInventingHistory() = runBlocking {
         val cache = PriceCache()
-        var requests = 0
-        val repository = createRepository(
-            cache = cache,
-            privacyMetas = listOf(btcMeta),
-            privacyAssets = listOf(btcBalance),
-            privacyDeltas = btcBaseline,
-            privacySyncState = completedState,
-            pricesFor = { _, _ ->
-                requests++
-                throw HttpException(Response.error<Any>(404, "".toResponseBody()))
-            },
-            clock = { base + 30 * MINUTE },
-        )
-        assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(base, cache.states[btcMeta.assetId]?.hourlySyncedTo)
-        assertTrue(cache.assetRows(btcMeta.assetId).isEmpty())
-        assertFalse(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(1, requests)
+        val metas = listOf("zero", "negative", "invalid", "valid", "fallback").map { btcMeta.copy(assetId = it) }
+        val repo = priceRepository(cache, metas) { request ->
+            val quotes = listOf("0", "-1", "invalid", "1.25", if (request.bucket == base) "0" else "9")
+            MixinResponse<List<Ticker>>().apply { data = quotes.map { Ticker(it, "0") } }
+        }
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        for (meta in metas) assertEquals(base, cache.states[meta.assetId]?.hourlySyncedTo)
+        for (meta in metas.take(3)) assertTrue(cache.assetRows(meta.assetId).isEmpty())
+        assertEquals(List(24) { "1.25" }, cache.assetRows("valid").map { it.priceUsd })
+        assertEquals("123", cache.prices[Triple("fallback", GRANULARITY_HOURLY, base)]?.priceUsd)
+        assertFalse(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+    }
+
+    @Test
+    fun failedBucketPreservesOldRowsAndStateWhileOtherAssetsFinishAndRetryOnlyFillsTheGap() = runBlocking {
+        val cache = PriceCache()
+        val old = AssetPriceHistory("btc", GRANULARITY_HOURLY, base - 30 * hour, "7")
+        val gap = base - 8 * hour
+        val previous = AssetPriceSyncState("btc", gap - hour, 0L, 0L, 0L)
+        cache.put(old)
+        cache.put(AssetPriceHistory("btc", GRANULARITY_DAILY, base - 12 * hour, "8"))
+        cache.put(AssetPriceHistory("eth", GRANULARITY_DAILY, gap, "42"))
+        cache.states["btc"] = previous
+        val requests = mutableListOf<TickersRequest>()
+        var fail = true
+        val repo = priceRepository(cache, listOf(btcMeta, btcMeta.copy(assetId = "eth"))) {
+            requests.add(it)
+            if (fail && it.bucket == gap) throw HttpException(Response.error<Any>(500, "".toResponseBody()))
+            it.reply("10")
+        }
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        assertEquals(previous, cache.states["btc"])
+        assertTrue(old in cache.assetRows("btc"))
+        assertEquals((0..8).map { base - it * hour }, requests.filter { "btc" in it.assetIds }.map { it.bucket }.sortedDescending())
+        assertEquals(15, requests.count { it.assetIds == listOf("eth") })
+        assertEquals(8, requests.count { it.assetIds == listOf("btc", "eth") })
+        assertEquals(9, cache.assetRows("btc").count { it.granularity == GRANULARITY_HOURLY })
+        assertNull(cache.prices[Triple("btc", GRANULARITY_HOURLY, base - 12 * hour)])
+        assertNull(cache.prices[Triple("btc", GRANULARITY_HOURLY, gap)])
+        assertEquals(base, cache.states["eth"]?.hourlySyncedTo)
+        assertEquals("42", cache.prices[Triple("eth", GRANULARITY_HOURLY, gap)]?.priceUsd)
+        requests.clear()
+        assertFailsWith<IOException> { repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1) }
+        assertEquals(listOf(TickersRequest(listOf("btc"), Instant.ofEpochMilli(gap).toString())), requests)
+        requests.clear()
+        fail = false
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        assertEquals(listOf(gap), requests.map { it.bucket })
+        assertEquals(base, cache.states["btc"]?.hourlySyncedTo)
+        assertFalse(old in cache.assetRows("btc"))
+        assertEquals("10", cache.prices[Triple("btc", GRANULARITY_HOURLY, gap)]?.priceUsd)
+    }
+
+    @Test
+    fun rateLimitRetriesAreBoundedForBothHttpAndBusinessErrors() = runBlocking {
+        for (http in listOf(true, false)) {
+            for (recover in listOf(true, false)) {
+                val cache = PriceCache()
+                val delays = mutableListOf<Long>()
+                var attempts = 0
+                val repo = priceRepository(cache, retryDelay = { delays.add(it) }) {
+                    attempts++
+                    if (attempts == 4 && recover) {
+                        it.reply()
+                    } else if (http) {
+                        throw HttpException(Response.error<Any>(429, "".toResponseBody()))
+                    } else {
+                        MixinResponse(ResponseError(429, 429, "rate limited"))
+                    }
+                }
+                if (recover) {
+                    assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
+                    assertEquals(base, cache.states["btc"]?.allSyncedTo)
+                } else {
+                    assertFailsWith<IOException> { repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL) }
+                    assertTrue(cache.states.isEmpty())
+                }
+                assertEquals(4, attempts)
+                assertEquals(listOf(1000L, 2000L, 4000L), delays)
+            }
+        }
+    }
+
+    @Test
+    fun cancellationPropagatesWithoutCompletingTheWindow() = runBlocking {
+        val cache = PriceCache()
+        val repo = priceRepository(cache) { throw CancellationException("stop") }
+        assertFailsWith<CancellationException> { repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1) }
+        assertTrue(cache.states.isEmpty())
+        assertTrue(cache.prices.isEmpty())
+    }
+
+    @Test
+    fun roomResetsOnlyOldPricesAndExactStateKeysBeforeReadingOrSyncing() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, WalletDatabase::class.java)
+            .setDriver(AndroidSQLiteDriver()).allowMainThreadQueries().build()
+        try {
+            val dao = db.assetPriceHistoryDao()
+            val history = db.privacyBalanceHistoryDao()
+            history.insertListSuspend(btcBaseline)
+            history.upsertSyncState(completedState)
+            val output = WalletOutput("out", "btc", "tx", 1L, "2", "addr", "", "", "unspent", "", "")
+            db.walletOutputDao().insertSuspend(output)
+            val preserved = listOf(
+                "assetXpriceXsyncXstate:btc",
+                "asset_price_sync_state",
+                "Asset_price_sync_state:btc",
+                "other:asset_price_sync_state:btc",
+                "privacy_balance_marker",
+                "unrelated",
+            ).map { Property(it, "keep", "old") }
+            for (property in preserved) dao.upsertProperty(property)
+            val versionKey = "asset_price_cache_version"
+            val old = AssetPriceHistory("btc", GRANULARITY_HOURLY, base, "999")
+            val state = AssetPriceSyncState("btc", base, 0L, 0L, 0L)
+            val requests = mutableListOf<Long>()
+            val repo = createRepository(
+                priceDao = dao,
+                privacyMetas = listOf(btcMeta),
+                privacyDeltas = btcBaseline,
+                privacySyncState = completedState,
+                tickers = {
+                    requests.add(it.bucket)
+                    it.reply("10")
+                },
+                clock = { base + MINUTE },
+            )
+
+            dao.saveSyncResult("btc", upsertItems = listOf(old), syncState = state)
+            assertTrue(repo.privacySparkline(userId).isEmpty())
+            assertEquals("2", dao.priceCacheVersion(versionKey))
+            assertTrue(dao.pricesAtBuckets(listOf("btc"), listOf(base)).isEmpty())
+            assertTrue(dao.syncStates(listOf("btc")).isEmpty())
+
+            dao.upsertProperty(Property(versionKey, "1", "old"))
+            dao.saveSyncResult("btc", upsertItems = listOf(old, old.copy(granularity = GRANULARITY_ALL)), syncState = state)
+            dao.upsertProperty(Property("asset_price_sync_state:eth", "legacy", "old"))
+            assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+            assertEquals(24, requests.size)
+            assertEquals("2", dao.priceCacheVersion(versionKey))
+            assertTrue(dao.findPropertiesByKeys(listOf("asset_price_sync_state:eth")).isEmpty())
+            val fresh = old.copy(priceUsd = "10")
+            assertEquals(listOf(fresh), dao.pricesAtBuckets(listOf("btc"), listOf(base)))
+            assertEquals(listOf(-1L), dao.insertIgnoreListSuspend(listOf(old)))
+            assertTrue(dao.hasPrices("btc", GRANULARITY_HOURLY))
+
+            dao.upsertProperty(Property(versionKey, "1", "old"))
+            List(8) {
+                async {
+                    dao.ensurePriceCacheVersion()
+                    val row = fresh.copy(assetId = "asset-$it")
+                    dao.insertSuspend(row)
+                }
+            }.awaitAll()
+            val ids = List(8) { "asset-$it" }
+            assertEquals(ids.toSet(), dao.pricesAtBuckets(ids, listOf(base)).map { it.assetId }.toSet())
+            assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+            assertFalse(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+            assertEquals(listOf(state), dao.syncStates(listOf("btc")))
+            assertEquals(listOf(fresh), dao.pricesAtBuckets(listOf("btc"), listOf(base)))
+            assertEquals(preserved.toSet(), dao.findPropertiesByKeys(preserved.map { it.key }).toSet())
+            assertEquals(completedState, history.getSyncState(userId))
+            assertEquals(btcBaseline, history.allDeltas())
+            assertEquals(output, db.walletOutputDao().outputByOutpoint("tx", 1L, "btc"))
+        } finally {
+            db.close()
+        }
     }
 
     @Test
@@ -779,7 +1027,7 @@ class WalletBalanceCalculatorTest {
         val laterStart = lastWeek - 10 * week
         val earlierStart = lastWeek - 20 * week
         val cache = PriceCache()
-        val requests = mutableListOf<String>()
+        val requests = mutableListOf<Long>()
         var deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", laterStart, "1"))
 
         fun buildRepo() = createRepository(
@@ -787,25 +1035,45 @@ class WalletBalanceCalculatorTest {
             privacyMetas = listOf(btcMeta),
             privacyDeltas = deltas,
             privacySyncState = completedState,
-            pricesFor = { _, type ->
-                requests.add(type)
-                listOf(Price("50", earlierStart), Price("100", laterStart))
+            tickers = {
+                requests.add(it.bucket)
+                it.reply(when {
+                    it.bucket < laterStart -> "50"
+                    it.bucket == laterStart -> "0"
+                    else -> "100"
+                })
             },
             clock = { now },
         )
 
         assertTrue(buildRepo().syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
-        assertEquals(listOf("ALL"), requests)
+        assertEquals(11, requests.size)
         assertEquals(laterStart, cache.states["btc"]?.allSyncedFrom)
         assertNull(cache.prices[Triple("btc", GRANULARITY_ALL, earlierStart)])
+        assertNull(cache.prices[Triple("btc", GRANULARITY_ALL, laterStart)])
+        requests.clear()
+        cache.bucketQueries.clear()
 
         // Same week, but windowStart moves earlier: must backfill instead of skipping.
         deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", earlierStart, "1"))
         assertTrue(buildRepo().syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
-        assertEquals(listOf("ALL", "ALL"), requests)
+        val earlierBuckets = (0..9).map { earlierStart + it * week }
+        assertEquals(earlierBuckets, requests.sorted())
+        assertEquals(earlierBuckets, cache.bucketQueries.single().second)
         assertEquals(earlierStart, cache.states["btc"]?.allSyncedFrom)
         assertEquals("50", cache.prices[Triple("btc", GRANULARITY_ALL, earlierStart)]?.priceUsd)
         assertFalse(buildRepo().syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
+    }
+
+    @Test
+    fun shortAllMissingOnlyTheStartMarkerSkipsEmptyBucketQueries() = runBlocking {
+        val cache = PriceCache()
+        cache.states["btc"] = AssetPriceSyncState("btc", 0L, 0L, 0L, 0L, allSyncedTo = base)
+        val repo = priceRepository(cache) { error("Unexpected request $it") }
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
+        assertTrue(cache.bucketQueries.isEmpty())
+        assertEquals(base, cache.states["btc"]?.allSyncedFrom)
+        assertFalse(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
     }
 
     @Test
@@ -944,14 +1212,16 @@ class WalletBalanceCalculatorTest {
         )
     }
 
-    private fun hourlyQuotes(now: Long): List<Price> {
-        val start = now - 400 * day
-        return (0..((now - start) / hour)).map { index -> Price("100", start + index * hour) }
+    private val TickersRequest.bucket: Long get() = Instant.parse(offset).toEpochMilli()
+
+    private fun TickersRequest.reply(price: String = "100") = MixinResponse<List<Ticker>>().apply {
+        data = assetIds.map { Ticker(price, "0") }
     }
 
     private class PriceCache {
         val prices = mutableMapOf<Triple<String, Int, Long>, AssetPriceHistory>()
         val states = mutableMapOf<String, AssetPriceSyncState>()
+        val bucketQueries = mutableListOf<Pair<Int, List<Long>>>()
 
         fun rows(granularity: Int) = prices.values.filter { it.granularity == granularity }.sortedBy { it.bucketAt }
 
@@ -962,6 +1232,21 @@ class WalletBalanceCalculatorTest {
         }
     }
 
+    private fun priceRepository(
+        cache: PriceCache,
+        metas: List<PrivacyAssetMeta> = listOf(btcMeta),
+        retryDelay: suspend (Long) -> Unit = { error("Unexpected delay $it") },
+        tickers: suspend (TickersRequest) -> MixinResponse<List<Ticker>>,
+    ) = createRepository(
+        cache = cache,
+        privacyMetas = metas,
+        privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", base, "2")),
+        privacySyncState = completedState,
+        tickers = tickers,
+        retryDelay = retryDelay,
+        clock = { base + MINUTE },
+    )
+
     private fun createRepository(
         cache: PriceCache = PriceCache(),
         privacyMetas: List<PrivacyAssetMeta> = emptyList(),
@@ -970,12 +1255,28 @@ class WalletBalanceCalculatorTest {
         privacySyncState: PrivacyBalanceSyncState? = null,
         unspentOutputs: List<OutputAmount>? = null,
         latestOutputSequence: Long? = if (unspentOutputs != null) 1L else null,
-        pricesFor: suspend (String, String) -> List<Price>? = { id, type -> error("Unexpected $type price request for $id") },
+        priceDao: AssetPriceHistoryDao? = null,
+        tickers: suspend (TickersRequest) -> MixinResponse<List<Ticker>> = { error("Unexpected request $it") },
+        retryDelay: suspend (Long) -> Unit = { error("Unexpected delay $it") },
         clock: () -> Long,
     ) = WalletBalanceHistoryRepository(
-        assetPriceHistoryDao = stub { method, args ->
+        assetPriceHistoryDao = priceDao ?: stub { method, args ->
             @Suppress("UNCHECKED_CAST")
             when (method) {
+                "ensurePriceCacheVersion" -> Unit
+                "pricesAtBuckets" -> {
+                    val ids = args[0] as List<String>
+                    val buckets = args[1] as List<Long>
+                    assertTrue(buckets.isNotEmpty())
+                    assertTrue(ids.size + buckets.size <= 500)
+                    cache.bucketQueries.add(ids.size to buckets)
+                    cache.prices.values.filter { it.assetId in ids && it.bucketAt in buckets }
+                }
+                "hasPrices" -> cache.prices.values.any { it.assetId == args[0] && it.granularity == args[1] }
+                "insertIgnoreListSuspend" -> (args[0] as List<AssetPriceHistory>).map { row ->
+                    val old = cache.prices.putIfAbsent(Triple(row.assetId, row.granularity, row.bucketAt), row)
+                    if (old == null) 1L else -1L
+                }
                 "syncStates" -> (args[0] as List<String>).mapNotNull(cache.states::get)
                 "pricesSince" -> {
                     val ids = args[0] as List<String>
@@ -1024,25 +1325,13 @@ class WalletBalanceCalculatorTest {
                 else -> error("Unexpected outputDao call: $method")
             }
         },
-        routeService = stub { method, args ->
-            check(method == "priceHistory")
-            val id = args[0] as String
-            val type = args[1] as String
-            val fetch: suspend () -> MixinResponse<HistoryPrice> = {
-                try {
-                    val prices = pricesFor(id, type)
-                    if (prices == null) {
-                        MixinResponse(ResponseError(404, 404, "Not found"))
-                    } else {
-                        MixinResponse<HistoryPrice>().apply { data = HistoryPrice(id, type, prices, "") }
-                    }
-                } catch (e: IOException) {
-                    MixinResponse(e)
-                }
-            }
+        tokenService = stub { method, args ->
+            check(method == "tickers")
+            val fetch: suspend () -> MixinResponse<List<Ticker>> = { tickers(args[0] as TickersRequest) }
             @Suppress("UNCHECKED_CAST")
-            fetch.startCoroutineUninterceptedOrReturn(args.last() as Continuation<MixinResponse<HistoryPrice>>)
+            fetch.startCoroutineUninterceptedOrReturn(args.last() as Continuation<MixinResponse<List<Ticker>>>)
         },
+        retryDelay = retryDelay,
         clock = clock,
     )
 

@@ -11,12 +11,12 @@ import java.math.BigDecimal
 import java.math.BigDecimal.ZERO
 import java.math.RoundingMode
 
-enum class BalanceHistoryRange(val label: String, val priceHistoryType: String, val granularity: Int) {
-    D1("1D", "1D", GRANULARITY_HOURLY),
-    W1("1W", "1W", GRANULARITY_HOUR_6),
-    M1("1M", "1M", GRANULARITY_DAILY),
-    Y1("1Y", "1Y", GRANULARITY_WEEKLY),
-    ALL("ALL", "ALL", GRANULARITY_ALL),
+enum class BalanceHistoryRange(val label: String, val granularity: Int) {
+    D1("1D", GRANULARITY_HOURLY),
+    W1("1W", GRANULARITY_HOUR_6),
+    M1("1M", GRANULARITY_DAILY),
+    Y1("1Y", GRANULARITY_WEEKLY),
+    ALL("ALL", GRANULARITY_ALL),
 }
 
 enum class BalanceChartMode {
