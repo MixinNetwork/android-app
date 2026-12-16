@@ -59,7 +59,6 @@ private val ExtremumLabelHeight = 24.dp
 private val ExtremumDotOuterRadius = 5.dp
 private val ExtremumDotInnerRadius = 3.dp
 private val ExtremumLabelGap = 2.dp
-private val PnlAxisWidth = 38.dp
 private const val TIME_TICK_COUNT = 5
 private const val SCRUB_LONG_PRESS_TIMEOUT_MS = 250L
 
@@ -72,7 +71,7 @@ private fun Modifier.chartScrubbing(
     hapticFeedback: HapticFeedback,
     indexAt: (x: Float, width: Float, count: Int) -> Int,
     onIndexChange: (Int) -> Unit,
-): Modifier = pointerInput(pointCount) {
+): Modifier = pointerInput(pointCount, indexAt) {
     if (pointCount < 2) return@pointerInput
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -131,7 +130,7 @@ private fun lineIndexAt(x: Float, width: Float, count: Int): Int =
 private fun scrubLabelStyle() = TextStyle(
     color = MixinAppTheme.colors.textAssist,
     fontSize = 12.sp,
-    fontWeight = FontWeight.Medium,
+    fontWeight = FontWeight.Normal,
     platformStyle = PlatformTextStyle(includeFontPadding = false),
 )
 
@@ -275,15 +274,10 @@ internal fun WalletPnlBarChart(
     val fallColor = quoteColor(false)
     val ringColor = MixinAppTheme.colors.background
     val gridColor = MixinAppTheme.colors.borderColor.copy(alpha = 0.35f)
-    val zeroColor = MixinAppTheme.colors.textPrimary
+    val zeroColor = MixinAppTheme.colors.borderColor
     val axisStyle = TextStyle(
         color = MixinAppTheme.colors.textAssist,
-        fontSize = 8.sp,
-        platformStyle = PlatformTextStyle(includeFontPadding = false),
-    )
-    val zeroAxisStyle = TextStyle(
-        color = MixinAppTheme.colors.textPrimary,
-        fontSize = 8.sp,
+        fontSize = 10.sp,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
     )
     val scrubLineColor = MixinAppTheme.colors.textRemarks
@@ -291,12 +285,18 @@ internal fun WalletPnlBarChart(
     val labelStyle = scrubLabelStyle()
     val hapticFeedback = LocalHapticFeedback.current
     val step = remember(values) { nicePnlAxisStep(values.maxOfOrNull { abs(it) } ?: 0f) }
-    val ticks = remember(step) { listOf(2 * step, step, 0f, -step, -2 * step) }
-    val axisWidthPx = with(LocalDensity.current) { PnlAxisWidth.toPx() }
+    val ticks = remember(step, textMeasurer, axisStyle) {
+        listOf(2 * step, step, 0f, -step, -2 * step).map { tick ->
+            tick to textMeasurer.measure(formatPnlAxisLabel(tick, step), axisStyle)
+        }
+    }
+    val maxLabelWidthPx = ticks.maxOf { (_, layout) -> layout.size.width }
+    val labelPaddingPx = with(LocalDensity.current) { 6.dp.toPx() }
+    val axisWidthPx = maxLabelWidthPx + labelPaddingPx
     val indexAt = remember(axisWidthPx) {
         { x: Float, width: Float, count: Int ->
-            val plotWidth = width - axisWidthPx
-            if (plotWidth <= 0f) 0 else floor(x / plotWidth * count).toInt().coerceIn(0, count - 1)
+            val plotWidth = (width - axisWidthPx).coerceAtLeast(1f)
+            floor(x / plotWidth * count).toInt().coerceIn(0, count - 1)
         }
     }
     val currentOnHighlightChange by rememberUpdatedState(onHighlightChange)
@@ -309,9 +309,8 @@ internal fun WalletPnlBarChart(
         val zeroY = top + halfHeight
         fun y(value: Float) = zeroY - value / (2 * step) * halfHeight
 
-        val labelPadding = 6.dp.toPx()
         val gridStrokeWidth = 0.6.dp.toPx()
-        ticks.forEach { tick ->
+        ticks.forEach { (tick, layout) ->
             val tickY = y(tick)
             val isZero = tick == 0f
             drawLine(
@@ -320,11 +319,7 @@ internal fun WalletPnlBarChart(
                 end = Offset(plotWidth, tickY),
                 strokeWidth = gridStrokeWidth,
             )
-            val layout = textMeasurer.measure(
-                formatPnlAxisLabel(tick, step),
-                if (isZero) zeroAxisStyle else axisStyle,
-            )
-            val labelLeft = plotWidth + labelPadding
+            val labelLeft = (size.width - layout.size.width).coerceAtLeast(0f)
             val labelTop = (tickY - layout.size.height / 2f).coerceIn(
                 (top - 6.dp.toPx()).coerceAtLeast(0f),
                 (size.height - layout.size.height).coerceAtLeast(0f),
@@ -414,12 +409,25 @@ internal fun nicePnlAxisStep(maxAbs: Float): Float {
 }
 
 internal fun formatPnlAxisLabel(value: Float, step: Float): String {
-    if (!value.isFinite() || abs(value) < 1e-6f) return "0"
     val decimals = when {
+        step >= 10f -> 0
         step < 0.001f -> 4
         step < 0.01f -> 3
         else -> 2
     }
-    val scaled = BigDecimal.valueOf(value.toDouble()).setScale(decimals, RoundingMode.HALF_UP)
-    return if (scaled.signum() == 0) "0" else scaled.toPlainString()
+    val amount = if (value.isFinite()) value.toBigDecimal() else BigDecimal.ZERO
+    val thousand = BigDecimal.valueOf(1_000L)
+    if (amount.abs() < thousand) {
+        val rounded = amount.setScale(decimals, RoundingMode.HALF_UP)
+        if (decimals > 0 || rounded.abs() < thousand) return rounded.toPlainString()
+    }
+
+    val suffixes = "KMB"
+    var unit = 0
+    var compact = amount.movePointLeft(3).setScale(1, RoundingMode.HALF_UP)
+    while (compact.abs() >= thousand && unit < suffixes.lastIndex) {
+        unit++
+        compact = amount.movePointLeft(3 * (unit + 1)).setScale(1, RoundingMode.HALF_UP)
+    }
+    return compact.stripTrailingZeros().toPlainString() + suffixes[unit]
 }

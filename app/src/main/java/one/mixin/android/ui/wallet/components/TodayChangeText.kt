@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +23,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -40,12 +42,16 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 private val BalanceChangeTextStyle = TextStyle(
+    lineHeight = 16.sp,
     platformStyle = PlatformTextStyle(includeFontPadding = false),
     lineHeightStyle = LineHeightStyle(
         alignment = LineHeightStyle.Alignment.Center,
         trim = LineHeightStyle.Trim.None,
     ),
 )
+
+@Composable
+private fun balanceChangeRowHeight() = with(LocalDensity.current) { BalanceChangeTextStyle.lineHeight.toDp() + 4.dp }
 
 internal fun normalizeFiatDisplayChange(
     changeUsd: BigDecimal,
@@ -73,12 +79,11 @@ fun TodayChangeText(
     val isRising = displayFiatChange.signum() >= 0
     val changeColor = quoteColor(isRising)
     val sign = if (isRising) "+" else "-"
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.height(balanceChangeRowHeight()), verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = "$sign${Fiats.getSymbol()}${displayFiatChange.abs().numberFormat2()} (${percentage.abs().numberFormat2()}%)",
             color = changeColor,
             fontSize = 12.sp,
-            lineHeight = 14.sp,
             fontWeight = FontWeight.Normal,
             style = BalanceChangeTextStyle,
             maxLines = 1,
@@ -111,13 +116,13 @@ internal fun BalanceChangeLabel(text: String, underline: Boolean, onClick: (() -
     } else {
         Modifier
     }
-    val paddedModifier = clickableModifier.padding(vertical = 2.dp)
+    val paddedModifier = clickableModifier.height(balanceChangeRowHeight()).padding(vertical = 2.dp)
     val labelModifier = if (underline) {
         paddedModifier.drawBehind {
             val layout = textLayoutResult?.takeIf { it.lineCount > 0 }
             val left = layout?.getLineLeft(0) ?: 0f
             val right = layout?.getLineRight(0) ?: size.width
-            val y = (layout?.getLineBottom(0) ?: size.height) + 0.5.dp.toPx()
+            val y = (layout?.getLineBottom(0) ?: size.height) - 0.5.dp.toPx()
             val strokeWidth = 1.dp.toPx()
             val dashWidth = 2.dp.toPx()
             val targetGap = 2.dp.toPx()
@@ -141,7 +146,6 @@ internal fun BalanceChangeLabel(text: String, underline: Boolean, onClick: (() -
         text = text,
         color = labelColor,
         fontSize = 12.sp,
-        lineHeight = 14.sp,
         style = BalanceChangeTextStyle,
         maxLines = 1,
         modifier = labelModifier,
