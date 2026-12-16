@@ -9,7 +9,7 @@ import one.mixin.android.R
 import one.mixin.android.ui.common.PinInputBottomSheetDialogFragment
 import one.mixin.android.ui.common.biometric.BiometricInfo
 
-private suspend fun NshActivity.confirm(summary: String) {
+internal suspend fun NshActivity.confirm(summary: String) {
     val accepted = suspendCancellableCoroutine { continuation ->
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.signature_request)
@@ -23,11 +23,9 @@ private suspend fun NshActivity.confirm(summary: String) {
     if (!accepted) fail("USER_REJECTED")
 }
 
-internal suspend fun NshActivity.requestPin(summary: String): String {
-    confirm(summary)
+internal suspend fun NshActivity.requestPin(summary: String, title: String = getString(R.string.signature_request)): String {
     return suspendCancellableCoroutine<String?> { continuation ->
         val manager = supportFragmentManager
-        val title = getString(R.string.signature_request)
         val sheet = PinInputBottomSheetDialogFragment.newInstance(title, BiometricInfo(title, "EIP-712", summary))
             .setOnPinComplete { if (continuation.isActive) continuation.resume(it) }
         val callback = object : FragmentManager.FragmentLifecycleCallbacks() {

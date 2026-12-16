@@ -331,8 +331,9 @@ class ClassicWalletFragment : BaseFragment(R.layout.fragment_privacy_wallet), He
             if (id.isNotEmpty()) {
                 lifecycleScope.launch {
                     val wallet = web3ViewModel.findWalletById(id)
+                    val perps = web3ViewModel.perpsAction(context ?: return@launch, wallet)
                     if (walletId != id || _headBinding == null) return@launch
-                    _headBinding?.sendReceiveView?.enablePerps(perpsAction(requireContext(), wallet))
+                    _headBinding?.sendReceiveView?.enablePerps(perps)
                     _headBinding?.sendReceiveView?.isVisible = wallet?.isWatch() == false
                     _headBinding?.watchLayout?.isVisible = wallet?.isWatch() == true
 

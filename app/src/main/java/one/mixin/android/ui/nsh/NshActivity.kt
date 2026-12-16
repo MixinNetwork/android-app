@@ -18,10 +18,10 @@ import kotlinx.serialization.Serializable
 import one.mixin.android.BuildConfig
 import one.mixin.android.R
 import one.mixin.android.db.web3.vo.WalletItem
-import one.mixin.android.db.web3.vo.isClassic
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.toast
 import one.mixin.android.repository.Web3Repository
+import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.web.WebActivity
 import timber.log.Timber
 
@@ -32,8 +32,8 @@ internal enum class NshModule(val bundle: String) {
     Perps("nsh-perps"),
 }
 
-internal fun perpsAction(context: Context, wallet: WalletItem?): (() -> Unit)? {
-    if (wallet?.isClassic() != true) return null
+internal suspend fun Web3ViewModel.perpsAction(context: Context, wallet: WalletItem?): (() -> Unit)? {
+    wallet?.signableEvmAddress { id, chain -> getAddressesByChainId(id, chain)?.destination } ?: return null
     return { NshActivity.show(context, NshModule.Perps) }
 }
 

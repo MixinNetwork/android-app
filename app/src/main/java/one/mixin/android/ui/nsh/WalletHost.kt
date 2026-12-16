@@ -15,9 +15,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import one.mixin.android.Constants
-import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.db.web3.vo.isClassic
+import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
 import one.mixin.android.ui.home.web3.trade.SwapActivity
@@ -41,7 +41,12 @@ internal class WalletRequest<T>(private val walletRef: String, private val param
 @Serializable
 private class SwapRequest(val output: String)
 
-internal data class Owner(val user: String, val wallet: String, val address: String, val index: Int, val name: String)
+internal data class Owner(val user: String, val wallet: String, val address: String, val name: String)
+
+internal suspend fun WalletItem.signableEvmAddress(lookup: suspend (String, String) -> String?): String? {
+    if (!isClassic() && !(isImported() && hasLocalPrivateKey)) return null
+    return lookup(id, Constants.ChainId.ETHEREUM_CHAIN_ID)?.takeIf { it.matches(evmAddress) && it != ZERO_ADDRESS }
+}
 
 internal class WalletHost(
     private val activity: NshActivity,
@@ -102,18 +107,15 @@ internal class WalletHost(
 
     private suspend fun resolve(): Owner? {
         val user = Session.getAccountId() ?: return null
-        val selected = Web3Signer.currentWalletIdSnapshot()
-        val active = selected.takeIf { it.isNotBlank() }?.let { repository.findWalletById(it) }
-        if (active != null) resolveWallet(user, active)?.let { return it }
-        return eligible(user).firstOrNull()
+        val wallet = repository.findWalletById(Web3Signer.currentWalletIdSnapshot()) ?: return null
+        return resolveWallet(user, wallet)
     }
 
     private suspend fun resolveWallet(user: String, wallet: WalletItem): Owner? {
-        if (!wallet.isClassic()) return null
-        val address = repository.getAddressesByChainId(wallet.id, Constants.ChainId.ETHEREUM_CHAIN_ID) ?: return null
-        if (!address.destination.matches(evmAddress) || address.destination == ZERO_ADDRESS) return null
-        val index = CryptoWalletHelper.extractIndexFromPaths(listOf(address.path)) ?: 0
-        return Owner(user, wallet.id, address.destination, index, wallet.name)
+        val address = wallet.signableEvmAddress { id, chain ->
+            repository.getAddressesByChainId(id, chain)?.destination
+        } ?: return null
+        return Owner(user, wallet.id, address, wallet.name)
     }
 
     private suspend fun eligible(user: String) =

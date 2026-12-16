@@ -589,8 +589,9 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
 
     private suspend fun refreshWalletHomeMetadata(id: String) {
         val wallet = web3ViewModel.findWalletById(id)
+        val perps = web3ViewModel.perpsAction(context ?: return, wallet)
         if (id != walletId || _headBinding == null) return
-        walletHomeCallbacks.perpsAction = perpsAction(requireContext(), wallet)
+        walletHomeCallbacks.perpsAction = perps
         _headBinding?.sendReceiveView?.enablePerps(walletHomeCallbacks.perpsAction)
         isWatchWallet = wallet?.isWatch() == true
         importKeyAction = wallet?.let { walletHomeImportKeyAction(it.category, it.hasLocalPrivateKey) }

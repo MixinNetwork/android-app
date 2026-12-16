@@ -38,6 +38,22 @@ class WalletSigningTest {
         Json.decodeFromString<TypedData>(json).prepare(address)
 
     @Test
+    fun approvalsSignInOrderAndExcludeWithdrawals() {
+        val fee = typed("ApproveBuilderFee", "maxFeeRate:string builder:address nonce:uint64",
+            """"maxFeeRate":"0.1%","builder":"$agent","nonce":$now""")
+        fun batch(vararg requests: String) = ApprovalRequest(requests.map { Json.decodeFromString<TypedData>(it) }).prepare(owner)
+        val actions = batch(approval, fee)
+        val key = Numeric.toBytesPadded(BigInteger.ONE, 32)
+        listOf(approval, fee).forEachIndexed { index, json ->
+            val signature = actions[index].sign(key)
+            assertEquals(owner, "0x" + Keys.getAddress(Sign.signedMessageHashToKey(prepare(json).digest, signature)))
+        }
+        assertThrows(IllegalArgumentException::class.java) { batch(approval, withdraw) }
+        assertThrows(IllegalArgumentException::class.java) { batch(approval, approval) }
+        assertThrows(IllegalArgumentException::class.java) { batch(approval, fee.replace("Testnet", "Mainnet")) }
+    }
+
+    @Test
     fun sdkDigestsAndRecoveredSigner() {
         val fee = typed("ApproveBuilderFee", "maxFeeRate:string builder:address nonce:uint64",
             """"maxFeeRate":"0.01%","builder":"$agent","nonce":$now""")

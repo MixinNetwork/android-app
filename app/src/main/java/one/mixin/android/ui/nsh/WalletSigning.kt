@@ -3,10 +3,10 @@ package one.mixin.android.ui.nsh
 import androidx.activity.viewModels
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import one.mixin.android.Constants
 import one.mixin.android.ui.common.BottomSheetViewModel
 import one.mixin.android.web3.hashEip712Message
@@ -19,6 +19,21 @@ private val signingJson = Json { prettyPrint = true }
 
 @Serializable
 internal class SignRequest(val typedData: TypedData)
+
+@Serializable
+internal class ApprovalRequest(val typedData: List<TypedData>) {
+    fun prepare(address: String): List<WalletSignature> {
+        require(typedData.size in 1..2 && typedData.distinctBy { it.primaryType }.size == typedData.size)
+        val network = typedData.map { it.message["hyperliquidChain"]?.jsonPrimitive?.content }.distinct().singleOrNull()
+        require(network == "Mainnet" || network == "Testnet")
+        return typedData.map {
+            require(it.domain["name"]?.jsonPrimitive?.content == "HyperliquidSignTransaction")
+            require(it.domain["chainId"]?.jsonPrimitive?.content == "421614")
+            require(it.primaryType == "HyperliquidTransaction:ApproveAgent" || it.primaryType == "HyperliquidTransaction:ApproveBuilderFee")
+            it.prepare(address)
+        }
+    }
+}
 
 @Serializable
 internal class TypedData(
@@ -54,23 +69,33 @@ internal class WalletSignature(private val address: String, json: String) {
 
 internal fun WalletHost.installSigning(activity: NshActivity) {
     val model by activity.viewModels<BottomSheetViewModel>()
-    handle<SignRequest>("wallet.signTypedData") { request, session ->
-        withTimeoutOrNull(85_000) {
-            val owner = session.owner
-            val action = withContext(Dispatchers.Default) { request.typedData.prepare(owner.address) }
-            session.checkCurrent()
-            val pin = activity.requestPin(action.summary)
-            session.checkCurrent()
-            val secret = model.getTipPrivateKey(activity, pin, Constants.ChainId.ETHEREUM_CHAIN_ID, owner.index)
-            try {
-                session.checkCurrent()
-                val sig = withContext(Dispatchers.Default) { action.sign(secret) }
-                mapOf(
-                    "r" to Numeric.toHexString(sig.r), "s" to Numeric.toHexString(sig.s), "v" to sig.v.single().toInt(),
-                )
-            } finally {
-                secret.fill(0)
+    suspend fun sign(session: WalletHost.WalletSession, actions: List<WalletSignature>, pin: String): List<Map<String, Any>> {
+        session.checkSelected()
+        val secret = model.getWeb3Priv(activity, pin, Constants.ChainId.ETHEREUM_CHAIN_ID)
+        try {
+            session.checkSelected()
+            return withContext(Dispatchers.Default) {
+                actions.map { action ->
+                    val sig = action.sign(secret)
+                    mapOf("r" to Numeric.toHexString(sig.r), "s" to Numeric.toHexString(sig.s), "v" to sig.v.single().toInt())
+                }
             }
-        } ?: fail("USER_REJECTED")
+        } finally {
+            secret.fill(0)
+        }
+    }
+
+    handle<SignRequest>("wallet.signTypedData") { request, session ->
+        val action = withContext(Dispatchers.Default) { request.typedData.prepare(session.owner.address) }
+        session.checkSelected()
+        activity.confirm(action.summary)
+        sign(session, listOf(action), activity.requestPin(action.summary)).single()
+    }
+    handle<ApprovalRequest>("wallet.signTypedDataBatch") { request, session ->
+        val address = session.owner.address
+        val actions = withContext(Dispatchers.Default) { request.prepare(address) }
+        session.checkSelected()
+        val title = "Hyperliquid · ${address.take(6)}…${address.takeLast(4)}"
+        sign(session, actions, activity.requestPin(address, title))
     }
 }
