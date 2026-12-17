@@ -25,7 +25,7 @@ import one.mixin.android.db.insertAndNotifyConversation
 import one.mixin.android.event.CallEvent
 import one.mixin.android.event.SenderKeyChange
 import one.mixin.android.extension.base64Encode
-import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.getDeviceId
 import one.mixin.android.extension.getSerializableExtraCompat
 import one.mixin.android.extension.mainThread
@@ -133,7 +133,7 @@ class GroupCallService : CallService() {
 
         if (callState.isNotIdle() && callState.conversationId != cid) return
 
-        val krakenDataString = String(blazeMessageData.data.decodeBase64())
+        val krakenDataString = String(blazeMessageData.data.decodeBase64UrlOrStd())
         if (krakenDataString == PUBLISH_PLACEHOLDER) {
             val trackId = if (callState.isGroupCall()) callState.trackId else null
             if (!trackId.isNullOrEmpty()) {
@@ -209,7 +209,7 @@ class GroupCallService : CallService() {
                     )
                 val bm = createKrakenMessage(blazeMessageParam)
                 val data = getBlazeMessageData(bm) ?: return@createOffer
-                val krakenData = gson.fromJson(String(data.data.decodeBase64()), KrakenData::class.java)
+                val krakenData = gson.fromJson(String(data.data.decodeBase64UrlOrStd()), KrakenData::class.java)
                 subscribe(krakenData, conversationId)
             },
             frameKey = key,
@@ -270,7 +270,7 @@ class GroupCallService : CallService() {
         val bm = createKrakenMessage(blazeMessageParam)
         Timber.d("$TAG_CALL subscribe track id: $trackId")
         val bmData = getBlazeMessageData(bm) ?: return
-        val krakenData = gson.fromJson(String(bmData.data.decodeBase64()), KrakenData::class.java)
+        val krakenData = gson.fromJson(String(bmData.data.decodeBase64UrlOrStd()), KrakenData::class.java)
         answer(krakenData, conversationId)
     }
 
@@ -392,7 +392,7 @@ class GroupCallService : CallService() {
                 val bmData = getBlazeMessageData(bm) ?: return
 
                 @Suppress("UNUSED_VARIABLE")
-                val krakenData = gson.fromJson(String(bmData.data.decodeBase64()), KrakenData::class.java)
+                val krakenData = gson.fromJson(String(bmData.data.decodeBase64UrlOrStd()), KrakenData::class.java)
             }
             return
         }
@@ -580,7 +580,7 @@ class GroupCallService : CallService() {
             val bmData = getBlazeMessageData(bm) ?: return
 
             @Suppress("UNUSED_VARIABLE")
-            val krakenData = gson.fromJson(String(bmData.data.decodeBase64()), KrakenData::class.java)
+            val krakenData = gson.fromJson(String(bmData.data.decodeBase64UrlOrStd()), KrakenData::class.java)
         } else {
             Timber.w("$TAG_CALL try send kraken decline message but inviter is null, conversationId: $cid")
         }
@@ -707,7 +707,7 @@ class GroupCallService : CallService() {
                         )
                     val bm = createKrakenMessage(blazeMessageParam)
                     val data = getBlazeMessageData(bm) ?: return@createOffer
-                    val krakenData = gson.fromJson(String(data.data.decodeBase64()), KrakenData::class.java)
+                    val krakenData = gson.fromJson(String(data.data.decodeBase64UrlOrStd()), KrakenData::class.java)
                     subscribe(krakenData, conversationId)
                 },
                 doWhenSetFailure = {

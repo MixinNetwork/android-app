@@ -439,7 +439,7 @@ class VerificationFragment : PinCodeFragment(R.layout.fragment_verification) {
             VerificationRequest(
                 requireArguments().getString(ARGS_PHONE_NUM),
                 when {
-                    from == FROM_DELETE_ACCOUNT -> VerificationPurpose.DEACTIVATED.name
+                    from == FROM_DELETE_ACCOUNT -> VerificationPurpose.DEACTIVATION.name
                     from == FROM_VERIFY_MOBILE_REMINDER -> VerificationPurpose.NONE.name
                     isChangePhoneFlow() -> VerificationPurpose.PHONE.name
                     else -> VerificationPurpose.SESSION.name

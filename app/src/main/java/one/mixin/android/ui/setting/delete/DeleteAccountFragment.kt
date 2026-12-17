@@ -179,7 +179,7 @@ class DeleteAccountFragment : BaseFragment(R.layout.fragment_delete_account) {
         val verificationRequest =
             VerificationRequest(
                 phone,
-                VerificationPurpose.DEACTIVATED.name,
+                VerificationPurpose.DEACTIVATION.name,
             )
         if (captchaResponse != null) {
             if (captchaResponse.first.isG()) {

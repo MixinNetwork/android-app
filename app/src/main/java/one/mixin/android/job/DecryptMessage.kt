@@ -31,9 +31,10 @@ import one.mixin.android.extension.autoDownload
 import one.mixin.android.extension.autoDownloadDocument
 import one.mixin.android.extension.autoDownloadPhoto
 import one.mixin.android.extension.autoDownloadVideo
-import one.mixin.android.extension.base64Encode
+import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.findLastUrl
 import one.mixin.android.extension.getDeviceId
@@ -248,7 +249,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 data.conversationId,
                 data.userId,
                 data.category,
-                String(Base64.decode(data.data)),
+                String(data.data.decodeBase64UrlOrStd()),
                 data.createdAt,
                 data.status,
             )
@@ -272,7 +273,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 data.conversationId,
                 data.userId,
                 data.category,
-                String(Base64.decode(data.data)),
+                String(data.data.decodeBase64UrlOrStd()),
                 data.createdAt,
                 data.status,
             )
@@ -322,34 +323,34 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
 
     private fun processSystemMessage(data: BlazeMessageData) {
         if (data.category == MessageCategory.SYSTEM_CONVERSATION.name) {
-            val json = Base64.decode(data.data)
+            val json = data.data.decodeBase64UrlOrStd()
             val systemMessage = gson.fromJson(String(json), SystemConversationMessagePayload::class.java)
             if (systemMessage.action != SystemConversationAction.UPDATE.name) {
                 syncConversation(data)
             }
             processSystemConversationMessage(data, systemMessage)
         } else if (data.category == MessageCategory.SYSTEM_USER.name) {
-            val json = Base64.decode(data.data)
+            val json = data.data.decodeBase64UrlOrStd()
             val systemMessage = gson.fromJson(String(json), SystemUserMessagePayload::class.java)
             processSystemUserMessage(systemMessage)
         } else if (data.category == MessageCategory.SYSTEM_CIRCLE.name) {
-            val json = Base64.decode(data.data)
+            val json = data.data.decodeBase64UrlOrStd()
             val systemMessage = gson.fromJson(String(json), SystemCircleMessagePayload::class.java)
             processSystemCircleMessage(data, systemMessage)
         } else if (data.category == MessageCategory.SYSTEM_ACCOUNT_SNAPSHOT.name) {
-            val json = Base64.decode(data.data)
+            val json = data.data.decodeBase64UrlOrStd()
             val systemSnapshot = gson.fromJson(String(json), Snapshot::class.java)
             processSystemSnapshotMessage(data, systemSnapshot)
         } else if (data.category == MessageCategory.SYSTEM_SAFE_SNAPSHOT.name) {
-            val json = Base64.decode(data.data)
+            val json = data.data.decodeBase64UrlOrStd()
             val systemSnapshot = gson.fromJson(String(json), SafeSnapshot::class.java)
             processSystemSafeSnapshotMessage(data, systemSnapshot)
         } else if (data.category == MessageCategory.SYSTEM_SAFE_INSCRIPTION.name) {
-            val json = Base64.decode(data.data)
+            val json = data.data.decodeBase64UrlOrStd()
             val systemSnapshot = gson.fromJson(String(json), SafeSnapshot::class.java)
             processSystemSafeInscriptionMessage(data, systemSnapshot)
         } else if (data.category == MessageCategory.SYSTEM_SESSION.name) {
-            val json = Base64.decode(data.data)
+            val json = data.data.decodeBase64UrlOrStd()
             val systemSession = gson.fromJson(String(json), SystemSessionMessagePayload::class.java)
             processSystemSessionMessage(systemSession)
         }
@@ -363,7 +364,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
 
     private fun processPinMessage(data: BlazeMessageData) {
         if (data.category == MessageCategory.MESSAGE_PIN.name) {
-            val decoded = Base64.decode(data.data)
+            val decoded = data.data.decodeBase64UrlOrStd()
             val transferPinData = gson.fromJson(String(decoded), PinMessagePayload::class.java)
             if (transferPinData.action == PinAction.PIN.name) {
                 transferPinData.messageIds.forEachIndexed { index, messageId ->
@@ -439,7 +440,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
 
     private fun processRecallMessage(data: BlazeMessageData) {
         if (data.category == MessageCategory.MESSAGE_RECALL.name) {
-            val decoded = Base64.decode(data.data)
+            val decoded = data.data.decodeBase64UrlOrStd()
             val transferRecallData = gson.fromJson(String(decoded), RecallMessagePayload::class.java)
             // If the message is still in the cache but is called, insert the message table in advance
             pendingMessagesDao.findMessageById(transferRecallData.messageId)?.let {
@@ -491,7 +492,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
 
     private fun processPlainMessage(data: BlazeMessageData) {
         if (data.category == MessageCategory.PLAIN_JSON.name) {
-            val json = Base64.decode(data.data)
+            val json = data.data.decodeBase64UrlOrStd()
             val plainData = gson.fromJson(String(json), PlainJsonMessagePayload::class.java)
             if (plainData.action == PlainDataAction.RESEND_KEY.name) {
                 if (signalProtocol.containsUserSession(data.userId)) {
@@ -926,7 +927,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                     if (data.category.startsWith("ENCRYPTED_")) {
                         plainText
                     } else {
-                        String(Base64.decode(plainText))
+                        String(plainText.decodeBase64UrlOrStd())
                     }
                 val mediaData = gson.fromJson(decoded, StickerMessagePayload::class.java)
                 val sticker = stickerDao.getStickerByUnique(mediaData.stickerId)
@@ -952,7 +953,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                     if (data.category.startsWith("ENCRYPTED_")) {
                         plainText
                     } else {
-                        String(Base64.decode(plainText))
+                        String(plainText.decodeBase64UrlOrStd())
                     }
                 val contactData = gson.fromJson(decoded, ContactMessagePayload::class.java)
                 val user = syncUser(contactData.userId)
@@ -984,7 +985,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                     if (data.category.startsWith("ENCRYPTED")) {
                         plainText
                     } else {
-                        String(Base64.decode(plainText))
+                        String(plainText.decodeBase64UrlOrStd())
                     }
                 val liveData = gson.fromJson(plain, LiveMessagePayload::class.java)
                 if (liveData.width <= 0 || liveData.height <= 0) {
@@ -1012,7 +1013,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 val plain =
                     if (data.category == MessageCategory.PLAIN_TRANSCRIPT.name) {
                         String(
-                            Base64.decode(plainText),
+                            plainText.decodeBase64UrlOrStd(),
                         )
                     } else {
                         plainText
@@ -1399,7 +1400,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             data.userId = data.representativeId
         }
         try {
-            val decryptedContent = encryptedProtocol.decryptMessage(keyPair, UUID.fromString(sessionId).toByteArray(), data.data.decodeBase64())
+            val decryptedContent = encryptedProtocol.decryptMessage(keyPair, UUID.fromString(sessionId).toByteArray(), data.data.decodeBase64UrlOrStd())
             val plaintext = String(decryptedContent)
             try {
                 processDecryptSuccess(data, plaintext)
@@ -1659,7 +1660,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             return
         }
         val plainText = gson.toJson(PlainJsonMessagePayload(PlainDataAction.RESEND_MESSAGES.name, messages.reversed()))
-        val bm = createParamBlazeMessage(createPlainJsonParam(conversationId, userId, plainText.base64Encode(), sessionId))
+        val bm = createParamBlazeMessage(createPlainJsonParam(conversationId, userId, plainText.base64RawURLEncode(), sessionId))
         jobManager.addJobInBackground(SendPlaintextJob(bm))
         ratchetSenderKeyDao.delete(conversationId, SignalProtocolAddress(userId, sessionId.getDeviceId()).toString())
     }
@@ -1702,7 +1703,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         return if (data.category.startsWith("ENCRYPTED")) {
             plainText
         } else {
-            String(Base64.decode(plainText))
+            String(plainText.decodeBase64UrlOrStd())
         }
     }
 
@@ -1712,8 +1713,10 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
     ) =
         if (isPlain) {
             try {
-                String(Base64.decode(plainText))
+                String(plainText.decodeBase64UrlOrStd())
             } catch (e: IOException) {
+                plainText
+            } catch (e: IllegalArgumentException) {
                 plainText
             }
         } else {

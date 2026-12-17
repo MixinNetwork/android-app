@@ -62,7 +62,7 @@ internal constructor(
     ): MixinResponse<VerificationResponse> =
         landingAccountRepository.deactiveVerification(
             id,
-            DeactivateVerificationRequest(VerificationPurpose.DEACTIVATED.name, code),
+            DeactivateVerificationRequest(VerificationPurpose.DEACTIVATION.name, code),
         )
 
     suspend fun anonymousRequest(
