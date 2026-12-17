@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.extension
 
 import android.annotation.SuppressLint
@@ -9,6 +11,7 @@ import android.app.NotificationManager.BUBBLE_PREFERENCE_NONE
 import android.app.PendingIntent
 import android.app.UiModeManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentResolver
@@ -17,11 +20,13 @@ import android.content.Context.ACTIVITY_SERVICE
 import android.content.ContextWrapper
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.database.Cursor
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Point
 import android.graphics.Rect
@@ -40,6 +45,7 @@ import android.os.VibrationEffect.EFFECT_HEAVY_CLICK
 import android.os.VibrationEffect.EFFECT_TICK
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.os.PersistableBundle
 import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
 import android.provider.Browser
@@ -57,8 +63,6 @@ import androidx.annotation.ColorInt
 import androidx.annotation.RequiresApi
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.ui.platform.LocalDensity
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -70,17 +74,21 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailabilityLight
 import com.google.android.gms.common.GooglePlayServicesUtil
-import com.google.firebase.installations.FirebaseInstallations
 import one.mixin.android.BuildConfig
 import one.mixin.android.Constants
+import one.mixin.android.Constants.DEVICE_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.db.web3.vo.Web3Chain
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.receiver.ShareBroadcastReceiver
+import one.mixin.android.session.Session
 import one.mixin.android.ui.call.CallActivity
 import one.mixin.android.util.Attachment
 import one.mixin.android.util.RomUtil
@@ -88,8 +96,8 @@ import one.mixin.android.util.RomPermissionUtil
 import one.mixin.android.util.XiaomiUtilities
 import one.mixin.android.util.blurhash.BlurHashEncoder
 import one.mixin.android.util.getChainName
-import one.mixin.android.util.video.MediaController
 import one.mixin.android.util.video.VideoEditedInfo
+import one.mixin.android.util.video.VideoTranscodeProfileFactory
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.absolutePath
@@ -108,7 +116,6 @@ import java.util.concurrent.Future
 import kotlin.compareTo
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 private val uiHandler = Handler(Looper.getMainLooper())
 
@@ -139,6 +146,13 @@ fun Context.booleanFromAttribute(attribute: Int): Boolean {
 
 fun Context.isScreenWideColorGamut(): Boolean {
     return runCatching { resources.configuration.isScreenWideColorGamut }.getOrDefault(false)
+}
+
+fun android.view.Window.enableWideColorGamutIfSupported() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    if (!context.isScreenWideColorGamut()) return
+    if (colorMode == ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT) return
+    colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
 }
 
 inline val Context.layoutInflater: android.view.LayoutInflater
@@ -482,12 +496,18 @@ fun Context.getUriForFile(file: File): Uri {
     return FileProvider.getUriForFile(this, authority, file)
 }
 
+fun Context.isCompactMessageWindow(): Boolean = isCompactWindow() && !isActivityEmbedded()
+
+fun Context.messageAreaWidth(): Int = if (isCompactMessageWindow()) realSize().x else contentWidth()
+
 fun Context.maxItemWidth(): Int {
-    return realSize().x * 4 / 5
+    if (isCompactMessageWindow()) return realSize().x * 4 / 5
+    return min(contentWidth() * 4 / 5, 600.dp)
 }
 
 fun Context.maxCardWidth(): Int {
-    return min(340.dp ,max(240.dp, realSize().x * 3 / 4))
+    if (isCompactMessageWindow()) return min(340.dp, max(240.dp, realSize().x * 3 / 4))
+    return min(contentWidth() * 4 / 5, min(340.dp, max(240.dp, contentWidth() * 3 / 4)))
 }
 
 // fragment
@@ -776,59 +796,47 @@ fun Context.getAttachment(
     return null
 }
 
-private val maxVideoSize by lazy {
-    1280.0f
-}
-
 fun getVideoModel(uri: Uri): VideoEditedInfo? {
+    var retriever: MediaMetadataRetriever? = null
+    var image: Bitmap? = null
     try {
         @Suppress("DEPRECATION")
         val path = uri.getFilePath() ?: return null
-        val m =
+        retriever =
             MediaMetadataRetriever().apply {
                 setDataSource(path)
             }
         val fileName = File(path).name
-        val rotation = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: "0"
-        val image = m.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+        val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: "0"
+        image = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
         val mediaWith = image.width
         val mediaHeight = image.height
-        val duration = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+        val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+        val originalBitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0
         val thumbnail = BlurHashEncoder.encode(image)
-        val scale = if (mediaWith > mediaHeight) maxVideoSize / mediaWith else maxVideoSize / mediaHeight
-        val resultWidth = ((mediaWith * scale / 2).toDouble().roundToInt() * 2)
-        val resultHeight = ((mediaHeight * scale / 2).toDouble().roundToInt() * 2)
-        return if (scale < 1) {
-            val bitrate = MediaController.getBitrate(path, scale)
-            VideoEditedInfo(
-                path,
-                duration,
-                rotation,
-                mediaWith,
-                mediaHeight,
-                resultWidth,
-                resultHeight,
-                thumbnail,
-                fileName,
-                bitrate,
-            )
-        } else {
-            VideoEditedInfo(
-                path,
-                duration,
-                rotation,
-                mediaWith,
-                mediaHeight,
-                mediaWith,
-                mediaHeight,
-                thumbnail,
-                fileName,
-                0,
-                false,
-            )
-        }
+        val profile = VideoTranscodeProfileFactory.create(mediaWith, mediaHeight, originalBitrate)
+        return VideoEditedInfo(
+            path,
+            duration,
+            rotation,
+            mediaWith,
+            mediaHeight,
+            profile.width,
+            profile.height,
+            thumbnail,
+            fileName,
+            profile.bitrate,
+            profile.needsResize(mediaWith, mediaHeight),
+        )
     } catch (e: Exception) {
         Timber.e(e)
+    } finally {
+        image?.recycle()
+        try {
+            retriever?.release()
+        } catch (e: Exception) {
+            Timber.e(e)
+        }
     }
     return null
 }
@@ -858,7 +866,14 @@ fun Fragment.openGalleryFromSticker() {
         .forResult(REQUEST_GALLERY)
 }
 
-fun Context.openUrl(url: String) {
+fun Context.openUrl(
+    url: String,
+    source: String? = null,
+    wallet: String = one.mixin.android.util.analytics.AnalyticsTracker.TradeWallet.MAIN,
+) {
+    if (openCustomerServiceIfMatched(url, source, wallet)) {
+        return
+    }
     var uri = url.toUri()
     if (uri.scheme.isNullOrBlank()) {
         uri = Uri.parse("http://$url")
@@ -894,6 +909,45 @@ fun Context.openUrl(url: String) {
     }
 }
 
+fun Context.openInBrowser(
+    url: String,
+    extraHeaders: Bundle? = null,
+): Boolean {
+    val browserUrl = url.toOpenInBrowserUrlOrNull() ?: return false
+    val uri = browserUrl.toUri()
+
+    try {
+        val customTabsIntent =
+            CustomTabsIntent.Builder()
+                .setDefaultColorSchemeParams(
+                    CustomTabColorSchemeParams.Builder()
+                        .setToolbarColor(ContextCompat.getColor(this, android.R.color.white))
+                        .build(),
+                )
+                .setShowTitle(true)
+                .build()
+        extraHeaders?.let {
+            customTabsIntent.intent.putExtra(Browser.EXTRA_HEADERS, it)
+        }
+        customTabsIntent.launchUrl(this, uri)
+        return true
+    } catch (e: Exception) {
+        Timber.e(e, "OpenInBrowser")
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri)
+                .putExtra(Browser.EXTRA_APPLICATION_ID, packageName)
+            extraHeaders?.let {
+                intent.putExtra(Browser.EXTRA_HEADERS, it)
+            }
+            startActivity(intent)
+            return true
+        } catch (e: Exception) {
+            Timber.e(e, "OpenInBrowser")
+        }
+    }
+    return false
+}
+
 fun Context.openExternalUrl(url: String) {
     try {
         var uri = Uri.parse(url)
@@ -908,6 +962,29 @@ fun Context.openExternalUrl(url: String) {
 }
 
 fun Context.getClipboardManager(): ClipboardManager = requireNotNull(getSystemService())
+
+fun Context.copySensitiveTextToClipboard(content: String, scope: CoroutineScope) {
+    val clipboard = getClipboardManager()
+    val clip = ClipData.newPlainText("", content)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        @Suppress("NewApi")
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+    }
+    clipboard.setPrimaryClip(clip)
+    scope.launch {
+        delay(60_000L)
+        val current = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        if (current == content) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                clipboard.clearPrimaryClip()
+            } else {
+                clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+        }
+    }
+}
 
 fun Window.isNotchScreen(): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1062,12 +1139,6 @@ inline fun supportsNougat(code: () -> Unit) {
     }
 }
 
-inline fun belowOreo(code: () -> Unit) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-        code()
-    }
-}
-
 inline fun <T : Fragment> T.withArgs(argsBuilder: Bundle.() -> Unit): T =
     this.apply { arguments = Bundle().apply(argsBuilder) }
 
@@ -1081,6 +1152,8 @@ fun Fragment.getTipsByAsset(asset: TokenItem) =
     when (asset.assetId) {
         Constants.ChainId.BITCOIN_CHAIN_ID -> getString(R.string.deposit_tip_btc)
         Constants.ChainId.ETHEREUM_CHAIN_ID -> getString(R.string.deposit_tip_eth)
+        Constants.ChainId.PEARL_CHAIN_ID,
+        Constants.ChainId.Litecoin -> getString(R.string.deposit_tip_common, asset.symbol)
         Constants.ChainId.LIGHTNING_NETWORK_CHAIN_ID -> getString(R.string.deposit_tip_lightning)
         Constants.ChainId.EOS_CHAIN_ID,
         Constants.ChainId.SOLANA_CHAIN_ID,
@@ -1091,6 +1164,11 @@ fun Fragment.getTipsByAsset(asset: TokenItem) =
         Constants.ChainId.Optimism,
         Constants.ChainId.Polygon,
         Constants.ChainId.BitShares,
+        Constants.ChainId.Avalanche,
+        Constants.ChainId.HyperEVM,
+        Constants.ChainId.XLayer,
+        Constants.ChainId.Robinhood,
+        Constants.ChainId.Arc,
             -> getString(R.string.deposit_tip_chain, asset.symbol, asset.chainName ?: getChainName(asset.chainId, asset.chainName, asset.assetKey ?: ""))
         else -> getString(R.string.deposit_tip_common, asset.symbol)
     }
@@ -1099,6 +1177,8 @@ fun Fragment.getTipsByAsset(asset: Web3TokenItem, chain: Web3Chain?) =
     when (asset.assetId) {
         Constants.ChainId.BITCOIN_CHAIN_ID -> getString(R.string.deposit_tip_btc)
         Constants.ChainId.ETHEREUM_CHAIN_ID -> getString(R.string.deposit_tip_eth)
+        Constants.ChainId.PEARL_CHAIN_ID,
+        Constants.ChainId.Litecoin -> getString(R.string.deposit_tip_common, asset.symbol)
         else -> getString(R.string.deposit_tip_chain, asset.symbol, chain?.name ?: getChainName(asset.chainId, asset.chainName, asset.assetKey))
     }
 
@@ -1230,10 +1310,10 @@ fun Context.openMarket() {
 }
 
 @Suppress("DEPRECATION") // Deprecated for third party Services.
-fun <T> Context.isServiceRunning(service: Class<T>) =
+fun Context.isServiceRunning(vararg services: Class<*>) =
     (getSystemService(ACTIVITY_SERVICE) as ActivityManager)
         .getRunningServices(Integer.MAX_VALUE)
-        .any { it.service.className == service.name }
+        .any { running -> services.any { it.name == running.service.className } }
 
 fun Activity.showPipPermissionNotification(
     targetActivity: Class<*>,
@@ -1265,13 +1345,39 @@ fun Activity.showPipPermissionNotification(
     notificationManager.notify(CallActivity.ID_PIP_PERMISSION, builder.build())
 }
 
+private const val FALLBACK_DEVICE_ID = "fallback_device_id"
+
+@Volatile
+private var fallbackDeviceId: String? = null
+
+// Old builds hashed the all-zero Android ID returned by MIUI, so many devices share this id
+private val sharedZeroDeviceId = UUID.nameUUIDFromBytes("0000000000000000".toByteArray()).toString()
+
+fun isSharedDeviceId(deviceId: String?) = deviceId == sharedZeroDeviceId
+
 @SuppressLint("HardwareIds")
 fun getStringDeviceId(resolver: ContentResolver): String {
-    var deviceId = Settings.Secure.getString(resolver, Settings.Secure.ANDROID_ID)
-    if (deviceId == null || deviceId == "9774d56d682e549c") {
-        deviceId = FirebaseInstallations.getInstance().id.result
+    val androidId = Settings.Secure.getString(resolver, Settings.Secure.ANDROID_ID)
+    // MIUI returns all zeros when the user blocks access to the Android ID
+    if (androidId == null || androidId == "9774d56d682e549c" || androidId.all { it == '0' }) {
+        return getFallbackDeviceId()
     }
-    return UUID.nameUUIDFromBytes(deviceId.toByteArray()).toString()
+    return UUID.nameUUIDFromBytes(androidId.toByteArray()).toString()
+}
+
+@Synchronized
+private fun getFallbackDeviceId(): String {
+    fallbackDeviceId?.let { return it }
+    val context = MixinApplication.appContext
+    val preferences = context.getSharedPreferences("device_identity", Context.MODE_PRIVATE)
+    val deviceId =
+        preferences.getString(FALLBACK_DEVICE_ID, null)
+            // Keep the id of an existing session so MainActivity does not treat it as another device
+            ?: (if (Session.checkToken()) context.defaultSharedPreferences.getString(DEVICE_ID, null)?.takeUnless { isSharedDeviceId(it) } else null)
+            ?: UUID.randomUUID().toString()
+    preferences.putString(FALLBACK_DEVICE_ID, deviceId)
+    fallbackDeviceId = deviceId
+    return deviceId
 }
 
 fun Context.getStringDeviceId(): String {

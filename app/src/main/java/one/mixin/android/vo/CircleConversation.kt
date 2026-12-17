@@ -1,7 +1,7 @@
 package one.mixin.android.vo
 
-import androidx.room.ColumnInfo
-import androidx.room.Entity
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
 import com.google.gson.annotations.Expose
 import com.google.gson.annotations.SerializedName
 
@@ -24,6 +24,7 @@ data class CircleConversation(
     val createdAt: String,
     @Expose
     @ColumnInfo(name = "pin_time")
+    @SerializedName("pinTime")
     val pinTime: String?,
 )
 

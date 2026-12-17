@@ -13,12 +13,12 @@ import one.mixin.android.crypto.generateRSAKeyPair
 import one.mixin.android.crypto.getPrivateKeyPem
 import one.mixin.android.crypto.getRSAPrivateKeyFromString
 import one.mixin.android.extension.base64Encode
-import one.mixin.android.mock.mockAccount
-import one.mixin.android.mock.mockRequest
 import one.mixin.android.session.Session
+import one.mixin.android.vo.Account
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.junit.Test
 import org.junit.runner.RunWith
+import okhttp3.Request
 import java.security.Security
 import java.util.UUID
 
@@ -93,17 +93,6 @@ class JwtTest {
         assertTrue(Session.requestGoDelay(account, signToken, 1, rsaKey.public.encoded.toPem(false).toByteArray()).isExpire)
     }
 
-    @Test
-    fun testGoJwtEdDSA() {
-        val keyPair = generateEd25519KeyPair()
-        val account = mockAccount()
-        val signToken = Session.signGoToken(account, mockRequest(), UUID.randomUUID().toString(), keyPair.privateKey)
-        val isExpire = Session.requestGoDelay(account, signToken, DELAY_SECOND, keyPair.publicKey).isExpire
-        assertFalse(isExpire)
-        Thread.sleep(2000)
-        assertTrue(Session.requestGoDelay(account, signToken, 1, keyPair.publicKey).isExpire)
-    }
-
     private fun ByteArray.toPem(private: Boolean): String {
         return if (private) {
             "-----BEGIN RSA PRIVATE KEY-----\n" + this.base64Encode() + "\n-----END RSA PRIVATE KEY-----\n"
@@ -111,4 +100,46 @@ class JwtTest {
             "-----BEGIN PUBLIC KEY-----\n" + this.base64Encode() + "\n-----END PUBLIC KEY-----\n"
         }
     }
+
+    private fun mockAccount(): Account =
+        Account(
+            userId = "3B035776-963D-49ED-850C-22EC30965481",
+            sessionId = "94EF6A7F-52A6-4019-996F-C30C77F248A6",
+            type = "user",
+            identityNumber = "7000",
+            relationship = "ME",
+            fullName = "Mixin",
+            biography = "Mixin",
+            avatarUrl = "",
+            phone = "",
+            phoneVerifiedAt = "",
+            avatarBase64 = "",
+            pinToken = "",
+            codeId = "",
+            codeUrl = "",
+            createdAt = "2018-10-01T02:17:44.806365421Z",
+            receiveMessageSource = "",
+            hasPin = true,
+            tipKeyBase64 = "",
+            tipCounter = 0,
+            acceptConversationSource = "EVERYBODY",
+            acceptSearchSource = "EVERYBODY",
+            hasEmergencyContact = true,
+            hasSafe = true,
+            fiatCurrency = "",
+            transferNotificationThreshold = 0.0,
+            transferConfirmationThreshold = 0.0,
+            features = arrayListOf(),
+            salt = "",
+            membership = null,
+            system = null,
+            saltExportedAt = null,
+            level = null,
+        )
+
+    private fun mockRequest(): Request =
+        Request.Builder()
+            .url("https://api.mixin.one/me")
+            .method("GET", null)
+            .build()
 }

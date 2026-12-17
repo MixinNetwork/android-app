@@ -1,6 +1,5 @@
 package one.mixin.android.ui.wallet.alert
 
-import PageScaffold
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.ui.home.web3.components.PageScaffold
 import one.mixin.android.ui.wallet.alert.components.AlertGroupItem
 import one.mixin.android.ui.wallet.alert.components.AssetFilter
 import one.mixin.android.ui.wallet.alert.vo.Alert
@@ -55,7 +56,7 @@ fun AllAlertPage(coins: Set<CoinItem>?, openFilter: () -> Unit, pop: () -> Unit,
     }
 
     PageScaffold(
-        title = stringResource(id = R.string.All_Alert),
+        title = stringResource(id = R.string.Price_Alerts),
         verticalScrollable = false,
         pop = pop,
     ) {
@@ -124,14 +125,14 @@ fun AllAlertPage(coins: Set<CoinItem>?, openFilter: () -> Unit, pop: () -> Unit,
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(
                 modifier = Modifier
-                    .padding(horizontal = 14.dp)
+                    .padding(horizontal = 10.dp)
                     .fillMaxSize()
             ) {
-                items(alertGroups.size) { index ->
-                    val group = alertGroups[index]
-                    if (index != 0) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                    }
+                itemsIndexed(
+                    items = alertGroups,
+                    key = { _, group -> group.coinId },
+                    contentType = { _, _ -> "alert_group" },
+                ) { index, group ->
                     AlertGroupItem(group, index == 0, onEdit = onEdit)
                 }
             }

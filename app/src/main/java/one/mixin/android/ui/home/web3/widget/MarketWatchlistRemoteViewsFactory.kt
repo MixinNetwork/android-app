@@ -13,6 +13,7 @@ import one.mixin.android.db.MixinDatabase
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.priceFormat
+import one.mixin.android.session.Session
 import one.mixin.android.ui.wallet.MarketDetailsFragment
 import one.mixin.android.vo.Fiats
 import one.mixin.android.vo.market.MarketItem
@@ -36,7 +37,12 @@ class MarketWatchlistRemoteViewsFactory(
         val sortValue: Int = sharedPreferences.getInt(Constants.Account.PREF_MARKET_ORDER, 0)
         val sort: MarketSort = MarketSort.fromValue(sortValue)
         val limit: Int = 30
-        val database: MixinDatabase = MixinDatabase.getDatabase(context)
+        val identityNumber: String? = Session.getAccount()?.identityNumber?.takeIf { it.isNotBlank() }
+        if (identityNumber == null) {
+            marketItems = emptyList()
+            return
+        }
+        val database: MixinDatabase = MixinDatabase.getDatabase(context, identityNumber)
         marketItems = runCatching {
             runBlocking {
                 database.marketDao().getFavoredWeb3MarketsList(limit, sort.value)

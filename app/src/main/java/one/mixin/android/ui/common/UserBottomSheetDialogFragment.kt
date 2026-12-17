@@ -10,8 +10,8 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.view.View.MeasureSpec
 import android.view.View.GONE
+import android.view.View.MeasureSpec
 import android.view.View.VISIBLE
 import android.view.ViewGroup
 import androidx.core.content.res.ResourcesCompat
@@ -48,6 +48,7 @@ import one.mixin.android.event.BotEvent
 import one.mixin.android.extension.addFragment
 import one.mixin.android.extension.alertDialogBuilder
 import one.mixin.android.extension.defaultSharedPreferences
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.getClipboardManager
 import one.mixin.android.extension.getOtherPath
 import one.mixin.android.extension.getParcelableCompat
@@ -58,7 +59,6 @@ import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.putString
 import one.mixin.android.extension.showConfirmDialog
 import one.mixin.android.extension.toast
-import one.mixin.android.extension.dp
 import one.mixin.android.session.Session
 import one.mixin.android.ui.call.CallActivity
 import one.mixin.android.ui.common.info.MenuStyle
@@ -71,6 +71,7 @@ import one.mixin.android.ui.common.profile.ProfileBottomSheetDialogFragment
 import one.mixin.android.ui.conversation.ConversationActivity
 import one.mixin.android.ui.forward.ForwardActivity
 import one.mixin.android.ui.media.SharedMediaActivity
+import one.mixin.android.ui.media.pager.overlay.AvatarViewerOverlay
 import one.mixin.android.ui.search.SearchMessageFragment
 import one.mixin.android.ui.setting.member.MixinMemberUpgradeBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.AllTransactionsFragment
@@ -80,6 +81,8 @@ import one.mixin.android.ui.wallet.TokenListBottomSheetDialogFragment.Companion.
 import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.util.GsonHelper
+import one.mixin.android.util.analytics.AnalyticsTracker
+import one.mixin.android.util.analytics.ThirdPartyUserIdentity
 import one.mixin.android.util.addPinShortcut
 import one.mixin.android.util.debug.debugLongClick
 import one.mixin.android.util.rxpermission.RxPermissions
@@ -109,6 +112,7 @@ import javax.inject.Inject
 class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment() {
     companion object {
         const val TAG = "UserBottomSheetDialogFragment"
+        private const val ARGS_BOT_ENTRY_SOURCE = "args_bot_entry_source"
 
         @SuppressLint("StaticFieldLeak")
         private var instant: UserBottomSheetDialogFragment? = null
@@ -116,6 +120,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
         fun newInstance(
             user: User,
             conversationId: String? = null,
+            botEntrySource: String? = null,
         ): UserBottomSheetDialogFragment? {
             try {
                 instant?.dismiss()
@@ -130,6 +135,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
                     Bundle().apply {
                         putParcelable(ARGS_USER, user)
                         putString(ARGS_CONVERSATION_ID, conversationId)
+                        botEntrySource?.let { putString(ARGS_BOT_ENTRY_SOURCE, it) }
                     }
             }.apply {
                 instant = this
@@ -143,6 +149,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
     }
 
     private lateinit var user: User
+    private var botEntrySource: String? = null
 
     // bot need conversation id
     private var botConversationId: String? = null
@@ -186,6 +193,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
         super.setupDialog(dialog, style)
         user = requireArguments().getParcelableCompat(ARGS_USER, User::class.java)!!
         botConversationId = requireArguments().getString(ARGS_CONVERSATION_ID)
+        botEntrySource = requireArguments().getString(ARGS_BOT_ENTRY_SOURCE)
         binding.title.rightIv.setOnClickListener { dismiss() }
         renderCollapsedContent(user)
         binding.avatar.setOnClickListener {
@@ -195,8 +203,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
             if (avatar.isNullOrBlank()) {
                 return@setOnClickListener
             }
-            AvatarActivity.show(requireActivity(), avatar, binding.avatar)
-            dismiss()
+            AvatarViewerOverlay.show(requireActivity(), avatar, binding.avatar)
         }
 
         bottomViewModel.findUserById(user.userId).observe(
@@ -248,6 +255,9 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
                 return@setOnClickListener
             }
             context?.let { ctx ->
+                botEntrySource?.takeIf { user.isBot() }?.let { source ->
+                    AnalyticsTracker.trackOpenBotConversation(source, user.identityNumber)
+                }
                 if (MixinApplication.conversationId == null || conversationId != MixinApplication.conversationId) {
                     RxBus.publish(BotCloseEvent())
                     ConversationActivity.showAndClear(ctx, conversationId = null, recipientId = user.userId)
@@ -259,6 +269,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
             forwardContact(user)
         }
         setDetailsTv(binding.detailTv, binding.scrollView, conversationId)
+        binding.detailTv.expandAction = getString(R.string.More).lowercase()
         bottomViewModel.refreshUser(user.userId, true)
         bottomViewModel.loadFavoriteApps(user.userId)
         bottomViewModel.observerFavoriteApps(user.userId).observe(this@UserBottomSheetDialogFragment) { apps ->
@@ -277,7 +288,7 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
                     context?.getClipboardManager()?.setPrimaryClip(
                         ClipData.newPlainText(
                             null,
-                            "mixin://users/${user.userId}",
+                            "mixin://users/${user.userId}\n${ThirdPartyUserIdentity.hashedUserId(user.userId)}",
                         ),
                     )
                 },
@@ -865,6 +876,9 @@ class UserBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragment()
             .observeOn(AndroidSchedulers.mainThread())
             .throttleFirst(1, TimeUnit.SECONDS)
             .autoDispose(stopScope).subscribe {
+                botEntrySource?.takeIf { user.isBot() }?.let { source ->
+                    AnalyticsTracker.trackOpenBotHomePage(source, user.identityNumber)
+                }
                 dismiss()
                 RxBus.publish(BotCloseEvent())
                 WebActivity.show(requireActivity(), app.homeUri, botConversationId, app)
@@ -1139,6 +1153,7 @@ fun showUserBottom(
     user: User,
     conversationId: String? = null,
     sharedMediaCallback: (() -> Unit)? = null,
+    botEntrySource: String? = null,
 ) {
     if (fragmentManager.isStateSaved) return
 
@@ -1146,7 +1161,7 @@ fun showUserBottom(
         NonMessengerUserBottomSheetDialogFragment.newInstance(user, conversationId)
             .showNow(fragmentManager, NonMessengerUserBottomSheetDialogFragment.TAG)
     } else {
-        UserBottomSheetDialogFragment.newInstance(user, conversationId)?.apply {
+        UserBottomSheetDialogFragment.newInstance(user, conversationId, botEntrySource = botEntrySource)?.apply {
             sharedMediaCallback?.let {
                 this.sharedMediaCallback = sharedMediaCallback
             }

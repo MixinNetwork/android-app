@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.web3.details
 
 import android.annotation.SuppressLint
@@ -24,12 +26,12 @@ import one.mixin.android.databinding.FragmentWeb3TransactionsBinding
 import one.mixin.android.databinding.ViewWalletWeb3TokenBottomBinding
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.Web3TransactionItem
+import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.db.web3.vo.isImported
-import one.mixin.android.db.web3.vo.isNativeSolToken
 import one.mixin.android.db.web3.vo.isWatch
 import one.mixin.android.db.web3.vo.solLamportToAmount
 import one.mixin.android.db.web3.vo.toWeb3Wallet
-import one.mixin.android.extension.buildAmountSymbol
+import one.mixin.android.extension.buildBalanceAmountSymbol
 import one.mixin.android.extension.colorAttr
 import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.dp
@@ -43,7 +45,7 @@ import one.mixin.android.extension.numberFormat
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.priceFormat
-import one.mixin.android.extension.screenHeight
+import one.mixin.android.extension.windowHeight
 import one.mixin.android.extension.setQuoteText
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.extension.toast
@@ -56,6 +58,7 @@ import one.mixin.android.tip.Tip
 import one.mixin.android.ui.address.TransferDestinationInputFragment
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.PendingTransactionRefreshHelper
+import one.mixin.android.ui.home.reminder.RecoveryReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.market.Market
 import one.mixin.android.ui.home.web3.StakeAccountSummary
 import one.mixin.android.ui.home.web3.Web3ViewModel
@@ -67,6 +70,7 @@ import one.mixin.android.ui.wallet.AllWeb3TransactionsFragment
 import one.mixin.android.ui.wallet.ImportKeyBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.MarketDetailsFragment.Companion.ARGS_ASSET_ID
 import one.mixin.android.ui.wallet.MarketDetailsFragment.Companion.ARGS_MARKET
+import one.mixin.android.ui.wallet.MarketDetailsFragment.Companion.ARGS_MARKET_SOURCE
 import one.mixin.android.ui.wallet.Web3FilterParams
 import one.mixin.android.ui.wallet.Web3FilterParams.Companion.FILTER_GOOD_AND_SPAM
 import one.mixin.android.ui.wallet.adapter.OnSnapshotListener
@@ -78,6 +82,7 @@ import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.Fiats
 import one.mixin.android.vo.WalletCategory
 import one.mixin.android.vo.market.MarketItem
+import one.mixin.android.web3.isNativeSolAsset
 import one.mixin.android.widget.BottomSheet
 import one.mixin.android.widget.DebugClickListener
 import java.math.BigDecimal
@@ -131,7 +136,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
             val wallet = web3ViewModel.findWalletById(token.walletId)
             binding.sendReceiveView.isVisible = wallet?.isWatch() != true
             binding.empty.isVisible = wallet?.isWatch() == true
-            if (token.isNativeSolToken() && wallet != null && (wallet.category == WalletCategory.CLASSIC.value || (wallet.isImported() && wallet.hasLocalPrivateKey))) {
+            if (token.isNativeSolAsset() && wallet != null && (wallet.category == WalletCategory.CLASSIC.value || (wallet.isImported() && wallet.hasLocalPrivateKey))) {
                 binding.stake.root.visibility = View.VISIBLE
                 address?.let { address -> getStakeAccounts(address)}
             } else{
@@ -185,7 +190,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                         )
                     }
                 }
-                if (token.isNativeSolToken()) {
+                if (token.isNativeSolAsset()) {
                     stake.root.visibility = View.VISIBLE
                     lifecycleScope.launch {
                         address?.let { address ->
@@ -194,10 +199,22 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                     }
                 }
                 transactionsRv.listener = this@Web3TransactionsFragment
+                transactionsRv.onTokenClick = { transaction ->
+                    val target = transaction.tokenNavigationTarget()
+                    if (target != null && target.assetId != token.assetId) {
+                        lifecycleScope.launch {
+                            openWeb3AssetTransactions(
+                                web3ViewModel = web3ViewModel,
+                                walletId = token.walletId,
+                                assetId = target.assetId,
+                            )
+                        }
+                    }
+                }
                 bottomCard.post {
                     bottomCard.isVisible = true
                     val remainingHeight =
-                        requireContext().screenHeight() - requireContext().statusBarHeight() - requireContext().navigationBarHeight() - titleView.height - topLl.height - marketRl.height - 70.dp
+                        requireContext().windowHeight() - requireContext().statusBarHeight() - requireContext().navigationBarHeight() - titleView.height - topLl.height - marketRl.height - 70.dp
                     bottomRl.updateLayoutParams {
                         height = remainingHeight
                     }
@@ -217,11 +234,32 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                     lifecycleScope.launch {
                         val chain = web3ViewModel.web3TokenItemById(token.walletId, token.chainId)
                         val wallet = web3ViewModel.findWalletById(token.walletId)
-                        if (wallet?.isImported() == true && !wallet.hasLocalPrivateKey) {
-                            ImportKeyBottomSheetDialogFragment.newInstance(
-                                if (wallet.category == WalletCategory.IMPORTED_MNEMONIC.value) ImportKeyBottomSheetDialogFragment.PopupType.ImportMnemonicPhrase else ImportKeyBottomSheetDialogFragment.PopupType.ImportPrivateKey,
-                                walletId = wallet.id, chainId = token.chainId
-                            ).showNow(parentFragmentManager, ImportKeyBottomSheetDialogFragment.TAG)
+                        if (showImportKeyReminderIfNeeded(wallet?.toWeb3Wallet())) return@launch
+                        if (
+                            showRecoveryReminderForRiskAction {
+                                lifecycleScope.launch {
+                                    val chainResume = web3ViewModel.web3TokenItemById(token.walletId, token.chainId)
+                                    val walletResume = web3ViewModel.findWalletById(token.walletId)
+                                    if (showImportKeyReminderIfNeeded(walletResume?.toWeb3Wallet())) return@launch
+                                    if (chainResume == null) {
+                                        refreshToken(token.chainId)
+                                        toast(R.string.Please_wait_a_bit)
+                                    } else {
+                                        requireView().navigate(
+                                            R.id.action_web3_transactions_to_transfer_destination,
+                                            Bundle().apply {
+                                                address?.let {
+                                                    putString(TransferDestinationInputFragment.ARGS_ADDRESS, it)
+                                                }
+                                                putParcelable(TransferDestinationInputFragment.ARGS_WALLET, walletResume?.toWeb3Wallet())
+                                                putParcelable(TransferDestinationInputFragment.ARGS_WEB3_TOKEN, token)
+                                                putParcelable(TransferDestinationInputFragment.ARGS_CHAIN_TOKEN, chainResume)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
                             return@launch
                         }
                         if (chain == null) {
@@ -245,11 +283,24 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                 sendReceiveView.receive.setOnClickListener {
                     lifecycleScope.launch {
                         val wallet = web3ViewModel.findWalletById(token.walletId)
-                        if (wallet?.isImported() == true && !wallet.hasLocalPrivateKey) {
-                            ImportKeyBottomSheetDialogFragment.newInstance(
-                                if (wallet.category == WalletCategory.IMPORTED_MNEMONIC.value) ImportKeyBottomSheetDialogFragment.PopupType.ImportMnemonicPhrase else ImportKeyBottomSheetDialogFragment.PopupType.ImportPrivateKey,
-                                walletId = wallet.id, chainId = token.chainId
-                            ).showNow(parentFragmentManager, ImportKeyBottomSheetDialogFragment.TAG)
+                        if (showImportKeyReminderIfNeeded(wallet?.toWeb3Wallet())) return@launch
+                        if (
+                            showRecoveryReminderForRiskAction {
+                                lifecycleScope.launch {
+                                    val walletResume = web3ViewModel.findWalletById(token.walletId)
+                                    if (showImportKeyReminderIfNeeded(walletResume?.toWeb3Wallet())) return@launch
+                                    requireView().navigate(
+                                        R.id.action_web3_transactions_to_web3_address,
+                                        Bundle().apply {
+                                            address?.let {
+                                                putString("address", it)
+                                            }
+                                            putParcelable("web3_token", token)
+                                        }
+                                    )
+                                }
+                            }
+                        ) {
                             return@launch
                         }
                         requireView().navigate(
@@ -266,11 +317,24 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                 sendReceiveView.swap.setOnClickListener {
                     lifecycleScope.launch {
                         val wallet = web3ViewModel.findWalletById(token.walletId)
-                        if (wallet?.isImported() == true && !wallet.hasLocalPrivateKey) {
-                            ImportKeyBottomSheetDialogFragment.newInstance(
-                                if (wallet.category == WalletCategory.IMPORTED_MNEMONIC.value) ImportKeyBottomSheetDialogFragment.PopupType.ImportMnemonicPhrase else ImportKeyBottomSheetDialogFragment.PopupType.ImportPrivateKey,
-                                walletId = wallet.id, chainId = token.chainId
-                            ).showNow(parentFragmentManager, ImportKeyBottomSheetDialogFragment.TAG)
+                        if (showImportKeyReminderIfNeeded(wallet?.toWeb3Wallet())) return@launch
+                        if (
+                            showRecoveryReminderForRiskAction {
+                                lifecycleScope.launch {
+                                    val walletResume = web3ViewModel.findWalletById(token.walletId)
+                                    if (showImportKeyReminderIfNeeded(walletResume?.toWeb3Wallet())) return@launch
+                                    AnalyticsTracker.trackTradeStart(TradeWallet.WEB3, TradeSource.ASSET_DETAIL)
+                                    requireView().navigate(
+                                        R.id.action_web3_transactions_to_swap,
+                                        Bundle().apply {
+                                            putString(TradeFragment.ARGS_INPUT, token.assetId)
+                                            putBoolean(TradeFragment.ARGS_IN_MIXIN, false)
+                                            putString(TradeFragment.ARGS_WALLET_ID, token.walletId)
+                                        }
+                                    )
+                                }
+                            }
+                        ) {
                             return@launch
                         }
                         AnalyticsTracker.trackTradeStart(TradeWallet.WEB3, TradeSource.ASSET_DETAIL)
@@ -311,6 +375,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                             Bundle().apply {
                                 putParcelable(ARGS_MARKET, market)
                                 putString(ARGS_ASSET_ID, token.assetId)
+                                putString(ARGS_MARKET_SOURCE, AnalyticsTracker.MarketSource.TOKEN_DETAIL)
                             },
                         )
                     }
@@ -327,7 +392,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
         binding.scrollView.viewTreeObserver.addOnScrollChangedListener(this@Web3TransactionsFragment)
         updateHeader(token)
         lifecycleScope.launch {
-            web3ViewModel.web3Transactions(token.walletId, token.assetId)
+            web3ViewModel.web3Transactions(token.walletId, token.assetId, token.level)
                 .observe(viewLifecycleOwner) { list ->
                 binding.transactionsRv.isVisible = list.isNotEmpty()
                 binding.bottomRl.isVisible = list.isEmpty()
@@ -371,7 +436,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                 context?.openUrl(url)
                 bottomSheet.dismiss()
             }
-            stakeSolTv.isVisible = token.isNativeSolToken() && binding.stake.root.isVisible
+            stakeSolTv.isVisible = token.isNativeSolAsset() && binding.stake.root.isVisible
             stakeSolTv.setOnClickListener {
                 this@Web3TransactionsFragment.navTo(
                     ValidatorsFragment.newInstance().apply {
@@ -396,8 +461,10 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
             
             hide.setText(if (token.hidden == true) R.string.Show else R.string.Hide)
             hide.setOnClickListener {
+                val hidden = token.hidden != true
+                AnalyticsTracker.trackAssetVisibility(hidden, TradeWallet.WEB3, AnalyticsTracker.AssetSource.ASSET_DETAIL)
                 lifecycleScope.launch(Dispatchers.IO) {
-                    web3ViewModel.updateTokenHidden(token.assetId, token.walletId, token.hidden != true)
+                    web3ViewModel.updateTokenHidden(token.assetId, token.walletId, hidden)
                 }
                 bottomSheet.dismiss()
                 mainThreadDelayed({ activity?.onBackPressedDispatcher?.onBackPressed() }, 200)
@@ -423,7 +490,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                     asset.balance.numberFormat()
                 }
             val color = requireContext().colorFromAttribute(R.attr.text_primary)
-            balance.text = buildAmountSymbol(requireContext(), amountText, asset.symbol, color, color)
+            balance.text = buildBalanceAmountSymbol(requireContext(), amountText, asset.symbol, color, color)
             balanceAs.text =
                 try {
                     if (asset.fiat().toFloat() == 0f) {
@@ -438,13 +505,14 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
             avatar.setOnClickListener(
                 object : DebugClickListener() {
                     override fun onDebugClick() {
-                        if (token.chainId != Constants.ChainId.BITCOIN_CHAIN_ID) return
+                        if (token.chainId !in Constants.Web3UtxoChainIds) return
                         val fromAddress: String = address ?: return
                         requireView().navigate(
                             R.id.action_web3_transactions_to_web3_btc_outputs,
                             Bundle().apply {
                                 putString(Web3BtcOutputsFragment.ARGS_WALLET_ID, token.walletId)
                                 putString(Web3BtcOutputsFragment.ARGS_ADDRESS, fromAddress)
+                                putString(Web3BtcOutputsFragment.ARGS_CHAIN_ID, token.chainId)
                             },
                         )
                     }
@@ -518,6 +586,24 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
         jobManager.addJobInBackground(RefreshWeb3TokenJob(null, assetId, address))
     }
 
+    private fun showRecoveryReminderForRiskAction(onContinue: (() -> Unit)? = null): Boolean {
+        return RecoveryReminderBottomSheetDialogFragment.showForRiskAction(parentFragmentManager, onContinue)
+    }
+
+    private fun showImportKeyReminderIfNeeded(wallet: Web3Wallet?): Boolean {
+        if (wallet?.isImported() != true || wallet.hasLocalPrivateKey) return false
+        ImportKeyBottomSheetDialogFragment.newInstance(
+            if (wallet.category == WalletCategory.IMPORTED_MNEMONIC.value) {
+                ImportKeyBottomSheetDialogFragment.PopupType.ImportMnemonicPhrase
+            } else {
+                ImportKeyBottomSheetDialogFragment.PopupType.ImportPrivateKey
+            },
+            walletId = wallet.id,
+            chainId = token.chainId,
+        ).showNow(parentFragmentManager, ImportKeyBottomSheetDialogFragment.TAG)
+        return true
+    }
+
     override fun <T> onNormalItemClick(item: T) {
         item as Web3TransactionItem
         lifecycleScope.launch {
@@ -527,7 +613,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                 putParcelable(ARGS_TOKEN, token)
                 putParcelable(Web3TransactionFragment.ARGS_WALLET, wallet?.toWeb3Wallet())
             }
-            findNavController().navigate(
+            findNavController().navigateToWeb3Transaction(
                 R.id.action_web3_transactions_to_web3_transaction,
                 bundle
             )

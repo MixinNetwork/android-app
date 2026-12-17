@@ -1,5 +1,3 @@
-@file:Suppress("DEPRECATION")
-
 package one.mixin.android.ui.wallet
 
 import android.content.SharedPreferences
@@ -7,17 +5,18 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.ExperimentalPagingApi
-import androidx.paging.LivePagedListBuilder
-import androidx.paging.PagedList
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.map
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.Constants
@@ -29,15 +28,16 @@ import one.mixin.android.RxBus
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.request.RouteTickerRequest
 import one.mixin.android.api.request.web3.WalletRequest
+import one.mixin.android.api.response.CashAccount
 import one.mixin.android.api.response.ExportRequest
 import one.mixin.android.api.response.RouteTickerResponse
+import one.mixin.android.api.response.EarnProduct
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.PinCipher
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.db.web3.vo.Web3Chain
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.Web3TransactionItem
-import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.extension.escapeSql
@@ -47,10 +47,13 @@ import one.mixin.android.job.RefreshTokensJob
 import one.mixin.android.job.RefreshTopAssetsJob
 import one.mixin.android.job.RefreshUserJob
 import one.mixin.android.repository.AccountRepository
+import one.mixin.android.repository.CashRepository
+import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.TokenRepository
 import one.mixin.android.repository.UserRepository
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.tip.TipBody
+import one.mixin.android.tip.wc.SortOrder
 import one.mixin.android.ui.home.web3.widget.MarketSort
 import one.mixin.android.ui.oldwallet.AssetRepository
 import one.mixin.android.util.SINGLE_DB_THREAD
@@ -62,7 +65,6 @@ import one.mixin.android.vo.market.MarketItem
 import one.mixin.android.vo.safe.Output
 import one.mixin.android.vo.safe.SafeSnapshot
 import one.mixin.android.vo.safe.TokenItem
-import one.mixin.android.vo.sumsub.ProfileResponse
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -72,8 +74,10 @@ class WalletViewModel
 internal constructor(
     private val userRepository: UserRepository,
     private val accountRepository: AccountRepository,
+    private val cashRepository: CashRepository,
     private val web3Repository: Web3Repository,
     private val tokenRepository: TokenRepository,
+    private val referralRepository: ReferralRepository,
     private val assetRepository: AssetRepository,
     private val jobManager: MixinJobManager,
     private val pinCipher: PinCipher,
@@ -85,8 +89,19 @@ internal constructor(
     private val _allWalletsFlow = MutableStateFlow<List<WalletItem>>(emptyList())
     val allWalletsFlow: StateFlow<List<WalletItem>> = _allWalletsFlow
 
+    private var loadAllWalletsJob: Job? = null
+    private var searchWalletsJob: Job? = null
+
+    fun loadAllWallets(excludeWalletId: String, chainId: String) {
+        loadAllWalletsJob?.cancel()
+        loadAllWalletsJob = viewModelScope.launch {
+            _allWalletsFlow.value = getWalletsExcluding(excludeWalletId, chainId, "")
+        }
+    }
+
     fun searchWallets(excludeWalletId: String, chainId: String, query: String) {
-        viewModelScope.launch {
+        searchWalletsJob?.cancel()
+        searchWalletsJob = viewModelScope.launch {
             val wallets = getWalletsExcluding(excludeWalletId, chainId, query)
             _walletsFlow.value = wallets
             // Update allWallets only when query is empty (no search)
@@ -103,6 +118,28 @@ internal constructor(
     suspend fun  web3TokenItemById(walletId: String, assetId: String) = web3Repository.web3TokenItemById(walletId, assetId)
 
     fun assetItemsNotHidden(): LiveData<List<TokenItem>> = tokenRepository.assetItemsNotHidden()
+
+    fun walletHomeAssetItemsNotHiddenLimit(limit: Int): LiveData<List<TokenItem>> =
+        tokenRepository.walletHomeAssetItemsNotHiddenLimit(limit)
+
+    fun walletHomeTokenSummary() = tokenRepository.walletHomeTokenSummary()
+
+    fun collectibles() = tokenRepository.collectibles(SortOrder.Recent)
+
+    suspend fun cashAccount(): MixinResponse<CashAccount> =
+        withContext(Dispatchers.IO) {
+            cashRepository.account()
+        }
+
+    suspend fun cachedCashAccount(): CashAccount? =
+        withContext(Dispatchers.IO) {
+            cashRepository.cachedAccount()
+        }
+
+    suspend fun earnAccounts(): MixinResponse<List<EarnProduct>> =
+        withContext(Dispatchers.IO) {
+            cashRepository.earnAccounts()
+        }
 
     suspend fun assetItemsNotHiddenRaw(): List<TokenItem> = withContext(Dispatchers.IO){
         return@withContext tokenRepository.assetItemsNotHiddenRaw()
@@ -123,14 +160,16 @@ internal constructor(
 
     fun snapshotsLimit(id: String) = tokenRepository.snapshotsLimit(id)
 
-    fun findAddressByReceiver(receiver: String, tag: String, chainId: String?) = tokenRepository.findAddressByDestination(receiver, tag, chainId)
+    fun recentSnapshotsLimit() = tokenRepository.recentSnapshotsLimit()
+
+    suspend fun findAddressByReceiver(receiver: String, tag: String, chainId: String?) = tokenRepository.findAddressByDestination(receiver, tag, chainId)
 
     suspend fun snapshotLocal(
         assetId: String,
         snapshotId: String,
     ) = tokenRepository.snapshotLocal(assetId, snapshotId)
 
-    fun assetItem(id: String): LiveData<TokenItem> = tokenRepository.assetItem(id)
+    fun assetItem(id: String): LiveData<TokenItem?> = tokenRepository.assetItem(id)
 
     suspend fun simpleAssetItem(id: String) = tokenRepository.simpleAssetItem(id)
 
@@ -162,30 +201,32 @@ internal constructor(
     fun addresses(id: String) = tokenRepository.addresses(id)
 
     fun allSnapshots(
-        initialLoadKey: Int? = 0,
         filterParams: FilterParams,
-    ): LiveData<PagedList<SnapshotItem>> =
-        LivePagedListBuilder(
-            tokenRepository.allSnapshots(filterParams),
-            PagedList.Config.Builder()
-                .setPrefetchDistance(PAGE_SIZE * 2)
-                .setPageSize(PAGE_SIZE)
-                .setEnablePlaceholders(true)
-                .build(),
-        ).setInitialLoadKey(initialLoadKey).build()
+    ): Flow<PagingData<SnapshotItem>> =
+        Pager(
+            config = PagingConfig(
+                pageSize = PAGE_SIZE,
+                prefetchDistance = PAGE_SIZE * 2,
+                enablePlaceholders = true,
+            ),
+            pagingSourceFactory = { tokenRepository.snapshotsPagingSource(filterParams) }
+        ).flow.map { pagingData ->
+            pagingData.map { tokenRepository.mapSnapshotItem(it) }
+        }
 
     fun allWeb3Transaction(
-        initialLoadKey: Int? = 0,
         filterParams: Web3FilterParams,
-    ): LiveData<PagedList<Web3TransactionItem>> =
-        LivePagedListBuilder(
-            web3Repository.allWeb3Transaction(filterParams),
-            PagedList.Config.Builder()
-                .setPrefetchDistance(PAGE_SIZE * 2)
-                .setPageSize(PAGE_SIZE)
-                .setEnablePlaceholders(true)
-                .build(),
-        ).setInitialLoadKey(initialLoadKey).build()
+    ): Flow<PagingData<Web3TransactionItem>> =
+        Pager(
+            config = PagingConfig(
+                pageSize = PAGE_SIZE,
+                prefetchDistance = PAGE_SIZE * 2,
+                enablePlaceholders = false,
+            ),
+            pagingSourceFactory = { web3Repository.web3TransactionPagingSource(filterParams) }
+        ).flow.map { pagingData ->
+            pagingData.map { web3Repository.mapWeb3Transaction(it, filterParams.walletId) }
+        }
 
     suspend fun allPendingDeposit() = tokenRepository.allPendingDeposit()
 
@@ -194,6 +235,8 @@ internal constructor(
     ) = tokenRepository.pendingDeposits(assetId)
 
     fun getPendingDisplays() = tokenRepository.getPendingDisplays()
+
+    suspend fun getPendingSnapshot(assetId: String) = tokenRepository.getPendingSnapshot(assetId)
 
     suspend fun clearAllPendingDeposits() = tokenRepository.clearAllPendingDeposits()
 
@@ -256,6 +299,8 @@ internal constructor(
 
     fun observeTopAssets() = tokenRepository.observeTopAssets()
 
+    fun topAssetItemsNotHiddenLimit() = tokenRepository.topAssetItemsNotHiddenLimit()
+
     fun getUser(userId: String) = userRepository.getUserById(userId)
 
     suspend fun errorCount() = accountRepository.errorCount()
@@ -290,7 +335,7 @@ internal constructor(
                     .toMutableList()
                     .also {
                         if (it.size >= Constants.RECENT_SEARCH_ASSETS_MAX_COUNT) {
-                            it.dropLast(1)
+                            it.removeAt(it.lastIndex)
                         }
                         it.add(0, assetId)
                     }
@@ -320,11 +365,13 @@ internal constructor(
     suspend fun findSnapshot(snapshotId: String): SnapshotItem? =
         tokenRepository.findSnapshotById(snapshotId)
 
-    suspend fun profile(): MixinResponse<ProfileResponse> = tokenRepository.profile()
+    suspend fun walletHomeBanners() = referralRepository.fetchWalletHomeBanners()
 
     suspend fun fetchSessionsSuspend(ids: List<String>) = userRepository.fetchSessionsSuspend(ids)
 
     suspend fun findBondBotUrl() = userRepository.findOrSyncApp(MIXIN_BOND_USER_ID)
+
+    suspend fun findOrSyncApp(appId: String) = userRepository.findOrSyncApp(appId)
 
     fun utxoItem(asset: String): LiveData<PagingData<UtxoItem>> {
         return tokenRepository.utxoItem(asset)
@@ -332,7 +379,10 @@ internal constructor(
 
     suspend fun removeUtxo(outputId: String) = tokenRepository.removeUtxo(outputId)
 
-    suspend fun refreshUser(userId: String) = userRepository.refreshUser(userId)
+    suspend fun refreshUser(
+        userId: String,
+        quiet: Boolean = false,
+    ) = userRepository.refreshUser(userId, quiet)
 
     suspend fun findLatestOutputSequenceByAsset(asset: String) = tokenRepository.findLatestOutputSequenceByAsset(asset)
 
@@ -399,7 +449,14 @@ internal constructor(
 
     suspend fun findMarketItemByAssetId(assetId: String) = tokenRepository.findMarketItemByAssetId(assetId)
 
-    fun updateMarketFavored(symbol: String, coinId: String, isFavored: Boolean?) = viewModelScope.launch(Dispatchers.IO) { tokenRepository.updateMarketFavored(symbol, coinId, isFavored) }
+    suspend fun updateMarketFavored(
+        symbol: String,
+        coinId: String,
+        isFavored: Boolean?,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            tokenRepository.updateMarketFavored(symbol, coinId, isFavored)
+        }
 
     suspend fun simpleCoinItem(coinId: String) = tokenRepository.simpleCoinItem(coinId)
 
@@ -459,6 +516,8 @@ internal constructor(
     }
 
     suspend fun findWalletById(walletId: String) = web3Repository.findWalletById(walletId)
+
+    suspend fun getClassicWalletId() = web3Repository.getClassicWalletId()
 
     suspend fun getWalletsExcluding(excludeWalletId: String, chainId: String, query: String) = web3Repository.getWalletsExcluding(excludeWalletId, chainId, query)
 

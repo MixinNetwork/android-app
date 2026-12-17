@@ -1,12 +1,8 @@
 package one.mixin.android.pay
 
-import one.mixin.android.Constants
 import one.mixin.android.api.response.AddressResponse
 import one.mixin.android.api.response.PaymentResponse
 import one.mixin.android.api.response.WithdrawalResponse
-import one.mixin.android.extension.stripAmountZero
-import one.mixin.android.vo.AssetPrecision
-import timber.log.Timber
 import java.math.BigDecimal
 
 internal suspend fun parseLightning(
@@ -17,8 +13,9 @@ internal suspend fun parseLightning(
     parseLighting: suspend (String) -> PaymentResponse?
 ): ExternalTransfer? {
     val r = parseLighting(url) ?: return null
-    val assetId = r.asset?.assetId ?:return null
-    val chainId = r.asset?.chainId ?:return null
+    val asset = r.asset ?: return null
+    val assetId = asset.assetId
+    val chainId = asset.chainId
     val destination = r.destination ?: return null
     val addressResponse = validateAddress(assetId, chainId, destination) ?: return null
     

@@ -35,16 +35,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -82,10 +83,13 @@ import one.mixin.android.ui.tip.wc.compose.Loading
 import one.mixin.android.ui.wallet.alert.components.cardBackground
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.ErrorHandler.Companion.handleMixinError
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.vo.route.Order
 import one.mixin.android.vo.route.OrderState
+import one.mixin.android.web3.isNativeSolAsset
 import one.mixin.android.web3.js.Web3Signer
+import one.mixin.android.web3.nativeSolSpendableBalance
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
@@ -94,6 +98,25 @@ import java.time.Instant
 enum class FocusedField { NONE, IN_AMOUNT, OUT_AMOUNT, PRICE }
 
 private const val MAX_DISPLAY_ORDER_COUNT: Int = 10
+
+private fun formatBalanceInput(balance: String?, isWeb3: Boolean): String {
+    val amount = balance?.toBigDecimalOrNull() ?: return ""
+    if (amount <= BigDecimal.ZERO) return ""
+    return if (isWeb3) {
+        amount.stripTrailingZeros().toPlainString()
+    } else {
+        amount.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+    }
+}
+
+private fun formatLimitOrderAmount(value: String, isWeb3: Boolean): String {
+    val amount = value.toBigDecimalOrNull() ?: return value
+    return if (isWeb3) {
+        amount.stripTrailingZeros().toPlainString()
+    } else {
+        amount.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+    }
+}
 
 enum class ExpiryOption(@get:StringRes val labelRes: Int) {
     NEVER(R.string.expiry_never), MIN_10(R.string.expiry_10_min), HOUR_1(R.string.expiry_1_hour), DAY_1(R.string.expiry_1_day), DAY_3(R.string.expiry_3_days), WEEK_1(R.string.expiry_1_week), MONTH_1(R.string.expiry_1_month), YEAR_1(R.string.expiry_1_year);
@@ -119,28 +142,24 @@ fun LimitOrderContent(
     inMixin: Boolean,
     initialAmount: String?,
     lastOrderTime: Long?,
+    reviewing: Boolean,
+    autoFocus: Boolean,
+    onAutoFocusConsumed: () -> Unit = {},
     onSelectToken: (Boolean, SelectTokenType) -> Unit,
     onLimitReview: (SwapToken, SwapToken, CreateLimitOrderResponse) -> Unit,
     onDeposit: (SwapToken) -> Unit,
     onLimitOrderClick: (String) -> Unit,
-    onOrderList: (String, Boolean) -> Unit,
+    onOrderList: (String, Boolean, String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val viewModel = hiltViewModel<SwapViewModel>()
 
-    var inputText by remember { mutableStateOf(initialAmount ?: "") }
-    var outputText by remember { mutableStateOf("") }
-
-    LaunchedEffect(lastOrderTime) {
-        inputText = initialAmount ?: ""
-        outputText = ""
-    }
-
-    var limitPriceText by remember { mutableStateOf("") }
+    var limitPriceText by rememberSaveable { mutableStateOf("") }
     var marketPriceClickTime by remember { mutableStateOf(lastOrderTime) }
     var priceMultiplier by remember { mutableStateOf<Float?>(null) }
+    var isPriceInverted by remember { mutableStateOf(false) }
 
     var isReverse by remember { mutableStateOf(false) }
     val walletId = if (inMixin) Session.getAccountId()!! else Web3Signer.currentWalletId
@@ -153,6 +172,27 @@ fun LimitOrderContent(
     var toToken by remember(from, to, isReverse) {
         mutableStateOf(if (isReverse) from else to)
     }
+    val fromMaxDecimalPlaces = fromToken.tradeInputMaxDecimalPlaces()
+    val toMaxDecimalPlaces = toToken.tradeInputMaxDecimalPlaces()
+
+    var inputText by rememberSaveable {
+        mutableStateOf(limitTradeInputDecimalPlaces(initialAmount ?: "", fromMaxDecimalPlaces))
+    }
+    var outputText by rememberSaveable { mutableStateOf("") }
+
+    var expiryOption by remember { mutableStateOf(ExpiryOption.YEAR_1) }
+
+    LaunchedEffect(lastOrderTime) {
+        expiryOption = ExpiryOption.YEAR_1
+        inputText = limitTradeInputDecimalPlaces(initialAmount ?: "", fromMaxDecimalPlaces)
+        outputText = ""
+    }
+    LaunchedEffect(fromMaxDecimalPlaces) {
+        inputText = limitTradeInputDecimalPlaces(inputText, fromMaxDecimalPlaces)
+    }
+    LaunchedEffect(toMaxDecimalPlaces) {
+        outputText = limitTradeInputDecimalPlaces(outputText, toMaxDecimalPlaces)
+    }
 
     var isButtonEnabled by remember { mutableStateOf(true) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -160,12 +200,6 @@ fun LimitOrderContent(
     var limitOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
     val displayedLimitOrders: List<Order> = remember(limitOrders) {
         limitOrders.take(MAX_DISPLAY_ORDER_COUNT)
-    }
-
-    var expiryOption by remember { mutableStateOf(ExpiryOption.YEAR_1) }
-
-    LaunchedEffect(lastOrderTime) {
-        expiryOption = ExpiryOption.YEAR_1
     }
 
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -193,17 +227,24 @@ fun LimitOrderContent(
 
         if (fromAmount != null && standardPrice != null && fromAmount > BigDecimal.ZERO && standardPrice > BigDecimal.ZERO) {
             val toAmount = fromAmount.multiply(standardPrice).setScale(8, RoundingMode.DOWN)
-            outputText = toAmount.stripTrailingZeros().toPlainString()
+            outputText = limitTradeInputDecimalPlaces(toAmount.stripTrailingZeros().toPlainString(), toMaxDecimalPlaces)
         } else {
             outputText = ""
         }
     }
 
-    val rotation by animateFloatAsState(if (isReverse) 180f else 0f, label = "rotation")
+    val rotation = animateFloatAsState(if (isReverse) 180f else 0f, label = "rotation")
 
     fromToken?.let {
         val fromBalance = viewModel.tokenExtraFlow(it).collectAsStateWithLifecycle(it.balance).value
         val toBalance = toToken?.let { viewModel.tokenExtraFlow(it).collectAsStateWithLifecycle(it.balance).value }
+        val rawFromBalanceValue = fromBalance?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        val availableFromBalanceValue = if (it.isNativeSolAsset()) {
+            nativeSolSpendableBalance(rawFromBalanceValue)
+        } else {
+            rawFromBalanceValue
+        }
+        val availableFromBalance = availableFromBalanceValue.stripTrailingZeros().toPlainString()
         KeyboardAwareBox(modifier = Modifier.fillMaxHeight(), content = { availableHeight ->
             Column(
                 modifier = if (availableHeight != null) {
@@ -240,14 +281,20 @@ fun LimitOrderContent(
                                     .clip(CircleShape)
                                     .background(MixinAppTheme.colors.accent)
                                     .clickable {
+                                        AnalyticsTracker.trackSpotTokensSwitch()
                                         isReverse = !isReverse
-                                        inputText = outputText
+                                        val nextFromMaxDecimalPlaces = toToken.tradeInputMaxDecimalPlaces()
+                                        inputText = limitTradeInputDecimalPlaces(outputText, nextFromMaxDecimalPlaces)
 
                                         val oldPrice = limitPriceText.toBigDecimalOrNull()
                                         if (oldPrice != null && oldPrice > BigDecimal.ZERO) {
-                                            limitPriceText = BigDecimal.ONE.divide(
-                                                oldPrice, 8, RoundingMode.HALF_UP
-                                            ).stripTrailingZeros().toPlainString()
+                                            val nextPriceMaxDecimalPlaces = fromToken.tradeInputMaxDecimalPlaces()
+                                            limitPriceText = limitTradeInputDecimalPlaces(
+                                                BigDecimal.ONE.divide(oldPrice, nextPriceMaxDecimalPlaces, RoundingMode.DOWN)
+                                                    .stripTrailingZeros()
+                                                    .toPlainString(),
+                                                nextPriceMaxDecimalPlaces,
+                                            )
                                         }
 
                                         fromToken?.let { f ->
@@ -263,7 +310,7 @@ fun LimitOrderContent(
                                         }
                                         context.clickVibrate()
                                     }
-                                    .rotate(rotation),
+                                    .graphicsLayer { rotationZ = rotation.value },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -278,7 +325,7 @@ fun LimitOrderContent(
                                 if (it.isFocused) {
                                     focusedField = FocusedField.IN_AMOUNT
                                 }
-                            }, token = fromToken, text = inputText, title = stringResource(id = R.string.swap_send), readOnly = false, selectClick = {
+                            }, token = fromToken, text = inputText, title = stringResource(id = R.string.swap_send), readOnly = false, autoFocus = autoFocus, onAutoFocusConsumed = onAutoFocusConsumed, selectClick = {
                                 keyboardController?.hide()
                                 focusManager.clearFocus()
                                 onSelectToken(isReverse, if (isReverse) SelectTokenType.To else SelectTokenType.From)
@@ -290,24 +337,20 @@ fun LimitOrderContent(
                                     val standardPrice = limitPriceText.toBigDecimalOrNull()
                                     if (fromAmount != null && standardPrice != null && fromAmount > BigDecimal.ZERO && standardPrice > BigDecimal.ZERO) {
                                         val calculatedOutput = fromAmount.multiply(standardPrice).setScale(8, RoundingMode.DOWN)
-                                        outputText = calculatedOutput.stripTrailingZeros().toPlainString()
+                                        outputText = limitTradeInputDecimalPlaces(calculatedOutput.stripTrailingZeros().toPlainString(), toMaxDecimalPlaces)
                                     } else if (fromAmount == null || fromAmount == BigDecimal.ZERO) {
                                         outputText = ""
                                     }
                                 }
-                            }, onDeposit = onDeposit, onMax = {
-                                val balance = fromBalance?.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                                if (balance > BigDecimal.ZERO) {
-                                    inputText = balance.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
-                                } else {
-                                    inputText = ""
-                                }
+                            }, onDeposit = onDeposit, displayBalanceOverride = if (it.isNativeSolAsset()) fromBalance else null, maxDecimalPlaces = fromMaxDecimalPlaces, onMax = {
+                                AnalyticsTracker.trackSpotSendAmountBalance()
+                                inputText = limitTradeInputDecimalPlaces(formatBalanceInput(availableFromBalance, fromToken?.isWeb3 == true), fromMaxDecimalPlaces)
                                 if (inputText.isNotBlank()) {
                                     val fromAmount = inputText.toBigDecimalOrNull()
                                     val standardPrice = limitPriceText.toBigDecimalOrNull()
                                     if (fromAmount != null && standardPrice != null && fromAmount > BigDecimal.ZERO && standardPrice > BigDecimal.ZERO) {
                                         val calculatedOutput = fromAmount.multiply(standardPrice).setScale(8, RoundingMode.DOWN)
-                                        outputText = calculatedOutput.stripTrailingZeros().toPlainString()
+                                        outputText = limitTradeInputDecimalPlaces(calculatedOutput.stripTrailingZeros().toPlainString(), toMaxDecimalPlaces)
                                     } else if (fromAmount == null || fromAmount == BigDecimal.ZERO) {
                                         outputText = ""
                                     }
@@ -338,26 +381,22 @@ fun LimitOrderContent(
                                         val standardPrice = limitPriceText.toBigDecimalOrNull()
                                         if (toAmount != null && standardPrice != null && toAmount > BigDecimal.ZERO && standardPrice > BigDecimal.ZERO) {
                                             val calculatedInput = toAmount.divide(standardPrice, 8, RoundingMode.DOWN)
-                                            inputText = calculatedInput.stripTrailingZeros().toPlainString()
+                                            inputText = limitTradeInputDecimalPlaces(calculatedInput.stripTrailingZeros().toPlainString(), fromMaxDecimalPlaces)
                                         } else if (toAmount == null || toAmount == BigDecimal.ZERO) {
                                             inputText = ""
                                         }
                                     }
                                 },
                                 onDeposit = null,
+                                maxDecimalPlaces = toMaxDecimalPlaces,
                                 onMax = {
-                                    val balance = toBalance?.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                                    if (balance > BigDecimal.ZERO) {
-                                        outputText = balance.setScale(8, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
-                                    } else {
-                                        outputText = ""
-                                    }
+                                    outputText = limitTradeInputDecimalPlaces(formatBalanceInput(toBalance, toToken?.isWeb3 == true), toMaxDecimalPlaces)
                                     if (outputText.isNotBlank()) {
                                         val toAmount = outputText.toBigDecimalOrNull()
                                         val standardPrice = limitPriceText.toBigDecimalOrNull()
                                         if (toAmount != null && standardPrice != null && toAmount > BigDecimal.ZERO && standardPrice > BigDecimal.ZERO) {
                                             val calculatedInput = toAmount.divide(standardPrice, 8, RoundingMode.DOWN)
-                                            inputText = calculatedInput.stripTrailingZeros().toPlainString()
+                                            inputText = limitTradeInputDecimalPlaces(calculatedInput.stripTrailingZeros().toPlainString(), fromMaxDecimalPlaces)
                                         } else if (toAmount == null || toAmount == BigDecimal.ZERO) {
                                             inputText = ""
                                         }
@@ -375,12 +414,20 @@ fun LimitOrderContent(
                                     toToken = toToken,
                                     lastOrderTime = marketPriceClickTime,
                                     priceMultiplier = priceMultiplier,
+                                    isPriceInverted = isPriceInverted,
+                                    onPriceInvertedChange = {
+                                        AnalyticsTracker.trackSpotQuoteDirectionSwitch()
+                                        isPriceInverted = it
+                                    },
                                     onStandardPriceChanged = { limitPriceText = it },
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 ExpirySelector(
                                     expiryOption = expiryOption,
-                                    onExpiryChange = { option -> expiryOption = option }
+                                    onExpiryChange = { option ->
+                                        expiryOption = option
+                                        AnalyticsTracker.trackSpotExpirySelect(option.analyticsMethod())
+                                    }
                                 )
                             }
                         },
@@ -392,16 +439,17 @@ fun LimitOrderContent(
                     Column(modifier = Modifier
                         .wrapContentHeight()
                         .padding(horizontal = 20.dp)
-                        .padding(bottom = 20.dp)) {
+                        .padding(bottom = 16.dp)) {
                         Spacer(modifier = Modifier.height(16.dp))
                         if (availableHeight == null) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
-                        val checkBalance = checkBalance(inputText, fromBalance)
+                        val checkBalance = checkBalance(inputText, availableFromBalance)
                         val isInputValid = inputText.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true
                         val isPriceValid = limitPriceText.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true
                         val isOutputValid = outputText.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true
                         val isEnabled = isInputValid && isPriceValid && isOutputValid && checkBalance == true && toToken != null
+                        val isBusy = isSubmitting || reviewing
                         Button(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -409,7 +457,7 @@ fun LimitOrderContent(
                             onClick = {
                                 keyboardController?.hide()
                                 focusManager.clearFocus()
-                                if (isButtonEnabled && toToken != null) {
+                                if (isButtonEnabled && !isBusy && toToken != null) {
                                     isButtonEnabled = false
                                     isSubmitting = true
                                     keyboardController?.hide()
@@ -426,8 +474,8 @@ fun LimitOrderContent(
                                                 viewModel.getAddressesByChainId(Web3Signer.currentWalletId, toTokenValue.chain.chainId)?.destination
                                             } else null
 
-                                            val scaledAmount = inputText.toBigDecimalOrNull()?.setScale(8, RoundingMode.DOWN)?.stripTrailingZeros()?.toPlainString() ?: inputText
-                                            val scaledExpected = outputText.toBigDecimalOrNull()?.setScale(8, RoundingMode.DOWN)?.stripTrailingZeros()?.toPlainString() ?: outputText
+                                            val scaledAmount = formatLimitOrderAmount(inputText, fromTokenValue.isWeb3)
+                                            val scaledExpected = formatLimitOrderAmount(outputText, toTokenValue.isWeb3)
                                             val request = LimitOrderRequest(
                                                 walletId = walletId,
                                                 assetId = fromTokenValue.assetId,
@@ -453,7 +501,7 @@ fun LimitOrderContent(
                                     }
                                 }
                             },
-                            enabled = isEnabled,
+                            enabled = isEnabled && !isBusy,
                             colors = ButtonDefaults.outlinedButtonColors(
                                 backgroundColor = if (isEnabled) MixinAppTheme.colors.accent else MixinAppTheme.colors.backgroundGrayLight,
                             ),
@@ -471,7 +519,7 @@ fun LimitOrderContent(
                                     .height(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isSubmitting) {
+                                if (isBusy) {
                                     CircularProgressIndicator(
                                         modifier = Modifier
                                             .width(18.dp)
@@ -493,23 +541,26 @@ fun LimitOrderContent(
                     }
                 } else {
                     if (limitOrders.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Column(
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
+                                .padding(horizontal = 10.dp)
                                 .fillMaxWidth()
                                 .wrapContentHeight()
                                 .clip(RoundedCornerShape(8.dp))
-                                .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                                .padding(vertical = 16.dp),
+                                .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor),
                         ) {
-                            Row(modifier = Modifier
-                                .padding(horizontal = 16.dp)
-                                .clickable {
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                    onOrderList(walletId, true)
-                                }) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus()
+                                        onOrderList(walletId, true, AnalyticsTracker.SpotTradeType.ADVANCED)
+                                    }
+                                    .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(text = "${stringResource(id = R.string.open_orders)} (${limitOrders.size})", color = MixinAppTheme.colors.textPrimary)
                                 Spacer(modifier = Modifier.weight(1f))
                                 Icon(
@@ -518,7 +569,6 @@ fun LimitOrderContent(
                                     contentDescription = null,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
                             displayedLimitOrders.forEach { order ->
                                 OpenOrderItem(order = order, onClick = {
                                     keyboardController?.hide()
@@ -527,33 +577,33 @@ fun LimitOrderContent(
                                 })
                             }
                             if (limitOrders.size > MAX_DISPLAY_ORDER_COUNT) {
-                                Spacer(modifier = Modifier.height(8.dp))
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
                                             keyboardController?.hide()
                                             focusManager.clearFocus()
-                                            onOrderList(walletId, true)
-                                        },
+                                            onOrderList(walletId, true, AnalyticsTracker.SpotTradeType.ADVANCED)
+                                        }
+                                        .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        modifier = Modifier
-                                            .padding(vertical = 8.dp, horizontal = 16.dp),
                                         text = stringResource(R.string.view_all),
                                         color = MixinAppTheme.colors.accent,
                                     )
                                 }
+                            } else {
+                                Spacer(modifier = Modifier.height(16.dp))
                             }
                         }
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                     } else {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Column(
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
-                                .padding(bottom = 20.dp)
+                                .padding(horizontal = 10.dp)
+                                .padding(bottom = 16.dp)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
@@ -588,17 +638,25 @@ fun LimitOrderContent(
         }, floating = {
             FloatingActions(
                 focusedField = focusedField,
-                fromBalance = fromBalance,
+                fromBalance = availableFromBalance,
                 fromToken = fromToken,
                 toToken = toToken,
-                onSetPriceMultiplier = { priceMultiplier = it },
+                isPriceInverted = isPriceInverted,
+                onInputQuickAction = {
+                    AnalyticsTracker.trackSpotSendAmountPercent(it)
+                },
+                onSetPriceMultiplier = { label, multiplier ->
+                    priceMultiplier = multiplier
+                    AnalyticsTracker.trackSpotPricePercent(label)
+                },
                 onSetInput = {
-                    inputText = it
-                    val fromAmount = it.toBigDecimalOrNull()
+                    val limitedInput = limitTradeInputDecimalPlaces(it, fromMaxDecimalPlaces)
+                    inputText = limitedInput
+                    val fromAmount = limitedInput.toBigDecimalOrNull()
                     val standardPrice = limitPriceText.toBigDecimalOrNull()
                     if (fromAmount != null && standardPrice != null && fromAmount > BigDecimal.ZERO && standardPrice > BigDecimal.ZERO) {
                         val calculatedOutput = fromAmount.multiply(standardPrice).setScale(8, RoundingMode.DOWN)
-                        outputText = calculatedOutput.stripTrailingZeros().toPlainString()
+                        outputText = limitTradeInputDecimalPlaces(calculatedOutput.stripTrailingZeros().toPlainString(), toMaxDecimalPlaces)
                     } else if (fromAmount == null || fromAmount == BigDecimal.ZERO) {
                         outputText = ""
                     }
@@ -614,6 +672,19 @@ fun LimitOrderContent(
         })
     } ?: run {
         Loading()
+    }
+}
+
+private fun ExpiryOption.analyticsMethod(): String {
+    return when (this) {
+        ExpiryOption.NEVER -> AnalyticsTracker.SpotExpiryMethod.NEVER
+        ExpiryOption.MIN_10 -> AnalyticsTracker.SpotExpiryMethod.MIN_10
+        ExpiryOption.HOUR_1 -> AnalyticsTracker.SpotExpiryMethod.HOUR_1
+        ExpiryOption.DAY_1 -> AnalyticsTracker.SpotExpiryMethod.DAY_1
+        ExpiryOption.DAY_3 -> AnalyticsTracker.SpotExpiryMethod.DAY_3
+        ExpiryOption.WEEK_1 -> AnalyticsTracker.SpotExpiryMethod.WEEK_1
+        ExpiryOption.MONTH_1 -> AnalyticsTracker.SpotExpiryMethod.MONTH_1
+        ExpiryOption.YEAR_1 -> AnalyticsTracker.SpotExpiryMethod.YEAR_1
     }
 }
 
@@ -649,4 +720,3 @@ fun Modifier.verticalScrollbar(
         }
     }
 }
-

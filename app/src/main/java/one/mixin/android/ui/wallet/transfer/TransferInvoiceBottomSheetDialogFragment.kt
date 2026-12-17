@@ -63,11 +63,13 @@ import java.util.concurrent.ExecutionException
 
 @AndroidEntryPoint
 class TransferInvoiceBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
     companion object {
         const val TAG = "TransferInvoiceBottomSheetDialogFragment"
         const val ARGS_TRANSFER = "args_transfer"
 
-        inline fun newInstance(t: String) =
+        fun newInstance(t: String) =
             TransferInvoiceBottomSheetDialogFragment().withArgs {
                 putString(ARGS_TRANSFER, t)
             }
@@ -359,6 +361,7 @@ class TransferInvoiceBottomSheetDialogFragment : MixinBottomSheetDialogFragment(
     }
 
     private fun showPin() {
+        transferViewModel.errorMessage = null
         PinInputBottomSheetDialogFragment.newInstance(biometricInfo = getBiometricInfo(), from = 1).setOnPinComplete { pin ->
             lifecycleScope.launch(
                 CoroutineExceptionHandler { _, error ->

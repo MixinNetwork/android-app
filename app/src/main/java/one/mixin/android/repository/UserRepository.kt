@@ -6,11 +6,8 @@ import androidx.lifecycle.asLiveData
 import androidx.lifecycle.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import one.mixin.android.Constants.Account.PREF_ROUTE_BOT_PK
-import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
-import one.mixin.android.MixinApplication
 import one.mixin.android.api.MixinResponse
-import one.mixin.android.api.MixinResponseException
+import one.mixin.android.api.BotPublicKey
 import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.request.BindInviteRequest
 import one.mixin.android.api.request.CircleConversationRequest
@@ -26,9 +23,7 @@ import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.ParticipantSessionDao
 import one.mixin.android.db.UserDao
 import one.mixin.android.db.provider.DataProvider
-import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.oneWeekAgo
-import one.mixin.android.extension.putString
 import one.mixin.android.session.Session
 import one.mixin.android.vo.App
 import one.mixin.android.vo.Circle
@@ -42,11 +37,8 @@ import one.mixin.android.vo.SearchBot
 import one.mixin.android.vo.User
 import one.mixin.android.vo.UserItem
 import one.mixin.android.vo.UserRelationship
-import one.mixin.android.vo.generateConversationId
 import javax.inject.Inject
-import javax.inject.Singleton
 
-@Singleton
 class UserRepository
     @Inject
     constructor(
@@ -99,7 +91,7 @@ class UserRepository
         suspend fun suspendGetGroupParticipants(conversationId: String): List<User> =
             userDao.suspendGetGroupParticipants(conversationId, Session.getAccountId() ?: "")
 
-        fun findUserById(query: String): LiveData<User> = userDao.findUserById(query)
+        fun findUserById(query: String): LiveData<User?> = userDao.findUserById(query)
 
         suspend fun suspendFindUserById(query: String) = userDao.suspendFindUserById(query)
 
@@ -135,7 +127,10 @@ class UserRepository
             }
         }
 
-        suspend fun refreshUser(id: String): User? {
+        suspend fun refreshUser(
+            id: String,
+            quiet: Boolean = false,
+        ): User? {
             val user = userDao.suspendFindUserById(id)
             if (user != null) return user
 
@@ -149,6 +144,8 @@ class UserRepository
                         return@handleMixinResponse u
                     }
                 },
+                failureBlock = { quiet },
+                exceptionBlock = { quiet },
             )
         }
 
@@ -176,7 +173,7 @@ class UserRepository
             )
         }
 
-        fun findUserByConversationId(conversationId: String): LiveData<User> =
+        fun findUserByConversationId(conversationId: String): LiveData<User?> =
             userDao.findUserByConversationId(conversationId)
 
         fun findContactByConversationId(conversationId: String): ForwardUser? =
@@ -361,47 +358,8 @@ class UserRepository
             )
         }
 
-        @Suppress("KotlinConstantConditions")
         suspend fun getBotPublicKey(botId: String, force: Boolean) {
-            if (botId != ROUTE_BOT_USER_ID) return
-
-            val key =
-                findBotPublicKey(
-                    generateConversationId(
-                        botId,
-                        Session.getAccountId()!!,
-                    ),
-                    botId,
-                )
-            if (key != null && !force) {
-                if (botId == ROUTE_BOT_USER_ID) {
-                    MixinApplication.appContext.defaultSharedPreferences.putString(PREF_ROUTE_BOT_PK, key)
-                }
-            } else {
-                val sessionResponse = fetchSessionsSuspend(listOf(botId))
-                if (sessionResponse.isSuccess) {
-                    val sessionData = requireNotNull(sessionResponse.data)[0]
-                    saveSession(
-                        ParticipantSession(
-                            generateConversationId(
-                                sessionData.userId,
-                                Session.getAccountId()!!,
-                            ),
-                            sessionData.userId,
-                            sessionData.sessionId,
-                            publicKey = sessionData.publicKey,
-                        ),
-                    )
-                    if (botId == ROUTE_BOT_USER_ID) {
-                        MixinApplication.appContext.defaultSharedPreferences.putString(PREF_ROUTE_BOT_PK, sessionData.publicKey)
-                    }
-                } else {
-                    throw MixinResponseException(
-                        sessionResponse.errorCode,
-                        sessionResponse.errorDescription,
-                    )
-                }
-            }
+            BotPublicKey.forBot(botId)?.get(::fetchSessionsSuspend, force)
         }
 
         suspend fun bindReferral(code: String) = accountService.bindReferral(BindInviteRequest(code))

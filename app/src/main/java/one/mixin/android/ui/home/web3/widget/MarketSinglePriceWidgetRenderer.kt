@@ -11,6 +11,7 @@ import one.mixin.android.R
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.priceFormat
+import one.mixin.android.session.Session
 import one.mixin.android.ui.home.MainActivity
 import one.mixin.android.ui.wallet.MarketDetailsFragment
 import one.mixin.android.ui.wallet.WalletActivity
@@ -27,12 +28,17 @@ object MarketSinglePriceWidgetRenderer {
         val views: RemoteViews = RemoteViews(context.packageName, R.layout.widget_market_single_price)
         views.setTextViewText(R.id.market_single_title, title)
 
-        val database: MixinDatabase = MixinDatabase.getDatabase(context)
-        val marketItem: MarketItem? = runCatching {
-            runBlocking {
-                database.marketDao().findMarketItemByCoinId(coinId)
-            }
-        }.getOrNull()
+        val identityNumber: String? = Session.getAccount()?.identityNumber?.takeIf { it.isNotBlank() }
+        val marketItem: MarketItem? = if (identityNumber != null) {
+            runCatching {
+                val database: MixinDatabase = MixinDatabase.getDatabase(context, identityNumber)
+                runBlocking {
+                    database.marketDao().findMarketItemByCoinId(coinId)
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
 
         if (marketItem == null) {
             val openIntent = Intent(context, MainActivity::class.java)

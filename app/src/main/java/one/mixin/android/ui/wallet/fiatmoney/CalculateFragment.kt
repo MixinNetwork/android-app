@@ -1,6 +1,7 @@
 package one.mixin.android.ui.wallet.fiatmoney
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
@@ -14,14 +15,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
-import one.mixin.android.Constants.Account.PREF_ROUTE_BOT_PK
-import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.api.MixinResponseException
 import one.mixin.android.api.request.RouteTickerRequest
 import one.mixin.android.databinding.FragmentCalculateBinding
+import one.mixin.android.db.property.PropertyHelper
 import one.mixin.android.extension.clickVibrate
 import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.defaultSharedPreferences
@@ -29,7 +29,8 @@ import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.numberFormat8
-import one.mixin.android.extension.openUrl
+import one.mixin.android.extension.openCustomerService
+import one.mixin.android.extension.openWebBottomSheet
 import one.mixin.android.extension.putString
 import one.mixin.android.extension.shaking
 import one.mixin.android.extension.tickVibrate
@@ -38,18 +39,18 @@ import one.mixin.android.extension.viewDestroyed
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.home.reminder.VerifyMobileReminderBottomSheetDialogFragment
+import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.setting.Currency
 import one.mixin.android.ui.setting.getCurrencyData
 import one.mixin.android.ui.wallet.AssetListFixedBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.FiatListBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.LoadingProgressDialogFragment
 import one.mixin.android.ui.wallet.WalletActivity
+import one.mixin.android.ui.wallet.WalletBuyOptionsBottomSheetDialogFragment
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.viewBinding
-import one.mixin.android.vo.ParticipantSession
-import one.mixin.android.vo.generateConversationId
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.widget.Keyboard
 import timber.log.Timber
@@ -72,7 +73,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
 
     private val binding by viewBinding(FragmentCalculateBinding::bind)
     private val fiatMoneyViewModel by viewModels<FiatMoneyViewModel>()
-    private val web3ViewModel by viewModels<one.mixin.android.ui.home.web3.Web3ViewModel>()
+    private val web3ViewModel by viewModels<Web3ViewModel>()
 
     private val isWeb3 by lazy { requireArguments().getBoolean(ARGS_IS_WEB3, false) }
     private val buySource by lazy {
@@ -91,24 +92,18 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
             if (currency != null && asset != null) {
                 updateUI(currency, asset)
             }
-        } else {
-            runCatching {
-                loadingDialog.show(parentFragmentManager, LoadingProgressDialogFragment.TAG)
-            }.onFailure {
-                Timber.e(it)
-            }
         }
 
         val routeProfile = (requireActivity() as WalletActivity).routeProfile
-        if (routeProfile == null) {
-            checkData()
-            return
-        }
-        if (routeProfile.supportCurrencies.isEmpty()) {
+        if (routeProfile == null || routeProfile.supportCurrencies.isEmpty()) {
+            if (assetId == null && fiatMoneyViewModel.calculateState == null) {
+                showLoadingDialog()
+            }
             checkData()
             return
         }
         if (fiatMoneyViewModel.asset != null && fiatMoneyViewModel.currency != null) {
+            dismissLoadingDialog()
             return
         }
         val supportCurrencies = routeProfile.supportCurrencies
@@ -146,13 +141,27 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                 )
         }
         if (fiatMoneyViewModel.calculateState == null) {
-            refresh()
+            if (fiatMoneyViewModel.currency != null && fiatMoneyViewModel.asset != null) {
+                if (assetId == null) {
+                    showLoadingDialog()
+                }
+                refresh()
+            } else {
+                dismissLoadingDialog()
+            }
+        } else {
+            dismissLoadingDialog()
         }
     }
 
     private var isLoading = false
+    private var loadingDialogRequested = false
+
     private fun setLoading(loading: Boolean) {
         isLoading = loading
+        if (!loading) {
+            dismissLoadingDialog()
+        }
         val binding = bindingOrNull() ?: return
         binding.fiatLoading.isVisible = isLoading
         binding.assetLoading.isVisible = isLoading
@@ -162,18 +171,35 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
         binding.assetRl.isEnabled = !loading
         if (!loading) {
             updateUI()
+        }
+    }
+
+    private fun showLoadingDialog() {
+        loadingDialogRequested = true
+        view?.post {
+            if (!loadingDialogRequested || !isAdded || viewDestroyed() || parentFragmentManager.isStateSaved) {
+                return@post
+            }
+            if (parentFragmentManager.findFragmentByTag(LoadingProgressDialogFragment.TAG) != null) {
+                return@post
+            }
             runCatching {
-                if (loadingDialog.isAdded) {
-                    loadingDialog.dismiss()
-                }
+                LoadingProgressDialogFragment().showNow(parentFragmentManager, LoadingProgressDialogFragment.TAG)
             }.onFailure {
                 Timber.e(it)
             }
         }
     }
 
-    private val loadingDialog by lazy {
-        LoadingProgressDialogFragment()
+    private fun dismissLoadingDialog() {
+        loadingDialogRequested = false
+        if (!isAdded) return
+        runCatching {
+            (parentFragmentManager.findFragmentByTag(LoadingProgressDialogFragment.TAG) as? LoadingProgressDialogFragment)
+                ?.dismissAllowingStateLoss()
+        }.onFailure {
+            Timber.e(it)
+        }
     }
 
     private suspend fun refresh(errorHandler: (() -> Unit)? = null) {
@@ -226,7 +252,10 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     activity?.onBackPressedDispatcher?.onBackPressed()
                 }
                 titleView.rightIb.setOnClickListener {
-                    context?.openUrl(Constants.HelpLink.CUSTOMER_SERVICE)
+                    openCustomerService(
+                        source = AnalyticsTracker.CustomerServiceSource.DEPOSIT,
+                        wallet = if (isWeb3) AnalyticsTracker.TradeWallet.WEB3 else AnalyticsTracker.TradeWallet.MAIN,
+                    )
                 }
                 if (isWeb3) {
                     val wallet = walletIdForCalculate?.let { web3ViewModel.findWalletById(it) }
@@ -245,6 +274,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                         R.drawable.ic_wallet_privacy
                     )
                 }
+                titleView.setWalletNameSubTitleStyle()
                 assetRl.setOnClickListener {
                     if (isLoading) return@setOnClickListener
                     val routeProfile = (requireActivity() as WalletActivity).routeProfile
@@ -368,73 +398,86 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     white = true,
                 )
                 continueVa.setOnClickListener {
-                    viewLifecycleScope.launch {
-                        AnalyticsTracker.trackBuyPreview()
-                        if (VerifyMobileReminderBottomSheetDialogFragment.shouldShowForBuy(requireContext()) && isFragmentVisible()) {
-                            VerifyMobileReminderBottomSheetDialogFragment.showSafely(
-                                parentFragmentManager,
-                                R.string.Verify_Mobile_Number_Security_Desc,
-                                false
-                            )
-                            setLoading(false)
-                            return@launch
-                        }
+                    AnalyticsTracker.trackBuyPreview()
+                    val proceedToBuy: () -> Unit = {
+                        viewLifecycleScope.launch {
+                            if (VerifyMobileReminderBottomSheetDialogFragment.shouldShowForBuy(requireContext()) && isFragmentVisible()) {
+                                VerifyMobileReminderBottomSheetDialogFragment.showSafely(
+                                    parentFragmentManager,
+                                    enableSnooze = false,
+                                    addPhoneSource = AnalyticsTracker.AddPhoneSource.BUY_GUIDE,
+                                )
+                                setLoading(false)
+                                return@launch
+                            }
 
-                        val value =
-                            if (v.endsWith(".")) {
-                                v.substring(0, v.length)
-                            } else {
-                                v
-                            }
-                        val feePercent = fiatMoneyViewModel.calculateState?.feePercent ?: 0f
-                        val assetPrice = fiatMoneyViewModel.calculateState?.assetPrice ?: 1f
-                        val amount =
-                            if (fiatMoneyViewModel.isReverse) {
-                                getPayAmount(value.toFloat(), assetPrice, feePercent)
-                            } else {
-                                value
-                            }
-                        if (amount == null) {
-                            toast(R.string.error_invalid_number)
-                        } else {
-                            viewLifecycleScope.launch inner@{
-                                if (viewDestroyed()) throw IllegalStateException("View has been destroyed")
-                                try {
-                                    val asset = fiatMoneyViewModel.asset ?: throw IllegalStateException("Asset is null")
-                                    val destination = if (isWeb3) {
-                                        val walletId = walletIdForCalculate ?: throw IllegalStateException("Wallet ID for calculate is null")
-                                        val address = web3ViewModel.getAddressesByChainId(walletId, asset.chainId)?.destination
-                                        if (address.isNullOrEmpty()) {
-                                            toast(R.string.Alert_Not_Support)
-                                            return@inner
-                                        }
-                                        address
-                                    } else {
-                                        fiatMoneyViewModel.findAndSyncDepositEntry(asset.chainId, asset.assetId)?.destination ?: throw IllegalStateException("Destination address is null")
-                                    }
-                                    val binding = bindingOrNull() ?: return@inner
-                                    binding.continueVa.displayedChild = 1
-                                    val response = fiatMoneyViewModel.rampWebUrl(
-                                        amount,
-                                        asset.assetId,
-                                        fiatMoneyViewModel.currency?.name ?: throw IllegalStateException("Currency name is null"),
-                                        destination
-                                    )
-                                    if (response.isSuccess) {
-                                        WebActivity.show(
-                                            requireActivity(),
-                                            response.data?.url ?: "",
-                                            null
-                                        )
-                                    } else {
-                                        ErrorHandler.handleMixinError(response.errorCode, response.errorDescription)
-                                    }
-                                    bindingOrNull()?.continueVa?.displayedChild = 0
-                                } catch (e: Exception) {
-                                    bindingOrNull()?.continueVa?.displayedChild = 0
-                                    ErrorHandler.handleError(e)
+                            val value =
+                                if (v.endsWith(".")) {
+                                    v.substring(0, v.length)
+                                } else {
+                                    v
                                 }
-                            }
+                            val feePercent = fiatMoneyViewModel.calculateState?.feePercent ?: 0f
+                            val assetPrice = fiatMoneyViewModel.calculateState?.assetPrice ?: 1f
+                            val amount =
+                                if (fiatMoneyViewModel.isReverse) {
+                                    getPayAmount(value.toFloat(), assetPrice, feePercent)
+                                } else {
+                                    value
+                                }
+                            viewLifecycleScope.launch inner@{
+                                    if (viewDestroyed()) throw IllegalStateException("View has been destroyed")
+                                    try {
+                                        val asset = fiatMoneyViewModel.asset ?: throw IllegalStateException("Asset is null")
+                                        val destination = if (isWeb3) {
+                                            val walletId = walletIdForCalculate ?: throw IllegalStateException("Wallet ID for calculate is null")
+                                            val address = web3ViewModel.getAddressesByChainId(walletId, asset.chainId)?.destination
+                                            if (address.isNullOrEmpty()) {
+                                                toast(R.string.Alert_Not_Support)
+                                                return@inner
+                                            }
+                                            address
+                                        } else {
+                                            fiatMoneyViewModel.findAndSyncDepositEntry(asset.chainId, asset.assetId)?.destination ?: throw IllegalStateException("Destination address is null")
+                                        }
+                                        val binding = bindingOrNull() ?: return@inner
+                                        binding.continueVa.displayedChild = 1
+                                        val response = fiatMoneyViewModel.rampWebUrl(
+                                            amount,
+                                            asset.assetId,
+                                            fiatMoneyViewModel.currency?.name ?: throw IllegalStateException("Currency name is null"),
+                                            destination
+                                        )
+                                        if (response.isSuccess) {
+                                            openWebBottomSheet(
+                                                response.data?.url ?: "",
+                                                getString(R.string.Buy_asset, asset.symbol)
+                                            )
+                                        } else {
+                                            ErrorHandler.handleMixinError(response.errorCode, response.errorDescription)
+                                        }
+                                        bindingOrNull()?.continueVa?.displayedChild = 0
+                                    } catch (e: Exception) {
+                                        bindingOrNull()?.continueVa?.displayedChild = 0
+                                        ErrorHandler.handleError(e)
+                                    }
+                                }
+                        }
+                    }
+                    if (isWeb3 || fiatMoneyViewModel.currency?.name.equals("CNY", ignoreCase = true)) {
+                        proceedToBuy()
+                    } else {
+                        viewLifecycleScope.launch {
+                            val cashRewardApy = PropertyHelper.findCashAccount()?.rewardApy
+                            if (parentFragmentManager.findFragmentByTag(WalletBuyOptionsBottomSheetDialogFragment.TAG) != null) return@launch
+                            WalletBuyOptionsBottomSheetDialogFragment.newInstance(
+                                walletName = getString(R.string.Privacy_Wallet),
+                                walletIconRes = R.drawable.ic_wallet_privacy,
+                                cashRewardApy = cashRewardApy,
+                            )
+                                .setOnGooglePayOrCard(proceedToBuy)
+                                .setOnBankTransfer { openBankTransfer() }
+                                .showNow(parentFragmentManager, WalletBuyOptionsBottomSheetDialogFragment.TAG)
                         }
                     }
                 }
@@ -447,9 +490,27 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                 initData()
                 updateUI()
             } else {
+                dismissLoadingDialog()
                 binding.primaryTv.text = v
                 updateUI()
             }
+        }
+    }
+
+    override fun onDestroyView() {
+        dismissLoadingDialog()
+        super.onDestroyView()
+    }
+
+    private fun openBankTransfer() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val app = fiatMoneyViewModel.findOrSyncApp(Constants.MIXIN_CASH_USER_ID)
+            val homeUri = app?.homeUri.takeUnless { it.isNullOrBlank() } ?: Constants.API.CASH_HOME_URL
+            val url = Uri.parse(homeUri).buildUpon()
+                .appendQueryParameter("page", "add-cash-bank")
+                .build()
+                .toString()
+            WebActivity.show(requireActivity(), url = url, app = app, conversationId = null)
         }
     }
 
@@ -458,6 +519,12 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
     }
 
     private var v = "0"
+
+    private fun updateContinueEnabled(enabled: Boolean) {
+        val binding = bindingOrNull() ?: return
+        binding.continueVa.isEnabled = enabled
+        binding.continueTv.isEnabled = enabled
+    }
 
     @SuppressLint("SetTextI18n")
     private fun updateUI(currency: Currency? = null, asset: TokenItem? = null) {
@@ -493,6 +560,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
             // Default state
             binding.primaryTv.text = "0"
             binding.minorTv.text = "0 ${asset.symbol}"
+            updateContinueEnabled(false)
             return
         }
         val feePercent = fiatMoneyViewModel.calculateState?.feePercent ?: 0f
@@ -514,9 +582,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     minorTv.text =
                         "≈ ${getNumberFormat(String.format("%.2f", currentValue))} ${currency.name}"
                 }
-                continueVa.isEnabled =
-                    currentValue >= state.minimum
-                continueTv.isEnabled = continueVa.isEnabled
+                updateContinueEnabled(currentValue >= state.minimum)
                 info.setTextColor(requireContext().colorFromAttribute(R.attr.text_assist))
             } else {
                 val currentValue = value.toFloat()
@@ -528,9 +594,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     minorTv.text =
                         "≈ ${BigDecimal((currentValue / state.assetPrice).toDouble()).numberFormat8()} ${asset.symbol}"
                 }
-                continueVa.isEnabled =
-                    currentValue >= state.minimum
-                continueTv.isEnabled = continueVa.isEnabled
+                updateContinueEnabled(currentValue >= state.minimum)
                 info.setTextColor(requireContext().colorFromAttribute(R.attr.text_assist))
             }
             updatePrimarySize()
@@ -589,16 +653,16 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
         if (!isVisible || isHidden || view == null || view?.visibility != View.VISIBLE) {
             return false
         }
-        
+
         if (!isAdded || isDetached || isRemoving) {
             return false
         }
-        
+
         val fragments = parentFragmentManager.fragments
-        val visibleFragments = fragments.filter { 
-            it.isVisible && !it.isHidden && it.view?.visibility == View.VISIBLE 
+        val visibleFragments = fragments.filter {
+            it.isVisible && !it.isHidden && it.view?.visibility == View.VISIBLE
         }
-        
+
         return visibleFragments.lastOrNull() == this
     }
 
@@ -608,44 +672,6 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
             setLoading(true)
             flow {
                 emit(ROUTE_BOT_USER_ID)
-            }.map { botId ->
-                val key =
-                    fiatMoneyViewModel.findBotPublicKey(
-                        generateConversationId(
-                            botId,
-                            Session.getAccountId()!!,
-                        ),
-                        botId,
-                    )
-                if (!key.isNullOrEmpty()) {
-                    MixinApplication.appContext.defaultSharedPreferences.putString(
-                        PREF_ROUTE_BOT_PK,
-                        key
-                    )
-                } else {
-                    val sessionResponse = fiatMoneyViewModel.fetchSessionsSuspend(listOf(botId))
-                    if (sessionResponse.isSuccess) {
-                        val sessionData = requireNotNull(sessionResponse.data)[0]
-                        fiatMoneyViewModel.saveSession(
-                            ParticipantSession(
-                                generateConversationId(
-                                    sessionData.userId,
-                                    Session.getAccountId()!!,
-                                ),
-                                sessionData.userId,
-                                sessionData.sessionId,
-                                publicKey = sessionData.publicKey,
-                            ),
-                        )
-                        MixinApplication.appContext.defaultSharedPreferences.putString(PREF_ROUTE_BOT_PK, sessionData.publicKey)
-                    } else {
-                        throw MixinResponseException(
-                            sessionResponse.errorCode,
-                            sessionResponse.errorDescription,
-                        )
-                    }
-                }
-                botId
             }.map { _ ->
                 val profileResponse =
                     requestRouteAPI(
@@ -653,7 +679,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                         defaultErrorHandle = {},
                         defaultExceptionHandle = {},
                         successBlock = { response ->
-                           response
+                            response
                         },
                         requestSession = { fiatMoneyViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
                     )
@@ -663,12 +689,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                             profileResponse.data!!.currencies.contains(it.name)
                         }
                     val supportAssetIds = profileResponse.data!!.assetIds
-                    val kycState = profileResponse.data!!.kycState
-                    val hideGooglePay =
-                        profileResponse.data!!.supportPayments.contains(Constants.RouteConfig.GOOGLE_PAY)
-                            .not()
-                    val routeProfile =
-                        RouteProfile(kycState, hideGooglePay, supportCurrencies, supportAssetIds)
+                    val routeProfile = RouteProfile(supportCurrencies, supportAssetIds)
                     (requireActivity() as WalletActivity).routeProfile = routeProfile
                     routeProfile
                 } else if (profileResponse != null) {
@@ -717,12 +738,12 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     )
                 }
             }.catch { e ->
+                setLoading(false)
                 activity?.finish()
             }.collectLatest { state ->
                 fiatMoneyViewModel.calculateState = state
-                setLoading(false)
                 initData()
-                updateUI()
+                setLoading(false)
             }
         }
     }

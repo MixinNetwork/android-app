@@ -47,6 +47,7 @@
                     android:gravity="center_horizontal"
                     android:layout_centerVertical="true"
                     android:textColor="?attr/text_primary"
+                    app:badgeSize="20dp"
                     app:maxWidth="280dp"
                     app:textSize="@dimen/bottom_name_text_size" />
 
@@ -75,7 +76,7 @@
                 android:textColor="?attr/text_minor"
                 android:maxLines="12"
                 android:scrollbars="vertical"
-                app:limitedMaxLines="6"
+                app:limitedMaxLines="3"
                 app:expandAction="@string/More"
                 app:expandActionColor="?attr/text_blue"/>
 

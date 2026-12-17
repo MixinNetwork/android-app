@@ -5,20 +5,28 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.util.ArrayMap
-import androidx.room.Database
-import androidx.room.InvalidationTracker
-import androidx.room.Room
-import androidx.room.RoomDatabase
-import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.room3.Database
+import androidx.room3.DaoReturnTypeConverters
+import androidx.room3.Room
+import androidx.room3.RoomDatabase
+import androidx.room3.livedata.LiveDataDaoReturnTypeConverter
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.driver.AndroidSQLiteDriver
 import one.mixin.android.Constants.DataBase.PENDING_DB_NAME
 import one.mixin.android.db.FloodMessageDao
 import one.mixin.android.db.JobDao
+import one.mixin.android.db.datasource.RoomDatabaseCompat
+import one.mixin.android.db.datasource.insert
 import one.mixin.android.db.insertNoReplace
 import one.mixin.android.util.GsonHelper
+import one.mixin.android.util.database.dbDir
 import one.mixin.android.util.debug.getContent
 import one.mixin.android.vo.FloodMessage
 import one.mixin.android.vo.Job
 import one.mixin.android.vo.MessageMedia
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job as CoroutineJob
 
 @Database(
     entities = [
@@ -28,6 +36,7 @@ import one.mixin.android.vo.MessageMedia
     ],
     version = 1,
 )
+@DaoReturnTypeConverters(LiveDataDaoReturnTypeConverter::class)
 abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
     abstract override fun floodMessageDao(): FloodMessageDao
 
@@ -39,27 +48,36 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
         private var INSTANCE: PendingDatabaseImp? = null
 
         private val lock = Any()
+        private var currentIdentityNumber: String? = null
 
         fun getDatabase(
             context: Context,
             floodMessageDao: FloodMessageDao,
             jobDao: JobDao,
+            identityNumber: String,
         ): PendingDatabaseImp {
+            val scopedIdentity = identityNumber.takeIf { it.isNotBlank() }
+                ?: throw IllegalArgumentException("identityNumber is required for PendingDatabase")
             synchronized(lock) {
+                if (INSTANCE != null && currentIdentityNumber != scopedIdentity) {
+                    INSTANCE?.close()
+                    INSTANCE = null
+                }
                 if (INSTANCE == null) {
+                    val dbPath = File(dbDir(context, scopedIdentity), PENDING_DB_NAME).absolutePath
                     val builder =
                         Room.databaseBuilder(
                             context,
                             PendingDatabaseImp::class.java,
-                            PENDING_DB_NAME,
-                        ).enableMultiInstanceInvalidation().addCallback(
+                            dbPath,
+                        ).setDriver(AndroidSQLiteDriver())
+                            .enableMultiInstanceInvalidation().addCallback(
                             object : Callback() {
-                                override fun onOpen(db: SupportSQLiteDatabase) {
-                                    super.onOpen(db)
-                                    supportSQLiteDatabase = db
+                                override suspend fun onOpen(connection: SQLiteConnection) {
+                                    super.onOpen(connection)
                                 }
 
-                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                override suspend fun onCreate(connection: SQLiteConnection) {
                                     while (true) {
                                         val list = floodMessageDao.limit100()
                                         list.forEach { msg ->
@@ -67,7 +85,7 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
                                             values.put("message_id", msg.messageId)
                                             values.put("data", msg.data)
                                             values.put("created_at", msg.createdAt)
-                                            db.insert("flood_messages", SQLiteDatabase.CONFLICT_REPLACE, values)
+                                            connection.insert("flood_messages", SQLiteDatabase.CONFLICT_REPLACE, values)
                                         }
                                         floodMessageDao.deleteList(list)
                                         if (list.size < 100) {
@@ -88,7 +106,7 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
                                             values.put("conversation_id", job.conversationId)
                                             values.put("resend_message_id", job.resendMessageId)
                                             values.put("run_count", job.runCount)
-                                            db.insert("jobs", SQLiteDatabase.CONFLICT_REPLACE, values)
+                                            connection.insert("jobs", SQLiteDatabase.CONFLICT_REPLACE, values)
                                         }
                                         jobDao.deleteList(list)
                                         if (list.size < 100) {
@@ -98,20 +116,21 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
                                 }
                             },
                         )
-                    INSTANCE = builder.build()
+                    val database = builder.build()
+                    INSTANCE = database
+                    currentIdentityNumber = scopedIdentity
                 }
             }
             return INSTANCE as PendingDatabaseImp
         }
 
-        private var supportSQLiteDatabase: SupportSQLiteDatabase? = null
-
         fun query(query: String): String? {
             val start = System.currentTimeMillis()
             var cursor: Cursor? = null
             try {
+                val database = INSTANCE ?: return null
                 cursor =
-                    supportSQLiteDatabase?.query(query) ?: return null
+                    RoomDatabaseCompat.query(database, query)
                 cursor.moveToFirst()
                 val result = ArrayList<ArrayMap<String, String>>()
                 do {
@@ -154,13 +173,11 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
 
     override fun deleteFloodMessage(floodMessage: FloodMessage) = floodMessageDao().delete(floodMessage)
 
-    override fun addObserver(observer: InvalidationTracker.Observer) {
-        invalidationTracker.addObserver(observer)
-    }
-
-    override fun removeObserver(observer: InvalidationTracker.Observer) {
-        invalidationTracker.removeObserver(observer)
-    }
+    override fun observeInvalidation(
+        scope: CoroutineScope,
+        tableName: String,
+        onInvalidated: () -> Unit,
+    ): CoroutineJob = RoomDatabaseCompat.observeInvalidation(scope, this, tableName) { onInvalidated() }
 
     override fun insertJobs(jobs: List<Job>) {
         jobDao().insertList(jobs)
@@ -172,5 +189,13 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
 
     override fun findMessageMediaById(messageId: String): MessageMedia? {
         return pendingMessageDao().findMessageMediaById(messageId)
+    }
+
+    override fun close() {
+        super.close()
+        synchronized(lock) {
+            INSTANCE = null
+            currentIdentityNumber = null
+        }
     }
 }

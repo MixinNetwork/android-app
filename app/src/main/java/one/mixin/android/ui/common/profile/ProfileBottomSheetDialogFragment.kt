@@ -1,3 +1,5 @@
+@file:Suppress("OVERRIDE_DEPRECATION")
+
 package one.mixin.android.ui.common.profile
 
 import android.Manifest
@@ -18,7 +20,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
-import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.uber.autodispose.autoDispose
@@ -28,7 +29,7 @@ import kotlinx.coroutines.launch
 import one.mixin.android.Constants.Colors.LINK_COLOR
 import one.mixin.android.R
 import one.mixin.android.RxBus
-import one.mixin.android.api.MixinResponse
+import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.request.AccountUpdateRequest
 import one.mixin.android.databinding.FragmentProfileBottomSheetDialogBinding
 import one.mixin.android.event.BadgeEvent
@@ -44,6 +45,7 @@ import one.mixin.android.extension.getCapturedImage
 import one.mixin.android.extension.getOtherPath
 import one.mixin.android.extension.getSafeAreaInsetsBottom
 import one.mixin.android.extension.inTransaction
+import one.mixin.android.extension.launchUntilStop
 import one.mixin.android.extension.navTo
 import one.mixin.android.extension.openAsUrlOrWeb
 import one.mixin.android.extension.openCamera
@@ -51,7 +53,7 @@ import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.toBytes
 import one.mixin.android.extension.toast
 import one.mixin.android.session.Session
-import one.mixin.android.ui.common.AvatarActivity
+import one.mixin.android.ui.media.pager.overlay.AvatarViewerOverlay
 import one.mixin.android.ui.common.EditDialog
 import one.mixin.android.ui.common.QrBottomSheetDialogFragment
 import one.mixin.android.ui.common.ReceiveQrActivity
@@ -67,7 +69,6 @@ import one.mixin.android.ui.setting.member.MixinMemberUpgradeBottomSheetDialogFr
 import one.mixin.android.ui.tip.TipActivity
 import one.mixin.android.ui.tip.TipType
 import one.mixin.android.ui.web.WebActivity
-import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.vo.Account
 import one.mixin.android.vo.App
@@ -171,6 +172,7 @@ class ProfileBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragmen
             detailTv.movementMethod = LinkMovementMethod()
             detailTv.addAutoLinkMode(AutoLinkMode.MODE_URL)
             detailTv.setUrlModeColor(LINK_COLOR)
+            detailTv.expandAction = getString(R.string.More).lowercase()
             detailTv.setAutoLinkOnClickListener { _, url ->
                 url.openAsUrlOrWeb(requireContext(), null, parentFragmentManager, lifecycleScope)
                 dismiss()
@@ -201,8 +203,7 @@ class ProfileBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragmen
                 if (avatar.isNullOrBlank()) {
                     return@setOnClickListener
                 }
-                AvatarActivity.show(requireActivity(), avatar, binding.avatar)
-                dismiss()
+                AvatarViewerOverlay.show(requireActivity(), avatar, binding.avatar)
             }
 
             name.setName(account)
@@ -458,24 +459,19 @@ class ProfileBottomSheetDialogFragment : MixinScrollableBottomSheetDialogFragmen
                 TYPE_BIOGRAPHY -> AccountUpdateRequest(biography = content)
                 else -> AccountUpdateRequest(content, null)
             }
-        bottomViewModel.update(accountUpdateRequest)
-            .autoDispose(stopScope).subscribe(
-                { r: MixinResponse<Account> ->
-                    if (!isAdded) return@subscribe
-                    if (!r.isSuccess) {
-                        ErrorHandler.handleMixinError(r.errorCode, r.errorDescription)
-                        return@subscribe
-                    }
+        launchUntilStop {
+            handleMixinResponse(
+                invokeNetwork = { bottomViewModel.update(accountUpdateRequest) },
+                successBlock = { r ->
+                    if (!isAdded) return@handleMixinResponse
                     r.data?.let { data ->
                         Session.storeAccount(data)
                         bottomViewModel.insertUser(data.toUser())
                         refreshInfo(data)
                     }
                 },
-                { t: Throwable ->
-                    ErrorHandler.handleError(t)
-                },
             )
+        }
     }
 
     private fun setClickedBotId() {

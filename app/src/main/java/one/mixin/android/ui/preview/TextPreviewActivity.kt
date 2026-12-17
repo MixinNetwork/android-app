@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.preview
 
 import android.content.Context
@@ -131,7 +133,7 @@ class TextPreviewActivity : BlazeBaseActivity() {
                             R.id.forward -> {
                                 ForwardActivity.show(this@TextPreviewActivity, editable.toString())
                             }
-                            else -> ""
+                            else -> {}
                         }
                     }
                     dismissWhenClickText = true

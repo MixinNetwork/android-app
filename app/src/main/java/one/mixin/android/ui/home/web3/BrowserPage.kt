@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.home.web3
 
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -17,8 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.Button
-import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
@@ -74,6 +74,7 @@ import one.mixin.android.vo.safe.Token
 import one.mixin.android.web3.js.JsSignMessage
 import one.mixin.android.web3.js.SolanaTxSource
 import one.mixin.android.web3.js.Web3Signer
+import one.mixin.android.widget.components.MixinButton
 import org.web3j.utils.Convert
 import org.web3j.utils.Numeric
 import java.math.BigDecimal
@@ -85,6 +86,8 @@ fun BrowserPage(
     chain: Chain,
     amount: String?,
     token: Web3TokenItem?,
+    feeAmount: String?,
+    feeToken: Web3TokenItem?,
     toAddress: String?,
     toUser: User?,
     type: Int,
@@ -93,7 +96,7 @@ fun BrowserPage(
     isSpeedUp: Boolean,
     tipGas: TipGas?,
     solanaFee: BigDecimal?,
-    btcFee: BigDecimal?,
+    utxoFee: BigDecimal?,
     parsedTx: ParsedTx?,
     solanaTxSource: SolanaTxSource,
     asset: Token?,
@@ -112,18 +115,15 @@ fun BrowserPage(
 ) {
     val viewModel = hiltViewModel<SessionRequestViewModel>()
     val context = LocalContext.current
-    var showWarning by remember { mutableStateOf(false) }
+    val commonWallet = stringResource(R.string.Common_Wallet)
+    val showWarning = parsedTx?.code == ErrorHandler.SIMULATE_TRANSACTION_FAILED
     var walletName by remember { mutableStateOf<String?>(null) }
     var addressDisplayInfo by remember { mutableStateOf<Triple<String?, Int, Boolean?>?>(null) }
     var walletDisplayInfo by remember { mutableStateOf<Triple<String?, Int, Boolean?>?>(null) }
 
-    LaunchedEffect(parsedTx) {
-        showWarning = parsedTx?.code == ErrorHandler.SIMULATE_TRANSACTION_FAILED
-    }
-
     LaunchedEffect(Unit) {
         val wallet = viewModel.findWalletById(Web3Signer.currentWalletId)
-        walletName = wallet?.name.takeIf { !it.isNullOrEmpty() } ?: context.getString(R.string.Common_Wallet)
+        walletName = wallet?.name.takeIf { !it.isNullOrEmpty() } ?: commonWallet
     }
 
     LaunchedEffect(toAddress, token?.chainId) {
@@ -305,6 +305,9 @@ fun BrowserPage(
                         onPreviewMessage.invoke(it)
                     }
                     Box(modifier = Modifier.height(10.dp))
+                } else if (type == JsSignMessage.TYPE_GASLESS_TRANSFER && token != null && amount != null) {
+                    TokenTransactionPreview(amount = amount, token = token)
+                    Box(modifier = Modifier.height(10.dp))
                 } else if (chain == Chain.Solana) {
                     ParsedTxPreview(parsedTx = parsedTx, asset = asset, solanaTxSource = solanaTxSource)
                     Box(modifier = Modifier.height(10.dp))
@@ -326,20 +329,30 @@ fun BrowserPage(
                     )
                     Box(modifier = Modifier.height(10.dp))
                 }
-                val fee = tipGas?.displayValue(transaction?.maxFeePerGas) ?: solanaFee?.stripTrailingZeros()?: btcFee?.stripTrailingZeros() ?: BigDecimal.ZERO
+                val customFeeValue = feeAmount?.toBigDecimalOrNull()
+                val feePrice = feeToken?.priceUsd?.toBigDecimalOrNull() ?: asset.priceUSD()
+                val fee = customFeeValue ?: tipGas?.displayValue(transaction?.maxFeePerGas) ?: solanaFee?.stripTrailingZeros()?: utxoFee?.stripTrailingZeros() ?: BigDecimal.ZERO
+                val isFeeLoading = step != WalletConnectBottomSheetDialogFragment.Step.Error && when {
+                    transaction != null -> tipGas == null
+                    chain == Chain.Solana && type == JsSignMessage.TYPE_RAW_TRANSACTION -> solanaFee == null
+                    else -> false
+                }
+                val isFeeReady = step != WalletConnectBottomSheetDialogFragment.Step.Error && !isFeeLoading
                 if (fee == BigDecimal.ZERO) {
                     FeeInfo(
                         amount = "$fee",
-                        fee = fee.multiply(asset.priceUSD()),
-                        isFree = isFeeWaived,
+                        fee = fee.multiply(feePrice),
+                        isFree = isFeeWaived && isFeeReady,
+                        isLoading = isFeeLoading,
                         onFreeClick = onFreeClick,
                     )
                 } else {
                     FeeInfo(
-                        amount = "$fee ${asset?.symbol ?: ""}",
-                        fee = fee.multiply(asset.priceUSD()),
+                        amount = "$fee ${feeToken?.symbol ?: asset?.symbol ?: ""}",
+                        fee = fee.multiply(feePrice),
                         gasPrice = tipGas?.displayGas(transaction?.maxFeePerGas)?.toPlainString(),
-                        isFree = isFeeWaived,
+                        isFree = isFeeWaived && isFeeReady,
+                        isLoading = isFeeLoading,
                         onFreeClick = onFreeClick,
                     )
                 }
@@ -409,11 +422,15 @@ fun BrowserPage(
                     ItemContent(title = stringResource(id = R.string.Wallet).uppercase(), subTitle = account)
                 })
                 Box(modifier = Modifier.height(20.dp))
-                ItemContent(title = stringResource(id = R.string.network).uppercase(), subTitle = chain.name)
+                ItemContent(title = stringResource(id = R.string.network).uppercase(), subTitle = token?.getChainDisplayName() ?: chain.name)
                 Box(modifier = Modifier.height(20.dp))
             }
             Box(modifier = Modifier.fillMaxWidth()) {
-                if (tipGas == null && data == null && step != WalletConnectBottomSheetDialogFragment.Step.Error) {
+                if (type != JsSignMessage.TYPE_GASLESS_TRANSFER &&
+                    tipGas == null &&
+                    data == null &&
+                    step != WalletConnectBottomSheetDialogFragment.Step.Error
+                ) {
                     Column(modifier = Modifier.align(Alignment.BottomCenter)) {
                         Box(modifier = Modifier.height(20.dp))
                         CircularProgressIndicator(
@@ -439,16 +456,12 @@ fun BrowserPage(
                             .fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        Button(
+                        MixinButton(
                             onClick = onDismissRequest,
-                            colors =
-                                ButtonDefaults.outlinedButtonColors(
-                                    backgroundColor = MixinAppTheme.colors.accent,
-                                ),
-                            shape = RoundedCornerShape(20.dp),
-                            contentPadding = PaddingValues(horizontal = 36.dp, vertical = 11.dp),
+                            shape = RoundedCornerShape(30.dp),
+                            contentPadding = PaddingValues(horizontal = 35.dp, vertical = 10.dp),
                         ) {
-                            Text(text = stringResource(id = if (step == WalletConnectBottomSheetDialogFragment.Step.Done) R.string.Done else R.string.Got_it), color = Color.White)
+                            Text(fontSize = 16.sp, text = stringResource(id = if (step == WalletConnectBottomSheetDialogFragment.Step.Done) R.string.Done else R.string.Got_it), color = Color.White)
                         }
                     }
                 } else {

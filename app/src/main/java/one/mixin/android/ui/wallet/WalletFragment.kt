@@ -4,7 +4,6 @@ import android.Manifest
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Bundle
@@ -15,7 +14,9 @@ import android.view.ViewAnimationUtils
 import android.view.ViewGroup
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.view.isVisible
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.google.gson.GsonBuilder
 import com.uber.autodispose.autoDispose
@@ -24,7 +25,8 @@ import io.reactivex.android.schedulers.AndroidSchedulers
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import one.mixin.android.Constants
 import one.mixin.android.R
@@ -39,6 +41,7 @@ import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.indeterminateProgressDialog
+import one.mixin.android.extension.isCompactWindow
 import one.mixin.android.extension.openAsUrlOrWeb
 import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.putBoolean
@@ -46,18 +49,21 @@ import one.mixin.android.extension.putString
 import one.mixin.android.extension.supportsS
 import one.mixin.android.extension.viewDestroyed
 import one.mixin.android.job.MixinJobManager
-import one.mixin.android.job.RefreshSingleWalletJob
 import one.mixin.android.job.RefreshSafeAccountsJob
+import one.mixin.android.job.RefreshSingleWalletJob
 import one.mixin.android.session.Session
+import one.mixin.android.ui.address.AddressBookBottomSheetDialogFragment
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.LoginVerifyBottomSheetDialogFragment
 import one.mixin.android.ui.common.VerifyBottomSheetDialogFragment
 import one.mixin.android.ui.common.editDialog
+import one.mixin.android.ui.common.showOnTask
 import one.mixin.android.ui.home.MainActivity
 import one.mixin.android.ui.setting.member.MixinMemberUpgradeBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.components.AssetDashboardScreen
 import one.mixin.android.ui.wallet.components.WalletDestination
 import one.mixin.android.ui.wallet.components.WalletDestinationTypeAdapter
+import one.mixin.android.ui.wallet.components.signerTarget
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.ui.web.reloadWebViewInClips
 import one.mixin.android.util.GsonHelper
@@ -67,6 +73,7 @@ import one.mixin.android.vo.generateConversationId
 import one.mixin.android.web3.js.Web3Signer
 import one.mixin.android.widget.BottomSheet
 import timber.log.Timber
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlin.math.hypot
 
@@ -126,6 +133,8 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
     private var _binding: FragmentWalletBinding? = null
     private val binding get() = requireNotNull(_binding)
     private val walletViewModel by viewModels<WalletViewModel>()
+    private val walletSignerMutex = Mutex()
+    private val walletSignerSelectionVersion = AtomicLong()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -136,8 +145,41 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
         return binding.root
     }
 
-    private val classicWalletFragment by lazy { ClassicWalletFragment.newInstance() }
-    private val privacyWalletFragment by lazy { PrivacyWalletFragment.newInstance() }
+    private val classicWalletFragment by lazy {
+        childFragmentManager.findFragmentByTag(WalletHomeClassicFragment.TAG) as? WalletHomeClassicFragment
+            ?: WalletHomeClassicFragment.newInstance()
+    }
+    private val privacyWalletFragment by lazy {
+        childFragmentManager.findFragmentByTag(WalletHomePrivacyFragment.TAG) as? WalletHomePrivacyFragment
+            ?: WalletHomePrivacyFragment.newInstance()
+    }
+    private val addedWalletChildren = mutableSetOf<Fragment>()
+
+    private fun isWalletChildAdded(fragment: Fragment) = fragment.isAdded || fragment in addedWalletChildren
+
+    private fun showWalletChild(
+        show: Fragment,
+        showTag: String,
+        hide: Fragment,
+    ) {
+        val tx = childFragmentManager.beginTransaction()
+        if (isWalletChildAdded(show)) {
+            tx.show(show)
+        } else {
+            tx.add(R.id.wallet_container, show, showTag)
+            addedWalletChildren.add(show)
+        }
+        tx.setMaxLifecycle(show, Lifecycle.State.RESUMED)
+        if (requireContext().isCompactWindow() && !isWalletChildAdded(hide)) {
+            tx.add(R.id.wallet_container, hide, if (hide === classicWalletFragment) WalletHomeClassicFragment.TAG else WalletHomePrivacyFragment.TAG)
+            addedWalletChildren.add(hide)
+        }
+        if (isWalletChildAdded(hide)) {
+            tx.hide(hide)
+            tx.setMaxLifecycle(hide, if (requireContext().isCompactWindow()) Lifecycle.State.RESUMED else Lifecycle.State.STARTED)
+        }
+        tx.commit()
+    }
 
     @SuppressLint("NotifyDataSetChanged")
     override fun onViewCreated(
@@ -155,21 +197,22 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
             }
         }
 
-        if (!classicWalletFragment.isAdded) {
-            childFragmentManager.beginTransaction()
-                .add(R.id.wallet_container, classicWalletFragment, ClassicWalletFragment.TAG)
-                .hide(classicWalletFragment)
-                .commit()
+        if (requireContext().isCompactWindow()) {
+            val tx = childFragmentManager.beginTransaction()
+            for ((fragment, tag) in listOf(classicWalletFragment to WalletHomeClassicFragment.TAG, privacyWalletFragment to WalletHomePrivacyFragment.TAG)) {
+                if (!isWalletChildAdded(fragment)) {
+                    tx.add(R.id.wallet_container, fragment, tag).hide(fragment)
+                    addedWalletChildren.add(fragment)
+                }
+                tx.setMaxLifecycle(fragment, Lifecycle.State.RESUMED)
+            }
+            tx.commit()
         }
 
-        if (!privacyWalletFragment.isAdded) {
-            childFragmentManager.beginTransaction()
-                .add(R.id.wallet_container, privacyWalletFragment, PrivacyWalletFragment.TAG)
-                .hide(privacyWalletFragment)
-                .commit()
-        }
-
-        selectedWalletDestination = initialWalletDestination ?: WalletDestination.Privacy
+        applyWalletDestination(
+            destination = initialWalletDestination ?: WalletDestination.Privacy,
+            refresh = false,
+        )
 
         binding.apply {
             badge.isVisible = defaultSharedPreferences.getBoolean(Constants.Account.PREF_HAS_USED_WALLET_LIST, true)
@@ -244,7 +287,17 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
             compose.setContent {
                 AssetDashboardScreen(
                     onWalletCardClick = ::handleWalletCardClick,
-                    onAddWalletClick = ::handleAddWalletClick
+                    onAddWalletClick = ::handleAddWalletClick,
+                    onAddressBookClick = {
+                        val walletId = when (val destination = selectedWalletDestination) {
+                            is WalletDestination.Classic -> destination.walletId
+                            is WalletDestination.Import -> destination.walletId
+                            is WalletDestination.Watch -> destination.walletId
+                            is WalletDestination.Safe -> destination.walletId
+                            WalletDestination.Privacy, null -> null
+                        }
+                        AddressBookBottomSheetDialogFragment.newInstance(walletId).show(parentFragmentManager, AddressBookBottomSheetDialogFragment.TAG)
+                    },
                 ) {
                     MixinMemberUpgradeBottomSheetDialogFragment.newInstance().showNow(parentFragmentManager, MixinMemberUpgradeBottomSheetDialogFragment.TAG)
                 }
@@ -292,8 +345,7 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
             .autoDispose(destroyScope)
             .subscribe { event ->
                 if (event.type != WalletOperationType.RENAME) return@subscribe
-                val currentDestination = selectedWalletDestination
-                when (currentDestination) {
+                when (val currentDestination = selectedWalletDestination) {
                     is WalletDestination.Classic -> {
                         if (currentDestination.walletId == event.walletId) {
                             updateUi(currentDestination)
@@ -323,19 +375,13 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
         Timber.e("updateUi called with destination: $destination")
         when (destination) {
             is WalletDestination.Privacy -> {
-                childFragmentManager.beginTransaction()
-                    .hide(classicWalletFragment)
-                    .show(privacyWalletFragment)
-                    .commit()
+                showWalletChild(privacyWalletFragment, WalletHomePrivacyFragment.TAG, classicWalletFragment)
                 binding.titleTv.setText(R.string.Privacy_Wallet)
                 binding.tailIcon.setImageResource(R.drawable.ic_wallet_privacy)
                 binding.tailIcon.isVisible = true
             }
             is WalletDestination.Classic -> {
-                childFragmentManager.beginTransaction()
-                .hide(privacyWalletFragment)
-                    .show(classicWalletFragment)
-                    .commit()
+                showWalletChild(classicWalletFragment, WalletHomeClassicFragment.TAG, privacyWalletFragment)
                 binding.titleTv.setText(R.string.Common_Wallet)
                 binding.tailIcon.isVisible = false
                 lifecycleScope.launch {
@@ -348,10 +394,7 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                 }
             }
             is WalletDestination.Watch -> {
-                childFragmentManager.beginTransaction()
-                    .hide(privacyWalletFragment)
-                    .show(classicWalletFragment)
-                    .commit()
+                showWalletChild(classicWalletFragment, WalletHomeClassicFragment.TAG, privacyWalletFragment)
                 binding.titleTv.setText(R.string.Watch_Wallet)
                 binding.tailIcon.isVisible = false
                 lifecycleScope.launch {
@@ -367,10 +410,7 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                 }
             }
             is WalletDestination.Import -> {
-                childFragmentManager.beginTransaction()
-                    .hide(privacyWalletFragment)
-                    .show(classicWalletFragment)
-                    .commit()
+                showWalletChild(classicWalletFragment, WalletHomeClassicFragment.TAG, privacyWalletFragment)
                 binding.titleTv.setText(R.string.Common_Wallet)
                 binding.tailIcon.isVisible = false
                 lifecycleScope.launch {
@@ -386,10 +426,7 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                 }
             }
             is WalletDestination.Safe -> {
-                childFragmentManager.beginTransaction()
-                    .hide(privacyWalletFragment)
-                    .show(classicWalletFragment)
-                    .commit()
+                showWalletChild(classicWalletFragment, WalletHomeClassicFragment.TAG, privacyWalletFragment)
                 binding.titleTv.setText(R.string.Common_Wallet)
                 binding.tailIcon.setImageResource(R.drawable.ic_wallet_safe)
                 binding.tailIcon.isVisible = true
@@ -408,33 +445,7 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
     private var migrateEnable = false
 
     private fun handleAddWalletClick() {
-        val callback: (AddWalletBottomSheetDialogFragment.Action) -> Unit = { action ->
-            val intent = Intent(requireContext(), WalletSecurityActivity::class.java)
-            val mode = when (action) {
-                AddWalletBottomSheetDialogFragment.Action.IMPORT_MNEMONIC -> WalletSecurityActivity.Mode.IMPORT_MNEMONIC
-                AddWalletBottomSheetDialogFragment.Action.IMPORT_PRIVATE_KEY -> WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY
-                AddWalletBottomSheetDialogFragment.Action.ADD_WATCH_ADDRESS -> WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS
-                AddWalletBottomSheetDialogFragment.Action.CREATE_WALLET -> WalletSecurityActivity.Mode.CREATE_WALLET
-            }
-            intent.putExtra(WalletSecurityActivity.EXTRA_MODE, mode.ordinal)
-            startActivity(intent)
-        }
-
-        if (!Session.saltExported() && Session.isAnonymous()) {
-            BackupMnemonicPhraseWarningBottomSheetDialogFragment.newInstance().apply {
-                laterCallback = {
-                    if (this@WalletFragment.isAdded) {
-                        val dialog = AddWalletBottomSheetDialogFragment.newInstance()
-                        dialog.callback = callback
-                        dialog.show(this@WalletFragment.parentFragmentManager, AddWalletBottomSheetDialogFragment.TAG)
-                    }
-                }
-            }.show(parentFragmentManager, BackupMnemonicPhraseWarningBottomSheetDialogFragment.TAG)
-        } else {
-            val dialog = AddWalletBottomSheetDialogFragment.newInstance()
-            dialog.callback = callback
-            dialog.show(parentFragmentManager, AddWalletBottomSheetDialogFragment.TAG)
-        }
+        AddWalletBottomSheetDialogFragment.show(this)
     }
 
     private fun handleWalletCardClick(destination: WalletDestination) {
@@ -442,55 +453,114 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
             destination.url?.openAsUrlOrWeb(requireActivity(), null, parentFragmentManager, lifecycleScope)
             return
         }
+        selectWalletDestination(destination)
+        closeMenu()
+    }
+
+    fun selectWalletDestination(destination: WalletDestination) {
+        applyWalletDestination(destination, refresh = true)
+    }
+
+    private fun applyWalletDestination(
+        destination: WalletDestination,
+        refresh: Boolean,
+    ) {
         selectedWalletDestination = destination
-        update()
-        if (destination is WalletDestination.Classic || destination is WalletDestination.Import) {
-            val walletId = if (destination is WalletDestination.Classic) {
-                destination.walletId
-            } else {
-                (destination as WalletDestination.Import).walletId
+        synchronizeWalletSigner(destination)
+        if (refresh) {
+            update()
+        }
+    }
+
+    private fun synchronizeWalletSigner(destination: WalletDestination) {
+        val selectionVersion = walletSignerSelectionVersion.incrementAndGet()
+        val target = destination.signerTarget() ?: return
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val addresses = walletViewModel.getAddresses(target.walletId)
+            walletSignerMutex.withLock {
+                if (selectionVersion != walletSignerSelectionVersion.get()) return@withLock
+                Web3Signer.setWallet(target.walletId, target.category) { queryWalletId ->
+                    if (queryWalletId == target.walletId) addresses else emptyList()
+                }
             }
-            lifecycleScope.launch(Dispatchers.IO) {
-                val wallet = walletViewModel.findWalletById(walletId)
-                if (wallet != null) {
-                    Web3Signer.setWallet(walletId, wallet.category) { queryWalletId ->
-                        runBlocking { walletViewModel.getAddresses(queryWalletId) }
-                    }
-                    withContext(Dispatchers.Main) {
+            if (selectionVersion == walletSignerSelectionVersion.get()) {
+                withContext(Dispatchers.Main) {
+                    if (!viewDestroyed()) {
                         reloadWebViewInClips()
                     }
                 }
             }
         }
-        closeMenu()
+    }
+
+    private fun clearWalletSigner() {
+        val selectionVersion = walletSignerSelectionVersion.incrementAndGet()
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            walletSignerMutex.withLock {
+                if (selectionVersion != walletSignerSelectionVersion.get()) return@withLock
+                Web3Signer.setWallet("", WalletCategory.CLASSIC.value) { emptyList() }
+            }
+            if (selectionVersion == walletSignerSelectionVersion.get()) {
+                withContext(Dispatchers.Main) {
+                    if (!viewDestroyed()) {
+                        reloadWebViewInClips()
+                    }
+                }
+            }
+        }
     }
 
     fun update() {
-        val destination = selectedWalletDestination
-        when (destination) {
+        when (val destination = selectedWalletDestination) {
+            is WalletDestination.Privacy -> {
+                privacyWalletFragment.update()
+            }
+
             is WalletDestination.Classic -> {
-                destination.walletId
+                jobManager.addJobInBackground(RefreshSingleWalletJob(destination.walletId))
             }
 
             is WalletDestination.Import -> {
-                destination.walletId
+                jobManager.addJobInBackground(RefreshSingleWalletJob(destination.walletId))
             }
 
             is WalletDestination.Watch -> {
-                destination.walletId
+                jobManager.addJobInBackground(RefreshSingleWalletJob(destination.walletId))
             }
 
-            else -> {
-                null
+            else -> Unit
+        }
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (requireContext().isCompactWindow()) {
+            if (hidden) privacyWalletFragment.stopUpdate() else update()
+        }
+        if (shouldRefreshWalletHomeBannersAfterHiddenChanged(hidden)) {
+            refreshWalletHomeBanners()
+        }
+    }
+
+    private fun refreshWalletHomeBanners() {
+        when (selectedWalletDestination) {
+            is WalletDestination.Privacy -> {
+                if (privacyWalletFragment.isAdded) privacyWalletFragment.refreshWalletHomeBanners()
             }
-        }?.let { wallet ->
-            jobManager.addJobInBackground(RefreshSingleWalletJob(wallet))
+            is WalletDestination.Classic,
+            is WalletDestination.Import,
+            is WalletDestination.Watch,
+            is WalletDestination.Safe -> {
+                if (classicWalletFragment.isAdded) classicWalletFragment.refreshWalletHomeBanners()
+            }
+            null -> Unit
         }
     }
 
     override fun onResume() {
         super.onResume()
         jobManager.addJobInBackground(RefreshSafeAccountsJob())
+        if (privacyWalletFragment.isVisible) privacyWalletFragment.update()
         if (classicWalletFragment.isVisible) classicWalletFragment.update()
     }
 
@@ -520,12 +590,7 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
     }
 
     override fun onBackPressed(): Boolean {
-        return if (binding.compose.isVisible) {
-            closeMenu()
-            true
-        } else {
-            false
-        }
+        return false
     }
 
     private var _importBottomBinding: ViewImportWalletBottomBinding? = null
@@ -646,20 +711,28 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
             Timber.e(error)
         }) {
             val dest = selectedWalletDestination
-            if (dest is WalletDestination.Import) {
-                walletViewModel.deleteWallet(dest.walletId)
-                selectedWalletDestination = WalletDestination.Classic(Web3Signer.classicWalletId)
-            } else if (dest is WalletDestination.Watch) {
-                walletViewModel.deleteWallet(dest.walletId)
-                selectedWalletDestination = WalletDestination.Classic(Web3Signer.classicWalletId)
+            val deletedSignerWallet = dest is WalletDestination.Import
+            val walletDeleted = when (dest) {
+                is WalletDestination.Import -> {
+                    walletViewModel.deleteWallet(dest.walletId)
+                    true
+                }
+                is WalletDestination.Watch -> {
+                    walletViewModel.deleteWallet(dest.walletId)
+                    true
+                }
+                else -> false
             }
             dialog.dismiss()
-            withContext(Dispatchers.IO) {
-                Web3Signer.setWallet(Web3Signer.classicWalletId, WalletCategory.CLASSIC.value) { queryWalletId ->
-                    runBlocking { walletViewModel.getAddresses(queryWalletId) }
-                }
-                withContext(Dispatchers.Main) {
-                    reloadWebViewInClips()
+            if (walletDeleted) {
+                val classicWalletId = walletViewModel.getClassicWalletId()
+                if (classicWalletId == null) {
+                    selectWalletDestination(WalletDestination.Privacy)
+                    if (deletedSignerWallet) {
+                        clearWalletSigner()
+                    }
+                } else {
+                    selectWalletDestination(WalletDestination.Classic(classicWalletId))
                 }
             }
         }
@@ -791,7 +864,7 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                         }
                     })
                 }
-            pinCheckDialog.show(parentFragmentManager, PinCheckDialogFragment.TAG)
+            pinCheckDialog.showOnTask(parentFragmentManager, PinCheckDialogFragment.TAG)
         }
     }
 

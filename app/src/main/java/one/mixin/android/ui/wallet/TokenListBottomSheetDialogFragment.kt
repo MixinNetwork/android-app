@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.RelativeLayout
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
@@ -18,23 +19,27 @@ import io.reactivex.disposables.Disposable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
+import one.mixin.android.Constants.ChainId.Arc
 import one.mixin.android.Constants.ChainId.Arbitrum
 import one.mixin.android.Constants.ChainId.Avalanche
 import one.mixin.android.Constants.ChainId.Base
 import one.mixin.android.Constants.ChainId.BinanceSmartChain
 import one.mixin.android.Constants.ChainId.ETHEREUM_CHAIN_ID
+import one.mixin.android.Constants.ChainId.HyperEVM
 import one.mixin.android.Constants.ChainId.Optimism
 import one.mixin.android.Constants.ChainId.Polygon
+import one.mixin.android.Constants.ChainId.Robinhood
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.Constants.ChainId.TON_CHAIN_ID
 import one.mixin.android.Constants.ChainId.TRON_CHAIN_ID
+import one.mixin.android.Constants.ChainId.XLayer
 import one.mixin.android.R
 import one.mixin.android.databinding.FragmentAssetListBottomSheetBinding
 import one.mixin.android.extension.addToList
 import one.mixin.android.extension.appCompatActionBarHeight
 import one.mixin.android.extension.containsIgnoreCase
 import one.mixin.android.extension.defaultSharedPreferences
-import one.mixin.android.extension.equalsIgnoreCase
+import one.mixin.android.extension.getParcelableArrayListCompat
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.hideKeyboard
 import one.mixin.android.extension.indeterminateProgressDialog
@@ -44,6 +49,7 @@ import one.mixin.android.ui.common.MixinBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.adapter.SearchAdapter
 import one.mixin.android.ui.wallet.adapter.WalletSearchCallback
 import one.mixin.android.ui.wallet.components.RecentTokens
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.widget.BottomSheet
@@ -52,27 +58,34 @@ import java.util.concurrent.TimeUnit
 
 @AndroidEntryPoint
 class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
     companion object {
         const val TAG = "TokenListBottomSheetDialogFragment"
         const val ARGS_FOR_TYPE = "args_for_type"
         const val ARGS_ASSET_ID = "args_asset_id"
+        private const val ARGS_PERPS_TOKENS = "args_perps_tokens"
 
         const val POS_RV = 0
         const val POS_EMPTY_RECEIVE = 1
 
         const val TYPE_FROM_SEND = 0
         const val TYPE_FROM_RECEIVE = 1
+
         const val TYPE_FROM_TRANSFER = 2
+        const val TYPE_FROM_PERP = 3
 
         const val ASSET_PREFERENCE = "TRANSFER_ASSET"
 
         fun newInstance(
             fromType: Int,
             currentAssetId: String? = null,
+            perpsTokens: List<TokenItem>? = null,
         ) =
             TokenListBottomSheetDialogFragment().withArgs {
                 putInt(ARGS_FOR_TYPE, fromType)
                 putString(ARGS_ASSET_ID, currentAssetId)
+                perpsTokens?.let { putParcelableArrayList(ARGS_PERPS_TOKENS, ArrayList(it)) }
             }
     }
 
@@ -86,6 +99,7 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
         when (fromType) {
             TYPE_FROM_SEND, TYPE_FROM_TRANSFER -> Constants.Account.PREF_WALLET_SEND
             TYPE_FROM_RECEIVE -> Constants.Account.PREF_WALLET_RECEIVE
+            TYPE_FROM_PERP -> Constants.Account.PREF_WALLET_SEND
             else -> Constants.Account.PREF_WALLET_SEND
         }
     }
@@ -97,18 +111,61 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
     private var currentQuery: String = ""
     private var defaultAssets = emptyList<TokenItem>()
     private var currentChain: String? = null
+    private val perpsTokens by lazy {
+        requireArguments().getParcelableArrayListCompat(ARGS_PERPS_TOKENS, TokenItem::class.java)
+    }
+    private val acceptedPerpAssetIds: Set<String> by lazy {
+        requireContext().defaultSharedPreferences
+            .getString(Constants.Account.PREF_PERPS_ACCEPTED_ASSET_IDS_V2, null)
+            .orEmpty()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
+    private fun filterAssets(items: List<TokenItem>): List<TokenItem> =
+        if (fromType == TYPE_FROM_PERP && perpsTokens == null) {
+            if (acceptedPerpAssetIds.isEmpty()) {
+                items
+            } else {
+                items.filter { token -> token.assetId in acceptedPerpAssetIds }
+            }
+        } else {
+            items
+        }
+
+    private fun updateDefaultAssets(
+        items: List<TokenItem>,
+    ) {
+        val filteredAssets = filterAssets(items)
+        defaultAssets = filteredAssets
+        if (binding.searchEt.et.text.isNullOrBlank()) {
+            adapter.submitList(defaultAssets)
+            binding.rvVa.displayedChild = if (defaultAssets.isEmpty()) {
+                POS_EMPTY_RECEIVE
+            } else {
+                POS_RV
+            }
+        }
+    }
 
     private fun initRadio() {
         binding.apply {
+            if (fromType == TYPE_FROM_PERP) {
+                radio.isVisible = false
+                return
+            }
             radio.isVisible = true
             radioAll.isChecked = true
-            radio.scrollToCenterCheckedRadio(radioGroup)
             radioAll.isVisible = true
             radioEth.isVisible = true
             radioTron.isVisible = true
             radioBase.isVisible = true
             radioBsc.isVisible = true
             radioPolygon.isVisible = true
+            radioArc.isVisible = true
+            radio.scrollToCenterCheckedRadio(radioGroup, smooth = false)
             radioGroup.setOnCheckedChangeListener { _, id ->
                 currentChain = when (id) {
                     R.id.radio_eth -> {
@@ -149,6 +206,22 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
 
                     R.id.radio_avalanche -> {
                         Avalanche
+                    }
+
+                    R.id.radio_hyperevm -> {
+                        HyperEVM
+                    }
+
+                    R.id.radio_xlayer -> {
+                        XLayer
+                    }
+
+                    R.id.radio_robinhood -> {
+                        Robinhood
+                    }
+
+                    R.id.radio_arc -> {
+                        Arc
                     }
 
                     else -> {
@@ -192,14 +265,15 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
                     ) {
                         binding.searchEt.hideKeyboard()
                         tokenItem?.let {
+                            trackTokenSelect()
                             if (asyncOnAsset != null) {
                                 asyncClick(it)
                             } else {
                                 defaultSharedPreferences.addToList(key, it.assetId)
                                 onAsset?.invoke(it)
+                                dismiss()
                             }
                         }
-                        dismiss()
                     }
                 }
             searchEt.setHint(getString(R.string.search_placeholder_asset))
@@ -226,22 +300,22 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
         }
 
         if (fromType == TYPE_FROM_SEND || fromType == TYPE_FROM_TRANSFER) {
-            bottomViewModel.assetItemsWithBalance()
-        } else {
-            bottomViewModel.assetItemsNotHidden()
-        }.observe(this) {
-            defaultAssets = it
-            if (fromType == TYPE_FROM_SEND) {
-                adapter.submitList(defaultAssets)
-                if (defaultAssets.isEmpty()) {
-                    binding.rvVa.displayedChild = POS_EMPTY_RECEIVE
-                } else {
-                    binding.rvVa.displayedChild = POS_RV
-                }
+            lifecycleScope.launch {
+                val snapshot = bottomViewModel.findAssetItemsWithBalance()
+                updateDefaultAssets(snapshot)
+            }
+        } else if (fromType == TYPE_FROM_PERP) {
+            val tokens = perpsTokens
+            if (tokens != null) {
+                updateDefaultAssets(tokens)
             } else {
-                if (binding.searchEt.et.text.isNullOrBlank()) {
-                    adapter.submitList(defaultAssets)
+                bottomViewModel.usdAssetItemsWithBalance().observe(this) { items ->
+                    updateDefaultAssets(items)
                 }
+            }
+        } else {
+            bottomViewModel.assetItemsNotHidden().observe(this) { items ->
+                updateDefaultAssets(items)
             }
         }
     }
@@ -252,13 +326,24 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
 
     override fun onStart() {
         super.onStart()
+        if (fromType == TYPE_FROM_PERP) {
+            return
+        }
         binding.apply {
             root.findViewById<ComposeView>(composeId).let {
                 if (it == null) {
                     val composeView = ComposeView(requireContext()).apply {
                         id = View.generateViewId()
                         setContent {
-                            RecentTokens (false, key) {
+                            RecentTokens(
+                                key = key,
+                                horizontalPadding = if (fromType == TYPE_FROM_SEND) 16.dp else 10.dp,
+                            ) {
+                                if (fromType == TYPE_FROM_RECEIVE) {
+                                    AnalyticsTracker.trackAssetReceiveTokenSelect(AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK)
+                                } else if (fromType == TYPE_FROM_SEND || fromType == TYPE_FROM_TRANSFER) {
+                                    AnalyticsTracker.trackAssetSendTokenSelect(AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK)
+                                }
                                 defaultSharedPreferences.addToList(key, it.assetId)
                                 if (asyncOnAsset != null) {
                                     asyncClick(it)
@@ -291,7 +376,8 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
 
     private fun loadData() {
         adapter.chain = currentChain
-        binding.rvVa.displayedChild = when (adapter.getFilteredTokens().size) {
+        val filteredCount = adapter.getFilteredTokens().size
+        binding.rvVa.displayedChild = when (filteredCount) {
             0 -> POS_EMPTY_RECEIVE
             else -> POS_RV
         }
@@ -308,15 +394,23 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
                 binding.rvVa.displayedChild = POS_RV
                 binding.pb.isVisible = true
 
-                val localAssets = bottomViewModel.fuzzySearchAssets(query)?.filter {
-                    if (TYPE_FROM_SEND == fromType) {
-                        it.balance.toBigDecimalOrNull().run { this != null && this > BigDecimal.ZERO }
-                    } else {
-                        true
+                val localAssets = if (TYPE_FROM_PERP == fromType) {
+                    defaultAssets.filter { token ->
+                        token.symbol.containsIgnoreCase(query) || token.name.containsIgnoreCase(query)
+                    }
+                } else {
+                    bottomViewModel.fuzzySearchAssets(query)?.filter {
+                        if (TYPE_FROM_SEND == fromType) {
+                            it.balance.toBigDecimalOrNull().run { this != null && this > BigDecimal.ZERO }
+                        } else {
+                            true
+                        }
                     }
                 }
-                adapter.submitList(localAssets)
-                val remoteAssets = if (TYPE_FROM_SEND == fromType) emptyList() else
+
+                val remoteAssets = if (TYPE_FROM_SEND == fromType || TYPE_FROM_PERP == fromType) {
+                    emptyList()
+                } else {
                     bottomViewModel.queryAsset(walletId = null, query = query).map {
                         val local = bottomViewModel.findAssetItemById(it.assetId)
                         if (local != null) {
@@ -325,6 +419,8 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
                             it
                         }
                     }
+                }
+
                 val result = sortQueryAsset(query, localAssets, remoteAssets)
 
                 adapter.submitList(result) {
@@ -332,13 +428,26 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
                 }
                 binding.pb.isVisible = false
 
-                if (localAssets.isNullOrEmpty() && remoteAssets.isEmpty()) {
+                if (result.isEmpty()) {
                     binding.rvVa.displayedChild = POS_EMPTY_RECEIVE
                 }
-                
+
                 if (!isAdded) return@launch
                 loadData()
             }
+    }
+
+    private fun trackTokenSelect() {
+        val method = when {
+            currentQuery.isNotBlank() -> AnalyticsTracker.TradeTokenSelectMethod.SEARCH_ITEM_CLICK
+            currentChain != null -> AnalyticsTracker.TradeTokenSelectMethod.CHAIN_ITEM_CLICK
+            else -> AnalyticsTracker.TradeTokenSelectMethod.ALL_ITEM_CLICK
+        }
+        if (fromType == TYPE_FROM_RECEIVE) {
+            AnalyticsTracker.trackAssetReceiveTokenSelect(method)
+        } else if (fromType == TYPE_FROM_SEND || fromType == TYPE_FROM_TRANSFER) {
+            AnalyticsTracker.trackAssetSendTokenSelect(method)
+        }
     }
 
     fun setOnAssetClick(callback: (TokenItem) -> Unit): TokenListBottomSheetDialogFragment {
@@ -357,9 +466,12 @@ class TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
                 indeterminateProgressDialog(message = R.string.Please_wait_a_bit).apply {
                     setCancelable(false)
                 }
-            asyncOnAsset?.invoke(token)
-            dialog.dismiss()
-            dismiss()
+            try {
+                asyncOnAsset?.invoke(token)
+            } finally {
+                dialog.dismiss()
+                dismiss()
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 package one.mixin.android.db
 
-import androidx.room.Dao
-import androidx.room.Query
+import androidx.room3.Dao
+import androidx.room3.Query
 import kotlinx.coroutines.flow.Flow
 import one.mixin.android.vo.route.Order
 import one.mixin.android.vo.route.OrderItem
@@ -60,8 +60,8 @@ interface OrderDao : BaseDao<Order> {
     )
     suspend fun lastOrderCreatedAt(): String?
 
-    @Query("SELECT COUNT(*) FROM orders WHERE wallet_id = :walletId AND state IN ('pending')")
-    fun getPendingOrderCountByWallet(walletId: String): Flow<Int>
+    @Query("SELECT COUNT(*) FROM orders WHERE wallet_id = :walletId AND order_type = :orderType AND state IN ('created', 'pricing', 'quoting', 'pending')")
+    fun observePendingOrderCount(walletId: String, orderType: String): Flow<Int>
 
     @Query("DELETE FROM orders WHERE wallet_id = :walletId")
     suspend fun deleteOrders(walletId: String)

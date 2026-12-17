@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.compose
 
 import androidx.compose.foundation.layout.Column
@@ -27,14 +29,14 @@ fun HighlightStarLinkText(
     onClick: (link: String) -> Unit,
 ) {
     val annotatedString =
-        remember {
+        remember(source, links.toList(), highlightStyle) {
             buildAnnotatedString {
                 var start: Int
                 var end: Int
                 val stringBuilder = StringBuilder(source)
                 val targets = arrayListOf<Pair<Int, Int>>()
 
-                kotlin.runCatching {
+                val _ = kotlin.runCatching {
                     while (stringBuilder.indexOf("**").also { start = it } != -1) {
                         stringBuilder.replace(start, start + 2, "")
                         end = stringBuilder.indexOf("**")
@@ -47,7 +49,7 @@ fun HighlightStarLinkText(
 
                 append(stringBuilder.toString())
 
-                kotlin.runCatching {
+                val _ = kotlin.runCatching {
                     for (i in targets.indices) {
                         val (highlightStart, highlightEnd) = targets[i]
                         addStyle(
@@ -101,7 +103,7 @@ fun HighlightText(
     overflow: TextOverflow = TextOverflow.Clip,
 ) {
     val annotatedString =
-        remember {
+        remember(text, target, ignoreCase, highlightStyle) {
             buildAnnotatedString {
                 append(text)
 

@@ -1,8 +1,11 @@
 package one.mixin.android.ui.wallet.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
@@ -24,9 +28,13 @@ import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -36,25 +44,37 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import one.mixin.android.R
 import one.mixin.android.api.response.AssetView
 import one.mixin.android.compose.CoilImage
+import one.mixin.android.compose.MixinAlertDialog
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.crypto.CryptoWallet
 import one.mixin.android.extension.priceFormat
 import one.mixin.android.ui.wallet.alert.components.cardBackground
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.NumberFormat
 
 enum class FetchWalletState {
     FETCHING,
+    FETCH_ERROR,
     SELECT,
     IMPORTING,
     IMPORT_ERROR,
     IMPORT_SUCCESS
 }
+
+fun fetchWalletFailureState(hasExistingWallets: Boolean): FetchWalletState =
+    if (hasExistingWallets) FetchWalletState.SELECT else FetchWalletState.FETCH_ERROR
+
+fun fetchWalletMissingMnemonicState(): FetchWalletState = FetchWalletState.FETCHING
+
+fun shouldStartWalletFetch(mnemonic: String): Boolean = mnemonic.isNotBlank()
 
 data class AssetInfo(
     val symbol: String,
@@ -67,6 +87,8 @@ data class IndexedWallet(
     val ethereumWallet: CryptoWallet,
     val solanaWallet: CryptoWallet,
     val btcWallet: CryptoWallet,
+    val pearlWallet: CryptoWallet? = null,
+    val litecoinWallet: CryptoWallet? = null,
     val assets: List<AssetView> = emptyList(),
     val exists: Boolean
 ) {
@@ -76,6 +98,9 @@ data class IndexedWallet(
                 ?: BigDecimal.ZERO)
         }
 }
+
+fun defaultWalletSelection(wallets: List<IndexedWallet>): Set<IndexedWallet> =
+    wallets.filter { !it.exists }.toSet()
 
 @Composable
 private fun LoadingState(title: String, subtitle: String) {
@@ -99,7 +124,7 @@ private fun LoadingState(title: String, subtitle: String) {
                 color = MixinAppTheme.colors.textPrimary
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Text(
                 text = subtitle,
@@ -127,24 +152,85 @@ fun FetchingContent() {
 }
 
 @Composable
+fun FetchErrorContent(
+    errorMessage: String?,
+    onRetry: () -> Unit,
+) {
+    MixinAppTheme {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(modifier = Modifier.height(132.dp))
+            Icon(
+                painter = painterResource(id = R.drawable.ic_wallet_warning),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.size(64.dp),
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.Fetch_Failed),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.W600,
+                color = MixinAppTheme.colors.textPrimary,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = errorMessage ?: stringResource(R.string.error_connection_error),
+                fontSize = 14.sp,
+                color = MixinAppTheme.colors.red,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(
+                    backgroundColor = MixinAppTheme.colors.accent,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(30.dp),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                elevation =
+                    ButtonDefaults.elevation(
+                        pressedElevation = 0.dp,
+                        defaultElevation = 0.dp,
+                        hoveredElevation = 0.dp,
+                        focusedElevation = 0.dp,
+                    ),
+            ) {
+                Text(
+                    text = stringResource(R.string.Retry),
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Spacer(modifier = Modifier.height(30.dp))
+        }
+    }
+}
+
+@Composable
 fun SelectContent(
     wallets: List<IndexedWallet>,
     selectedWalletInfos: Set<IndexedWallet>,
     onWalletToggle: (IndexedWallet) -> Unit,
     onContinue: (Set<IndexedWallet>) -> Unit,
-    onBackPressed: () -> Unit,
     onSelectAll: () -> Unit,
     onFindMore: () -> Unit,
     isLoadingMore: Boolean,
 ) {
     MixinAppTheme {
-        val selectableWallets = wallets.filter { !it.exists }
+        val selectableWallets = remember(wallets) { wallets.filter { !it.exists } }
         val isAllSelected = selectableWallets.isNotEmpty() && selectedWalletInfos.containsAll(selectableWallets)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Row {
                 Text(
@@ -175,14 +261,18 @@ fun SelectContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(items = wallets, key = { it.hashCode() }) { wallet ->
+                items(
+                    items = wallets,
+                    key = { "${it.name}_${it.ethereumWallet.address}" },
+                    contentType = { "wallet_item" },
+                ) { wallet ->
                     WalletItem(
                         wallet = wallet,
                         isSelected = selectedWalletInfos.contains(wallet),
                         onToggle = { onWalletToggle(wallet) }
                     )
                 }
-                item {
+                item(key = "find_more_footer", contentType = "footer") {
                     Spacer(modifier = Modifier.height(16.dp))
                     if (isLoadingMore) {
                         Row(
@@ -222,7 +312,7 @@ fun SelectContent(
                             backgroundColor = if (selectedWalletInfos.isNotEmpty()) MixinAppTheme.colors.accent else MixinAppTheme.colors.backgroundGrayLight,
                         ),
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(30.dp),
                     contentPadding = PaddingValues(vertical = 12.dp),
                     enabled = selectedWalletInfos.isNotEmpty(),
                     elevation =
@@ -296,7 +386,7 @@ fun ImportErrorContent(
                 color = MixinAppTheme.colors.textPrimary
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Text(
                 text = if (errorCode == 10632) {
@@ -318,7 +408,7 @@ fun ImportErrorContent(
                         backgroundColor = MixinAppTheme.colors.accent
                     ),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(30.dp),
                     contentPadding = PaddingValues(vertical = 12.dp),
                     elevation = ButtonDefaults.elevation(
                         pressedElevation = 0.dp,
@@ -342,7 +432,6 @@ fun ImportErrorContent(
                     Text(
                         text = stringResource(id = R.string.Done),
                         color = MixinAppTheme.colors.accent,
-                        fontWeight = FontWeight.Medium,
                     )
                 }
             } else {
@@ -352,7 +441,7 @@ fun ImportErrorContent(
                         backgroundColor = MixinAppTheme.colors.accent
                     ),
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(30.dp),
                     contentPadding = PaddingValues(vertical = 12.dp),
                     elevation = ButtonDefaults.elevation(
                         pressedElevation = 0.dp,
@@ -381,6 +470,15 @@ fun WalletItem(
     isSelected: Boolean,
     onToggle: () -> Unit
 ) {
+    var showImportedAlert by remember(wallet) { mutableStateOf(false) }
+    if (showImportedAlert) {
+        MixinAlertDialog(
+            onDismissRequest = { showImportedAlert = false },
+            onConfirmClick = { showImportedAlert = false },
+            confirmText = stringResource(R.string.got_it),
+            text = { Text(stringResource(R.string.wallet_already_imported)) }
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -392,7 +490,7 @@ fun WalletItem(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = if (wallet.exists) {
-                    {}
+                    { showImportedAlert = true }
                 } else {
                     onToggle
                 }
@@ -400,13 +498,34 @@ fun WalletItem(
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = wallet.name,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = MixinAppTheme.colors.textPrimary
-            )
-            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = wallet.name,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MixinAppTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (wallet.exists) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.Imported),
+                        color = MixinAppTheme.colors.textRemarks,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .background(
+                                color = MixinAppTheme.colors.backgroundGrayLight,
+                                shape = RoundedCornerShape(4.dp)
+                            )
+                            .padding(horizontal = 4.dp)
+                    )
+                }
+            }
 
             val iconRes = when {
                 wallet.exists -> R.drawable.ic_wallet_disabled
@@ -452,30 +571,76 @@ fun WalletItem(
                 }
             } else {
                 val totalValue = wallet.totalValue
-                wallet.assets.take(2).forEach { asset ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CoilImage(
-                            model = asset.iconUrl,
-                            placeholder = R.drawable.ic_avatar_place_holder,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        if (totalValue > BigDecimal.ZERO) {
-                            val percentage = (asset.value / totalValue) * BigDecimal(100)
+                val assets = wallet.assets
+                // Matches iOS: the last column takes the remainder so the shown percentages add up to 100%.
+                val columns = if (assets.size <= 3) assets.map { listOf(it) } else assets.take(2).map { listOf(it) } + listOf(assets.drop(2))
+                val percentages = if (totalValue > BigDecimal.ZERO) {
+                    var remaining = BigDecimal.ONE
+                    val leading = columns.dropLast(1).map { column ->
+                        // Cap each rounded share so rounding up can never push the total past 100%.
+                        column.first().value.divide(totalValue, 2, RoundingMode.HALF_UP).min(remaining).also { remaining -= it }
+                    }
+                    leading + remaining
+                } else {
+                    null
+                }
+                val percentFormat = NumberFormat.getPercentInstance()
+                columns.forEachIndexed { index, column ->
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val hasMore = column.size > 3
+                        val icons = if (hasMore) column.take(2) else column
+                        val slotCount = icons.size + if (hasMore) 1 else 0
+                        Box(modifier = Modifier.width((18 + 12 * (slotCount - 1)).dp)) {
+                            if (hasMore) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .offset(x = (12 * icons.size).dp)
+                                        .zIndex(icons.size.toFloat())
+                                        .size(18.dp)
+                                        .border(1.dp, MixinAppTheme.colors.background, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(MixinAppTheme.colors.backgroundWindow)
+                                ) {
+                                    Text(
+                                        text = "+${minOf(99, column.size - 2)}",
+                                        color = MixinAppTheme.colors.textPrimary,
+                                        fontSize = 8.sp,
+                                        lineHeight = 8.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                            icons.forEachIndexed { iconIndex, asset ->
+                                CoilImage(
+                                    model = asset.iconUrl,
+                                    placeholder = R.drawable.ic_avatar_place_holder,
+                                    modifier = Modifier
+                                        .offset(x = (12 * iconIndex).dp)
+                                        .zIndex(iconIndex.toFloat())
+                                        .size(18.dp)
+                                        .border(1.dp, MixinAppTheme.colors.background, CircleShape)
+                                        .clip(CircleShape)
+                                )
+                            }
+                        }
+                        if (percentages != null) {
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${
-                                    NumberFormat.getPercentInstance()
-                                        .format(percentage.toDouble() / 100)
-                                }",
+                                text = percentFormat.format(percentages[index]),
                                 fontSize = 12.sp,
                                 color = MixinAppTheme.colors.textMinor
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                repeat(3 - columns.size) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
-            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }

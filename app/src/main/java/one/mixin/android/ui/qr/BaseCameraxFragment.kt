@@ -1,3 +1,5 @@
+@file:Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+
 package one.mixin.android.ui.qr
 
 import android.Manifest
@@ -117,6 +119,7 @@ abstract class BaseCameraxFragment : VisionFragment() {
             override fun onDisplayChanged(displayId: Int) =
                 view?.let { view ->
                     if (displayId == this@BaseCameraxFragment.displayId) {
+                        preview?.targetRotation = view.display.rotation
                         imageAnalysis?.targetRotation = view.display.rotation
                         this@BaseCameraxFragment.onDisplayChanged(view.display.rotation)
                     }

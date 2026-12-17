@@ -3,9 +3,8 @@ package one.mixin.android.vo.safe
 import android.annotation.SuppressLint
 import android.os.Parcelable
 import androidx.recyclerview.widget.DiffUtil
-import androidx.room.ColumnInfo
-import com.google.gson.annotations.SerializedName
 import kotlinx.parcelize.Parcelize
+import one.mixin.android.Constants
 import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.Swappable
@@ -39,6 +38,7 @@ data class TokenItem(
     val collectionHash: String?,
     val level: Int?,
     val precision: Int,
+    val primitiveAssetId: String? = null,
 ) : Parcelable, Swappable {
     fun fiat(): BigDecimal {
         return try {
@@ -138,6 +138,22 @@ fun TokenItem.toWeb3TokenItem(walletId: String): Web3TokenItem {
         chainName = chainName,
         chainSymbol = chainSymbol,
         hidden = hidden,
-        level = 0
+        level = level ?: Constants.AssetLevel.UNKNOWN,
     )
 }
+
+internal suspend fun TokenItem.web3PreviewLevel(
+    walletId: String,
+    walletToken: Web3TokenItem?,
+    findTokenLevel: suspend (String, String) -> Int?,
+): Int = walletToken?.level ?: level ?: findTokenLevel(walletId, assetId) ?: Constants.AssetLevel.UNKNOWN
+
+internal suspend fun TokenItem.toWeb3PreviewToken(
+    walletId: String,
+    findTokenLevel: suspend (String, String) -> Int?,
+    walletToken: Web3TokenItem? = null,
+): Web3TokenItem = toWeb3TokenItem(walletId).copy(
+    balance = "0",
+    precision = precision,
+    level = web3PreviewLevel(walletId, walletToken, findTokenLevel),
+)

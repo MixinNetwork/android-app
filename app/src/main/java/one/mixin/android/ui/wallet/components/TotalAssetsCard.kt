@@ -86,7 +86,7 @@ fun TotalAssetsCard(
         modifier = Modifier
             .fillMaxWidth()
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-            .padding(horizontal = 16.dp, vertical = 20.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.Total_Balance), color = MixinAppTheme.colors.textPrimary)
@@ -114,7 +114,7 @@ fun TotalAssetsCard(
                             ),
                             onDismissRequest = { showTooltip = false },
                             offset = IntOffset(xOffset, with(LocalDensity.current) {
-                                (44).dp.toPx()
+                                (4).dp.toPx()
                             }.toInt()),
                             arrowOffsetX = 24.dp,
                         )

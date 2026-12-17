@@ -56,8 +56,10 @@ import one.mixin.android.ui.web.replaceApp
 import one.mixin.android.util.ColorUtil
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.PENDING_DB_THREAD
+import one.mixin.android.util.cancelConversationNotifications
 import one.mixin.android.util.hyperlink.parseHyperlink
 import one.mixin.android.util.mention.parseMentionData
+import one.mixin.android.util.mention.resolveMentionUsers
 import one.mixin.android.util.reportException
 import one.mixin.android.vo.ActionButtonData
 import one.mixin.android.vo.AppCap
@@ -66,6 +68,7 @@ import one.mixin.android.vo.AttachmentExtra
 import one.mixin.android.vo.CircleConversation
 import one.mixin.android.vo.ConversationStatus
 import one.mixin.android.vo.ExpiredMessage
+import one.mixin.android.vo.Account
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.Message
 import one.mixin.android.vo.MessageCategory
@@ -110,6 +113,7 @@ import one.mixin.android.vo.isPost
 import one.mixin.android.vo.isSignal
 import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isText
+import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.isVideo
 import one.mixin.android.vo.mediaDownloaded
 import one.mixin.android.vo.safe.SafeDeposit
@@ -162,9 +166,11 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
     private var refreshKeyMap = arrayMapOf<String, Long?>()
     private val gson = GsonHelper.customGson
 
-    private val accountId = Session.getAccountId()
+    private val accountId: String?
+        get() = Session.getAccountId()
 
     fun onRun(data: BlazeMessageData) {
+        ensureSessionInjection()
         if (isExistMessage(data.messageId)) {
             updateRemoteMessageStatus(data.messageId, MessageStatus.DELIVERED)
             return
@@ -271,6 +277,18 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 data.status,
             )
         val appCardData = gson.fromJson(message.content, AppCardData::class.java)
+        appCardData.description?.let { description ->
+            parseMentionData(
+                description,
+                data.messageId,
+                data.conversationId,
+                userDao,
+                messageMentionDao,
+                data.userId,
+            ) { identityNumbers ->
+                resolveMentionUsers(identityNumbers, userApi, userDao, appDao)
+            }
+        }
         appCardData.appId?.let { id ->
             runBlocking {
                 var app = appDao.findAppById(id)
@@ -428,9 +446,10 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 messageDao.insert(it)
             }
             messageDao.findMessageById(transferRecallData.messageId)?.let { msg ->
+                syncUser(data.userId, data.conversationId)
                 RxBus.publish(RecallEvent(msg.messageId))
                 messageDao.recallFailedMessage(msg.messageId)
-                messageDao.recallMessage(msg.messageId)
+                messageDao.recallMessage(msg.messageId, data.userId)
                 ftsDatabase.deleteByMessageId(msg.messageId)
                 messageDao.recallPinMessage(msg.messageId, msg.conversationId)
                 pinMessageDao.deleteByMessageId(msg.messageId)
@@ -456,7 +475,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
 
                 jobManager.cancelJobByMixinJobId(msg.messageId)
                 if (messageDao.findLastMessageId(msg.conversationId) == msg.messageId) {
-                    notificationManager.cancel(msg.conversationId.hashCode())
+                    notificationManager.cancelConversationNotifications(msg.conversationId)
                 }
                 MessageFlow.update(msg.conversationId, msg.messageId)
                 conversationDao.updateLastMessageId(
@@ -516,7 +535,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                             updateConversationList.forEach { cId ->
                                 remoteMessageStatusDao.updateConversationUnseen(cId)
                                 MessageFlow.update(cId, updateMessageIds)
-                                notificationManager.cancel(cId.hashCode())
+                                notificationManager.cancelConversationNotifications(cId)
                             }
                         }
 
@@ -594,17 +613,52 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             if (pCreatedAt.isAfter(mCreatedAt)) {
                 continue
             }
-            needResendMessage.messageId = UUID.randomUUID().toString()
-            jobManager.addJobInBackground(
-                SendMessageJob(
-                    needResendMessage,
-                    ResendData(data.userId, id, data.sessionId),
-                    true,
-                    messagePriority = PRIORITY_SEND_ATTACHMENT_MESSAGE,
-                ),
-            )
+            jobManager.addJobInBackground(createResendJob(needResendMessage, data))
             resendMessageDao.insert(ResendSessionMessage(id, data.userId, data.sessionId, 1, nowInUtc()))
         }
+    }
+
+    internal fun createResendJob(
+        message: Message,
+        data: BlazeMessageData,
+    ): SendMessageJob {
+        val originalId = message.messageId
+        if (message.isTranscript()) {
+            val transcripts = collectTranscripts(originalId, transcriptMessageDao::getTranscript)
+            if (transcripts.isNotEmpty()) {
+                transcripts.filter { it.isAttachment() }.forEach {
+                    it.mediaUrl = null
+                    it.mediaStatus = null
+                }
+                message.content = gson.toJson(transcripts)
+            }
+        }
+        message.messageId = UUID.randomUUID().toString()
+        return SendMessageJob(
+            message,
+            ResendData(data.userId, originalId, data.sessionId),
+            true,
+            messagePriority = PRIORITY_SEND_ATTACHMENT_MESSAGE,
+        )
+    }
+
+    private fun collectTranscripts(
+        rootId: String,
+        load: (String) -> List<TranscriptMessage>,
+    ): List<TranscriptMessage> {
+        val transcripts = mutableListOf<TranscriptMessage>()
+        val visited = mutableSetOf<String>()
+        val pending = ArrayDeque<String>()
+        pending.add(rootId)
+        while (pending.isNotEmpty()) {
+            val id = pending.removeFirst()
+            if (!visited.add(id)) continue
+            for (entry in load(id)) {
+                transcripts.add(entry)
+                if (entry.isTranscript()) pending.add(entry.messageId)
+            }
+        }
+        return transcripts
     }
 
     private fun generateQuoteMessageItem(
@@ -973,20 +1027,27 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
     private fun processTranscriptMessage(
         data: BlazeMessageData,
         plain: String,
+        resendMessageId: String? = null,
     ): Message? {
+        val targetMessageId = resendMessageId ?: data.messageId
+        val entries = gson.fromJson(plain, Array<TranscriptMessage>::class.java)
         val transcripts =
-            gson.fromJson(plain, Array<TranscriptMessage>::class.java).toList().filter { t ->
-                t.transcriptId == data.messageId
+            if (resendMessageId == null) {
+                entries.filter { it.transcriptId == targetMessageId }
+            } else {
+                val byParent = entries.groupBy { it.transcriptId }
+                collectTranscripts(targetMessageId) { byParent[it].orEmpty() }
             }
         if (transcripts.isEmpty()) {
+            if (resendMessageId != null) return null
             data.expireIn?.let { expireIn ->
                 if (expireIn > 0) {
-                    expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, null))
+                    expiredMessageDao.insert(ExpiredMessage(targetMessageId, expireIn, null))
                 }
             }
             database.insertMessage(
                 createTranscriptMessage(
-                    data.messageId,
+                    targetMessageId,
                     data.conversationId,
                     data.userId,
                     data.category,
@@ -996,7 +1057,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                     MessageStatus.UNKNOWN.name,
                 ),
             )
-            MessageFlow.insert(data.conversationId, data.messageId)
+            MessageFlow.insert(data.conversationId, targetMessageId)
             return null
         }
         val stringBuilder = StringBuilder()
@@ -1014,7 +1075,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                     }
                 }
             }
-        ftsDatabase.insertFts4(stringBuilder.toString(), data.conversationId, data.messageId, data.category, data.userId, data.createdAt)
+        ftsDatabase.insertFts4(stringBuilder.toString(), data.conversationId, targetMessageId, data.category, data.userId, data.createdAt)
 
         transcripts.filter { t -> t.isSticker() || t.isContact() }.forEach { transcript ->
             transcript.stickerId?.let { stickerId ->
@@ -1079,13 +1140,13 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         }
         val message =
             createTranscriptMessage(
-                data.messageId,
+                targetMessageId,
                 data.conversationId,
                 data.userId,
                 data.category,
                 gson.toJson(
                     transcripts.sortedBy { t -> t.createdAt }
-                        .filter { t -> t.transcriptId == data.messageId }.map {
+                        .filter { t -> t.transcriptId == targetMessageId }.map {
                             TranscriptMinimal(it.userFullName ?: "", it.type, it.content)
                         },
                 ),
@@ -1436,6 +1497,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
     }
 
     private fun insertInvalidMessage(data: BlazeMessageData) {
+        if (!persistExpiredMessage(data)) return
         val message = createMessage(data.messageId, data.conversationId, data.userId, data.category, data.data, data.createdAt, MessageStatus.UNKNOWN.name)
         database.insertMessage(message)
         MessageFlow.insert(data.conversationId, data.messageId)
@@ -1452,6 +1514,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             data.category == MessageCategory.SIGNAL_LOCATION.name ||
             data.category == MessageCategory.SIGNAL_POST.name ||
             data.category == MessageCategory.SIGNAL_TRANSCRIPT.name ||
+            data.category == MessageCategory.SIGNAL_LIVE.name ||
             data.category == MessageCategory.ENCRYPTED_TEXT.name ||
             data.category == MessageCategory.ENCRYPTED_IMAGE.name ||
             data.category == MessageCategory.ENCRYPTED_VIDEO.name ||
@@ -1479,7 +1542,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         }
     }
 
-    private fun processRedecryptMessage(
+    internal fun processRedecryptMessage(
         data: BlazeMessageData,
         messageId: String,
         plainText: String,
@@ -1570,12 +1633,10 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             messageDao.updateLiveMessage(liveData.width, liveData.height, liveData.url, liveData.thumbUrl, data.status, messageId)
             MessageFlow.update(data.conversationId, data.messageId)
         } else if (data.category == MessageCategory.SIGNAL_TRANSCRIPT.name) {
-            val decoded = Base64.decode(plainText)
-            processTranscriptMessage(data, String(decoded))?.let { message ->
-                pendingMessagesDao.updateTranscriptMessage(message.content, message.mediaSize, message.mediaStatus, message.status, messageId)
-                messageDao.updateTranscriptMessage(message.content, message.mediaSize, message.mediaStatus, message.status, messageId)
-                MessageFlow.update(data.conversationId, data.messageId)
-            }
+            val message = processTranscriptMessage(data, plainText, resendMessageId = messageId) ?: return
+            pendingMessagesDao.updateTranscriptMessage(message.content, message.mediaSize, message.mediaStatus, message.status, messageId)
+            messageDao.updateTranscriptMessage(message.content, message.mediaSize, message.mediaStatus, message.status, messageId)
+            MessageFlow.update(data.conversationId, messageId)
         }
         if (pendingMessagesDao.countMessageByQuoteId(data.conversationId, messageId) > 0 || messageDao.countMessageByQuoteId(data.conversationId, messageId) > 0) {
             findQuoteMessageItemById(data.conversationId, messageId)?.let {
@@ -1681,26 +1742,26 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         message: Message,
         data: BlazeMessageData,
     ) {
-        val expireIn = data.expireIn
-        if (data.status != MessageStatus.FAILED.name && expireIn != null && expireIn > 0) {
-            if (data.userId == accountId) {
-                val expiredAt = data.createdAt.toSeconds() + expireIn
-                if (expiredAt <= currentTimeSeconds()) {
-                    // No need to insert message
-                    return
-                } else {
-                    expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, expiredAt))
-                    RxBus.publish(ExpiredEvent(data.messageId, null, expiredAt))
-                }
-            } else {
-                expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, null))
-            }
-        }
+        if (!persistExpiredMessage(data)) return
         pendingMessageStatusLruCache.remove(message.messageId)?.let { status ->
             message.status = status
         }
 
         pendingMessagesDao.insert(PendingMessage(message))
+    }
+
+    private fun persistExpiredMessage(data: BlazeMessageData): Boolean {
+        val expireIn = data.expireIn
+        if (data.status == MessageStatus.FAILED.name || expireIn == null || expireIn <= 0) return true
+        if (data.userId == accountId) {
+            val expiredAt = data.createdAt.toSeconds() + expireIn
+            if (expiredAt <= currentTimeSeconds()) return false
+            expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, expiredAt))
+            RxBus.publish(ExpiredEvent(data.messageId, null, expiredAt))
+        } else {
+            expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, null))
+        }
+        return true
     }
 
     private fun findMessage(messageId: String): Message? {

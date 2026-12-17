@@ -8,36 +8,29 @@ import androidx.annotation.LayoutRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import one.mixin.android.Constants
-import one.mixin.android.Constants.DEVICE_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.ResponseError
-import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.EdKeyPair
-import one.mixin.android.crypto.removeValueFromEncryptedPreferences
-import one.mixin.android.extension.base64Encode
-import one.mixin.android.extension.clear
 import one.mixin.android.extension.clickVibrate
-import one.mixin.android.extension.decodeBase64
 import one.mixin.android.extension.defaultSharedPreferences
-import one.mixin.android.extension.getStringDeviceId
-import one.mixin.android.extension.putString
+import one.mixin.android.extension.hideKeyboard
+import one.mixin.android.extension.putBoolean
 import one.mixin.android.extension.tickVibrate
-import one.mixin.android.session.Session
-import one.mixin.android.session.decryptPinToken
+import one.mixin.android.session.initializeAccountSession
+import one.mixin.android.ui.landing.LoginAccountRoute
 import one.mixin.android.ui.landing.InitializeActivity
 import one.mixin.android.ui.landing.RestoreActivity
+import one.mixin.android.ui.landing.hasLocalAccountDatabase
+import one.mixin.android.ui.landing.routeLoginAccount
 import one.mixin.android.util.ErrorHandler
-import one.mixin.android.util.database.clearDatabase
-import one.mixin.android.util.database.clearJobsAndRawTransaction
-import one.mixin.android.util.database.getLastUserId
 import one.mixin.android.vo.Account
 import one.mixin.android.vo.User
 import one.mixin.android.vo.toUser
 import one.mixin.android.widget.Keyboard
 import one.mixin.android.widget.VerificationCodeView
-import one.mixin.android.extension.hideKeyboard
+import timber.log.Timber
 
 abstract class PinCodeFragment(
     @LayoutRes contentLayoutId: Int,
@@ -119,31 +112,8 @@ abstract class PinCodeFragment(
 
         val account = response.data as Account
 
-        val lastUserId = getLastUserId(requireContext())
-        val sameUser = lastUserId != null && lastUserId == account.userId
-        if (sameUser) {
-            showLoading()
-            withContext(Dispatchers.IO) {
-                clearJobsAndRawTransaction(requireContext())
-            }
-        } else {
-            showLoading()
-            withContext(Dispatchers.IO) {
-                clearDatabase(requireContext())
-            }
-            CryptoWalletHelper.clear(requireContext())
-            defaultSharedPreferences.clear()
-        }
-        val privateKey = sessionKey.privateKey
-        val pinToken = decryptPinToken(account.pinToken.decodeBase64(), privateKey)
-        Session.storeEd25519Seed(privateKey.base64Encode())
-        Session.storePinToken(pinToken.base64Encode())
-        Session.storeAccount(account)
-        if (Session.hasPhone()) {
-            // Remove mnemonic if user has phone on sign in
-            removeValueFromEncryptedPreferences(requireContext(), Constants.Tip.MNEMONIC)
-        }
-        defaultSharedPreferences.putString(DEVICE_ID, requireContext().getStringDeviceId())
+        showLoading()
+        initializeAccountSession(requireContext(), account, sessionKey)
 
         verificationKeyboard.animate().translationY(300f).start()
         MixinApplication.get().isOnline.set(true)
@@ -151,12 +121,22 @@ abstract class PinCodeFragment(
         hideLoading()
         action.invoke()
 
-        when {
-            account.fullName.isNullOrBlank() -> {
+        val hasFullName = !account.fullName.isNullOrBlank()
+        val localAccountDatabaseExists = hasLocalAccountDatabase(requireContext(), account.identityNumber)
+        val loginAccountRoute = routeLoginAccount(hasFullName, localAccountDatabaseExists)
+        Timber.i(
+            "LoginFlow account_route source=phone route=$loginAccountRoute has_full_name=$hasFullName has_local_database=$localAccountDatabaseExists"
+        )
+        when (loginAccountRoute) {
+            LoginAccountRoute.SetupName -> {
                 insertUser(account.toUser())
                 InitializeActivity.showSetupName(requireContext())
             }
-            else -> {
+            LoginAccountRoute.UseLocalDatabase -> {
+                defaultSharedPreferences.putBoolean(Constants.Account.PREF_RESTORE, false)
+                InitializeActivity.showLoading(requireContext(), source = InitializeActivity.SOURCE_LOGIN)
+            }
+            LoginAccountRoute.Restore -> {
                 RestoreActivity.show(requireContext())
             }
         }

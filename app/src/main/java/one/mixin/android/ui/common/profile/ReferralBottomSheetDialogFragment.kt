@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,16 +49,17 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.booleanFromAttribute
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.roundTopOrBottom
-import one.mixin.android.extension.screenHeight
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
 import one.mixin.android.ui.home.bot.INTERNAL_REFERRAL_ID
 import one.mixin.android.ui.home.web3.components.ActionButton
 import one.mixin.android.ui.landing.components.HighlightedTextWithClick
 import one.mixin.android.ui.landing.components.NumberedText
 import one.mixin.android.ui.setting.member.MixinMemberUpgradeBottomSheetDialogFragment
+import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.ui.viewmodel.MemberViewModel
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.util.SystemUIManager
+import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.extension.dp as dip
 
 @AndroidEntryPoint
@@ -89,7 +91,7 @@ class ReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment(
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 MixinAppTheme {
-                    var input by remember { mutableStateOf("") }
+                    var input by rememberSaveable { mutableStateOf("") }
 
                     Column(
                         modifier = Modifier
@@ -214,7 +216,7 @@ class ReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment(
     }
 
     override fun getBottomSheetHeight(view: View): Int {
-        return requireContext().screenHeight()
+        return requireContext().bottomSheetHeight()
     }
 
     override fun onStart() {
@@ -224,5 +226,12 @@ class ReferralBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment(
         }
     }
     override fun showError(error: String) {
+    }
+
+    override fun onDetach() {
+        super.onDetach()
+        if (activity is UrlInterpreterActivity && parentFragmentManager.fragments.isEmpty()) {
+            activity?.finish()
+        }
     }
 }

@@ -1,10 +1,16 @@
 package one.mixin.android.crypto
 
+import blockchain.Blockchain
+import one.mixin.android.extension.hexString
+import one.mixin.android.tip.bip44.Bip44Path
+import one.mixin.android.tip.bip44.generateBip44Key
+import org.bitcoinj.crypto.MnemonicCode
+import org.sol4k.Keypair
+import org.web3j.crypto.Bip32ECKeyPair
+import org.web3j.utils.Numeric
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import javax.crypto.Mac
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
@@ -14,8 +20,6 @@ import javax.crypto.spec.SecretKeySpec
  */
 object SolanaKeyGenerator {
 
-    private const val PBKDF2_ITERATION_COUNT = 2048
-    private const val SEED_SIZE_BITS = 512
     private const val HMAC_SHA512_ALGORITHM = "HmacSHA512"
 
     /**
@@ -28,8 +32,9 @@ object SolanaKeyGenerator {
      * @return A 32-byte array representing the private key seed.
      */
     fun getPrivateKeyFromMnemonic(mnemonic: String, passphrase: String = "", index: Int = 0): ByteArray {
-        // 1. Mnemonic to Seed
-        val seed = mnemonicToSeed(mnemonic, passphrase)
+        // Use MnemonicCode.toSeed which applies NFKD normalization to both mnemonic and
+        // passphrase per BIP39, ensuring correct seed derivation for non-ASCII inputs.
+        val seed = MnemonicCode.toSeed(mnemonic.split(" "), passphrase)
 
         // 2. Seed to Master Key/Chain Code via SLIP-0010
         val masterKey = hmacSha512("ed25519 seed".toByteArray(StandardCharsets.UTF_8), seed)
@@ -55,19 +60,17 @@ object SolanaKeyGenerator {
         return currentKey
     }
 
-    /**
-     * Converts a mnemonic phrase to a BIP-39 seed using PBKDF2 with HMAC-SHA512.
-     */
-    private fun mnemonicToSeed(mnemonic: String, passphrase: String): ByteArray {
-        val salt = "mnemonic$passphrase".toByteArray(StandardCharsets.UTF_8)
-        val spec = PBEKeySpec(
-            mnemonic.toCharArray(),
-            salt,
-            PBKDF2_ITERATION_COUNT,
-            SEED_SIZE_BITS
-        )
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512")
-        return factory.generateSecret(spec).encoded
+    internal fun deriveFromTipSeed(seed: ByteArray, index: Int): TipDerivedKey {
+        val masterKeyPair = Bip32ECKeyPair.generateKeyPair(seed)
+        val keyPair = generateBip44Key(masterKeyPair, Bip44Path.solana(index))
+        val privateKeySeed = Numeric.toBytesPadded(keyPair.privateKey, 32)
+        val signer = Keypair.fromSecretKey(privateKeySeed)
+        val address = signer.publicKey.toBase58()
+        val expectedAddress = Blockchain.generateSolanaAddress(seed.hexString(), Bip44Path.solanaPathString(index))
+        if (address != expectedAddress) {
+            throw IllegalArgumentException("Generate illegal Solana Address")
+        }
+        return TipDerivedKey(signer.secret, address)
     }
 
     /**

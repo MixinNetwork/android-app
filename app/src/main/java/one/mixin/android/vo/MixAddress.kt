@@ -1,12 +1,8 @@
 package one.mixin.android.vo
 
-import com.reown.util.randomBytes
 import kernel.Address
 import kernel.Kernel
-import one.mixin.android.crypto.generateEd25519KeyPair
-import one.mixin.android.crypto.newKeyPairFromSeed
 import one.mixin.android.crypto.sha3Sum256
-import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.isUUID
 import one.mixin.android.util.UUIDUtils
 import one.mixin.android.util.decodeBase58
@@ -29,7 +25,7 @@ data class MixAddress(
             threshold: Int,
         ): MixAddress? {
             return MixAddress(MixAddressVersion, threshold.toByte()).apply {
-                members.map {
+                members.forEach {
                     if (!it.isUUID()) return null
                 }
                 uuidMembers.addAll(members)
@@ -53,7 +49,7 @@ data class MixAddress(
         }
 
         fun newStorageRecipient(): MixAddress {
-            return requireNotNull("MIXSK624cFT3CXbbjYxU17CeYWCwj6CZgkp2VsfiRsDMXw4MzpfYKPKKYwLmfDby2z85MLAbSWZbAB1dfPetCxUf7vwwJnToaG8".toMixAddress())
+            return requireNotNull("MIXSK6TsZiYZ8uUxjggvf5CmfYmny8qf831CrXaGEZ2KwkwWguJn1Y21Nh1Rw1sN5GFnFW1R2Qc3p6KtAbqpEGXq4MMSTZET3YP".toMixAddress())
         }
     }
 
@@ -83,7 +79,7 @@ data class MixAddress(
             }
             payload += len.toByte()
             for (x in xinMembers) {
-                payload += (x.publicSpendKey() + x.publicViewkey())
+                payload += (x.publicSpendKey() + x.publicViewKey())
             }
         }
         val data = MixAddressPrefix.toByteArray() + payload
@@ -110,7 +106,7 @@ data class MixAddress(
             }
             payload += len.toByte()
             for (x in xinMembers) {
-                payload += (x.publicSpendKey() + x.publicViewkey())
+                payload += (x.publicSpendKey() + x.publicViewKey())
             }
         }
         return payload

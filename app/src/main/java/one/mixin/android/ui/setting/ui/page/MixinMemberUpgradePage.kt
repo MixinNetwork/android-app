@@ -158,7 +158,7 @@ fun MixinMemberUpgradePage(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp)
+                .padding(horizontal = 10.dp, vertical = 16.dp)
         )
         {
             MemberUpgradeTopBar(onClose = onClose)
@@ -209,7 +209,7 @@ fun MixinMemberUpgradePage(
 
                             if (isGooglePlayChannel) {
                                 plan.playStoreSubscriptionId?.let { playStoreId ->
-                                    onGooglePlay(orderResponse.data!!.orderId!!, playStoreId)
+                                    onGooglePlay(orderResponse.data!!.orderId, playStoreId)
                                 }
                             } else {
                                 onUrlGenerated(orderResponse.data!!.paymentUrl!!)

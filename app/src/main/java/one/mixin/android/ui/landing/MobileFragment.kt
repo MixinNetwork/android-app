@@ -8,22 +8,21 @@ import android.text.Selection
 import android.text.TextWatcher
 import android.view.View
 import android.view.View.AUTOFILL_HINT_PHONE
-import android.view.ViewGroup
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.google.i18n.phonenumbers.PhoneNumberUtil
 import com.google.i18n.phonenumbers.Phonenumber
-import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import one.mixin.android.Constants
 import one.mixin.android.R
-import one.mixin.android.api.MixinResponse
+import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.request.VerificationPurpose
 import one.mixin.android.api.request.VerificationRequest
 import one.mixin.android.api.response.VerificationResponse
@@ -37,16 +36,16 @@ import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.hideKeyboard
 import one.mixin.android.extension.highlightStarTag
 import one.mixin.android.extension.inTransaction
-import one.mixin.android.extension.navTo
+import one.mixin.android.extension.launchUntilStop
+import one.mixin.android.extension.openCustomerService
 import one.mixin.android.extension.openUrl
+import one.mixin.android.extension.showKeyboard
 import one.mixin.android.extension.tickVibrate
 import one.mixin.android.extension.viewDestroyed
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.landing.LandingActivity.Companion.ARGS_PIN
 import one.mixin.android.ui.logs.LogViewerBottomSheet
-import one.mixin.android.ui.web.WebFragment
-import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.ErrorHandler.Companion.NEED_CAPTCHA
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.isAnonymousNumber
@@ -62,12 +61,22 @@ import one.mixin.android.widget.countrypicker.Country
 import one.mixin.android.widget.countrypicker.CountryPicker
 import timber.log.Timber
 
+private fun CaptchaView.CaptchaType.analyticsName(): String {
+    return when (this) {
+        CaptchaView.CaptchaType.GTCaptcha -> AnalyticsTracker.CaptchaType.GEETEST
+        CaptchaView.CaptchaType.HCaptcha -> AnalyticsTracker.CaptchaType.HCAPTCHA
+        CaptchaView.CaptchaType.GCaptcha -> AnalyticsTracker.CaptchaType.RECAPTCHA
+    }
+}
+
 @AndroidEntryPoint
 class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
     companion object {
         const val TAG: String = "MobileFragment"
         const val ARGS_PHONE_NUM = "args_phone_num"
         const val ARGS_FROM = "args_from"
+        const val ARGS_ADD_PHONE_SOURCE = "args_add_phone_source"
+        private const val ARGS_LOGIN_START_SOURCE = "args_login_start_source"
         const val FROM_LANDING = 0
         const val FROM_LANDING_CREATE = 1
         const val FROM_CHANGE_PHONE_ACCOUNT = 2
@@ -78,6 +87,8 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
             pin: String? = null,
             from: Int = FROM_LANDING,
             phoneNumber: String? = null,
+            addPhoneSource: String? = null,
+            loginStartSource: String = AnalyticsTracker.LoginStartSource.LOGIN_METHODS,
         ): MobileFragment =
             MobileFragment().apply {
                 val b =
@@ -89,12 +100,14 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
                         if (!phoneNumber.isNullOrBlank()) {
                             putString(ARGS_PHONE_NUM, phoneNumber)
                         }
+                        addPhoneSource?.let { putString(ARGS_ADD_PHONE_SOURCE, it) }
+                        putString(ARGS_LOGIN_START_SOURCE, loginStartSource)
                     }
                 arguments = b
             }
     }
 
-    private val mobileViewModel by viewModels<MobileViewModel>()
+    private val landingViewModel by viewModels<LandingViewModel>()
     private val binding by viewBinding(FragmentMobileBinding::bind)
 
     private lateinit var countryPicker: CountryPicker
@@ -111,6 +124,14 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
     private val presetPhoneNumber: String? by lazy {
         requireArguments().getString(ARGS_PHONE_NUM)
     }
+    private val addPhoneSource: String? by lazy {
+        requireArguments().getString(ARGS_ADD_PHONE_SOURCE)
+    }
+    private val loginStartSource: String by lazy {
+        requireArguments().getString(ARGS_LOGIN_START_SOURCE) ?: AnalyticsTracker.LoginStartSource.LOGIN_METHODS
+    }
+    private val useSystemKeyboard: Boolean
+        get() = from == FROM_LANDING
 
     private var captchaView: CaptchaView? = null
 
@@ -132,9 +153,12 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
         if (activity is LandingActivity) {
             applySafeTopPadding(view)
         }
-        Timber.e("MobileFragment onViewCreated")
+        Timber.i("LoginFlow mobile_input_open from=$from")
         if (from == FROM_LANDING) {
-            AnalyticsTracker.trackLoginStart()
+            AnalyticsTracker.trackLoginStart(AnalyticsTracker.LoginStartType.PHONE_NUMBER, loginStartSource)
+        }
+        if (isAddPhoneFlow()) {
+            AnalyticsTracker.trackAddPhoneInputPhone()
         }
         binding.apply {
             pin = requireArguments().getString(ARGS_PIN)
@@ -147,11 +171,17 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
             }
             binding.titleView.leftIb.setOnClickListener { requireActivity().onBackPressedDispatcher.onBackPressed() }
             binding.titleView.rightIb.setOnClickListener {
-                val bundle = Bundle().apply {
-                    putString(WebFragment.URL, Constants.HelpLink.CUSTOMER_SERVICE)
-                    putBoolean(WebFragment.ARGS_INJECTABLE, false)
+                val source = if (isAddPhoneFlow()) {
+                    AnalyticsTracker.CustomerServiceSource.ADD_PHONE_INPUT_PHONE
+                } else {
+                    when (from) {
+                        FROM_LANDING_CREATE -> AnalyticsTracker.CustomerServiceSource.SIGN_UP_PHONE_NUMBER
+                        FROM_CHANGE_PHONE_ACCOUNT -> AnalyticsTracker.CustomerServiceSource.PHONE_NUMBER_CHANGE
+                        FROM_VERIFY_MOBILE_REMINDER -> AnalyticsTracker.CustomerServiceSource.PHONE_NUMBER_CHANGE_SMS_VERIFY
+                        else -> AnalyticsTracker.CustomerServiceSource.LOGIN_PHONE_NUMER
+                    }
                 }
-                navTo(WebFragment.newInstance(bundle), WebFragment.TAG)
+                openCustomerService(source = source)
             }
             val policy: String = requireContext().getString(R.string.Privacy_Policy)
             val termsService: String = requireContext().getString(R.string.Terms_of_Service)
@@ -162,13 +192,15 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
                 policyWrapper,
                 arrayOf(policyUrl, termsUrl),
             )
-            binding.orLl.isVisible = from == FROM_LANDING
-            binding.mnemonicPhrase.isVisible = from == FROM_LANDING
-            binding.noAccount.isVisible = from == FROM_LANDING
+            binding.introductionTv.isVisible = from != FROM_LANDING
+            binding.mobileLoginTipTv.isVisible = from == FROM_LANDING
+            binding.orLl.isVisible = false
+            binding.mnemonicPhrase.isVisible = false
+            binding.noAccount.isVisible = false
 
             countryIconIv.setOnClickListener { showCountry() }
             countryCodeEt.addTextChangedListener(countryCodeWatcher)
-            countryCodeEt.showSoftInputOnFocus = false
+            countryCodeEt.showSoftInputOnFocus = useSystemKeyboard
             continueBn.setOnClickListener {
                 if (from == FROM_VERIFY_MOBILE_REMINDER
                     && presetPhoneNumber != null
@@ -178,10 +210,17 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
                     showDialog()
                 }
             }
-            mobileEt.showSoftInputOnFocus = false
+            mobileEt.showSoftInputOnFocus = useSystemKeyboard
             mobileEt.addTextChangedListener(mWatcher)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 mobileEt.setAutofillHints(AUTOFILL_HINT_PHONE)
+            }
+            if (useSystemKeyboard) {
+                (continueBn.layoutParams as ConstraintLayout.LayoutParams).apply {
+                    topToBottom = R.id.mobile_login_tip_tv
+                    topMargin = 44.dp
+                }
+                continueBn.requestLayout()
             }
             mobileCover.isClickable = true
             countryPicker = CountryPicker.newInstance()
@@ -211,6 +250,7 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
             keyboard.tipTitleEnabled = false
             keyboard.initPinKeys()
             keyboard.setOnClickKeyboardListener(mKeyboardListener)
+            keyboard.isVisible = !useSystemKeyboard
             mnemonicPhrase.setOnClickListener {
                 activity?.addFragment(
                     this@MobileFragment,
@@ -219,12 +259,20 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
                 )
             }
             noAccount.setOnClickListener {
+                AnalyticsTracker.trackSignUpStart(AnalyticsTracker.SignUpStartSource.LOGIN_START)
                 CreateAccountConfirmBottomSheetDialogFragment.newInstance()
                     .setOnCreateAccount {
                         activity?.addFragment(
                             this@MobileFragment,
                             MnemonicPhraseFragment.newInstance(),
                             MnemonicPhraseFragment.TAG,
+                        )
+                    }
+                    .setOnImportWallet {
+                        activity?.addFragment(
+                            this@MobileFragment,
+                            LandingMnemonicPhraseFragment.newInstance(LoginMnemonicMode.TWELVE_OR_TWENTY_FOUR),
+                            LandingMnemonicPhraseFragment.TAG,
                         )
                     }
                     .setOnPrivacyPolicy {
@@ -239,10 +287,19 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
         setupFocusListeners()
     }
 
+    override fun onDestroyView() {
+        captchaView?.release()
+        captchaView = null
+        super.onDestroyView()
+    }
+
     private fun applySafeTopPadding(rootView: View) {
         val originalPaddingTop: Int = rootView.paddingTop
         ViewCompat.setOnApplyWindowInsetsListener(rootView) { v: View, insets: WindowInsetsCompat ->
-            val topInset: Int = insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top
+            val topInset: Int = maxOf(
+                insets.getInsets(WindowInsetsCompat.Type.statusBars()).top,
+                insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top,
+            )
             v.setPadding(v.paddingLeft, originalPaddingTop + topInset, v.paddingRight, v.paddingBottom)
             insets
         }
@@ -273,7 +330,7 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
             binding.countryCodeEt.setText(country.dialCode)
         }
         binding.mobileTv.setText(getString(R.string.Confirm_your_mobile_number))
-        binding.mobileEt.setText(parsedPhoneNumber.nationalNumber.toString())
+        binding.mobileEt.setText(phoneUtil.getNationalSignificantNumber(parsedPhoneNumber))
         binding.countryIconIv.isEnabled = false
         binding.countryCodeEt.isEnabled = false
         binding.mobileEt.isEnabled = false
@@ -282,11 +339,7 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
     }
 
     override fun onBackPressed(): Boolean {
-        if (captchaView?.isVisible() == true) {
-            hideLoading()
-            return true
-        }
-        if (binding.keyboard.translationY == 0f) {
+        if (!useSystemKeyboard && binding.keyboard.translationY == 0f) {
             binding.mobileEt.clearFocus()
             binding.countryCodeEt.clearFocus()
             return true
@@ -310,6 +363,8 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
             .setPositiveButton(R.string.Confirm) { dialog, _ ->
                 if (from == FROM_LANDING) {
                     AnalyticsTracker.trackLoginSmsSendConfirmed()
+                } else if (isAddPhoneFlow()) {
+                    AnalyticsTracker.trackAddPhoneSmsSendConfirmed()
                 }
                 requestSend()
                 dialog.dismiss()
@@ -319,10 +374,19 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
 
     override fun onResume() {
         super.onResume()
-        requireActivity().window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
-        requireActivity().currentFocus?.clearFocus()
-        requireActivity().hideKeyboard()
-        binding.mobileEt.hideKeyboard()
+        if (useSystemKeyboard) {
+            requireActivity().window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+            binding.mobileEt.post {
+                if (!viewDestroyed()) {
+                    binding.mobileEt.showKeyboard()
+                }
+            }
+        } else {
+            requireActivity().window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+            requireActivity().currentFocus?.clearFocus()
+            requireActivity().hideKeyboard()
+            binding.mobileEt.hideKeyboard()
+        }
     }
 
     private fun requestSend(captchaResponse: Pair<CaptchaView.CaptchaType, String>? = null) {
@@ -367,57 +431,73 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
             }
         }
         binding.continueBn.displayedChild = 1
-        mobileViewModel.loginVerification(verificationRequest)
-            .autoDispose(stopScope).subscribe(
-                { r: MixinResponse<VerificationResponse> ->
-                    if (!r.isSuccess) {
-                        if (r.errorCode == NEED_CAPTCHA) {
-                            initAndLoadCaptcha(r.errorDescription)
-                        } else {
-                            hideLoading()
-                            ErrorHandler.handleMixinError(r.errorCode, r.errorDescription)
-                        }
-                        return@subscribe
-                    }
-                    hideLoading()
+        val viewLifecycle = viewLifecycleOwner.lifecycle
+        viewLifecycleOwner.launchUntilStop {
+            try {
+                handleMixinResponse(
+                    invokeNetwork = { landingViewModel.verification(verificationRequest) },
+                    successBlock = { r ->
+                        hideLoading()
 
-                    val verificationResponse = r.data as VerificationResponse
-                    if (!r.data?.deactivationEffectiveAt.isNullOrBlank() && from == FROM_LANDING) {
-                        LandingDeleteAccountFragment.newInstance(r.data?.deactivationRequestedAt, r.data?.deactivationEffectiveAt)
-                            .setContinueCallback {
-                                activity?.addFragment(
-                                    this@MobileFragment,
-                                    VerificationFragment.newInstance(
-                                        verificationResponse.id,
-                                        phoneNum,
-                                        pin,
-                                        verificationResponse.hasEmergencyContact,
-                                        from,
-                                    ),
-                                    VerificationFragment.TAG,
-                                )
-                            }.showNow(parentFragmentManager, LandingDeleteAccountFragment.TAG)
-                    } else {
-                        activity?.addFragment(
-                            this@MobileFragment,
-                            VerificationFragment.newInstance(
-                                verificationResponse.id,
-                                phoneNum,
-                                pin,
-                                verificationResponse.hasEmergencyContact,
-                                from,
-                            ),
-                            VerificationFragment.TAG,
+                        val verificationResponse = r.data as VerificationResponse
+                        Timber.i(
+                            "LoginFlow mobile_verification_request_success from=$from deactivation_dialog=${!r.data?.deactivationEffectiveAt.isNullOrBlank()} emergency_contact=${verificationResponse.hasEmergencyContact}"
                         )
-                    }
-                },
-                { t: Throwable ->
+                        if (!r.data?.deactivationEffectiveAt.isNullOrBlank() && from == FROM_LANDING) {
+                            LandingDeleteAccountFragment.newInstance(r.data?.deactivationRequestedAt, r.data?.deactivationEffectiveAt)
+                                .setContinueCallback {
+                                    activity?.addFragment(
+                                        this@MobileFragment,
+                                        VerificationFragment.newInstance(
+                                            verificationResponse.id,
+                                            phoneNum,
+                                            pin,
+                                            verificationResponse.hasEmergencyContact,
+                                            from,
+                                            addPhoneSource,
+                                        ),
+                                        VerificationFragment.TAG,
+                                    )
+                                }.showNow(parentFragmentManager, LandingDeleteAccountFragment.TAG)
+                        } else {
+                            activity?.addFragment(
+                                this@MobileFragment,
+                                VerificationFragment.newInstance(
+                                    verificationResponse.id,
+                                    phoneNum,
+                                    pin,
+                                    verificationResponse.hasEmergencyContact,
+                                    from,
+                                    addPhoneSource,
+                                ),
+                                VerificationFragment.TAG,
+                            )
+                        }
+                    },
+                    failureBlock = { r ->
+                        if (r.errorCode == NEED_CAPTCHA) {
+                            Timber.i("LoginFlow mobile_verification_request_captcha_required from=$from")
+                            initAndLoadCaptcha(r.errorDescription)
+                            true
+                        } else {
+                            Timber.i("LoginFlow mobile_verification_request_failed from=$from code=${r.errorCode}")
+                            hideLoading()
+                            false
+                        }
+                    },
+                    exceptionBlock = { t ->
+                        hideLoading()
+                        reportException("$TAG loginVerification", t)
+                        Timber.e(t)
+                        false
+                    },
+                )
+            } finally {
+                if (!isActive && viewLifecycle.currentState != Lifecycle.State.DESTROYED) {
                     hideLoading()
-                    ErrorHandler.handleError(t)
-                    reportException("$TAG loginVerification", t)
-                    Timber.e(t)
-                },
-            )
+                }
+            }
+        }
     }
 
     private fun initAndLoadCaptcha(errorDescription: String) =
@@ -440,18 +520,22 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
                             }
                         },
                     )
-                (view as ViewGroup).addView(captchaView?.webView, MATCH_PARENT, MATCH_PARENT)
+            }
+            val captchaType = if (errorDescription.containsIgnoreCase(gtCAPTCHA)) {
+                CaptchaView.CaptchaType.GTCaptcha
+            } else if (errorDescription.containsIgnoreCase(hCAPTCHA)) {
+                CaptchaView.CaptchaType.HCaptcha
+            } else {
+                CaptchaView.CaptchaType.GCaptcha
             }
             if (from == FROM_LANDING_CREATE) {
                 AnalyticsTracker.trackSignUpCaptcha()
             } else if (from == FROM_LANDING) {
                 AnalyticsTracker.trackLoginCaptcha("phone_number")
+            } else if (isAddPhoneFlow()) {
+                AnalyticsTracker.trackAddPhoneCaptcha(captchaType.analyticsName())
             }
-            captchaView?.loadCaptcha(
-                if (errorDescription.containsIgnoreCase(gtCAPTCHA)) CaptchaView.CaptchaType.GTCaptcha
-                else if (errorDescription.containsIgnoreCase(hCAPTCHA)) CaptchaView.CaptchaType.HCaptcha
-                else CaptchaView.CaptchaType.GCaptcha
-            )
+            captchaView?.loadCaptcha(captchaType)
         }
 
     private fun hideLoading() {
@@ -460,6 +544,10 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
         binding.continueBn.displayedChild = 0
         binding.mobileCover.isVisible = false
         captchaView?.hide()
+    }
+
+    private fun isAddPhoneFlow(): Boolean {
+        return from == FROM_CHANGE_PHONE_ACCOUNT || from == FROM_VERIFY_MOBILE_REMINDER
     }
 
     private fun handleEditView() {
@@ -504,6 +592,14 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
 
     private fun showCountry() {
         try {
+            if (isAddPhoneFlow()) {
+                AnalyticsTracker.trackAddPhoneInputPhoneCountry()
+            }
+            if (useSystemKeyboard) {
+                binding.mobileEt.hideKeyboard()
+                binding.mobileEt.clearFocus()
+                binding.countryCodeEt.clearFocus()
+            }
             activity?.supportFragmentManager?.inTransaction {
                 setCustomAnimations(R.anim.slide_in_bottom, 0, 0, R.anim.slide_out_bottom)
                     .add(R.id.container, countryPicker).addToBackStack(null)
@@ -750,6 +846,7 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
     }
 
     private fun handleFocusChange(hasFocus: Boolean) {
+        if (useSystemKeyboard) return
         if (hasFocus) {
             binding.orLl.isVisible = false
             binding.mnemonicPhrase.isVisible = false
@@ -764,6 +861,11 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
     }
 
     private fun handleTextChange(s: Editable?) {
+        if (useSystemKeyboard) {
+            binding.orLl.isVisible = false
+            binding.mnemonicPhrase.isVisible = false
+            return
+        }
         if (s.isNullOrEmpty() && !binding.mobileEt.hasFocus() && !binding.countryCodeEt.hasFocus()) {
             binding.orLl.isVisible = from == FROM_LANDING
             binding.mnemonicPhrase.isVisible = from == FROM_LANDING

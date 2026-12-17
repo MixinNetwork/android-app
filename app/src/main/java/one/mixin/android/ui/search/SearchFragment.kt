@@ -14,9 +14,9 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.timehop.stickyheadersrecyclerview.StickyRecyclerHeadersAdapter
 import com.timehop.stickyheadersrecyclerview.StickyRecyclerHeadersDecoration
 import com.timehop.stickyheadersrecyclerview.StickyRecyclerHeadersTouchListener
-import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.Constants.Account.PREF_RECENT_USED_BOTS
 import one.mixin.android.R
+import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.databinding.FragmentSearchBinding
 import one.mixin.android.databinding.ItemSearchAppBinding
 import one.mixin.android.databinding.ItemSearchHeaderBinding
@@ -33,11 +34,13 @@ import one.mixin.android.extension.deserialize
 import one.mixin.android.extension.hideKeyboard
 import one.mixin.android.extension.isUUID
 import one.mixin.android.extension.isValidMao
+import one.mixin.android.extension.launchUntilStop
 import one.mixin.android.extension.openAsUrlOrWeb
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.ui.common.UserBottomSheetDialogFragment
 import one.mixin.android.ui.common.profile.ProfileBottomSheetDialogFragment
 import one.mixin.android.ui.common.showUserBottom
@@ -62,13 +65,28 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
     private val searchViewModel by viewModels<SearchViewModel>()
 
     private val searchAdapter: SearchAdapter by lazy {
-        SearchAdapter()
+        SearchAdapter().apply {
+            // Header bounds are cached by position, stale ones would swallow taps on items
+            registerAdapterDataObserver(
+                object : RecyclerView.AdapterDataObserver() {
+                    override fun onChanged() {
+                        decoration.invalidateHeaders()
+                    }
+
+                    override fun onItemRangeChanged(positionStart: Int, itemCount: Int) {
+                        decoration.invalidateHeaders()
+                    }
+                },
+            )
+        }
     }
-    private val decoration by lazy { StickyRecyclerHeadersDecoration(searchAdapter) }
+    private val decoration by lazy {
+        StickyRecyclerHeadersDecoration(searchAdapter) { binding.searchRv.isStickyHeaderDrawn(searchAdapter, it) }
+    }
 
     companion object {
         const val TAG = "SearchFragment"
-        const val SEARCH_DEBOUNCE = 300L
+        const val SEARCH_DEBOUNCE = 500L
     }
 
     private var keyword: String? = null
@@ -97,15 +115,49 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
     private var searchUrlJob: Job? = null
     private var messageSearchJob: Job? = null
     private var refreshAssetsJob: Job? = null
+    private var chatSearchJob: Job? = null
+    private var searchTipJob: Job? = null
     private lateinit var searchChatPopupMenu: SearchChatPopupMenu
 
-    @Suppress("UNCHECKED_CAST")
-    private fun bindData(keyword: String? = this@SearchFragment.keyword) {
+    private fun cancelSearchJobs() {
         searchUrlJob?.cancel()
         searchMaoJob?.cancel()
         refreshAssetsJob?.cancel()
         messageSearchJob?.cancel()
+        chatSearchJob?.cancel()
+        searchTipJob?.cancel()
         searchJob?.cancel()
+        searchAdapter.searchingId = false
+    }
+
+    fun cancelSearch() {
+        cancelSearchJobs()
+        (activity as? MainActivity)?.hideSearchLoading()
+    }
+
+    fun resetSearch(reloadRecentApps: Boolean = true) {
+        searchAdapter.query = ""
+        if (keyword != null) {
+            keyword = null
+        } else {
+            bindData(null)
+        }
+        if (!viewDestroyed()) {
+            showBots()
+            if (reloadRecentApps) {
+                loadRecentUsedApps()
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun bindData(keyword: String? = this@SearchFragment.keyword) {
+        cancelSearchJobs()
+        if (keyword.isNullOrBlank()) {
+            searchAdapter.clear()
+            (activity as? MainActivity)?.hideSearchLoading()
+            return
+        }
         searchJob = fuzzySearch(keyword)
     }
 
@@ -120,7 +172,8 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
         super.onViewCreated(view, savedInstanceState)
         searchChatPopupMenu =
             SearchChatPopupMenu(requireActivity(), lifecycleScope, searchViewModel) {
-                fuzzySearchChat(keyword)
+                chatSearchJob?.cancel()
+                chatSearchJob = fuzzySearchChat(keyword)
             }
         view.setOnClickListener {
             if (keyword.isNullOrBlank()) {
@@ -161,18 +214,25 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
             }
         binding.appRv.adapter = appAdapter
 
-        showBots()
+        if (keyword.isNullOrBlank()) {
+            showBots()
+        } else {
+            showSearch()
+        }
 
         searchAdapter.onItemClickListener =
             object : OnSearchClickListener {
                 override fun onTipClick() {
                     binding.searchRv.hideKeyboard()
+                    searchTipJob?.cancel()
                     searchAdapter.searchingId = true
-                    searchViewModel.search(searchAdapter.query).autoDispose(stopScope).subscribe(
-                        { r ->
-                            searchAdapter.searchingId = false
-                            when {
-                                r.isSuccess ->
+                    val query = searchAdapter.query
+                    searchTipJob =
+                        viewLifecycleOwner.launchUntilStop {
+                        try {
+                            handleMixinResponse(
+                                invokeNetwork = { searchViewModel.search(query) },
+                                successBlock = { r ->
                                     r.data?.let { data ->
                                         if (data.userId == Session.getAccountId()) {
                                             ProfileBottomSheetDialogFragment.newInstance().showNow(
@@ -181,18 +241,23 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
                                             )
                                         } else {
                                             searchViewModel.insertUser(user = data)
-                                            showUserBottom(parentFragmentManager, data)
+                                            showUserBottom(parentFragmentManager, data, botEntrySource = AnalyticsTracker.BotSource.SEARCH_MAO_NAME)
                                         }
                                     }
-                                r.errorCode == ErrorHandler.NOT_FOUND -> toast(R.string.User_not_found)
-                                else -> ErrorHandler.handleMixinError(r.errorCode, r.errorDescription)
-                            }
-                        },
-                        { t: Throwable ->
+                                },
+                                failureBlock = { r ->
+                                    if (r.errorCode == ErrorHandler.NOT_FOUND) {
+                                        toast(R.string.User_not_found)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
+                            )
+                        } finally {
                             searchAdapter.searchingId = false
-                            ErrorHandler.handleError(t)
-                        },
-                    )
+                        }
+                    }
                 }
 
                 override fun onUrlClick(url: String) {
@@ -219,6 +284,9 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
 
                 override fun onChatClick(chatMinimal: ChatMinimal) {
                     binding.searchRv.hideKeyboard()
+                    if (chatMinimal.isBot()) {
+                        AnalyticsTracker.trackOpenBotConversation(AnalyticsTracker.BotSource.SEARCH_KEY_CONVERSATION, chatMinimal.ownerIdentityNumber)
+                    }
                     context?.let { ctx -> ConversationActivity.show(ctx, chatMinimal.conversationId) }
                 }
 
@@ -246,12 +314,13 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
                     context?.let { ctx -> ConversationActivity.show(ctx, null, user.userId) }
                 }
 
-                override fun onMaoAppClick(appId: String) {
+                override fun onMaoAppClick(userId: String) {
                     binding.searchRv.hideKeyboard()
                     lifecycleScope.launch {
-                        val app = searchViewModel.findOrSyncApp(appId)
+                        val app = searchViewModel.findOrSyncApp(userId)
                         if (app != null) {
                             searchViewModel.updateRecentUsedBots(this@SearchFragment.defaultSharedPreferences, app.appId)
+                            AnalyticsTracker.trackOpenBotHomePage(AnalyticsTracker.BotSource.SEARCH_MAO_NAME, app.appNumber)
                             WebActivity.show(requireContext(), url = app.homeUri, null, app = app)
                         } else {
                             toast(R.string.Bot_not_found)
@@ -313,21 +382,15 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
     }
 
     private fun showSearch() {
-        binding.searchRv.post {
-            if (viewDestroyed()) return@post
-
-            binding.searchRv.isVisible = true
-            binding.appRv.isGone = true
-        }
+        if (viewDestroyed()) return
+        binding.searchRv.isVisible = true
+        binding.appRv.isGone = true
     }
 
     private fun showBots() {
-        binding.searchRv.post {
-            if (viewDestroyed()) return@post
-
-            binding.searchRv.isGone = true
-            binding.appRv.isVisible = true
-        }
+        if (viewDestroyed()) return
+        binding.searchRv.isGone = true
+        binding.appRv.isVisible = true
     }
 
     private suspend fun refreshAssetItems(tokenItems: List<TokenItem>?) {
@@ -352,8 +415,7 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
                 }
                 m
             }
-        searchAdapter.setAssetData(t)
-        decoration.invalidateHeaders()
+        searchAdapter.setAssetData(t.filter { it.primitiveAssetId.isNullOrEmpty() })
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -399,7 +461,6 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
 
             val users = searchViewModel.fuzzySearch<User>(cancellationSignal, keyword) as List<User>?
             val chatMinimals = searchViewModel.fuzzySearch<ChatMinimal>(cancellationSignal, keyword) as List<ChatMinimal>?
-            decoration.invalidateHeaders()
             searchAdapter.setData(tokenItems, users, chatMinimals)
 
             messageSearchJob?.join()
@@ -410,14 +471,13 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
     @Suppress("UNCHECKED_CAST")
     private fun fuzzySearchChat(keyword: String?) =
         lifecycleScope.launch {
-            if (viewDestroyed()) return@launch
+            if (viewDestroyed() || keyword.isNullOrBlank()) return@launch
 
             (requireActivity() as MainActivity).showSearchLoading()
 
             val cancellationSignal = CancellationSignal()
             val chatMinimals = searchViewModel.fuzzySearch<ChatMinimal>(cancellationSignal, keyword) as List<ChatMinimal>?
             searchAdapter.setChatData(chatMinimals)
-            decoration.invalidateHeaders()
 
             (requireActivity() as MainActivity).hideSearchLoading()
         }
@@ -486,4 +546,13 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
             anchor: View,
         ): Boolean
     }
+}
+
+// Mirrors the decoration's draw rule so cached bounds of headers not drawn in this frame can't take taps
+internal fun RecyclerView.isStickyHeaderDrawn(adapter: StickyRecyclerHeadersAdapter<*>, position: Int): Boolean {
+    val layoutManager = layoutManager as LinearLayoutManager
+    val first = layoutManager.findFirstVisibleItemPosition()
+    if (position !in first..layoutManager.findLastVisibleItemPosition()) return false
+    val headerId = adapter.getHeaderId(position)
+    return headerId >= 0 && (position == first || headerId != adapter.getHeaderId(position - 1))
 }

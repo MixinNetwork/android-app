@@ -1,7 +1,5 @@
 package one.mixin.android.vo
 
-import androidx.compose.ui.unit.Constraints
-import com.google.android.gms.common.internal.service.Common
 import one.mixin.android.Constants
 import one.mixin.android.crypto.sha3Sum256
 import one.mixin.android.extension.base64RawURLDecode
@@ -9,11 +7,8 @@ import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.hexString
 import one.mixin.android.extension.isByteArrayValidUtf8
 import one.mixin.android.util.UUIDUtils
-import timber.log.Timber
 import java.math.BigInteger
 import java.nio.ByteBuffer
-import java.util.UUID
-import kotlin.text.toBigInteger
 
 const val MixinInvoicePrefix = "MIN"
 
@@ -285,8 +280,8 @@ data class MixinInvoice(
                 }
 
                 val entry = InvoiceEntry(
-                    traceId = traceId.toString(),
-                    assetId = assetId.toString(),
+                    traceId = traceId,
+                    assetId = assetId,
                     amount = amount,
                     extra = extra,
                     indexReferences = indexReferences,
@@ -349,7 +344,7 @@ data class InvoiceEntry(
         }
 
     fun isStorage(): Boolean {
-        return assetId.toString() == Constants.AssetId.XIN_ASSET_ID &&
+        return assetId == Constants.AssetId.XIN_ASSET_ID &&
             extra.isNotEmpty() &&
             extra.size > EXTRA_SIZE_GENERAL_LIMIT &&
             amount.compareTo(estimateStorageCost(extra)) == 0

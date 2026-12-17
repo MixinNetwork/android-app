@@ -1,9 +1,11 @@
 package one.mixin.android.ui.common
 
 import android.annotation.SuppressLint
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.doOnPreDraw
@@ -14,6 +16,7 @@ import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.defaultThemeId
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.util.SystemUIManager
+import one.mixin.android.util.avoidSeparatingFolds
 
 @SuppressLint("Registered")
 open class BaseActivity : AppCompatActivity() {
@@ -23,6 +26,24 @@ open class BaseActivity : AppCompatActivity() {
     lateinit var lastLang: String
     var lastThemeId: Int = defaultThemeId
     protected var skipSystemUi: Boolean = false
+    internal var hasObservedFold = false
+        private set
+
+    internal fun onFoldObserved() {
+        if (hasObservedFold) return
+        hasObservedFold = true
+        androidx.core.view.ViewCompat.requestApplyInsets(window.decorView)
+        onWindowLayoutModeChanged()
+    }
+
+    protected open fun onWindowLayoutModeChanged() {}
+
+    protected open fun onBackPressedAtRoot(): Boolean = false
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        androidx.core.view.ViewCompat.requestApplyInsets(window.decorView)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,6 +55,35 @@ open class BaseActivity : AppCompatActivity() {
         enableEdgeToEdge()
         if (!skipSystemUi) {
             SystemUIManager.setSafePadding(window, colorFromAttribute(R.attr.bg_white))
+        }
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    val fragments = supportFragmentManager.fragments
+                    if (fragments.isNotEmpty()) {
+                        for (i in fragments.indices.reversed()) {
+                            val f = fragments[i]
+                            if (f is BaseFragment && f.onBackPressed()) {
+                                return
+                            }
+                        }
+                    }
+                    if (supportFragmentManager.backStackEntryCount == 0 && onBackPressedAtRoot()) {
+                        return
+                    }
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            },
+        )
+    }
+
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        findViewById<View>(android.R.id.content)?.let { content ->
+            avoidSeparatingFolds(this, content)
         }
     }
 
@@ -75,15 +125,4 @@ open class BaseActivity : AppCompatActivity() {
         return R.style.AppTheme_NoActionBar
     }
 
-    override fun onBackPressed() {
-        val fragments = supportFragmentManager.fragments
-        if (fragments.isNotEmpty()) {
-            // Make sure there is a BaseFragment handle this event.
-            fragments.indices.reversed()
-                .map { fragments[it] }
-                .filter { it != null && it is BaseFragment && it.onBackPressed() }
-                .forEach { _ -> return }
-        }
-        super.onBackPressed()
-    }
 }

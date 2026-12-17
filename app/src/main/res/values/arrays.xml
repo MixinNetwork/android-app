@@ -78,6 +78,7 @@
         <item>Bahasa Indonesia</item>
         <item>Bahasa Melayu</item>
         <item>Español</item>
+        <item>한국어</item>
     </string-array>
 
     <string-array name="setting_night_array">
@@ -110,6 +111,14 @@
     <plurals name="time_interval_unit_week">
         <item quantity="one">week</item>
         <item quantity="other">weeks</item>
+    </plurals>
+    <plurals name="time_interval_unit_month">
+        <item quantity="one">month</item>
+        <item quantity="other">months</item>
+    </plurals>
+    <plurals name="time_interval_unit_year">
+        <item quantity="one">year</item>
+        <item quantity="other">years</item>
     </plurals>
     <array name="database">
         <item>Mixin Database</item>

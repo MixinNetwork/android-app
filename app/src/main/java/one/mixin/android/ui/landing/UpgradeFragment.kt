@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
-import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +14,7 @@ import one.mixin.android.R
 import one.mixin.android.databinding.FragmentUpgradeBinding
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.property.PropertyHelper
+import one.mixin.android.db.runInTransaction
 import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.home.MainActivity
@@ -35,7 +35,6 @@ class UpgradeFragment : BaseFragment(R.layout.fragment_upgrade) {
             }
     }
 
-    private val viewModel by viewModels<MobileViewModel>()
     private val binding by viewBinding(FragmentUpgradeBinding::bind)
 
     private val type: Int by lazy { requireArguments().getInt(ARGS_TYPE) }

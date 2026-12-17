@@ -10,13 +10,14 @@ import one.mixin.android.extension.dp
 import one.mixin.android.extension.maxItemWidth
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
+import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.util.ColorUtil
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.vo.ActionButtonData
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.widget.ActionButton
 
-class ActionHolder(val binding: ItemChatActionBinding) : BaseViewHolder(binding.root) {
+class ActionHolder(val binding: ItemChatActionBinding) : BaseViewHolder(binding.root), Terminable {
     init {
         binding.chatLayout.layoutParams = binding.chatLayout.layoutParams.apply {
             width = itemView.context.maxItemWidth() + 14.dp

@@ -34,6 +34,8 @@ import java.util.concurrent.TimeUnit
 @SuppressLint("NotifyDataSetChanged")
 @AndroidEntryPoint
 class MultiSelectCoinListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
     companion object {
         const val TAG = "MultiSelectCoinListBottomSheetDialogFragment"
         const val POS_RV = 0
@@ -81,6 +83,7 @@ class MultiSelectCoinListBottomSheetDialogFragment : MixinBottomSheetDialogFragm
             selectedCoinItems.clear()
             selectedCoinItems.addAll(provider.getCurrentCoins())
         }
+        groupAdapter.checkedCoinItems = selectedCoinItems
         contentView = binding.root
         binding.ph.doOnPreDraw {
             binding.ph.updateLayoutParams<ViewGroup.LayoutParams> {

@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION", "UNCHECKED_CAST")
+
 package one.mixin.android.ui.search
 
 import android.os.Bundle
@@ -16,9 +18,11 @@ import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import io.reactivex.android.schedulers.AndroidSchedulers
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import one.mixin.android.R
 import one.mixin.android.RxBus
 import one.mixin.android.databinding.FragmentSearchExploreBinding
@@ -36,6 +40,7 @@ import one.mixin.android.ui.home.MainActivity
 import one.mixin.android.ui.search.components.RecentSearchPage
 import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.wallet.WalletActivity.Destination
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.ChatMinimal
@@ -50,16 +55,10 @@ import one.mixin.android.vo.market.Market
 import one.mixin.android.vo.safe.TokenItem
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint
 class SearchExploreFragment : BaseFragment(R.layout.fragment_search_explore) {
     private val searchViewModel by viewModels<SearchViewModel>()
-
-    private val searchAdapter: SearchExploreAdapter by lazy {
-        SearchExploreAdapter()
-    }
 
     companion object {
         const val TAG = "SearchExploreFragment"
@@ -79,6 +78,19 @@ class SearchExploreFragment : BaseFragment(R.layout.fragment_search_explore) {
         arguments?.getBoolean(ARG_HIDE_RECENT, false) ?: false
     }
 
+    private val searchAdapter: SearchExploreAdapter by lazy {
+        SearchExploreAdapter(marketLimit = !hideRecent).apply {
+            // Header bounds are cached by position, stale ones would swallow taps on items
+            registerAdapterDataObserver(
+                object : RecyclerView.AdapterDataObserver() {
+                    override fun onChanged() {
+                        decoration.invalidateHeaders()
+                    }
+                },
+            )
+        }
+    }
+
     private var keyword: String? = null
         set(value) {
             if (field != value) {
@@ -94,7 +106,9 @@ class SearchExploreFragment : BaseFragment(R.layout.fragment_search_explore) {
         }
     }
 
-    private val decoration by lazy { StickyRecyclerHeadersDecoration(searchAdapter) }
+    private val decoration by lazy {
+        StickyRecyclerHeadersDecoration(searchAdapter) { binding.searchRv.isStickyHeaderDrawn(searchAdapter, it) }
+    }
 
     private val binding by viewBinding(FragmentSearchExploreBinding::bind)
 
@@ -161,7 +175,10 @@ class SearchExploreFragment : BaseFragment(R.layout.fragment_search_explore) {
                 }
 
                 override fun onBotClick(bot: SearchBot) {
-                    val f = UserBottomSheetDialogFragment.newInstance(bot.toUser())
+                    val f = UserBottomSheetDialogFragment.newInstance(
+                        bot.toUser(),
+                        botEntrySource = AnalyticsTracker.BotSource.SEARCH_KEY_CONTACT,
+                    )
                     searchViewModel.saveRecentSearch(requireContext().defaultSharedPreferences, RecentSearch(RecentSearchType.BOT, iconUrl = bot.avatarUrl, title = bot.fullName, subTitle = bot.identityNumber, primaryKey = bot.appId))
                     f?.show(parentFragmentManager, UserBottomSheetDialogFragment.TAG)
                 }
@@ -201,7 +218,12 @@ class SearchExploreFragment : BaseFragment(R.layout.fragment_search_explore) {
                     lifecycleScope.launch {
                         searchViewModel.findMarketItemByCoinId(market.coinId)?.let { marketItem ->
                             searchViewModel.saveRecentSearch(requireContext().defaultSharedPreferences, RecentSearch(RecentSearchType.MARKET, iconUrl = marketItem.iconUrl, title = marketItem.symbol, primaryKey = marketItem.coinId))
-                            WalletActivity.showWithMarket(requireActivity(), marketItem, Destination.Market)
+                            WalletActivity.showWithMarket(
+                                requireActivity(),
+                                marketItem,
+                                Destination.Market,
+                                AnalyticsTracker.MarketSource.MORE_SEARCH,
+                            )
                         }
                     }
                 }
@@ -236,7 +258,10 @@ class SearchExploreFragment : BaseFragment(R.layout.fragment_search_explore) {
                         RecentSearchType.BOT-> {
                             lifecycleScope.launch {
                                 searchViewModel.findUserByAppId(search.primaryKey!!)?.let { user ->
-                                    val f = UserBottomSheetDialogFragment.newInstance(user)
+                                    val f = UserBottomSheetDialogFragment.newInstance(
+                                        user,
+                                        botEntrySource = AnalyticsTracker.BotSource.SEARCH_RECENT,
+                                    )
                                     f?.show(parentFragmentManager, UserBottomSheetDialogFragment.TAG)
                                 }
                             }
@@ -256,8 +281,30 @@ class SearchExploreFragment : BaseFragment(R.layout.fragment_search_explore) {
                         }
                         RecentSearchType.MARKET->{
                             lifecycleScope.launch {
-                                searchViewModel.findMarketItemByCoinId(search.primaryKey!!)?.let { marketItem ->
-                                    WalletActivity.showWithMarket(requireActivity(), marketItem, Destination.Market)
+                                val coinId = search.primaryKey ?: return@launch
+                                searchViewModel.findMarketItemByCoinId(coinId)?.let { marketItem ->
+                                    WalletActivity.showWithMarket(
+                                        requireActivity(),
+                                        marketItem,
+                                        Destination.Market,
+                                        AnalyticsTracker.MarketSource.MORE_SEARCH,
+                                    )
+                                }
+                            }
+                        }
+                        RecentSearchType.POSITION, RecentSearchType.COLLECTIBLE, RecentSearchType.EARN -> Unit
+                        RecentSearchType.PERPETUAL -> {
+                            lifecycleScope.launch {
+                                val marketId = search.primaryKey ?: return@launch
+                                searchViewModel.findPerpsMarket(marketId)?.let { market ->
+                                    one.mixin.android.ui.home.web3.trade.perps.PerpsActivity.showDetail(
+                                        context = requireContext(),
+                                        marketId = market.marketId,
+                                        marketSymbol = market.displaySymbol,
+                                        marketDisplaySymbol = market.displaySymbol,
+                                        marketTokenSymbol = market.tokenSymbol,
+                                        source = AnalyticsTracker.PerpsSource.MORE_EXPLORE,
+                                    )
                                 }
                             }
                         }
@@ -318,8 +365,7 @@ class SearchExploreFragment : BaseFragment(R.layout.fragment_search_explore) {
             }
             mutableItems
         }
-        searchAdapter.setAssets(mergedItems)
-        decoration.invalidateHeaders()
+        searchAdapter.setAssets(mergedItems.filter { it.primitiveAssetId.isNullOrEmpty() })
     }
 
     private fun fuzzySearch(keyword: String?) =

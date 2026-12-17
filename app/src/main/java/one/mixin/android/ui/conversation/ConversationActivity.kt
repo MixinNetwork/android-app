@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -19,14 +20,28 @@ import one.mixin.android.ui.conversation.ConversationFragment.Companion.CONVERSA
 import one.mixin.android.ui.conversation.ConversationFragment.Companion.RECIPIENT
 import one.mixin.android.ui.conversation.ConversationFragment.Companion.RECIPIENT_ID
 import one.mixin.android.ui.home.MainActivity
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.vo.TranscriptData
 import one.mixin.android.vo.User
 import javax.inject.Inject
+import javax.inject.Provider
+import kotlinx.coroutines.Job
+import timber.log.Timber
 
 @AndroidEntryPoint
 class ConversationActivity : BlazeBaseActivity() {
+    private var suppressHomeFallbackOnFinish = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        val hasAccount = Session.getAccount() != null
+        super.onCreate(if (hasAccount) savedInstanceState else null)
+        if (!hasAccount) {
+            suppressHomeFallbackOnFinish = true
+            LandingActivity.show(this)
+            finish()
+            return
+        }
+        if (ConversationEmbedding.routeRootConversation(this) { suppressHomeFallbackOnFinish = true }) return
         setContentView(R.layout.activity_chat)
         if (savedInstanceState == null) {
             if (intent.getBooleanExtra(ARGS_FAST_SHOW, false)) {
@@ -43,29 +58,70 @@ class ConversationActivity : BlazeBaseActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (Session.getAccount() == null) {
+            suppressHomeFallbackOnFinish = true
+            LandingActivity.show(this)
+            finish()
+            return
+        }
         setIntent(intent)
         showConversation(intent)
     }
 
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && event != null && !event.isCanceled && event.hasNoModifiers()) {
+            onBackPressedDispatcher.onBackPressed()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onBackPressedAtRoot(): Boolean {
+        if (!shouldReturnToMainOnExit(isTaskRoot, Session.checkToken(), suppressHomeFallbackOnFinish)) {
+            return false
+        }
+        finish()
+        return true
+    }
+
     override fun finish() {
-        if (intent.getBooleanExtra(ARGS_SHORTCUT, false)) {
+        if (shouldReturnToMainOnExit(isTaskRoot, Session.checkToken(), suppressHomeFallbackOnFinish)) {
+            suppressHomeFallbackOnFinish = true
             MainActivity.show(this)
         }
         super.finish()
     }
 
     @Inject
-    lateinit var conversationRepository: ConversationRepository
+    lateinit var conversationRepositoryProvider: Provider<ConversationRepository>
 
     @Inject
-    lateinit var userRepository: UserRepository
+    lateinit var userRepositoryProvider: Provider<UserRepository>
+
+    private val userRepository: UserRepository
+        get() = userRepositoryProvider.get()
+
+    private var conversationJob: Job? = null
 
     private fun showConversation(intent: Intent) {
         val bundle = intent.extras ?: return
-        lifecycleScope.launch(
-            CoroutineExceptionHandler { _, _ ->
+        conversationJob?.cancel()
+        conversationJob = lifecycleScope.launch(
+            CoroutineExceptionHandler { _, throwable ->
+                if (Session.getAccount() == null) {
+                    suppressHomeFallbackOnFinish = true
+                    LandingActivity.show(this)
+                    finish()
+                    return@CoroutineExceptionHandler
+                }
+                val fallbackExtras = intent.extras
+                if (fallbackExtras == null || (fallbackExtras.getString(CONVERSATION_ID) == null && fallbackExtras.getString(RECIPIENT_ID) == null)) {
+                    Timber.e(throwable, "Invalid conversation intent extras")
+                    finish()
+                    return@CoroutineExceptionHandler
+                }
                 replaceFragment(
-                    ConversationFragment.newInstance(intent.extras!!),
+                    ConversationFragment.newInstance(fallbackExtras),
                     R.id.container,
                     ConversationFragment.TAG,
                 )
@@ -98,16 +154,28 @@ class ConversationActivity : BlazeBaseActivity() {
         private const val ARGS_FAST_SHOW = "args_fast_show"
         const val ARGS_SHORTCUT = "args_shortcut"
 
+        internal fun shouldReturnToMainOnExit(
+            isTaskRoot: Boolean,
+            hasSession: Boolean,
+            suppressHomeFallback: Boolean,
+        ): Boolean = !suppressHomeFallback && hasSession && isTaskRoot
+
         fun fastShow(
             context: Context,
             conversationId: String,
             recipient: User?,
+            initialUnreadMessageId: String? = null,
+            initialUnreadCount: Int? = null,
         ) {
             Intent(context, ConversationActivity::class.java).apply {
                 putExtras(
                     Bundle().apply {
                         putString(CONVERSATION_ID, conversationId)
                         putParcelable(RECIPIENT, recipient)
+                        putString(ConversationFragment.INITIAL_UNREAD_MESSAGE_ID, initialUnreadMessageId)
+                        initialUnreadCount?.let {
+                            putInt(ConversationFragment.INITIAL_UNREAD_COUNT, it)
+                        }
                         putBoolean(ARGS_FAST_SHOW, true)
                     },
                 )
@@ -137,6 +205,7 @@ class ConversationActivity : BlazeBaseActivity() {
             keyword: String? = null,
             transcriptData: TranscriptData? = null,
             startParam: String? = null,
+            initialUnreadCount: Int? = null,
         ) {
             require(!(conversationId == null && recipientId == null)) { "lose data" }
             require(recipientId != Session.getAccountId()) { "error data $conversationId" }
@@ -149,6 +218,7 @@ class ConversationActivity : BlazeBaseActivity() {
                         messageId,
                         transcriptData,
                         startParam,
+                        initialUnreadCount,
                     ),
                 )
                 if (context !is Activity){
@@ -165,6 +235,7 @@ class ConversationActivity : BlazeBaseActivity() {
             recipientId: String? = null,
             messageId: String? = null,
             keyword: String? = null,
+            initialUnreadCount: Int? = null,
         ): Intent {
             require(!(conversationId == null && recipientId == null)) { "lose data" }
             require(recipientId != Session.getAccountId()) { "error data $conversationId" }
@@ -175,6 +246,7 @@ class ConversationActivity : BlazeBaseActivity() {
                         recipientId,
                         keyword,
                         messageId,
+                        initialUnreadCount = initialUnreadCount,
                     ),
                 )
             }
@@ -187,10 +259,9 @@ class ConversationActivity : BlazeBaseActivity() {
             recipientId: String? = null,
             keyword: String? = null,
         ) {
-            val mainIntent = Intent(context, ConversationActivity::class.java)
-            mainIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             val conversationIntent = putIntent(context, conversationId, recipientId, messageId, keyword)
-            context.startActivities(arrayOf(mainIntent, conversationIntent))
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            context.startActivity(conversationIntent)
         }
     }
 }

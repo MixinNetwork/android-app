@@ -1,17 +1,20 @@
 package one.mixin.android.web3.js
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okio.Buffer
+import one.mixin.android.BuildConfig
 import one.mixin.android.Constants
-import one.mixin.android.Constants.Account.ChainAddress.BTC_ADDRESS
-import one.mixin.android.Constants.Account.ChainAddress.EVM_ADDRESS
-import one.mixin.android.Constants.Account.ChainAddress.SOLANA_ADDRESS
 import one.mixin.android.Constants.ChainId.BITCOIN_CHAIN_ID
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
+import one.mixin.android.api.response.web3.EthGaslessTxPayload
 import one.mixin.android.db.property.PropertyHelper
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.db.web3.vo.Web3Address
+import one.mixin.android.db.web3.vo.Web3TokenItem
+import one.mixin.android.db.web3.vo.isNativeEvmAsset
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.putString
@@ -21,12 +24,15 @@ import one.mixin.android.tip.wc.WalletConnectV2
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.TipGas
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
+import one.mixin.android.tip.wc.internal.WalletConnectAddresses
 import one.mixin.android.tip.wc.internal.evmChainList
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.decodeBase58
 import one.mixin.android.util.encodeToBase58String
 import one.mixin.android.vo.WalletCategory
 import one.mixin.android.web3.Web3Exception
+import one.mixin.android.web3.hashEip712Message
+import one.mixin.android.web3.eip712SigningChain
 import org.bitcoinj.base.Coin
 import org.bitcoinj.core.Transaction
 import org.bitcoinj.core.TransactionInput
@@ -45,7 +51,6 @@ import org.web3j.crypto.Credentials
 import org.web3j.crypto.ECKeyPair
 import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.Sign
-import org.web3j.crypto.StructuredDataEncoder
 import org.web3j.crypto.TransactionEncoder
 import org.web3j.protocol.core.Response
 import org.web3j.utils.Numeric
@@ -54,14 +59,44 @@ import java.math.BigInteger
 import java.nio.ByteBuffer
 import org.sol4k.Constants as ConstantsSolana
 
+internal fun findChainByHexReference(hex: String?): Chain? =
+    listOf(
+        Chain.Ethereum,
+        Chain.Base,
+        Chain.Arbitrum,
+        Chain.Optimism,
+        Chain.Avalanche,
+        Chain.Polygon,
+        Chain.BinanceSmartChain,
+        Chain.HyperEVM,
+        Chain.XLayer,
+        Chain.Robinhood,
+        Chain.Arc,
+        Chain.Solana,
+    ).firstOrNull { it.hexReference == hex }
+
+// The EVM chain a dapp is on after a Solana request: Solana is not an EVM
+// chain, so return to the last EVM chain the dapp used instead of Ethereum,
+// which would fail typed data signed for that chain.
+internal fun evmChainAfter(current: Chain, lastEvm: Chain?): Chain =
+    when {
+        evmChainList.contains(current) -> current
+        lastEvm != null && evmChainList.contains(lastEvm) -> lastEvm
+        else -> Chain.Ethereum
+    }
+
 object Web3Signer {
     sealed class JsSignerNetwork(val name: String) {
         data object Ethereum : JsSignerNetwork("ethereum")
 
         data object Solana : JsSignerNetwork("solana")
+
+        data object Pearl : JsSignerNetwork("pearl")
+        data object Litecoin : JsSignerNetwork("litecoin")
     }
 
     private const val TAG = "Web3Signer"
+    private val walletSelectionMutex = Mutex()
 
     private val sp by lazy {
         MixinApplication.appContext.defaultSharedPreferences
@@ -72,11 +107,14 @@ object Web3Signer {
         const val EVM_ADDRESS = "signer_evm_address"
         const val SOLANA_ADDRESS = "signer_solana_address"
         const val BTC_ADDRESS = "signer_btc_address"
+        const val PEARL_ADDRESS = "signer_pearl_address"
+        const val LITECOIN_ADDRESS = "signer_litecoin_address"
         const val PATH = "signer_path"
         const val CURRENT_WALLET_CATEGORY = "signer_current_wallet_category"
         const val CLASSIC_WALLET_ID = "signer_classic_wallet_id"
         const val SELECTED_WEB3_WALLET_ID = "selected_web3_wallet_id"
         const val CURRENT_CHAIN = "signer_current_chain"
+        const val LAST_EVM_CHAIN = "signer_last_evm_chain"
     }
 
     var address: String = ""
@@ -86,6 +124,10 @@ object Web3Signer {
     var solanaAddress: String = ""
         private set
     var btcAddress: String = ""
+        private set
+    var pearlAddress: String = ""
+        private set
+    var litecoinAddress: String = ""
         private set
     var path: String = ""
         private set
@@ -97,6 +139,9 @@ object Web3Signer {
         private set
     var currentChain: Chain = Chain.Ethereum
         private set
+
+    // Kept while currentChain is Solana, so useEvm() can return to it.
+    private var lastEvmChain: Chain = Chain.Ethereum
 
     // now only ETH and SOL
     var currentNetwork = JsSignerNetwork.Ethereum.name
@@ -111,13 +156,16 @@ object Web3Signer {
         evmAddress = sp.getString(Keys.EVM_ADDRESS, "") ?: ""
         solanaAddress = sp.getString(Keys.SOLANA_ADDRESS, "") ?: ""
         btcAddress = sp.getString(Keys.BTC_ADDRESS, "") ?: ""
+        pearlAddress = sp.getString(Keys.PEARL_ADDRESS, "") ?: ""
+        litecoinAddress = sp.getString(Keys.LITECOIN_ADDRESS, "") ?: ""
         path = sp.getString(Keys.PATH, "") ?: ""
         currentWalletId = sp.getString(Keys.SELECTED_WEB3_WALLET_ID, "") ?: ""
         currentWalletCategory = sp.getString(Keys.CURRENT_WALLET_CATEGORY, WalletCategory.CLASSIC.value)
             ?: WalletCategory.CLASSIC.value
         classicWalletId = sp.getString(Keys.CLASSIC_WALLET_ID, "") ?: ""
-        currentChain = findChainByHex(sp.getString(Keys.CURRENT_CHAIN, Chain.Ethereum.hexReference))
+        currentChain = findChainByHexReference(sp.getString(Keys.CURRENT_CHAIN, Chain.Ethereum.hexReference))
             ?: Chain.Ethereum
+        lastEvmChain = evmChainAfter(currentChain, findChainByHexReference(sp.getString(Keys.LAST_EVM_CHAIN, null)))
         currentNetwork = if (currentChain == Chain.Solana) JsSignerNetwork.Solana.name else JsSignerNetwork.Ethereum.name
     }
 
@@ -126,45 +174,43 @@ object Web3Signer {
         sp.putString(Keys.EVM_ADDRESS, evmAddress)
         sp.putString(Keys.SOLANA_ADDRESS, solanaAddress)
         sp.putString(Keys.BTC_ADDRESS, btcAddress)
+        sp.putString(Keys.PEARL_ADDRESS, pearlAddress)
+        sp.putString(Keys.LITECOIN_ADDRESS, litecoinAddress)
         sp.putString(Keys.PATH, path)
         sp.putString(Keys.SELECTED_WEB3_WALLET_ID, currentWalletId)
         sp.putString(Keys.CURRENT_WALLET_CATEGORY, currentWalletCategory)
         sp.putString(Keys.CLASSIC_WALLET_ID, classicWalletId)
         sp.putString(Keys.CURRENT_CHAIN, currentChain.hexReference)
-    }
-
-    private fun findChainByHex(hex: String?): Chain? {
-        return when (hex) {
-            Chain.Ethereum.hexReference -> Chain.Ethereum
-            Chain.Base.hexReference -> Chain.Base
-            Chain.Blast.hexReference -> Chain.Blast
-            Chain.Arbitrum.hexReference -> Chain.Arbitrum
-            Chain.Optimism.hexReference -> Chain.Optimism
-            Chain.Avalanche.hexReference -> Chain.Avalanche
-            Chain.Polygon.hexReference -> Chain.Polygon
-            Chain.BinanceSmartChain.hexReference -> Chain.BinanceSmartChain
-            Chain.Solana.hexReference -> Chain.Solana
-            else -> null
-        }
+        if (evmChainList.contains(currentChain)) lastEvmChain = currentChain
+        sp.putString(Keys.LAST_EVM_CHAIN, lastEvmChain.hexReference)
     }
 
     fun updateAddress(
         network: String,
         address: String,
     ) {
-        if (network == JsSignerNetwork.Solana.name) {
-            solanaAddress = address
-        } else {
-            evmAddress = address
+        when (network) {
+            JsSignerNetwork.Solana.name -> solanaAddress = address
+            JsSignerNetwork.Pearl.name -> pearlAddress = address
+            JsSignerNetwork.Litecoin.name -> litecoinAddress = address
+            else -> evmAddress = address
         }
         persist()
     }
 
-    fun useEvm() {
-        address = evmAddress
-        if (!evmChainList.contains(currentChain)) {
-            currentChain = Chain.Ethereum
+    fun addressByChainId(chainId: String?): String? =
+        when (chainId) {
+            SOLANA_CHAIN_ID -> solanaAddress
+            BITCOIN_CHAIN_ID -> btcAddress
+            Constants.ChainId.PEARL_CHAIN_ID -> pearlAddress
+            Constants.ChainId.Litecoin -> litecoinAddress
+            in Constants.Web3EvmChainIds -> evmAddress
+            else -> null
         }
+
+    fun useEvm(chain: Chain = evmChainAfter(currentChain, lastEvmChain)) {
+        address = evmAddress
+        currentChain = chain
         currentNetwork = JsSignerNetwork.Ethereum.name
         persist()
     }
@@ -176,19 +222,46 @@ object Web3Signer {
         persist()
     }
 
-    suspend fun init(classicQuery: () -> String?, queryAddress: (String) -> List<Web3Address>, queryWallet: (String) -> WalletItem?) {
-        classicWalletId = PropertyHelper.findValueByKey(Keys.CLASSIC_WALLET_ID, classicQuery() ?: "")
-        currentWalletId = PropertyHelper.findValueByKey(
-            Keys.SELECTED_WEB3_WALLET_ID,
-            classicWalletId
-        )
-        currentWalletCategory = PropertyHelper.findValueByKey(Keys.CURRENT_WALLET_CATEGORY, queryWallet(currentWalletId)?.category ?: WalletCategory.CLASSIC.value)
-        updateAddressesAndPaths(currentWalletId, queryAddress)
-        persist()
-    }
+    suspend fun init(classicQuery: () -> String?, queryAddress: (String) -> List<Web3Address>, queryWallet: (String) -> WalletItem?) =
+        walletSelectionMutex.withLock {
+            classicWalletId = PropertyHelper.findValueByKey(Keys.CLASSIC_WALLET_ID, classicQuery() ?: "")
+            currentWalletId = PropertyHelper.findValueByKey(
+                Keys.SELECTED_WEB3_WALLET_ID,
+                classicWalletId
+            )
+            currentWalletCategory = PropertyHelper.findValueByKey(Keys.CURRENT_WALLET_CATEGORY, queryWallet(currentWalletId)?.category ?: WalletCategory.CLASSIC.value)
+            updateAddressesAndPaths(currentWalletId, queryAddress)
+            persist()
+        }
 
     suspend fun setWallet(walletId: String, category: String, queryAddress: (String) -> List<Web3Address>) {
         if (category == WalletCategory.WATCH_ADDRESS.value) return
+        walletSelectionMutex.withLock {
+            setWalletLocked(walletId, category, queryAddress)
+        }
+    }
+
+    suspend fun currentWalletIdSnapshot(): String = walletSelectionMutex.withLock { currentWalletId }
+
+    suspend fun setWalletIfCurrent(
+        expectedWalletId: String,
+        walletId: String,
+        category: String,
+        queryAddress: (String) -> List<Web3Address>,
+    ): Boolean {
+        if (category == WalletCategory.WATCH_ADDRESS.value) return false
+        return walletSelectionMutex.withLock {
+            if (currentWalletId != expectedWalletId) return@withLock false
+            setWalletLocked(walletId, category, queryAddress)
+            true
+        }
+    }
+
+    private suspend fun setWalletLocked(
+        walletId: String,
+        category: String,
+        queryAddress: (String) -> List<Web3Address>,
+    ) {
         currentWalletId = walletId
         PropertyHelper.updateKeyValue(Keys.SELECTED_WEB3_WALLET_ID, walletId)
         currentWalletCategory = category
@@ -196,13 +269,17 @@ object Web3Signer {
         persist()
     }
 
-    private suspend fun updateAddressesAndPaths(
+    private fun updateAddressesAndPaths(
         walletId: String,
         queryAddress: (String) -> List<Web3Address>,
     ) {
         if (walletId.isNotBlank()) {
             val addresses = queryAddress(walletId)
-            path = addresses.firstOrNull { it.chainId in Constants.Web3ChainIds || it.chainId == SOLANA_CHAIN_ID }?.path ?: ""
+            path = addresses.firstOrNull {
+                it.chainId in Constants.Web3ChainIds ||
+                    it.chainId == SOLANA_CHAIN_ID ||
+                    it.chainId in Constants.Web3UtxoChainIds
+            }?.path ?: ""
             evmAddress =
                 addresses.firstOrNull { it.chainId in Constants.Web3ChainIds }?.destination
                     ?: ""
@@ -210,21 +287,21 @@ object Web3Signer {
                 addresses.firstOrNull { it.chainId == SOLANA_CHAIN_ID }?.destination
                     ?: ""
             btcAddress = addresses.firstOrNull {it.chainId == BITCOIN_CHAIN_ID}?.destination ?:""
+            pearlAddress = addresses.firstOrNull { it.chainId == Constants.ChainId.PEARL_CHAIN_ID }?.destination ?: ""
+            litecoinAddress = addresses.firstOrNull { it.chainId == Constants.ChainId.Litecoin }?.destination ?: ""
             address = evmAddress
         } else {
-            evmAddress = PropertyHelper.findValueByKey(EVM_ADDRESS, "")
-            solanaAddress = PropertyHelper.findValueByKey(SOLANA_ADDRESS, "")
-            btcAddress = PropertyHelper.findValueByKey(BTC_ADDRESS, "")
-            address = evmAddress
+            evmAddress = ""
+            solanaAddress = ""
+            btcAddress = ""
+            pearlAddress = ""
+            litecoinAddress = ""
+            address = ""
             path = ""
         }
 
         if (WalletConnect.isEnabled()) {
-            if (currentChain.assetId == SOLANA_CHAIN_ID) {
-                WalletConnectV2.switchAccount(solanaAddress)
-            } else {
-                WalletConnectV2.switchAccount(evmAddress)
-            }
+            WalletConnectV2.switchAccount(WalletConnectAddresses(evmAddress, solanaAddress, btcAddress))
         }
     }
 
@@ -240,11 +317,6 @@ object Web3Signer {
                 currentChain = Chain.Base
                 persist()
                 Result.success(Chain.Base.name)
-            }
-            Chain.Blast.hexReference -> {
-                currentChain = Chain.Blast
-                persist()
-                Result.success(Chain.Blast.name)
             }
             Chain.Arbitrum.hexReference -> {
                 currentChain = Chain.Arbitrum
@@ -270,6 +342,26 @@ object Web3Signer {
                 currentChain = Chain.BinanceSmartChain
                 persist()
                 Result.success(Chain.BinanceSmartChain.name)
+            }
+            Chain.HyperEVM.hexReference -> {
+                currentChain = Chain.HyperEVM
+                persist()
+                Result.success(Chain.HyperEVM.name)
+            }
+            Chain.XLayer.hexReference -> {
+                currentChain = Chain.XLayer
+                persist()
+                Result.success(Chain.XLayer.name)
+            }
+            Chain.Robinhood.hexReference -> {
+                currentChain = Chain.Robinhood
+                persist()
+                Result.success(Chain.Robinhood.name)
+            }
+            Chain.Arc.hexReference -> {
+                currentChain = Chain.Arc
+                persist()
+                Result.success(Chain.Arc.name)
             }
             Chain.Solana.hexReference -> {
                 currentChain = Chain.Solana
@@ -299,16 +391,16 @@ object Web3Signer {
         val maxPriorityFeePerGas = tipGas.maxPriorityFeePerGas
         val maxFeePerGas = tipGas.selectMaxFeePerGas(transaction.maxFeePerGas?.let { Numeric.decodeQuantity(it) } ?: BigInteger.ZERO)
         val gasLimit = tipGas.gasLimit
-        Timber.e(
-            "$TAG dapp gas: ${transaction.gas?.let { Numeric.decodeQuantity(it) }} gasLimit: ${transaction.gasLimit?.let { Numeric.decodeQuantity(it) }} maxFeePerGas: ${transaction.maxFeePerGas?.let { Numeric.decodeQuantity(it) }} maxPriorityFeePerGas: ${
-                transaction.maxPriorityFeePerGas?.let {
-                    Numeric.decodeQuantity(
-                        it,
-                    )
-                }
-            } ",
-        )
-        Timber.e("$TAG nonce: $nonce, value $v wei, gasLimit: $gasLimit maxFeePerGas: $maxFeePerGas maxPriorityFeePerGas: $maxPriorityFeePerGas")
+        if (BuildConfig.DEBUG) {
+            Timber.d(
+                "$TAG dapp gas: ${transaction.gas?.let { Numeric.decodeQuantity(it) }} gasLimit: ${transaction.gasLimit?.let { Numeric.decodeQuantity(it) }} maxFeePerGas: ${transaction.maxFeePerGas?.let { Numeric.decodeQuantity(it) }} maxPriorityFeePerGas: ${
+                    transaction.maxPriorityFeePerGas?.let {
+                        Numeric.decodeQuantity(it)
+                    }
+                } ",
+            )
+            Timber.d("$TAG nonce: $nonce, value $v wei, gasLimit: $gasLimit maxFeePerGas: $maxFeePerGas maxPriorityFeePerGas: $maxPriorityFeePerGas")
+        }
         val rawTransaction =
             RawTransaction.createTransaction(
                 (chain ?: currentChain).chainReference.toLong(),
@@ -322,7 +414,7 @@ object Web3Signer {
             )
         val signedMessage = TransactionEncoder.signMessage(rawTransaction, (chain ?: currentChain).chainReference.toLong(), credential)
         val hexMessage = Numeric.toHexString(signedMessage)
-        Timber.d("$TAG signTransaction $hexMessage")
+        if (BuildConfig.DEBUG) Timber.d("$TAG signTransaction $hexMessage")
         return Pair(hexMessage, credential.address)
     }
 
@@ -360,7 +452,7 @@ object Web3Signer {
         message: String,
         type: Int,
     ): String {
-        return if (currentChain == Chain.Solana) {
+        return if (currentChain == Chain.Solana && type != JsSignMessage.TYPE_TYPED_MESSAGE) {
             signSolanaMessage(priv, message)
         } else {
             signEthMessage(priv, message, type)
@@ -374,11 +466,14 @@ object Web3Signer {
     ): String {
         val keyPair = ECKeyPair.create(priv)
         val signature =
-            if (type == JsSignMessage.TYPE_TYPED_MESSAGE) {
-                val encoder = StructuredDataEncoder(message)
-                Sign.signMessage(encoder.hashStructuredData(), keyPair, false)
-            } else {
-                Sign.signPrefixedMessage(Numeric.hexStringToByteArray(message), keyPair)
+            when (type) {
+                JsSignMessage.TYPE_GASLESS_TRANSFER ->
+                    Sign.signMessage(Numeric.hexStringToByteArray(message), keyPair, false)
+                JsSignMessage.TYPE_TYPED_MESSAGE -> {
+                    eip712SigningChain(message, currentChain, MixinApplication.appContext.getString(R.string.eip712_invalid_chain_id))
+                    Sign.signMessage(hashEip712Message(message), keyPair, false)
+                }
+                else -> Sign.signPrefixedMessage(Numeric.hexStringToByteArray(message), keyPair)
             }
         val b = ByteArray(65)
         System.arraycopy(signature.r, 0, b, 0, 32)
@@ -447,7 +542,7 @@ object Web3Signer {
     ): VersionedTransactionCompat {
         val holder = Keypair.fromSecretKey(priv)
         // use latest blockhash should not break other signatures
-        if (tx.onlyOneSigner() &&
+        if (!tx.isV1 && tx.onlyOneSigner() &&
             (tx.message.recentBlockhash.isBlank() ||
                     tx.message.recentBlockhash == holder.publicKey.toBase58())) { // inner transfer use address as temp blockhash
             tx.message.recentBlockhash = getBlockhash()
@@ -470,6 +565,49 @@ object Web3Signer {
                 signature = sig.encodeToBase58String(),
             )
         return GsonHelper.customGson.toJson(signInOutput).toHex()
+    }
+
+    fun signEvmGaslessTransfer(
+        priv: ByteArray,
+        payload: EthGaslessTxPayload,
+        fromAddress: String,
+        token: Web3TokenItem,
+        amount: String,
+        recipient: String,
+        feeToken: Web3TokenItem?,
+        feeAmount: String,
+    ): Pair<String, String?> {
+        val (userOperationDigest, authorizationDigest) = try {
+            val chain = requireNotNull(evmChainList.firstOrNull { it.assetId == token.chainId })
+            requireNotNull(feeToken)
+            require(feeToken.chainId == token.chainId)
+            fun units(value: String, asset: Web3TokenItem): BigInteger {
+                val precision = if (asset.isNativeEvmAsset()) 18 else asset.precision
+                require(precision in 0..255)
+                val units = value.toBigDecimal().movePointRight(precision).stripTrailingZeros()
+                require(units.scale() <= 0)
+                return units.toBigIntegerExact()
+            }
+            GaslessEvmValidator.validate(
+                payload,
+                fromAddress,
+                chain.chainReference.toBigInteger(),
+                token.assetKey.takeUnless { token.isNativeEvmAsset() },
+                units(amount, token),
+                recipient,
+                feeToken.assetKey.takeUnless { feeToken.isNativeEvmAsset() },
+                units(feeAmount, feeToken),
+            )
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException(MixinApplication.appContext.getString(R.string.invalid_gasless_transaction), e)
+        } catch (e: ArithmeticException) {
+            throw IllegalArgumentException(MixinApplication.appContext.getString(R.string.invalid_gasless_transaction), e)
+        }
+        val userOpSignature = signEthMessage(priv, userOperationDigest, JsSignMessage.TYPE_GASLESS_TRANSFER)
+        val authorizationSignature = authorizationDigest?.let {
+            signEthMessage(priv, it, JsSignMessage.TYPE_GASLESS_TRANSFER)
+        }
+        return userOpSignature to authorizationSignature
     }
 
     private fun throwError(

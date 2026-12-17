@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.wallet
 
 import android.annotation.SuppressLint
@@ -15,9 +17,11 @@ import io.reactivex.schedulers.Schedulers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.databinding.FragmentDepositQrBottomBinding
 import one.mixin.android.extension.capture
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.generateQRCode
 import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.openPermissionSetting
@@ -32,6 +36,8 @@ import one.mixin.android.widget.BottomSheet
 
 @AndroidEntryPoint
 class DepositQrBottomFragment : MixinBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
     companion object {
         const val TAG = "DepositQrBottomFragment"
         const val ARGS_TYPE = "args_type"
@@ -120,13 +126,26 @@ class DepositQrBottomFragment : MixinBottomSheetDialogFragment() {
             }
 
             qr.doOnPreDraw {
-                Observable.create<Pair<Bitmap, Int>?> { e ->
+                Observable.create<Pair<Bitmap, Int>> { e ->
                     val code =
                         when (type) {
                             TYPE_TAG -> depositEntry.tag
-                            else -> selectedDestination ?: depositEntry.destination
+                            else -> {
+                                val destination = selectedDestination ?: depositEntry.destination
+                                if (asset.chainId == Constants.ChainId.LIGHTNING_NETWORK_CHAIN_ID) {
+                                    destination.uppercase()
+                                } else {
+                                    destination
+                                }
+                            }
                         }
-                    val r = code?.generateQRCode(qr.width)
+                    val r = code?.generateQRCode(
+                        qrSize = qr.width,
+                        padding = 16.dp,
+                        cornerRadius = 12.dp.toFloat(),
+                        innerRatio = 0.24f,
+                        maxInnerPadding = 72.dp,
+                    )
                     r?.let { e.onNext(it) }
                 }.subscribeOn(Schedulers.io())
                     .observeOn(AndroidSchedulers.mainThread())

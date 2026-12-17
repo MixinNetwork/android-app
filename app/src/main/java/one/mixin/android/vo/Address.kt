@@ -2,10 +2,10 @@ package one.mixin.android.vo
 
 import android.annotation.SuppressLint
 import android.os.Parcelable
-import androidx.room.ColumnInfo
-import androidx.room.Entity
-import androidx.room.Index
-import androidx.room.PrimaryKey
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.Index
+import androidx.room3.PrimaryKey
 import com.google.gson.annotations.SerializedName
 import kotlinx.parcelize.Parcelize
 
@@ -23,6 +23,7 @@ data class Address(
     @SerializedName("address_id")
     val addressId: String,
     @ColumnInfo(name = "type")
+    @SerializedName("type")
     val type: String,
     @ColumnInfo(name = "asset_id")
     @SerializedName("asset_id")
@@ -34,6 +35,7 @@ data class Address(
     @SerializedName("destination")
     val destination: String,
     @ColumnInfo(name = "label")
+    @SerializedName("label")
     val label: String,
     @ColumnInfo(name = "updated_at")
     @SerializedName("updated_at")

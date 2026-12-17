@@ -1,6 +1,7 @@
 package one.mixin.android.tip.wc
 
 import com.reown.walletkit.client.Wallet
+import com.reown.walletkit.client.WalletKit
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import one.mixin.android.BuildConfig
@@ -12,9 +13,10 @@ import one.mixin.android.session.Session
 import one.mixin.android.tip.wc.internal.TipGas
 import one.mixin.android.tip.wc.internal.WCEthereumSignMessage
 import one.mixin.android.tip.wc.internal.WalletConnectException
+import one.mixin.android.web3.hashEip712Message
+import one.mixin.android.web3.eip712SigningChain
 import org.web3j.crypto.ECKeyPair
 import org.web3j.crypto.Sign
-import org.web3j.crypto.StructuredDataEncoder
 import org.web3j.protocol.core.Response
 import org.web3j.utils.Numeric
 import timber.log.Timber
@@ -30,10 +32,22 @@ abstract class WalletConnect {
         fun isEnabled(): Boolean =
             Session.getAccount()?.hasPin == true && !Session.getTipPub().isNullOrBlank()
 
+        fun isPaymentLink(url: String): Boolean =
+            try {
+                url.toUri().host == "pay.walletconnect.com" && WalletKit.Pay.isPaymentLink(url)
+            } catch (e: Exception) {
+                false
+            }
+
         fun connect(
             url: String,
             afterConnect: (() -> Unit)? = null,
         ) {
+            if (isPaymentLink(url)) {
+                RxBus.publish(WCEvent.Pay(Version.V2, RequestType.Pay, url))
+                afterConnect?.invoke()
+                return
+            }
             if (!url.startsWith("wc:")) return
 
             val uri =
@@ -66,6 +80,7 @@ abstract class WalletConnect {
         Connect,
         SessionProposal,
         SessionRequest,
+        Pay,
     }
 
     sealed class WCSignData<T>(
@@ -103,12 +118,15 @@ abstract class WalletConnect {
     fun signMessage(
         priv: ByteArray,
         message: WCEthereumSignMessage,
+        checkChain: Boolean = false,
     ): String {
         val keyPair = ECKeyPair.create(priv)
         val signature =
             if (message.type == WCEthereumSignMessage.WCSignType.TYPED_MESSAGE) {
-                val encoder = StructuredDataEncoder(message.data)
-                Sign.signMessage(encoder.hashStructuredData(), keyPair, false)
+                if (checkChain) {
+                    eip712SigningChain(message.data, null, MixinApplication.appContext.getString(R.string.eip712_invalid_chain_id))
+                }
+                Sign.signMessage(hashEip712Message(message.data), keyPair, false)
             } else {
                 Sign.signPrefixedMessage(Numeric.hexStringToByteArray(message.data), keyPair)
             }

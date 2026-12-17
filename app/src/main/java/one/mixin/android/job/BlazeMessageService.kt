@@ -16,7 +16,6 @@ import androidx.core.content.getSystemService
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
-import androidx.room.InvalidationTracker
 import com.birbit.android.jobqueue.network.NetworkEventProvider
 import com.birbit.android.jobqueue.network.NetworkUtil
 import com.uber.autodispose.android.lifecycle.scope
@@ -24,12 +23,18 @@ import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import io.reactivex.disposables.Disposable
 import io.reactivex.schedulers.Schedulers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import one.mixin.android.Constants.DB_EXPIRED_LIMIT
 import one.mixin.android.Constants.MARK_REMOTE_LIMIT
 import one.mixin.android.Constants.TEAM_MIXIN_USER_ID
@@ -39,14 +44,9 @@ import one.mixin.android.RxBus
 import one.mixin.android.api.service.CircleService
 import one.mixin.android.api.service.ConversationService
 import one.mixin.android.api.service.MessageService
-import one.mixin.android.db.ExpiredMessageDao
-import one.mixin.android.db.JobDao
-import one.mixin.android.db.MessageDao
 import one.mixin.android.db.MixinDatabase
-import one.mixin.android.db.ParticipantDao
-import one.mixin.android.db.RemoteMessageStatusDao
-import one.mixin.android.db.TranscriptMessageDao
-import one.mixin.android.db.deleteMessageById
+import one.mixin.android.db.datasource.RoomDatabaseCompat
+import one.mixin.android.db.deleteMessageByIds
 import one.mixin.android.db.flow.MessageFlow
 import one.mixin.android.db.flow.MessageFlow.ANY_ID
 import one.mixin.android.db.pending.PendingDatabase
@@ -57,13 +57,12 @@ import one.mixin.android.extension.networkConnected
 import one.mixin.android.extension.notificationManager
 import one.mixin.android.extension.supportsOreo
 import one.mixin.android.fts.FtsDatabase
-import one.mixin.android.fts.deleteByMessageId
+import one.mixin.android.fts.deleteByMessageIds
 import one.mixin.android.job.BaseJob.Companion.PRIORITY_ACK_MESSAGE
-import one.mixin.android.job.NotificationGenerator.conversationDao
-import one.mixin.android.job.NotificationGenerator.conversationExtDao
 import one.mixin.android.messenger.Hedwig
 import one.mixin.android.messenger.HedwigImp
 import one.mixin.android.receiver.ExitBroadcastReceiver
+import one.mixin.android.session.CurrentUserScopeManager
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BatteryOptimizationDialogActivity
 import one.mixin.android.ui.home.MainActivity
@@ -87,7 +86,52 @@ import one.mixin.android.websocket.createParamBlazeMessage
 import one.mixin.android.websocket.createPlainJsonParam
 import timber.log.Timber
 import javax.inject.Inject
-import kotlin.math.max
+
+internal suspend fun runExpiredCleanupWithRetry(
+    retryDelayMillis: Long,
+    onFailure: (Exception) -> Unit,
+    cleanup: suspend () -> Unit,
+) {
+    while (true) {
+        try {
+            cleanup()
+            return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onFailure(e)
+            delay(retryDelayMillis)
+        }
+    }
+}
+
+internal class ExpiredCleanupWakeup {
+    private val signals = Channel<Unit>(Channel.CONFLATED)
+    @Volatile
+    private var scheduledAt: Long? = null
+
+    fun signal(expireAt: Long? = null) {
+        val scheduled = scheduledAt
+        if (expireAt == null || scheduled == null || expireAt < scheduled) {
+            signals.trySend(Unit)
+        }
+    }
+
+    suspend fun await(expireAt: Long?) {
+        scheduledAt = expireAt
+        try {
+            if (expireAt == null) {
+                signals.receive()
+            } else {
+                withTimeoutOrNull((expireAt * 1000 - System.currentTimeMillis()).coerceAtLeast(1)) {
+                    signals.receive()
+                }
+            }
+        } finally {
+            scheduledAt = null
+        }
+    }
+}
 
 @AndroidEntryPoint
 class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, ChatWebSocket.WebSocketObserver {
@@ -97,11 +141,19 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         const val ACTION_TO_BACKGROUND = "mixin.intent.action.TO_BACKGROUND"
         const val ACTION_ACTIVITY_RESUME = "action_activity_resume"
         const val ACTION_ACTIVITY_PAUSE = "action_activity_pause"
+        private const val EXPIRED_OBSERVE_DELAY_MS = 1_500L
+        private const val EXPIRED_CLEANUP_RETRY_DELAY_MS = 1_000L
+        private const val EXPIRED_ACK_WAIT_TIMEOUT_MS = 100L
+        private const val EXPIRED_CLEANUP_BATCH_DELAY_MS = 25L
 
         fun startService(
             ctx: Context,
             action: String? = null,
         ) {
+            if (!Session.checkToken()) {
+                Timber.i("Skip BlazeMessageService start without an active session, action=%s", action)
+                return
+            }
             val intent =
                 Intent(ctx, BlazeMessageService::class.java).apply {
                     this.action = action
@@ -123,34 +175,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     lateinit var networkUtil: JobNetworkUtil
 
     @Inject
-    lateinit var database: MixinDatabase
-
-    @Inject
-    lateinit var ftsDatabase: FtsDatabase
-
-    @Inject
-    lateinit var pendingDatabase: PendingDatabase
-
-    @Inject
     lateinit var webSocket: ChatWebSocket
-
-    @Inject
-    lateinit var messageDao: MessageDao
-
-    @Inject
-    lateinit var transcriptMessageDao: TranscriptMessageDao
-
-    @Inject
-    lateinit var remoteMessageStatusDao: RemoteMessageStatusDao
-
-    @Inject
-    lateinit var expiredMessageDao: ExpiredMessageDao
-
-    @Inject
-    lateinit var participantDao: ParticipantDao
-
-    @Inject
-    lateinit var jobDao: JobDao
 
     @Inject
     lateinit var jobManager: MixinJobManager
@@ -167,7 +192,31 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     @Inject
     lateinit var circleService: CircleService
 
-    private val accountId = Session.getAccountId()
+    @Inject
+    lateinit var currentUserScopeManager: CurrentUserScopeManager
+
+    private fun mixinDatabase(): MixinDatabase = currentUserScopeManager.getMixinDatabase()
+
+    private fun pendingDatabase(): PendingDatabase = currentUserScopeManager.getPendingDatabase()
+
+    private fun ftsDatabase(): FtsDatabase = currentUserScopeManager.getFtsDatabase()
+
+    private fun messageDao() = mixinDatabase().messageDao()
+
+    private fun transcriptMessageDao() = mixinDatabase().transcriptDao()
+
+    private fun remoteMessageStatusDao() = mixinDatabase().remoteMessageStatusDao()
+
+    private fun expiredMessageDao() = mixinDatabase().expiredMessageDao()
+
+    private fun participantDao() = mixinDatabase().participantDao()
+
+    private fun jobDao() = pendingDatabase().jobDao()
+
+    private fun conversationDao() = mixinDatabase().conversationDao()
+
+    private fun conversationExtDao() = mixinDatabase().conversationExtDao()
+
     private val gson = GsonHelper.customGson
 
     private val powerManager by lazy { getSystemService<PowerManager>() }
@@ -177,7 +226,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     private val destroyScope = scope(Lifecycle.Event.ON_DESTROY)
 
     private val hedwig: Hedwig by lazy {
-        HedwigImp(database, pendingDatabase, conversationService, circleService, jobManager, callState, lifecycleScope)
+        HedwigImp(currentUserScopeManager, conversationService, circleService, jobManager, callState, lifecycleScope)
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -188,6 +237,13 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     @SuppressLint("AutoDispose")
     override fun onCreate() {
         super.onCreate()
+        MixinApplication.get().ensureUserUnlockedInitialized()
+        if (!Session.checkToken()) {
+            Timber.i("Stop BlazeMessageService onCreate without an active session")
+            stopSelf()
+            return
+        }
+        currentUserScopeManager.ensureScopeFromSession()
         webSocket.setWebSocketObserver(this)
         webSocket.connect()
         lifecycleScope.launch(Dispatchers.IO) {
@@ -206,15 +262,10 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
                         val expiredIn = event.expireIn
                         if (expiredIn != null) {
                             val currentTime = currentTimeSeconds()
-                            if (expiredMessageDao.markRead(event.messageId, currentTime) > 0) {
-                                lifecycleScope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        startExpiredJob(currentTime + expiredIn)
-                                    }
-                                }
-                            } else {
-                                expiredMessageDao.getExpiredMessageById(event.messageId)?.expireAt?.let { expiredAt ->
-                                    startExpiredJob(expiredAt)
+                            val message = expiredMessageDao().getExpiredMessageById(event.messageId)
+                            if (message != null && (message.expireAt == null || message.expireAt > currentTime + message.expireIn)) {
+                                if (expiredMessageDao().markRead(event.messageId, currentTime) > 0) {
+                                    startExpiredJob(currentTime + message.expireIn)
                                 }
                             }
                         } else {
@@ -235,6 +286,11 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         startId: Int,
     ): Int {
         super.onStartCommand(intent, flags, startId)
+        if (!Session.checkToken()) {
+            Timber.i("Stop BlazeMessageService onStartCommand without an active session")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         updateIgnoringBatteryOptimizations()
 
         if (intent == null) return START_STICKY
@@ -265,6 +321,8 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         ackJob = null
         statusJob?.cancel()
         statusJob = null
+        expiredObserveJob?.cancel()
+        expiredObserveJob = null
         expiredJob?.cancel()
         expiredJob = null
         webSocket.disconnect()
@@ -344,21 +402,23 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         }
     }
 
+    private var ackObserverJob: Job? = null
+
     private fun startObserveAck() {
-        pendingDatabase.addObserver(ackObserver)
+        ackObserverJob?.cancel()
+        ackObserverJob =
+            pendingDatabase().observeInvalidation(lifecycleScope, "jobs") {
+                runAckJob()
+            }
     }
 
     private fun stopObserveAck() {
-        pendingDatabase.removeObserver(ackObserver)
+        ackObserverJob?.cancel()
+        ackObserverJob = null
     }
 
+    @Volatile
     private var ackJob: Job? = null
-    private val ackObserver =
-        object : InvalidationTracker.Observer("jobs") {
-            override fun onInvalidated(tables: Set<String>) {
-                runAckJob()
-            }
-        }
 
     @Synchronized
     private fun runAckJob() {
@@ -383,11 +443,11 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     private var lastAckPendingCount = 0
 
     private tailrec suspend fun processAck(): Boolean {
-        val ackMessages = jobDao.findAckJobs()
+        val ackMessages = jobDao().findAckJobs()
         if (ackMessages.isEmpty()) {
             return false
         } else if (ackMessages.size == 100) {
-            jobDao.getJobsCount().apply {
+            jobDao().getJobsCount().apply {
                 if (this >= 10000 && this - lastAckPendingCount >= 10000) {
                     lastAckPendingCount = this
                     reportException("ack job count: $this", Exception())
@@ -403,7 +463,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
                     )
                 },
             )
-            jobDao.deleteList(ackMessages)
+            jobDao().deleteList(ackMessages)
         } catch (e: Exception) {
             Timber.e(e, "Send ack exception")
         }
@@ -412,7 +472,8 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     }
 
     private suspend fun syncMessageStatusToExtension(sessionId: String) {
-        val jobs = jobDao.findCreateMessageJobs()
+        val jobs = jobDao().findCreateMessageJobs()
+        val accountId = Session.getAccountId()
         if (jobs.isEmpty() || accountId == null) {
             return
         }
@@ -425,43 +486,79 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
                     ),
                 )
             val encoded = plainText.toByteArray().base64Encode()
-            val bm = createParamBlazeMessage(createPlainJsonParam(participantDao.joinedConversationId(accountId) ?: generateConversationId(accountId, TEAM_MIXIN_USER_ID), accountId, encoded, sessionId))
+            val bm = createParamBlazeMessage(createPlainJsonParam(participantDao().joinedConversationId(accountId) ?: generateConversationId(accountId, TEAM_MIXIN_USER_ID), accountId, encoded, sessionId))
             jobManager.addJobInBackground(SendPlaintextJob(bm, PRIORITY_ACK_MESSAGE))
-            jobDao.deleteList(jobs)
+            jobDao().deleteList(jobs)
         }
     }
 
+    private var statusObserverJob: Job? = null
+
     private fun startObserveStatus() {
-        database.invalidationTracker.addObserver(statusObserver)
+        val db = mixinDatabase()
+        statusObserverJob?.cancel()
+        statusObserverJob =
+            RoomDatabaseCompat.observeInvalidation(lifecycleScope, db, "remote_messages_status") {
+                runStatusJob()
+            }
     }
 
     private fun stopObserveStatus() {
-        database.invalidationTracker.removeObserver(statusObserver)
+        statusObserverJob?.cancel()
+        statusObserverJob = null
     }
 
     private var statusJob: Job? = null
-    private val statusObserver =
-        object : InvalidationTracker.Observer("remote_messages_status") {
-            override fun onInvalidated(tables: Set<String>) {
-                runStatusJob()
-            }
-        }
+
+    private var expiredObserverJob: Job? = null
 
     private fun startObserveExpired() {
-        database.invalidationTracker.addObserver(expiredObserver)
+        val db = mixinDatabase()
+        expiredObserverJob?.cancel()
+        expiredObserverJob =
+            RoomDatabaseCompat.observeInvalidation(lifecycleScope, db, "expired_messages") {
+                scheduleExpiredObserveJob()
+            }
     }
 
     private fun stopObserveExpired() {
-        database.invalidationTracker.removeObserver(expiredObserver)
+        expiredObserverJob?.cancel()
+        expiredObserverJob = null
     }
 
+    private val expiredCleanupMutex = Mutex()
+    private val expiredWakeup = ExpiredCleanupWakeup()
     private var expiredJob: Job? = null
-    private val expiredObserver =
-        object : InvalidationTracker.Observer("expired_messages") {
-            override fun onInvalidated(tables: Set<String>) {
-                runExpiredJob()
-            }
+    private var expiredObserveJob: Job? = null
+
+    @Synchronized
+    private fun scheduleExpiredObserveJob() {
+        if (expiredObserveJob?.isActive == true) {
+            return
         }
+        expiredObserveJob =
+            lifecycleScope.launch {
+                delay(EXPIRED_OBSERVE_DELAY_MS)
+                clearExpiredObserveJob()
+                try {
+                    withContext(Dispatchers.IO) {
+                        val expireAt = expiredMessageDao().getFirstExpiredMessage()?.expireAt
+                        expiredWakeup.signal(expireAt)
+                        runExpiredJob()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e)
+                    scheduleExpiredObserveJob()
+                }
+            }
+    }
+
+    @Synchronized
+    private fun clearExpiredObserveJob() {
+        expiredObserveJob = null
+    }
 
     @Synchronized
     private fun runStatusJob() {
@@ -481,7 +578,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     }
 
     private tailrec fun processStatus(): Boolean {
-        val list = remoteMessageStatusDao.findRemoteMessageStatus()
+        val list = remoteMessageStatusDao().findRemoteMessageStatus()
         if (list.isEmpty()) {
             return false
         }
@@ -491,17 +588,17 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
                 BlazeAckMessage(msg.messageId, MessageStatus.READ.name),
             )
         }.apply {
-            pendingDatabase.insertJobs(this)
+            pendingDatabase().insertJobs(this)
         }
         Session.getExtensionSessionId()?.let { _ ->
             val conversationId = list.first().conversationId
             list.map { msg ->
                 createAckJob(CREATE_MESSAGE, BlazeAckMessage(msg.messageId, MessageStatus.READ.name, msg.expireAt), conversationId)
             }.let { jobs ->
-                pendingDatabase.insertJobs(jobs)
+                pendingDatabase().insertJobs(jobs)
             }
         }
-        remoteMessageStatusDao.deleteByMessageIds(list.map { it.messageId })
+        remoteMessageStatusDao().deleteByMessageIds(list.map { it.messageId })
         return if (list.size >= MARK_REMOTE_LIMIT) {
             statusJob?.ensureActive()
             processStatus()
@@ -510,81 +607,78 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         }
     }
 
+    @Synchronized
     private fun runExpiredJob() {
         if (expiredJob?.isActive == true) {
             return
         }
         expiredJob =
             lifecycleScope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        processExpiredMessage()
+                expiredCleanupMutex.withLock {
+                    runExpiredCleanupWithRetry(
+                        retryDelayMillis = EXPIRED_CLEANUP_RETRY_DELAY_MS,
+                        onFailure = { Timber.e(it) },
+                    ) {
+                        withContext(Dispatchers.IO) {
+                            processExpiredMessage()
+                        }
                     }
-                } catch (e: Exception) {
-                    Timber.e(e)
-                    runExpiredJob()
                 }
             }
     }
 
     private fun startExpiredJob(expiredTime: Long) {
-        val nextExpirationTime = this.nextExpirationTime
-        if (expiredTime <= currentTimeSeconds() || (nextExpirationTime != null && expiredTime < nextExpirationTime)) {
-            expiredJob?.cancel()
-            runExpiredJob()
-        }
+        expiredWakeup.signal(expiredTime)
         runExpiredJob()
     }
 
-    private var nextExpirationTime: Long? = null
+    private suspend fun awaitAckJob() {
+        if (!networkConnected()) {
+            return
+        }
+        val currentAckJob = ackJob
+        if (currentAckJob?.isActive != true) {
+            return
+        }
+        withTimeoutOrNull(EXPIRED_ACK_WAIT_TIMEOUT_MS) {
+            currentAckJob.join()
+        }
+    }
 
     private tailrec suspend fun processExpiredMessage() {
         val messages =
-            expiredMessageDao.getExpiredMessages(currentTimeSeconds(), DB_EXPIRED_LIMIT)
+            expiredMessageDao().getExpiredMessages(currentTimeSeconds(), DB_EXPIRED_LIMIT)
+        currentCoroutineContext().ensureActive()
         if (messages.isEmpty()) {
-            val firstExpiredMessage = expiredMessageDao.getFirstExpiredMessage()
-            if (firstExpiredMessage == null) {
-                nextExpirationTime = null
-            } else {
-                nextExpirationTime = firstExpiredMessage.expireAt
-                val delayTime =
-                    max(
-                        requireNotNull(firstExpiredMessage.expireAt) * 1000 - System.currentTimeMillis(),
-                        0,
-                    )
-                Timber.e("Expired job: delay $delayTime")
-                delay(delayTime)
-                expiredJob?.ensureActive()
-                processExpiredMessage()
-            }
+            val firstExpiredMessage = expiredMessageDao().getFirstExpiredMessage()
+            currentCoroutineContext().ensureActive()
+            expiredWakeup.await(firstExpiredMessage?.expireAt)
+            currentCoroutineContext().ensureActive()
+            processExpiredMessage()
         } else {
+            awaitAckJob()
+            currentCoroutineContext().ensureActive()
             val ids = messages.map { it.messageId }
-            val cIds = messageDao.findConversationsByMessages(ids)
-            ids.forEach { messageId ->
-                val messageMedia = pendingDatabase.findMessageMediaById(messageId) ?: messageDao.findMessageMediaById(messageId)
-                Timber.e("Expired job: delete messages ${messageMedia?.type} - ${messageMedia?.messageId}")
-                messageMedia?.absolutePath(
-                    MixinApplication.appContext,
-                    messageMedia.conversationId,
-                    messageMedia.mediaUrl,
-                )?.let {
-                    jobManager.addJobInBackground(AttachmentDeleteJob(it))
-                }
-                if (messageMedia?.isTranscript() == true) {
-                    jobManager.addJobInBackground(TranscriptDeleteJob(listOf(messageId)))
-                }
-                pendingDatabase.deletePendingMessageById(messageId)
-                database.deleteMessageById(messageId)
-                ftsDatabase.deleteByMessageId(messageId)
-                MessageFlow.delete(ANY_ID, messageId)
+            val media = (
+                messageDao().findMessageMediaByIds(ids) +
+                    pendingDatabase().pendingMessageDao().findMessageMediaByIds(ids)
+                ).associateBy { it.messageId }.values
+            val paths = media.mapNotNull {
+                it.absolutePath(MixinApplication.appContext, it.conversationId, it.mediaUrl)
+            }.distinct()
+            if (paths.isNotEmpty()) {
+                jobManager.addJobInBackground(AttachmentDeleteJob(*paths.toTypedArray()))
             }
-
-            cIds.forEach { id ->
-                conversationDao.refreshLastMessageId(id)
-                conversationExtDao.refreshCountByConversationId(id)
+            val transcriptIds = media.filter { it.isTranscript() }.map { it.messageId }
+            if (transcriptIds.isNotEmpty()) {
+                jobManager.addJobInBackground(TranscriptDeleteJob(transcriptIds))
             }
-            nextExpirationTime = null
-            expiredJob?.ensureActive()
+            ftsDatabase().deleteByMessageIds(ids)
+            pendingDatabase().deletePendingMessageByIds(ids)
+            mixinDatabase().deleteMessageByIds(ids)
+            MessageFlow.delete(ANY_ID, ids)
+            delay(EXPIRED_CLEANUP_BATCH_DELAY_MS)
+            currentCoroutineContext().ensureActive()
             processExpiredMessage()
         }
     }

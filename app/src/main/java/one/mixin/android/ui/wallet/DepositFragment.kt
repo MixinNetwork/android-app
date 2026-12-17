@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
@@ -37,6 +38,7 @@ import one.mixin.android.extension.heavyClickVibrate
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.highlightStarTag
 import one.mixin.android.extension.isNullOrEmpty
+import one.mixin.android.extension.openCustomerService
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
@@ -44,10 +46,10 @@ import one.mixin.android.extension.withArgs
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.BlockConfirmationsBottomSheetDialogFragment
-import one.mixin.android.ui.conversation.ConversationActivity
 import one.mixin.android.ui.wallet.TransactionsFragment.Companion.ARGS_ASSET
 import one.mixin.android.ui.web.refreshScreenshot
 import one.mixin.android.util.ErrorHandler.Companion.ADDRESS_GENERATING
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.getChainName
 import one.mixin.android.vo.safe.DepositEntry
 import one.mixin.android.vo.safe.TokenItem
@@ -73,6 +75,7 @@ class DepositFragment : BaseFragment() {
     private val walletViewModel by viewModels<WalletViewModel>()
 
     private val scopeProvider by lazy { AndroidLifecycleScopeProvider.from(this) }
+    private var receiveSuccessTracked = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -107,6 +110,7 @@ class DepositFragment : BaseFragment() {
                 rightAnimator.setOnClickListener { context?.openUrl(getString(R.string.deposit_url)) }
             }
             title.setSubTitle(getString(R.string.Deposit_Token, asset.symbol), getString(R.string.Privacy_Wallet), R.drawable.ic_wallet_privacy)
+            title.setWalletNameSubTitleStyle()
             addressDesc.text = getTipsByAsset(asset)
             if (notSupport) {
                 notSupportLl.isVisible = true
@@ -157,22 +161,9 @@ class DepositFragment : BaseFragment() {
                         isClickable = true
                         c.tag = entry.key
                         val same = entry.key == asset.assetId
-                        if (same) {
-                            isChecked = true
-                            val accentColor = requireContext().colorFromAttribute(R.attr.color_accent)
-                            setTextColor(accentColor)
-                            chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                            chipStrokeColor = ColorStateList.valueOf(accentColor)
-                            chipStrokeWidth = 1.dp.toFloat()
-                        } else {
-                            isChecked = false
-                            setTextColor(requireContext().colorFromAttribute(R.attr.text_assist))
-                            chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                            chipStrokeColor = ColorStateList.valueOf(requireContext().colorFromAttribute(R.attr.bg_gray))
-                            chipStrokeWidth = 1.dp.toFloat()
-                        }
                         setOnClickListener {
                             if (same) return@setOnClickListener
+                            AnalyticsTracker.trackAssetReceiveTokenSelect(AnalyticsTracker.TradeTokenSelectMethod.CHAIN_ITEM_CLICK)
                             syncJob?.cancel()
                             syncJob =
                                 lifecycleScope.launch {
@@ -194,6 +185,24 @@ class DepositFragment : BaseFragment() {
                         }
                     }
                 networkChipGroup.addView(chip)
+            }
+        }
+        updateChips(asset.assetId)
+    }
+
+    private fun updateChips(assetId: String) {
+        val accentColor = requireContext().colorFromAttribute(R.attr.color_accent)
+        val primaryTextColor = requireContext().colorFromAttribute(R.attr.text_primary)
+        val selectedBackgroundColor = requireContext().colorFromAttribute(R.attr.bg_clip)
+        val unselectedStrokeColor = ContextCompat.getColor(requireContext(), R.color.color_gray)
+        binding.networkChipGroup.children.forEach { clip ->
+            (clip as? Chip)?.apply {
+                val same = clip.tag == assetId
+                isChecked = same
+                setTextColor(if (same) accentColor else primaryTextColor)
+                chipBackgroundColor = ColorStateList.valueOf(if (same) selectedBackgroundColor else Color.TRANSPARENT)
+                chipStrokeColor = ColorStateList.valueOf(if (same) accentColor else unselectedStrokeColor)
+                chipStrokeWidth = 1.dp.toFloat()
             }
         }
     }
@@ -255,14 +264,7 @@ class DepositFragment : BaseFragment() {
                         notSupportTv.text = info
                         contactSupport.isVisible = true
                         contactSupport.setOnClickListener {
-                            lifecycleScope.launch {
-                                val userTeamMixin = walletViewModel.refreshUser(Constants.TEAM_MIXIN_USER_ID)
-                                if (userTeamMixin == null) {
-                                    toast(R.string.Data_error)
-                                } else {
-                                    ConversationActivity.show(requireContext(), recipientId = Constants.TEAM_MIXIN_USER_ID)
-                                }
-                            }
+                            openCustomerService()
                         }
                     }
                 } else {
@@ -329,6 +331,7 @@ class DepositFragment : BaseFragment() {
             // Check if asset supports amount input (QR code generation)
             val supportsAmountInput = when (asset.chainId) {
                 Constants.ChainId.BITCOIN_CHAIN_ID,
+                Constants.ChainId.PEARL_CHAIN_ID,
                 Constants.ChainId.ETHEREUM_CHAIN_ID,
                 Constants.ChainId.Base,
                 Constants.ChainId.Arbitrum,
@@ -341,6 +344,10 @@ class DepositFragment : BaseFragment() {
                 Constants.ChainId.Monero,
                 Constants.ChainId.Solana,
                 Constants.ChainId.LIGHTNING_NETWORK_CHAIN_ID,
+                Constants.ChainId.Avalanche,
+                Constants.ChainId.HyperEVM,
+                Constants.ChainId.XLayer,
+                Constants.ChainId.Robinhood,
                 Constants.ChainId.TON_CHAIN_ID -> true
 
                 else -> false
@@ -460,6 +467,10 @@ class DepositFragment : BaseFragment() {
                 }
                 bottom.isVisible = noTag
             }
+            if (!receiveSuccessTracked) {
+                AnalyticsTracker.trackAssetReceiveSuccess(asset.priceUsd)
+                receiveSuccessTracked = true
+            }
         } else {
             binding.apply {
                 notSupportLl.isVisible = true
@@ -469,25 +480,7 @@ class DepositFragment : BaseFragment() {
             }
 
         }
-        binding.networkChipGroup.children.forEach { clip ->
-            (clip as? Chip)?.apply {
-                val same = clip.tag == asset.assetId
-                if (same) {
-                    isChecked = true
-                    val accentColor = requireContext().colorFromAttribute(R.attr.color_accent)
-                    setTextColor(accentColor)
-                    chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                    chipStrokeColor = ColorStateList.valueOf(accentColor)
-                    chipStrokeWidth = 1.dp.toFloat()
-                } else {
-                    isChecked = false
-                    setTextColor(requireContext().colorFromAttribute(R.attr.text_assist))
-                    chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                    chipStrokeColor = ColorStateList.valueOf(requireContext().colorFromAttribute(R.attr.bg_gray))
-                    chipStrokeWidth = 1.dp.toFloat()
-                }
-            }
-        }
+        updateChips(asset.assetId)
         binding.assetName.text = "${asset.name} (${asset.symbol})"
         binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey)
         binding.minimumDepositValue.text = "${asset.dust} ${asset.symbol}"

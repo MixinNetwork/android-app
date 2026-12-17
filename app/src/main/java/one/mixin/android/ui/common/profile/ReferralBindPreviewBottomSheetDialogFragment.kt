@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.common.profile
 
 import android.annotation.SuppressLint
@@ -40,24 +42,28 @@ import androidx.fragment.app.viewModels
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.R
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.getSafeAreaInsetsBottom
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.openUrl
-import one.mixin.android.extension.screenHeight
 import one.mixin.android.ui.common.BottomSheetViewModel
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
 import one.mixin.android.ui.common.UserBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.components.ActionBottom
 import one.mixin.android.ui.landing.components.HighlightedTextWithClick
 import one.mixin.android.ui.tip.wc.compose.ItemContent
+import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.ui.wallet.ItemUserContent
 import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.SystemUIManager
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.getMixinErrorStringByCode
 import one.mixin.android.vo.User
+import one.mixin.android.widget.bottomSheetHeight
 
 @AndroidEntryPoint
 class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment() {
@@ -66,17 +72,27 @@ class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDial
         private const val ARG_CODE: String = "arg_code"
         private const val ARG_INVITER: String = "arg_inviter"
         private const val ARG_PERCENT: String = "arg_percent"
+        private const val ARG_CLEAR_PENDING_ON_RESULT: String = "arg_clear_pending_on_result"
 
-        fun newInstance(code: String, inviter: User, inviteePercent: String): ReferralBindPreviewBottomSheetDialogFragment {
+        fun newInstance(
+            code: String,
+            inviter: User,
+            inviteePercent: String,
+            clearPendingOnResult: Boolean = false,
+        ): ReferralBindPreviewBottomSheetDialogFragment {
             return ReferralBindPreviewBottomSheetDialogFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARG_CODE, code)
                     putParcelable(ARG_INVITER, inviter)
                     putString(ARG_PERCENT, inviteePercent)
+                    putBoolean(ARG_CLEAR_PENDING_ON_RESULT, clearPendingOnResult)
                 }
             }
         }
     }
+
+    private val shouldClearPending: Boolean
+        get() = arguments?.getBoolean(ARG_CLEAR_PENDING_ON_RESULT, false) == true
 
     private val viewModel: BottomSheetViewModel by viewModels()
 
@@ -103,6 +119,14 @@ class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDial
 
     private var step by mutableStateOf(Step.Pending)
     private var errorInfo by mutableStateOf<String?>(null)
+    private var hasReportedEnd = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            AnalyticsTracker.trackReferralPreview()
+        }
+    }
 
     @Composable
     override fun ComposeContent() {
@@ -231,7 +255,7 @@ class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDial
                                 colors = androidx.compose.material.ButtonDefaults.outlinedButtonColors(
                                     backgroundColor = MixinAppTheme.colors.accent
                                 ),
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(30.dp),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp, vertical = 11.dp)
                             ) {
                                 Text(
@@ -269,7 +293,7 @@ class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDial
                         // No buttons during sending
                     }
                 }
-                Box(modifier = Modifier.height(36.dp))
+                Box(modifier = Modifier.height(32.dp))
             }
         }
     }
@@ -282,10 +306,16 @@ class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDial
                     viewModel.bindReferral(code)
                 },
                 successBlock = {
+                    if (shouldClearPending) {
+                        context?.let(PendingReferralStore::clear)
+                    }
                     step = Step.Done
                     true
                 },
                 failureBlock = {
+                    if (shouldClearPending) {
+                        context?.let(PendingReferralStore::clear)
+                    }
                     errorInfo = requireContext().getMixinErrorStringByCode(it.errorCode, it.errorDescription)
                     step = Step.Error
                     true
@@ -296,20 +326,42 @@ class ReferralBindPreviewBottomSheetDialogFragment : MixinComposeBottomSheetDial
                     true
                 },
                 requestSession = {
-                    viewModel.fetchSessionsSuspend(listOf(one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID))
+                    viewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID))
                 }
             )
         }
     }
 
     override fun getBottomSheetHeight(view: View): Int {
-        return requireContext().screenHeight() - view.getSafeAreaInsetsTop() - view.getSafeAreaInsetsBottom()
+        return requireContext().bottomSheetHeight() - view.getSafeAreaInsetsTop() - view.getSafeAreaInsetsBottom()
     }
 
     override fun onDismiss(dialog: android.content.DialogInterface) {
         super.onDismiss(dialog)
+        if (activity?.isChangingConfigurations != true) {
+            if (shouldClearPending) {
+                context?.let(PendingReferralStore::clear)
+            }
+            if (!hasReportedEnd) {
+                hasReportedEnd = true
+                AnalyticsTracker.trackReferralEnd(
+                    when (step) {
+                        Step.Done -> AnalyticsTracker.ReferralEndStatus.SUCCESS
+                        Step.Error -> AnalyticsTracker.ReferralEndStatus.ERROR
+                        Step.Pending, Step.Sending, Step.Retry -> AnalyticsTracker.ReferralEndStatus.CANCEL
+                    },
+                )
+            }
+        }
         if (step == Step.Done) {
             onDoneAction?.invoke()
+        }
+    }
+
+    override fun onDetach() {
+        super.onDetach()
+        if (activity is UrlInterpreterActivity && parentFragmentManager.fragments.isEmpty()) {
+            activity?.finish()
         }
     }
 

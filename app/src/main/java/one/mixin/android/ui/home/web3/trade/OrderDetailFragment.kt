@@ -31,7 +31,9 @@ import one.mixin.android.job.RefreshOrdersJob
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.share.ShareMessageBottomSheetDialogFragment
+import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.home.web3.trade.TradeFragment.Companion.PREF_TRADE_SELECTED_TAB_PREFIX
+import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.analytics.AnalyticsTracker
@@ -45,6 +47,7 @@ import one.mixin.android.vo.ShareCategory
 import one.mixin.android.vo.route.isCancelling
 import one.mixin.android.vo.route.isPending
 import one.mixin.android.vo.safe.TokenItem
+import one.mixin.android.web3.details.openWeb3AssetTransactions
 import java.math.BigDecimal
 import javax.inject.Inject
 
@@ -54,12 +57,14 @@ class OrderDetailFragment : BaseFragment() {
         const val TAG: String = "OrderDetailFragment"
         private const val ARGS_ORDER_ID: String = "args_order_id"
         private const val ARGS_WALLET_ID: String = "args_wallet_id"
+        private const val ARGS_SPOT_TYPE: String = "args_spot_type"
 
-        fun newInstance(orderId: String, walletId: String? = null): OrderDetailFragment {
+        fun newInstance(orderId: String, walletId: String? = null, spotType: String? = null): OrderDetailFragment {
             return OrderDetailFragment().apply {
                 arguments = Bundle().apply {
                     putString(ARGS_ORDER_ID, orderId)
                     walletId?.let { putString(ARGS_WALLET_ID, it) }
+                    spotType?.let { putString(ARGS_SPOT_TYPE, it) }
                 }
             }
         }
@@ -75,6 +80,7 @@ class OrderDetailFragment : BaseFragment() {
     lateinit var walletDatabase: WalletDatabase
 
     private val swapViewModel by viewModels<SwapViewModel>()
+    private val web3ViewModel by viewModels<Web3ViewModel>()
 
     private val dialog by lazy { indeterminateProgressDialog(message = R.string.Please_wait_a_bit).apply { setCancelable(false) } }
 
@@ -91,6 +97,8 @@ class OrderDetailFragment : BaseFragment() {
         savedInstanceState: Bundle?,
     ): View {
         AnalyticsTracker.trackTradeDetail()
+        val spotTypeArg = arguments?.getString(ARGS_SPOT_TYPE)
+        spotTypeArg?.let(AnalyticsTracker::trackSpotOrderDetail)
         val orderId: String = arguments?.getString(ARGS_ORDER_ID) ?: ""
         val walletId: String? = arguments?.getString(ARGS_WALLET_ID)
         return ComposeView(inflater.context).apply {
@@ -102,10 +110,15 @@ class OrderDetailFragment : BaseFragment() {
                         walletId = walletId,
                         orderId = orderId,
                         onShare = { payAssetId: String, receiveAssetId: String, type: String ->
-                            viewLifecycleOwner.lifecycleScope.launch { shareOrder(payAssetId, receiveAssetId, type) }
+                            viewLifecycleOwner.lifecycleScope.launch(ErrorHandler.errorHandler) { shareOrder(payAssetId, receiveAssetId, type) }
                         },
                         onTryAgain = {walletId, type, payAssetId, receiveAssetId ->
                             val inMixin = walletId == null || walletId == Session.getAccountId()
+                            val tradeType = if (type.equals("limit", true)) {
+                                AnalyticsTracker.SpotTradeType.ADVANCED
+                            } else {
+                                AnalyticsTracker.SpotTradeType.SIMPLE
+                            }
                             if (type.equals("limit", true)) {
                                 defaultSharedPreferences.putInt("$PREF_TRADE_SELECTED_TAB_PREFIX${walletId ?: Session.getAccountId() ?: ""}", 1)
                             } else {
@@ -115,10 +128,29 @@ class OrderDetailFragment : BaseFragment() {
                             activity?.finish()
                             AnalyticsTracker.trackTradeStart(TradeWallet.MAIN, TradeSource.TRADE_DETAIL)
                             if (inMixin) {
-                                SwapActivity.show(requireContext(), input = payAssetId, output = receiveAssetId, inMixin = true, walletId = null)
+                                SwapActivity.show(
+                                    requireContext(),
+                                    input = payAssetId,
+                                    output = receiveAssetId,
+                                    inMixin = true,
+                                    walletId = null,
+                                    entrySource = TradeSource.TRADE_DETAIL,
+                                    entryType = tradeType,
+                                )
                             } else {
-                                SwapActivity.show(requireContext(), input = payAssetId, output = receiveAssetId, inMixin = false, walletId = walletId)
+                                SwapActivity.show(
+                                    requireContext(),
+                                    input = payAssetId,
+                                    output = receiveAssetId,
+                                    inMixin = false,
+                                    walletId = walletId,
+                                    entrySource = TradeSource.TRADE_DETAIL,
+                                    entryType = tradeType,
+                                )
                             }
+                        },
+                        onTokenClick = { walletId, assetId ->
+                            viewLifecycleOwner.lifecycleScope.launch(ErrorHandler.errorHandler) { openToken(walletId, assetId) }
                         },
                         pop = {
                             activity?.onBackPressedDispatcher?.onBackPressed()
@@ -142,7 +174,7 @@ class OrderDetailFragment : BaseFragment() {
 
     private fun startOrderPolling(orderId: String) {
         refreshJob?.cancel()
-        refreshJob = viewLifecycleOwner.lifecycleScope.launch {
+        refreshJob = viewLifecycleOwner.lifecycleScope.launch(ErrorHandler.errorHandler) {
             while (isActive) {
                 val local = withContext(Dispatchers.IO) { walletDatabase.orderDao().observeOrder(orderId).first() }
 
@@ -166,6 +198,20 @@ class OrderDetailFragment : BaseFragment() {
     private fun stopOrderPolling() {
         refreshJob?.cancel()
         refreshJob = null
+    }
+
+    private suspend fun openToken(walletId: String?, assetId: String) {
+        if (walletId == null || walletId == Session.getAccountId()) {
+            val token = swapViewModel.findToken(assetId) ?: swapViewModel.syncAsset(assetId) ?: return
+            val host = activity ?: return
+            WalletActivity.showWithToken(host, token, WalletActivity.Destination.Transactions)
+        } else {
+            openWeb3AssetTransactions(
+                web3ViewModel = web3ViewModel,
+                walletId = walletId,
+                assetId = assetId,
+            )
+        }
     }
 
     private suspend fun shareOrder(payAssetId: String, receiveAssetId: String, type: String) {
@@ -213,7 +259,7 @@ class OrderDetailFragment : BaseFragment() {
         val actions: List<ActionButtonData> = listOf(
             ActionButtonData(
                 label = getString(R.string.buy_token, token.symbol),
-                color = "#50BD5C",
+                color = "#00B86B",
                 action = buildTradeUrl(payId, receiveId)
             ),
             ActionButtonData(

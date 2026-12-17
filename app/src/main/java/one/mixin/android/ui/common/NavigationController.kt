@@ -2,12 +2,12 @@ package one.mixin.android.ui.common
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
-import android.app.Activity
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Lifecycle
 import one.mixin.android.R
-import one.mixin.android.ui.contacts.ContactsActivity
+import one.mixin.android.extension.isCompactWindow
 import one.mixin.android.ui.home.ConversationListFragment
 import one.mixin.android.ui.home.ExploreFragment
 import one.mixin.android.ui.home.web3.MarketFragment
@@ -40,33 +40,34 @@ class NavigationController() {
             val tx = fragmentManager.beginTransaction()
             val tag = destination.tag
             val f = fragmentManager.findFragmentByTag(tag)
-            if (destinationFragment.isAdded) {
+            val target = if (destinationFragment.isAdded) {
                 if (fragmentManager != destinationFragment.parentFragmentManager) {
                     destinationFragment.parentFragmentManager.beginTransaction().remove(destinationFragment).commitNowAllowingStateLoss()
                     tx.add(R.id.root_view, destinationFragment, tag)
                 } else {
                     tx.show(destinationFragment)
                 }
+                destinationFragment
             } else if (f == null || !f.isAdded) {
                 tx.add(R.id.root_view, destinationFragment, tag)
+                destinationFragment
             } else {
                 tx.show(f)
+                f
             }
             fragmentManager.fragments.filter { it.tag in destinations && it.tag != destination.tag }.forEach { fragment ->
                 tx.hide(fragment)
+                tx.setMaxLifecycle(fragment, if (fragment.requireContext().isCompactWindow()) Lifecycle.State.RESUMED else Lifecycle.State.STARTED)
             }
+            tx.setMaxLifecycle(target, Lifecycle.State.RESUMED)
             tx.commitNowAllowingStateLoss()
         } catch (e: Exception) {
             Timber.e(e)
         }
     }
 
-    fun pushContacts(activity: Activity) {
-        ContactsActivity.show(activity)
-    }
-
     fun showSearch(fm: FragmentManager) {
-        var searchFragment = fm.findFragmentByTag(SearchFragment.TAG)
+        var searchFragment = fm.findFragmentByTag(SearchFragment.TAG) as? SearchFragment
         if (searchFragment == null) {
             searchFragment = SearchFragment()
             fm.beginTransaction()
@@ -74,23 +75,35 @@ class NavigationController() {
                 .add(R.id.container_search, searchFragment, SearchFragment.TAG)
                 .commitAllowingStateLoss()
         } else {
-            searchFragment.view?.isVisible = true
-            searchFragment.view?.animate()?.alpha(1f)?.start()
+            searchFragment.resetSearch()
+            searchFragment.view?.let { view ->
+                view.animate().setListener(null).cancel()
+                view.isVisible = true
+                view.animate().alpha(1f).start()
+            }
         }
     }
 
     fun hideSearch(fragmentManager: FragmentManager) {
-        val f = fragmentManager.findFragmentByTag(SearchFragment.TAG)
-        f?.view?.animate()?.apply {
+        val f = fragmentManager.findFragmentByTag(SearchFragment.TAG) as? SearchFragment ?: return
+        f.cancelSearch()
+        val view = f.view
+        if (view == null) {
+            fragmentManager.beginTransaction().remove(f).commitAllowingStateLoss()
+            return
+        }
+        view.animate().setListener(null).cancel()
+        view.animate().apply {
             setListener(
                 object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) {
                         setListener(null)
-                        f.view?.isVisible = false
+                        view.isVisible = false
+                        f.resetSearch(reloadRecentApps = false)
                     }
                 },
             )
-        }?.alpha(0f)?.start()
+        }.alpha(0f).start()
     }
 
     fun removeSearch(fragmentManager: FragmentManager) {

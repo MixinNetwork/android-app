@@ -7,274 +7,154 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import one.mixin.android.crypto.db.SignalDatabase
 import one.mixin.android.db.MixinDatabase
+import one.mixin.android.db.OrderDao
+import one.mixin.android.db.Web3PropertyDao
 import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.pending.PendingDatabase
-import one.mixin.android.db.pending.PendingDatabaseImp
+import one.mixin.android.db.web3.SafeWalletsDao
+import one.mixin.android.db.web3.WalletOutputDao
+import one.mixin.android.db.web3.Web3AddressDao
+import one.mixin.android.db.web3.Web3ChainDao
 import one.mixin.android.db.web3.Web3RawTransactionDao
-import one.mixin.android.fts.FtsDatabase
-import javax.inject.Singleton
+import one.mixin.android.db.web3.Web3TokenDao
+import one.mixin.android.db.web3.Web3TokensExtraDao
+import one.mixin.android.db.web3.Web3TransactionDao
+import one.mixin.android.db.web3.Web3WalletDao
+import one.mixin.android.session.CurrentUserScopeManager
+import javax.inject.Provider
 
 @InstallIn(SingletonComponent::class)
 @Module
 internal object BaseDbModule {
-    @Singleton
     @Provides
     fun provideSignalDb(app: Application) = SignalDatabase.getDatabase(app)
-
-    @Singleton
     @Provides
-    fun provideFtsDb(app: Application) = FtsDatabase.getDatabase(app)
-
-    @Singleton
+    fun provideFtsDb(scopeManagerProvider: Provider<CurrentUserScopeManager>) = scopeManagerProvider.get().getFtsDatabase()
     @Provides
-    fun provideWalletDatabase(app: Application) = WalletDatabase.getDatabase(app)
-
-    @Singleton
+    fun provideWalletDatabase(scopeManagerProvider: Provider<CurrentUserScopeManager>): WalletDatabase = scopeManagerProvider.get().getWalletDatabase()
     @Provides
     fun provideRatchetSenderKeyDao(db: SignalDatabase) = db.ratchetSenderKeyDao()
-
-    @Singleton
     @Provides
-    fun provideDb(app: Application) = MixinDatabase.getDatabase(app)
-
-    @Singleton
+    fun provideDb(scopeManagerProvider: Provider<CurrentUserScopeManager>) = scopeManagerProvider.get().getMixinDatabase()
     @Provides
-    fun providePendingDatabase(
-        app: Application,
-        mixinDatabase: MixinDatabase,
-    ): PendingDatabase = PendingDatabaseImp.getDatabase(app.applicationContext, mixinDatabase.floodMessageDao(), mixinDatabase.jobDao())
-
-    @Singleton
+    fun providePendingDatabase(scopeManagerProvider: Provider<CurrentUserScopeManager>): PendingDatabase = scopeManagerProvider.get().getPendingDatabase()
     @Provides
     fun provideUserDao(db: MixinDatabase) = db.userDao()
-
-    @Singleton
     @Provides
     fun provideSessionParticipantDao(db: MixinDatabase) = db.participantSessionDao()
-
-    @Singleton
     @Provides
     fun provideConversationDao(db: MixinDatabase) = db.conversationDao()
-
-    @Singleton
     @Provides
     fun provideMessageDao(db: MixinDatabase) = db.messageDao()
-
-    @Singleton
     @Provides
     fun providePendingMessageDao(pendingDatabase: PendingDatabase) =
         pendingDatabase.pendingMessageDao()
-
-    @Singleton
     @Provides
     fun provideParticipantDao(db: MixinDatabase) = db.participantDao()
-
-    @Singleton
     @Provides
     fun provideOffsetDao(db: MixinDatabase) = db.offsetDao()
-
-    @Singleton
     @Provides
     fun provideAssetDao(db: MixinDatabase) = db.assetDao()
-
-    @Singleton
     @Provides
     fun provideTokenDao(db: MixinDatabase) = db.tokenDao()
-
-    @Singleton
     @Provides
     fun provideTokensExtraDao(db: MixinDatabase) = db.tokensExtraDao()
-
-    @Singleton
     @Provides
     fun provideSnapshotDao(db: MixinDatabase) = db.snapshotDao()
-
-    @Singleton
     @Provides
     fun provideSafeSnapshotDao(db: MixinDatabase) = db.safeSnapshotDao()
-
-    @Singleton
     @Provides
     fun provideMessageHistoryDao(db: MixinDatabase) = db.messageHistoryDao()
-
-    @Singleton
     @Provides
     fun provideStickerAlbumDao(db: MixinDatabase) = db.stickerAlbumDao()
-
-    @Singleton
     @Provides
     fun provideStickerDao(db: MixinDatabase) = db.stickerDao()
-
-    @Singleton
     @Provides
     fun provideHyperlinkDao(db: MixinDatabase) = db.hyperlinkDao()
-
-    @Singleton
     @Provides
     fun providesAppDao(db: MixinDatabase) = db.appDao()
-
-    @Singleton
     @Provides
     fun providesFloodMessageDao(db: PendingDatabase) = db.floodMessageDao()
-
-    @Singleton
     @Provides
     fun providesJobDao(db: PendingDatabase) = db.jobDao()
-
-    @Singleton
     @Provides
     fun providesAddressDao(db: MixinDatabase) = db.addressDao()
-
-    @Singleton
     @Provides
     fun providesResendSessionMessageDao(db: MixinDatabase) = db.resendSessionMessageDao()
-
-    @Singleton
     @Provides
     fun providesStickerRelationshipDao(db: MixinDatabase) = db.stickerRelationshipDao()
-
-    @Singleton
     @Provides
     fun providesHotAssetDao(db: MixinDatabase) = db.topAssetDao()
-
-    @Singleton
     @Provides
     fun providesFavoriteAppDao(db: MixinDatabase) = db.favoriteAppDao()
-
-    @Singleton
     @Provides
     fun providesMentionMessageDao(db: MixinDatabase) = db.mentionMessageDao()
-
-    @Singleton
     @Provides
     fun providesCircleDao(db: MixinDatabase) = db.circleDao()
-
-    @Singleton
     @Provides
     fun providesCircleConversationDao(db: MixinDatabase) = db.circleConversationDao()
-
-    @Singleton
     @Provides
     fun providesTraceDao(db: MixinDatabase) = db.traceDao()
-
-    @Singleton
     @Provides
     fun providesTranscriptDao(db: MixinDatabase) = db.transcriptDao()
-
-    @Singleton
     @Provides
     fun providesPinMessageDao(db: MixinDatabase) = db.pinMessageDao()
-
-    @Singleton
     @Provides
     fun providesPropertyDao(db: MixinDatabase) = db.propertyDao()
-
-    @Singleton
     @Provides
     fun providesRemoteMessageStatusDao(db: MixinDatabase) = db.remoteMessageStatusDao()
-
-    @Singleton
     @Provides
     fun providesExpiredMessageDao(db: MixinDatabase) = db.expiredMessageDao()
-
-    @Singleton
     @Provides
     fun providesConversationExtDao(db: MixinDatabase) = db.conversationExtDao()
-
-    @Singleton
     @Provides
     fun providesChainDao(db: MixinDatabase) = db.chainDao()
-
-    @Singleton
     @Provides
     fun provideOutputDao(db: MixinDatabase) = db.outputDao()
-
-    @Singleton
     @Provides
     fun provideDepositDao(db: MixinDatabase) = db.depositDao()
-
-    @Singleton
     @Provides
     fun provideRawTransactionDao(db: MixinDatabase) = db.rawTransactionDao()
-
-    @Singleton
     @Provides
     fun provideInscriptionCollectionDao(db: MixinDatabase) = db.inscriptionCollectionDao()
-
-    @Singleton
     @Provides
     fun provideInscriptionDao(db: MixinDatabase) = db.inscriptionDao()
-
-    @Singleton
     @Provides
     fun provideHistoryPriceDao(db: MixinDatabase) = db.historyPriceDao()
-
-    @Singleton
     @Provides
     fun provideMarketDao(db: MixinDatabase) = db.marketDao()
-
-    @Singleton
     @Provides
     fun provideMarketCoinDao(db: MixinDatabase) = db.marketCoinDao()
-
-    @Singleton
     @Provides
     fun provideMarketFavoredDao(db: MixinDatabase) = db.marketFavoredDao()
-
-    @Singleton
     @Provides
     fun provideAlertDao(db: MixinDatabase) = db.alertDao()
-
-    @Singleton
     @Provides
     fun provideMarketCapRankDao(db: MixinDatabase) = db.marketCapRankDao()
-
-    @Singleton
+    @Provides
+    fun provideMarketCategoryDao(db: MixinDatabase) = db.marketCategoryDao()
     @Provides
     fun provideMemberOrderDao(db: MixinDatabase) = db.memberOrderDao()
-
-    @Singleton
     @Provides
-    fun provideWeb3TokenDao(db: WalletDatabase) = db.web3TokenDao()
-
-    @Singleton
+    fun provideWeb3TokenDao(db: WalletDatabase): Web3TokenDao = db.web3TokenDao()
     @Provides
-    fun provideWeb3TransactionDao(db: WalletDatabase) = db.web3TransactionDao()
-
-    @Singleton
+    fun provideWeb3TransactionDao(db: WalletDatabase): Web3TransactionDao = db.web3TransactionDao()
     @Provides
-    fun provideWeb3WalletDao(db: WalletDatabase) = db.web3WalletDao()
-
-    @Singleton
+    fun provideWeb3WalletDao(db: WalletDatabase): Web3WalletDao = db.web3WalletDao()
     @Provides
-    fun provideWeb3AddressDao(db: WalletDatabase) = db.web3AddressDao()
-
-    @Singleton
+    fun provideWeb3AddressDao(db: WalletDatabase): Web3AddressDao = db.web3AddressDao()
     @Provides
-    fun provideWeb3TokensExtraDao(db: WalletDatabase) = db.web3TokensExtraDao()
-
-    @Singleton
+    fun provideWeb3TokensExtraDao(db: WalletDatabase): Web3TokensExtraDao = db.web3TokensExtraDao()
     @Provides
-    fun provideWeb3ChainDao(db: WalletDatabase) = db.web3ChainDao()
-
-    @Singleton
+    fun provideWeb3ChainDao(db: WalletDatabase): Web3ChainDao = db.web3ChainDao()
     @Provides
-    fun provideWeb3PropertyDao(db: WalletDatabase) = db.web3PropertyDao()
-
-    @Singleton
+    fun provideWeb3PropertyDao(db: WalletDatabase): Web3PropertyDao = db.web3PropertyDao()
     @Provides
-    fun provideWeb3RawTransactionDao(db: WalletDatabase) = db.web3RawTransactionDao()
-
-    @Singleton
+    fun provideWeb3RawTransactionDao(db: WalletDatabase): Web3RawTransactionDao = db.web3RawTransactionDao()
     @Provides
-    fun provideOrderDao(db: WalletDatabase) = db.orderDao()
-
-
-    @Singleton
+    fun provideOrderDao(db: WalletDatabase): OrderDao = db.orderDao()
     @Provides
-    fun provideSafeWalletsDao(db: WalletDatabase) = db.safeWalletsDao()
-
-    @Singleton
+    fun provideSafeWalletsDao(db: WalletDatabase): SafeWalletsDao = db.safeWalletsDao()
     @Provides
-    fun provideWalletOutputDao(db: WalletDatabase) = db.walletOutputDao()
+    fun provideWalletOutputDao(db: WalletDatabase): WalletOutputDao = db.walletOutputDao()
 }

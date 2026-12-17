@@ -2,6 +2,8 @@ package one.mixin.android.ui.conversation.holder
 
 import android.content.Context
 import android.graphics.Color
+import android.text.TextUtils
+import androidx.core.content.ContextCompat
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
@@ -22,9 +24,46 @@ class SystemHolder constructor(val binding: ItemChatSystemBinding) : BaseViewHol
         messageItem: MessageItem,
         hasSelect: Boolean,
         isSelect: Boolean,
+        canEdit: Boolean,
         onItemListener: MessageAdapter.OnItemListener,
     ) {
         val id = meId
+        val isDisappearing = messageItem.actionName == SystemConversationAction.EXPIRE.name
+        binding.chatInfo.movementMethod = null
+        binding.chatInfo.setOnClickListener(null)
+        binding.chatInfo.isClickable = false
+        binding.chatInfo.setOnLongClickListener(null)
+        binding.chatInfo.isLongClickable = false
+        binding.chatInfo.maxLines = if (isDisappearing) Int.MAX_VALUE else 2
+        binding.chatInfo.ellipsize = if (isDisappearing) null else TextUtils.TruncateAt.END
+        binding.chatInfo.apply {
+            val start = paddingStart
+            val top = paddingTop
+            val end = paddingEnd
+            val bottom = paddingBottom
+            setBackgroundResource(
+                if (!isDisappearing) {
+                    R.drawable.chat_bubble_info
+                } else if ((messageItem.content?.toLongOrNull() ?: 0L) > 0L) {
+                    R.drawable.chat_bubble_disappearing
+                } else if (isNightMode) {
+                    R.drawable.chat_bubble_disappearing_off_night
+                } else {
+                    R.drawable.chat_bubble_disappearing_off
+                },
+            )
+            setPaddingRelative(start, top, end, bottom)
+        }
+        binding.chatInfo.setTextColor(
+            ContextCompat.getColor(
+                context,
+                if (isNightMode && isDisappearing && (messageItem.content?.toLongOrNull() ?: 0L) <= 0L) {
+                    R.color.textPrimaryNight
+                } else {
+                    R.color.textPrimary
+                },
+            ),
+        )
         if (hasSelect && isSelect) {
             itemView.setBackgroundColor(SELECT_COLOR)
         } else {
@@ -41,7 +80,13 @@ class SystemHolder constructor(val binding: ItemChatSystemBinding) : BaseViewHol
         itemView.setOnClickListener {
             if (hasSelect) {
                 onItemListener.onSelect(!isSelect, messageItem, absoluteAdapterPosition)
+            } else if (isDisappearing) {
+                onItemListener.onDisappearingMessagesClick()
             }
+        }
+        if (isDisappearing) {
+            binding.chatInfo.setOnClickListener { itemView.performClick() }
+            binding.chatInfo.setOnLongClickListener { itemView.performLongClick() }
         }
 
         when (messageItem.actionName) {
@@ -125,19 +170,19 @@ class SystemHolder constructor(val binding: ItemChatSystemBinding) : BaseViewHol
                     when {
                         timeInterval == null -> { // Messages received in the old version
                             String.format(
-                                getText(R.string.changed_disappearing_message_settings),
+                                getText(if (canEdit) R.string.changed_disappearing_message_settings_editable else R.string.changed_disappearing_message_settings_read_only),
                                 name,
                             )
                         }
                         timeInterval <= 0 -> {
                             String.format(
-                                getText(R.string.disable_disappearing_message),
+                                getText(if (canEdit) R.string.disable_disappearing_message_editable else R.string.disable_disappearing_message_read_only),
                                 name,
                             )
                         }
                         else -> {
                             String.format(
-                                getText(R.string.set_disappearing_message_time_to),
+                                getText(if (canEdit) R.string.set_disappearing_message_time_to_editable else R.string.set_disappearing_message_time_to_read_only),
                                 name,
                                 toTimeInterval(timeInterval),
                             )

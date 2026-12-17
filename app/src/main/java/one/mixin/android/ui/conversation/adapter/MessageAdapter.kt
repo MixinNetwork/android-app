@@ -111,6 +111,7 @@ import one.mixin.android.vo.isText
 import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.isVideo
 import one.mixin.android.widget.MixinStickyRecyclerHeadersAdapter
+import one.mixin.android.db.fetcher.MessageFetcher.Companion.MAX_LOADED_MESSAGES
 import kotlin.math.abs
 
 class MessageAdapter(
@@ -119,6 +120,7 @@ class MessageAdapter(
     val onItemListener: OnItemListener,
     val previousPage: (String) -> Unit,
     val nextPage: (String) -> Unit,
+    private val onWindowTrimmed: (Boolean) -> Unit,
     val isGroup: Boolean,
     var unreadMessageId: String?,
     var recipient: User? = null,
@@ -126,6 +128,20 @@ class MessageAdapter(
     private val isSecret: Boolean = true,
     var keyword: String? = null,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), MixinStickyRecyclerHeadersAdapter<TimeHolder> {
+    var canEditDisappearingMessages: Boolean = !isGroup
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyDataSetChanged()
+        }
+
+    var expireIn: Long = 0L
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyItemChanged(0)
+        }
+
     override fun onCreateViewHolder(
         parent: ViewGroup,
         viewType: Int,
@@ -406,6 +422,7 @@ class MessageAdapter(
                         it,
                         selectSet.size > 0,
                         isSelect(position),
+                        canEditDisappearingMessages,
                         onItemListener,
                     )
                 }
@@ -579,7 +596,14 @@ class MessageAdapter(
                 }
 
                 SECRET_TYPE -> {
-                    (holder as SecretHolder).bind(onItemListener)
+                    (holder as SecretHolder).bind(
+                        expireIn,
+                        isSecret,
+                        isGroup,
+                        canEditDisappearingMessages,
+                        selectSet.size > 0,
+                        onItemListener,
+                    )
                 }
 
                 CALL_TYPE -> {
@@ -735,70 +759,24 @@ class MessageAdapter(
             NULL_TYPE,
         )
 
-    fun layoutPosition(position: Int): Int {
-        if (isSecret) {
-            return position + 1
-        } else {
-            return position
-        }
-    }
+    fun layoutPosition(position: Int): Int = position + 1
 
     // Item and position
     fun getItem(position: Int): MessageItem? {
         return if (position > itemCount - 1 || position < 0) {
             null
-        } else if (isSecret && hasBottomView) {
-            when (position) {
-                itemCount - 1 ->
-                    create(
-                        MessageCategory.STRANGER.name,
-                        if (data.size > 0) {
-                            data.last()?.createdAt
-                        } else {
-                            null
-                        },
-                    )
-
-                0 ->
-                    create(
-                        MessageCategory.SECRET.name,
-                        if (data.size > 0) {
-                            data.first()?.createdAt
-                        } else {
-                            null
-                        },
-                    )
-
-                else -> getItemInternal(position - 1)
-            }
-        } else if (isSecret) {
-            if (position == 0) {
-                create(
-                    MessageCategory.SECRET.name,
-                    if (data.size > 0) {
-                        data.first()?.createdAt
-                    } else {
-                        null
-                    },
-                )
-            } else {
-                getItemInternal(position - 1)
-            }
-        } else if (hasBottomView) {
-            if (position == itemCount - 1) {
-                create(
-                    MessageCategory.STRANGER.name,
-                    if (data.size > 0) {
-                        data.last()?.createdAt
-                    } else {
-                        null
-                    },
-                )
-            } else {
-                getItemInternal(position)
-            }
+        } else if (position == 0) {
+            create(
+                MessageCategory.SECRET.name,
+                if (data.size > 0) data.first()?.createdAt else null,
+            )
+        } else if (hasBottomView && position == itemCount - 1) {
+            create(
+                MessageCategory.STRANGER.name,
+                if (data.size > 0) data.last()?.createdAt else null,
+            )
         } else {
-            getItemInternal(position)
+            getItemInternal(position - 1)
         }
     }
 
@@ -887,16 +865,7 @@ class MessageAdapter(
         }
     }
 
-    override fun getItemCount(): Int {
-        return data.size +
-            if (hasBottomView && isSecret) {
-                2
-            } else if (hasBottomView || isSecret) {
-                1
-            } else {
-                0
-            }
-    }
+    override fun getItemCount(): Int = data.size + 1 + if (hasBottomView) 1 else 0
 
     override fun getItemViewType(position: Int): Int = getItemType(getItem(position))
 
@@ -1004,26 +973,39 @@ class MessageAdapter(
     fun submitNext(list: List<MessageItem>) {
         val size = data.size
         data.append(list)
-        notifyItemRangeInserted(size, list.count())
+        notifyItemRangeInserted(layoutPosition(size), list.size)
+        trimWindow(fromStart = true)
     }
 
     fun submitPrevious(list: List<MessageItem>) {
         data.prepend(list)
-        notifyItemRangeInserted(0, list.count())
+        notifyItemRangeInserted(layoutPosition(0), list.size)
+        trimWindow(fromStart = false)
     }
 
-    fun insert(list: List<MessageItem>) {
-        val position = layoutPosition(itemCount - 1)
-        data.append(list)
-        notifyItemChanged(position) // change last holder background
-        notifyItemRangeInserted(position + 1, list.count())
+    fun insert(list: List<MessageItem>, atBottom: Boolean) {
+        val ids = data.mapNotNull { it?.messageId }.toHashSet()
+        val added = list.filter { it.messageId !in ids }
+        if (added.isEmpty()) return
+        val size = data.size
+        data.append(added)
+        if (size > 0) notifyItemChanged(layoutPosition(size - 1))
+        notifyItemRangeInserted(layoutPosition(size), added.size)
+        trimWindow(fromStart = atBottom)
+    }
+
+    private fun trimWindow(fromStart: Boolean) {
+        val removed = data.trim(MAX_LOADED_MESSAGES, fromStart)
+        if (removed == 0) return
+        onWindowTrimmed(fromStart)
+        notifyItemRangeRemoved(layoutPosition(if (fromStart) 0 else data.size), removed)
     }
 
     fun update(list: List<MessageItem>) {
-        list.forEach { item ->
-            val index = data.indexOfFirst { it?.messageId == item.messageId }
-            if (index != -1) {
-                data.update(index, item)
+        val updates = list.associateBy { it.messageId }
+        data.forEachIndexed { index, item ->
+            updates[item?.messageId]?.let { updated ->
+                data.update(index, updated)
                 notifyItemChanged(layoutPosition(index))
             }
         }
@@ -1031,10 +1013,8 @@ class MessageAdapter(
 
     @SuppressLint("NotifyDataSetChanged")
     fun delete(list: List<String>) {
-        list.mapNotNull { id ->
-            data.indexOfFirst { item -> id == item?.messageId }.takeIf { it != -1 }
-        }.sortedDescending().forEach { p ->
-            data.deleteByPosition(p)
+        val ids = list.toHashSet()
+        if (data.removeAll { it?.messageId in ids }) {
             notifyDataSetChanged()
         }
     }
@@ -1081,6 +1061,8 @@ class MessageAdapter(
         open fun onEmailClick(email: String) {}
 
         open fun onUrlClick(url: String) {}
+
+        open fun onDisappearingMessagesClick() {}
 
         open fun onUrlLongClick(url: String) {}
 

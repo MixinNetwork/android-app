@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.widget.gallery.ui
 
 import android.app.Activity
@@ -82,10 +84,6 @@ class GalleryActivity :
         }
         binding = ActivityGalleryBinding.inflate(layoutInflater)
         setContentView(binding.root)
-
-        if (mSpec.needOrientationRestriction()) {
-            requestedOrientation = mSpec.orientation
-        }
 
         if (mSpec.capture) {
             mMediaStoreCompat = MediaStoreCompat(this)

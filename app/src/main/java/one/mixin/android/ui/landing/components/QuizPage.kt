@@ -1,7 +1,8 @@
 package one.mixin.android.ui.landing.components
 
-import PageScaffold
+import one.mixin.android.ui.home.web3.components.PageScaffold
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,19 +18,15 @@ import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
-import androidx.compose.material.ModalBottomSheetLayout
-import androidx.compose.material.ModalBottomSheetValue
 import androidx.compose.material.RadioButton
 import androidx.compose.material.RadioButtonDefaults
 import androidx.compose.material.Text
-import androidx.compose.material.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,56 +44,30 @@ import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.openUrl
+import one.mixin.android.util.analytics.AnalyticsTracker
 
 @Composable
-fun QuizPage(next: () -> Unit, pop: (() -> Unit)? = null) {
+fun QuizPage(
+    next: () -> Unit,
+    pop: (() -> Unit)? = null,
+    onShowResultBottomSheet: (Boolean, () -> Unit, () -> Unit) -> Unit,
+    onTopBarLongClick: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
-    var selectedOption by remember { mutableStateOf(-1) }
-    var showDialog by remember { mutableStateOf(false) }
+    val whatIsPinUrl = stringResource(R.string.What_is_Pin_url)
+    var selectedOption by rememberSaveable { mutableStateOf(-1) }
     var isCorrectAnswer by remember { mutableStateOf(false) }
-    val bottomSheetState = rememberModalBottomSheetState(
-        initialValue = ModalBottomSheetValue.Hidden,
-        skipHalfExpanded = true,
-    )
-    val coroutineScope = rememberCoroutineScope()
-    
-    LaunchedEffect(showDialog) {
-        if (showDialog) {
-            bottomSheetState.show()
-        }
-    }
-    
-    ModalBottomSheetLayout(
-        sheetState = bottomSheetState,
-        scrimColor = Color.Black.copy(alpha = 0.6f),
-        sheetShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        sheetBackgroundColor = MixinAppTheme.colors.background,
-        sheetContent = {
-            QuizResultBottomSheetContent(
-                isCorrect = isCorrectAnswer,
-                onCorrectAction = {
-                    coroutineScope.launch {
-                        bottomSheetState.hide()
-                        showDialog = false
-                        next()
-                    }
-                },
-                onWrongAction = {
-                    coroutineScope.launch {
-                        bottomSheetState.hide()
-                        showDialog = false
-                        selectedOption = -1
-                    }
-                }
-            )
-        }
-    ) {
+
         PageScaffold(
             title = "",
             verticalScrollable = false,
+            onTopBarLongClick = onTopBarLongClick,
             actions = {
                 IconButton(onClick = {
-                    context.openUrl(Constants.HelpLink.CUSTOMER_SERVICE)
+                    context.openUrl(
+                        Constants.HelpLink.CUSTOMER_SERVICE,
+                        source = AnalyticsTracker.CustomerServiceSource.SIGN_UP_PIN_SET_QUIZ,
+                    )
                 }) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_support),
@@ -129,7 +100,11 @@ fun QuizPage(next: () -> Unit, pop: (() -> Unit)? = null) {
                         onClick = {
                             if (selectedOption != -1) {
                                 isCorrectAnswer = selectedOption == 1
-                                showDialog = true
+                                onShowResultBottomSheet(
+                                    isCorrectAnswer,
+                                    { next() },
+                                    { selectedOption = -1 }
+                                )
                             }
                         },
                         enabled = selectedOption != -1,
@@ -155,24 +130,25 @@ fun QuizPage(next: () -> Unit, pop: (() -> Unit)? = null) {
                         fontWeight = W500,
                         color = MixinAppTheme.colors.textBlue,
                         modifier = Modifier.clickable {
-                            context.openUrl(context.getString(R.string.What_is_Pin_url))
+                            context.openUrl(whatIsPinUrl)
                         }
                     )
                     Spacer(modifier = Modifier.height(20.dp))
                 }
             }
         }
-    }
 }
 
 @Composable
 fun Answer(str: String, option: Int, selectedOption: Int, onOptionSelected: (Int) -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(MixinAppTheme.colors.backgroundWindow)
+            .clip(shape)
+            .background(MixinAppTheme.colors.background)
+            .border(1.dp, MixinAppTheme.colors.borderColor, shape)
             .clickable {
                 onOptionSelected(option)
             }
@@ -259,7 +235,7 @@ fun QuizResultBottomSheetContent(
             Text(
                 text = stringResource(if (isCorrect) R.string.Got_it else R.string.Try_Again),
                 color = Color.White,
-                fontSize = 16.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.W500
             )
         }

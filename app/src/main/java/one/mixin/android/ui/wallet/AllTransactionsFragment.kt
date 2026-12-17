@@ -9,9 +9,8 @@ import androidx.appcompat.widget.ListPopupWindow
 import androidx.core.content.ContextCompat
 import androidx.core.util.Pair
 import androidx.core.view.isVisible
-import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
-import androidx.paging.PagedList
+import androidx.paging.LoadState
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.datepicker.CalendarConstraints
@@ -20,6 +19,7 @@ import com.google.android.material.datepicker.MaterialDatePicker
 import com.timehop.stickyheadersrecyclerview.StickyRecyclerHeadersDecoration
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.R
@@ -40,8 +40,10 @@ import one.mixin.android.ui.wallet.TransactionFragment.Companion.ARGS_SNAPSHOT
 import one.mixin.android.ui.wallet.TransactionsFragment.Companion.ARGS_ASSET
 import one.mixin.android.ui.wallet.adapter.OnSnapshotListener
 import one.mixin.android.ui.wallet.adapter.SnapshotPagedAdapter
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.reportException
 import one.mixin.android.util.viewBinding
+import one.mixin.android.vo.Address
 import one.mixin.android.vo.AddressItem
 import one.mixin.android.vo.Recipient
 import one.mixin.android.vo.SnapshotItem
@@ -49,21 +51,25 @@ import one.mixin.android.vo.UserItem
 import one.mixin.android.vo.notMessengerUser
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.vo.safe.toSnapshot
+import one.mixin.android.vo.toAddressItem
 import timber.log.Timber
 
 @AndroidEntryPoint
-class AllTransactionsFragment : BaseTransactionsFragment<PagedList<SnapshotItem>>(R.layout.fragment_all_transactions), OnSnapshotListener, MultiSelectTokenListBottomSheetDialogFragment.DataProvider, MultiSelectRecipientsListBottomSheetDialogFragment.DataProvider {
+class AllTransactionsFragment : BaseTransactionsFragment(R.layout.fragment_all_transactions), OnSnapshotListener, MultiSelectTokenListBottomSheetDialogFragment.DataProvider, MultiSelectRecipientsListBottomSheetDialogFragment.DataProvider {
     companion object {
         const val TAG = "AllTransactionsFragment"
         const val ARGS_USER = "args_user"
         const val ARGS_TOKEN = "args_token"
         const val PENDING_TYPE = "pending_type"
+        const val ARGS_ADDRESS = "args_address"
+        const val ARGS_ADDRESS_ICON_URL = "args_address_icon_url"
 
-        fun newInstance(user: UserItem? = null, tokenItem: TokenItem? = null, pendingType: Boolean = false): AllTransactionsFragment {
+        fun newInstance(user: UserItem? = null, tokenItem: TokenItem? = null, pendingType: Boolean = false, address: Address? = null): AllTransactionsFragment {
             return AllTransactionsFragment().withArgs {
                 putParcelable(ARGS_USER, user)
                 putParcelable(ARGS_TOKEN, tokenItem)
                 putBoolean(PENDING_TYPE, pendingType)
+                putParcelable(ARGS_ADDRESS, address)
             }
         }
     }
@@ -86,10 +92,13 @@ class AllTransactionsFragment : BaseTransactionsFragment<PagedList<SnapshotItem>
 
     private val filterParams by lazy {
         val type = if (pendingType) SnapshotType.pending else SnapshotType.all
+        val addressIconUrl = requireArguments().getString(ARGS_ADDRESS_ICON_URL)
+        val initialAddress = requireArguments().getParcelableCompat(ARGS_ADDRESS, Address::class.java)?.toAddressItem(addressIconUrl)
+        val initialRecipients = listOfNotNull(userItem, initialAddress).takeIf { it.isNotEmpty() }
         FilterParams(
             type = type,
-            recipients = userItem?.let { listOf(it) }, 
-            tokenItems = tokenItem?.let { listOf(it) }
+            recipients = initialRecipients,
+            tokenItems = tokenItem?.let { listOf(it) },
         )
     }
 
@@ -98,6 +107,7 @@ class AllTransactionsFragment : BaseTransactionsFragment<PagedList<SnapshotItem>
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
+        AnalyticsTracker.trackAllTransactions(AnalyticsTracker.AssetSource.WALLET_HOME)
 
         adapter.listener = this
         binding.apply {
@@ -132,23 +142,24 @@ class AllTransactionsFragment : BaseTransactionsFragment<PagedList<SnapshotItem>
                 },
             )
         }
-        dataObserver =
-            Observer { pagedList ->
-                if (pagedList.isNotEmpty()) {
-                    showEmpty(false)
-                    val opponentIds =
-                        pagedList.filter {
-                            !it?.opponentId.isNullOrBlank()
-                        }.map {
-                            it.opponentId
-                        }
-                    walletViewModel.checkAndRefreshUsers(opponentIds)
-                } else {
-                    showEmpty(true)
-                }
-                adapter.submitList(pagedList)
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            adapter.loadStateFlow.collectLatest { loadStates ->
+                val isEmpty = loadStates.refresh is LoadState.NotLoading && adapter.itemCount == 0
+                showEmpty(isEmpty)
             }
-        bindLiveData()
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            adapter.onPagesUpdatedFlow.collect {
+                val items = adapter.snapshot().items
+                if (items.isNotEmpty()) {
+                    val opponentIds = items.filter { !it.opponentId.isNullOrBlank() }.map { it.opponentId }
+                    walletViewModel.checkAndRefreshUsers(opponentIds)
+                }
+            }
+        }
+
         binding.apply {
             filterType.setOnClickListener {
                 filterType.open()
@@ -192,6 +203,7 @@ class AllTransactionsFragment : BaseTransactionsFragment<PagedList<SnapshotItem>
     }
 
     override fun <T> onNormalItemClick(item: T) {
+        AnalyticsTracker.trackTransactionDetail(AnalyticsTracker.AssetSource.ALL_TRANSACTIONS)
         lifecycleScope.launch {
             val snapshot = item as SnapshotItem
             val a =
@@ -279,7 +291,7 @@ class AllTransactionsFragment : BaseTransactionsFragment<PagedList<SnapshotItem>
         }
 
     private fun bindLiveData() {
-        bindLiveData(walletViewModel.allSnapshots(initialLoadKey = initialLoadKey, filterParams))
+        bindPagingData(adapter, walletViewModel.allSnapshots(filterParams))
     }
 
     private fun showEmpty(show: Boolean) {
@@ -328,9 +340,10 @@ class AllTransactionsFragment : BaseTransactionsFragment<PagedList<SnapshotItem>
         MultiSelectRecipientsListBottomSheetDialogFragment.newInstance(userItem)
             .setDateProvider(this@AllTransactionsFragment)
             .setOnMultiSelectUserListener(object : MultiSelectRecipientsListBottomSheetDialogFragment.OnMultiSelectRecipientListener {
-                override fun onRecipientSelect(recipients: List<Recipient>?) {
+                override fun onRecipientSelect(users: List<Recipient>?) {
                     binding.filterUser.close()
-                    filterParams.recipients = recipients
+                    filterParams.recipients = users?.takeIf { it.isNotEmpty() }
+                    filterParams.address = null
                     loadFilter()
                 }
 

@@ -1,6 +1,6 @@
 package one.mixin.android.ui.landing.components
 
-import PageScaffold
+import one.mixin.android.ui.home.web3.components.PageScaffold
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,8 +35,8 @@ import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.openUrl
-import one.mixin.android.extension.toast
 import one.mixin.android.ui.landing.SetupPinViewModel
+import one.mixin.android.ui.landing.toSetPinErrorMessage
 import one.mixin.android.ui.landing.vo.SetupState
 import one.mixin.android.ui.tip.LegacyPIN
 import one.mixin.android.ui.tip.Processing
@@ -44,17 +44,18 @@ import one.mixin.android.ui.tip.RetryConnect
 import one.mixin.android.ui.tip.RetryProcess
 import one.mixin.android.ui.tip.RetryRegister
 import one.mixin.android.ui.tip.TryConnecting
+import one.mixin.android.util.analytics.AnalyticsTracker
 
 @Composable
 fun SetPinLoadingPage(
     pin: String,
     next: () -> Unit,
+    onTopBarLongClick: (() -> Unit)? = null,
 ) {
     val viewModel = hiltViewModel<SetupPinViewModel>()
     val coroutineScope = rememberCoroutineScope()
     val setupState by viewModel.setupState.observeAsState(SetupState.Loading)
     val tipStep by viewModel.tipStep.observeAsState(TryConnecting)
-    val errorMessage by viewModel.errorMessage.observeAsState("")
     val context = LocalContext.current
 
     LaunchedEffect(pin) {
@@ -69,6 +70,7 @@ fun SetPinLoadingPage(
         }
     }
 
+    val setupPinErrorMessage = stringResource(R.string.Set_up_pin_error_message)
     val statusMessage =
         when (val step = tipStep) {
             TryConnecting -> stringResource(R.string.Trying_connect_tip_network)
@@ -90,10 +92,10 @@ fun SetPinLoadingPage(
                 }
                 append(stringResource(R.string.Connect_to_TIP_network_failed))
             }
-            is RetryProcess -> step.reason
-            is RetryRegister -> step.reason
-            is LegacyPIN -> step.message
-            else -> stringResource(R.string.Set_up_pin_error_message)
+            is RetryProcess -> step.reason.toSetPinErrorMessage(setupPinErrorMessage)
+            is RetryRegister -> step.reason.toSetPinErrorMessage(setupPinErrorMessage)
+            is LegacyPIN -> step.message.toSetPinErrorMessage(setupPinErrorMessage)
+            else -> setupPinErrorMessage
         }
     val statusColor =
         when (tipStep) {
@@ -104,9 +106,13 @@ fun SetPinLoadingPage(
     PageScaffold(
         title = "",
         verticalScrollable = false,
+        onTopBarLongClick = onTopBarLongClick,
         actions = {
             IconButton(onClick = {
-                context.openUrl(Constants.HelpLink.CUSTOMER_SERVICE)
+                context.openUrl(
+                    Constants.HelpLink.CUSTOMER_SERVICE,
+                    source = AnalyticsTracker.CustomerServiceSource.SIGN_UP_PIN_SETTING,
+                )
             }) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_support),
@@ -117,7 +123,7 @@ fun SetPinLoadingPage(
         },
         pop = null,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 36.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp)) {
             Spacer(modifier = Modifier.height(120.dp))
             Icon(painter = painterResource(R.drawable.ic_wallet_pin), tint = Color.Unspecified, contentDescription = null)
             Spacer(modifier = Modifier.height(24.dp))
@@ -156,7 +162,11 @@ fun SetPinLoadingPage(
                             .height(48.dp),
                         onClick = {
                             coroutineScope.launch {
-                                viewModel.executeCreatePin(context, pin)
+                                viewModel.executeCreatePin(
+                                    context = context,
+                                    pin = pin,
+                                    preserveRetryRegisterStep = tipStep is RetryRegister,
+                                )
                             }
                         },
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -172,7 +182,9 @@ fun SetPinLoadingPage(
                     ) {
                         Text(
                             text = stringResource(R.string.Retry),
-                            color = Color.White
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.W500,
                         )
                     }
                     Spacer(modifier = Modifier.height(16.dp))

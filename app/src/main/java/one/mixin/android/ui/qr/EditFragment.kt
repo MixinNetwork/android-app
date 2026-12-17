@@ -33,7 +33,8 @@ import one.mixin.android.extension.getPublicPicturePath
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.navigationBarHeight
 import one.mixin.android.extension.openPermissionSetting
-import one.mixin.android.extension.realSize
+import one.mixin.android.extension.windowHeight
+import one.mixin.android.extension.windowWidth
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
 import one.mixin.android.extension.withArgs
@@ -93,15 +94,15 @@ class EditFragment : VisionFragment() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onStart() {
+        super.onStart()
         if (isVideo) {
             mixinPlayer.start()
         }
     }
 
-    override fun onPause() {
-        super.onPause()
+    override fun onStop() {
+        super.onStop()
         if (isVideo) {
             mixinPlayer.pause()
         }
@@ -222,12 +223,12 @@ class EditFragment : VisionFragment() {
         lifecycleScope.launch(Dispatchers.IO) {
             if (viewDestroyed()) return@launch
 
-            val bitmap = BitmapFactory.decodeFile(path) ?: return@launch
+            val bitmap = decodeBoundedGalleryBitmap(path) ?: return@launch
             try {
                 val visionImage = InputImage.fromBitmap(bitmap, 0)
                 scanner.process(visionImage)
                     .addOnSuccessListener { result ->
-                        val content = result.firstOrNull()?.rawValue
+                        val content = pickPrimaryBarcodeValue(result)
                         if (!content.isNullOrBlank()) {
                             lifecycleScope.launch innerLaunch@{
                                 if (viewDestroyed()) return@innerLaunch
@@ -238,18 +239,38 @@ class EditFragment : VisionFragment() {
                                 }
                             }
                         } else {
-                            lifecycleScope.launch innerLaunch@{
-                                if (viewDestroyed()) return@innerLaunch
-                                if (fromScan) {
-                                    showNoResultDialog()
-                                }
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                if (viewDestroyed()) return@launch
+                                decodeWithZxing(bitmap)
                             }
+                        }
+                    }
+                    .addOnFailureListener {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            if (viewDestroyed()) return@launch
+                            decodeWithZxing(bitmap)
                         }
                     }
             } catch (e: Exception) {
                 decodeWithZxing(bitmap)
             }
         }
+
+    private fun decodeBoundedGalleryBitmap(filePath: String, maxDimension: Int = 2048): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(filePath, bounds)
+        val outWidth = bounds.outWidth
+        val outHeight = bounds.outHeight
+        if (outWidth <= 0 || outHeight <= 0) {
+            return BitmapFactory.decodeFile(filePath)
+        }
+        var sampleSize = 1
+        while (maxOf(outWidth / sampleSize, outHeight / sampleSize) > maxDimension) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeFile(filePath, options)
+    }
 
     private suspend fun decodeWithZxing(bitmap: Bitmap) {
         val result = bitmap.decodeQR()
@@ -312,8 +333,8 @@ class EditFragment : VisionFragment() {
                 pixelWidthHeightRatio: Float,
             ) {
                 val ratio = width / height.toFloat()
-                val screenWidth = requireContext().realSize().x
-                val screenHeight = requireContext().realSize().y
+                val screenWidth = requireContext().windowWidth()
+                val screenHeight = requireContext().windowHeight()
                 val matrix = Matrix()
                 if (screenWidth / ratio < screenHeight) {
                     matrix.postScale(screenHeight * ratio / screenWidth, 1f, screenWidth / 2f, screenHeight / 2f)

@@ -1,9 +1,9 @@
 package one.mixin.android.db
 
 import androidx.lifecycle.LiveData
-import androidx.room.Dao
-import androidx.room.Query
-import androidx.room.RoomWarnings
+import androidx.room3.Dao
+import androidx.room3.Query
+import androidx.room3.RoomWarnings
 import one.mixin.android.db.BaseDao.Companion.ESCAPE_SUFFIX
 import one.mixin.android.vo.App
 import one.mixin.android.vo.AppItem
@@ -11,6 +11,7 @@ import one.mixin.android.vo.ExploreApp
 import one.mixin.android.vo.RecentUsedApp
 
 @Dao
+@SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
 interface AppDao : BaseDao<App> {
     companion object {
         const val PREFIX_APP_ITEM =
@@ -22,7 +23,7 @@ interface AppDao : BaseDao<App> {
             """
     }
 
-    @SuppressWarnings(RoomWarnings.CURSOR_MISMATCH)
+    @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
     @Query(
         """ 
             $PREFIX_APP_ITEM
@@ -71,7 +72,7 @@ interface AppDao : BaseDao<App> {
     suspend fun getUnfavoriteApps(userId: String): List<ExploreApp>
 
     @Query(
-        "SELECT a.*, u.is_verified, u.membership FROM apps a LEFT JOIN users u ON a.app_id = u.app_id WHERE u.relationship = 'FRIEND' ORDER BY u.full_name ASC",
+        "SELECT a.*, u.is_verified, u.membership FROM apps a LEFT JOIN users u ON a.app_id = u.app_id WHERE u.relationship = 'FRIEND' GROUP BY a.app_id ORDER BY u.full_name ASC",
     )
     suspend fun getAllExploreApps(): List<ExploreApp>
 

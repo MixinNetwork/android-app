@@ -1,6 +1,5 @@
 package one.mixin.android.ui.home.web3.stake
 
-import PageScaffold
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
@@ -36,6 +36,7 @@ import one.mixin.android.api.response.web3.StakeAccountActivation
 import one.mixin.android.api.response.web3.Validator
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.ui.home.web3.components.PageScaffold
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -69,8 +70,11 @@ fun StakingPage(
                     .padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                items(stakeAccounts.size) { i ->
-                    val sa = stakeAccounts[i]
+                items(
+                    items = stakeAccounts,
+                    key = { it.pubkey },
+                    contentType = { "stake_account" },
+                ) { sa ->
                     StakeAccountItem(
                         stakeAccount = sa,
                         activations[sa.pubkey],

@@ -16,14 +16,13 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -35,12 +34,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.request.ImageRequest
@@ -49,9 +48,54 @@ import one.mixin.android.R
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.ui.common.compose.rememberSyncedTextFieldState
 import one.mixin.android.ui.home.inscription.component.AutoSizeText
 import one.mixin.android.widget.CoilRoundedHexagonTransformation
-import java.math.BigDecimal
+
+internal const val TRADE_INPUT_MAX_DECIMAL_PLACES = 8
+
+internal fun tradePriceInputMaxDecimalPlaces(): Int = TRADE_INPUT_MAX_DECIMAL_PLACES
+
+internal fun tradeInputMaxDecimalPlaces(
+    isCommonWallet: Boolean,
+    precision: Int,
+): Int {
+    return if (isCommonWallet && precision >= 0) {
+        precision
+    } else {
+        TRADE_INPUT_MAX_DECIMAL_PLACES
+    }
+}
+
+internal fun SwapToken?.tradeInputMaxDecimalPlaces(): Int {
+    return this?.let { token ->
+        tradeInputMaxDecimalPlaces(token.walletId != null, token.decimals)
+    } ?: TRADE_INPUT_MAX_DECIMAL_PLACES
+}
+
+internal fun isTradeInputDecimalAllowed(
+    value: String,
+    maxDecimalPlaces: Int? = TRADE_INPUT_MAX_DECIMAL_PLACES,
+): Boolean {
+    val decimalValue = if (value.startsWith('.')) "0$value" else value
+    if (value.isNotBlank() && decimalValue.toBigDecimalOrNull() == null) return false
+    maxDecimalPlaces ?: return true
+    val decimalIndex = value.indexOf('.')
+    if (maxDecimalPlaces == 0) return decimalIndex < 0
+    return decimalIndex < 0 || value.length - decimalIndex - 1 <= maxDecimalPlaces
+}
+
+internal fun limitTradeInputDecimalPlaces(
+    value: String,
+    maxDecimalPlaces: Int? = TRADE_INPUT_MAX_DECIMAL_PLACES,
+): String {
+    maxDecimalPlaces ?: return value
+    val decimalIndex = value.indexOf('.')
+    if (decimalIndex < 0) return value
+    if (maxDecimalPlaces == 0) return value.substring(0, decimalIndex)
+    val endIndex = (decimalIndex + 1 + maxDecimalPlaces).coerceAtMost(value.length)
+    return value.substring(0, endIndex)
+}
 
 @SuppressLint("UnrememberedMutableState")
 @Composable
@@ -62,6 +106,13 @@ fun InputContent(
     onInputChanged: ((String) -> Unit)? = null,
     readOnly: Boolean = false,
     inlineEndCompose: (@Composable () -> Unit)? = null,
+    tokenIconSize: Dp = 32.dp,
+    inputFontSize: TextUnit = 24.sp,
+    inputFontWeight: FontWeight = FontWeight.Black,
+    autoFocus: Boolean = false,
+    onAutoFocusConsumed: (() -> Unit)? = null,
+    maxDecimalPlaces: Int? = null,
+    onFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     if (readOnly) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -77,38 +128,32 @@ fun InputContent(
                             AutoSizeText(
                                 text = text,
                                 color = if (text == "0") MixinAppTheme.colors.textRemarks else MixinAppTheme.colors.textPrimary,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Black,
+                                fontSize = inputFontSize,
+                                fontWeight = inputFontWeight,
                                 textAlign = TextAlign.Start,
                             )
                         }
                     }
                 }
-                Right(token, selectClick)
+                Right(token, selectClick, tokenIconSize)
             }
             Text(text = "", style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Light)) // placeholder
         }
     } else {
         val focusRequester = remember { FocusRequester() }
         val keyboardController = LocalSoftwareKeyboardController.current
-        val interactionSource = remember { MutableInteractionSource() }
-        var textFieldValue by remember {
-            mutableStateOf(
-                TextFieldValue(
-                    text = text,
-                    selection = TextRange(text.length)
-                )
-            )
-        }
-
-        LaunchedEffect(text) {
-            if (textFieldValue.text != text) {
-                textFieldValue = TextFieldValue(
-                    text = text,
-                    selection = TextRange(text.length)
-                )
+        LaunchedEffect(autoFocus) {
+            if (autoFocus) {
+                focusRequester.requestFocus()
+                keyboardController?.show()
+                onAutoFocusConsumed?.invoke()
             }
         }
+        val interactionSource = remember { MutableInteractionSource() }
+        val textFieldState = rememberSyncedTextFieldState(
+            value = text,
+            onValueChange = { onInputChanged?.invoke(it) },
+        )
 
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -122,21 +167,18 @@ fun InputContent(
                 ) {
                     // Always render BasicTextField to keep focus
                     BasicTextField(
-                        value = textFieldValue,
-                        onValueChange = {
-                            textFieldValue = it
-                            val v = try {
-                                if (it.text.isBlank()) BigDecimal.ZERO else BigDecimal(it.text)
-                            } catch (e: Exception) {
-                                return@BasicTextField
+                        state = textFieldState,
+                        inputTransformation = InputTransformation {
+                            if (!isTradeInputDecimalAllowed(asCharSequence().toString(), maxDecimalPlaces)) {
+                                revertAllChanges()
                             }
-                            onInputChanged?.invoke(it.text)
                         },
-                        maxLines = 1,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
                             .onFocusChanged {
+                                onFocusChanged?.invoke(it.isFocused)
                                 if (it.isFocused) {
                                     keyboardController?.show()
                                 }
@@ -144,15 +186,15 @@ fun InputContent(
                             .alpha(if (inlineEndCompose != null) 0f else 1f),
                         textStyle = TextStyle(
                             fontSize = when {
-                                textFieldValue.text.length <= 15 -> 24.sp
+                                textFieldState.text.length <= 15 -> inputFontSize
                                 else -> {
-                                    val excess = textFieldValue.text.length - 15
+                                    val excess = textFieldState.text.length - 15
                                     val reduction = excess * 2
-                                    (24 - reduction).coerceAtLeast(16).sp
+                                    (inputFontSize.value - reduction).coerceAtLeast(16f).sp
                                 }
                             },
                             color = MixinAppTheme.colors.textPrimary,
-                            fontWeight = FontWeight.Black,
+                            fontWeight = inputFontWeight,
                             textAlign = TextAlign.Start,
                         ),
                         cursorBrush = SolidColor(MixinAppTheme.colors.textPrimary),
@@ -160,12 +202,12 @@ fun InputContent(
                         interactionSource = interactionSource,
                     )
 
-                    if (textFieldValue.text.isEmpty() && text.isEmpty() && inlineEndCompose == null) {
+                    if (textFieldState.text.isEmpty() && text.isEmpty() && inlineEndCompose == null) {
                         AutoSizeText(
                             text = "0",
                             color = MixinAppTheme.colors.textRemarks,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Black,
+                            fontSize = inputFontSize,
+                            fontWeight = inputFontWeight,
                             modifier = Modifier.align(Alignment.CenterStart)
                         )
                     }
@@ -177,7 +219,7 @@ fun InputContent(
                         }
                     }
                 }
-                Right(token, selectClick)
+                Right(token, selectClick, tokenIconSize)
             }
             Text(text = "", style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Light)) // placeholder
         }
@@ -188,6 +230,7 @@ fun InputContent(
 private fun Right(
     token: SwapToken?,
     selectClick: (() -> Unit)? = null,
+    tokenIconSize: Dp = 32.dp,
 ) {
     Row(modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { selectClick?.invoke() }, verticalAlignment = Alignment.CenterVertically) {
         if (token?.collectionHash != null) {
@@ -195,7 +238,7 @@ private fun Right(
                 model = ImageRequest.Builder(LocalContext.current).data(token.icon).transformations(CoilRoundedHexagonTransformation()).build(),
                 placeholder = R.drawable.ic_inscription_icon,
                 modifier = Modifier
-                    .size(30.dp),
+                    .size(tokenIconSize),
             )
         } else {
             Box {
@@ -203,7 +246,7 @@ private fun Right(
                     model = token?.icon ?: "",
                     placeholder = R.drawable.ic_avatar_place_holder,
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(tokenIconSize)
                         .clip(CircleShape),
                 )
 
@@ -212,7 +255,7 @@ private fun Right(
                     placeholder = R.drawable.ic_avatar_place_holder,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .size(13.dp)
+                        .size(tokenIconSize * (13f / 32f))
                         .border(1.dp, MixinAppTheme.colors.background, CircleShape)
                         .clip(CircleShape),
                 )

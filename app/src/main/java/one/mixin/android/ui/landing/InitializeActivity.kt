@@ -1,13 +1,17 @@
+@file:Suppress("OVERRIDE_DEPRECATION")
+
 package one.mixin.android.ui.landing
 
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.OnBackPressedCallback
 import dagger.hilt.android.AndroidEntryPoint
 import one.mixin.android.R
 import one.mixin.android.crypto.PrivacyPreference.putIsLoaded
 import one.mixin.android.databinding.ActivityLandingBinding
 import one.mixin.android.extension.replaceFragment
+import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseActivity
 import one.mixin.android.ui.landing.UpgradeFragment.Companion.TYPE_DB
 import one.mixin.android.util.viewBinding
@@ -17,12 +21,23 @@ class InitializeActivity : BaseActivity() {
     private val binding by viewBinding(ActivityLandingBinding::inflate)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(binding.root)
-        val setName = intent.getBooleanExtra(SET_NAME, false)
-        val setPin = intent.getBooleanExtra(SET_PIN, false)
         val wrongTime = intent.getBooleanExtra(WRONG_TIME, false)
         val oldVersion = intent.getBooleanExtra(OLD_VERSION, false)
+        val requiresAccount = !wrongTime && !oldVersion
+        val hasAccount = Session.getAccount() != null
+        super.onCreate(if (!requiresAccount || hasAccount) savedInstanceState else null)
+        if (requiresAccount && !hasAccount) {
+            LandingActivity.show(this)
+            finish()
+            return
+        }
+        setContentView(binding.root)
+        binding.configurePanel()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = Unit
+        })
+        val setName = intent.getBooleanExtra(SET_NAME, false)
+        val setPin = intent.getBooleanExtra(SET_PIN, false)
         val dbUpgrade = intent.getBooleanExtra(DB_UPGRADE, false)
         val loadingSource = intent.getStringExtra(LOADING_SOURCE)
         when {

@@ -25,6 +25,8 @@ import javax.inject.Inject
 
 @AndroidEntryPoint
 class ChainSelectionBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
     companion object {
         const val TAG = "ChainSelectionBottomSheetDialogFragment"
         private const val WALLET_ID = "wallet_id"
@@ -123,7 +125,7 @@ class ChainSelectionBottomSheetDialogFragment : MixinBottomSheetDialogFragment()
                 root.setPadding(20.dp, 11.dp, 20.dp, 11.dp)
                 assetIcon.loadImage(
                     chainItem.iconUrl,
-                    one.mixin.android.R.drawable.ic_avatar_place_holder,
+                    R.drawable.ic_avatar_place_holder,
                 )
                 nameTv.text = chainItem.name
                 address.text = chainItem.destination.formatPublicKey(32)

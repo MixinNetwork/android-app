@@ -1,11 +1,11 @@
 package one.mixin.android.db
 
 import androidx.lifecycle.LiveData
-import androidx.paging.DataSource
-import androidx.room.Dao
-import androidx.room.Query
-import androidx.room.RoomWarnings
-import androidx.room.Transaction
+import androidx.paging.PagingSource
+import androidx.room3.Dao
+import androidx.room3.Query
+import androidx.room3.RoomWarnings
+import androidx.room3.Transaction
 import one.mixin.android.vo.Participant
 import one.mixin.android.vo.ParticipantItem
 import one.mixin.android.vo.User
@@ -53,14 +53,14 @@ interface ParticipantDao : BaseDao<Participant> {
             ORDER BY p.created_at DESC
         """,
     )
-    fun observeGroupParticipants(conversationId: String): DataSource.Factory<Int, ParticipantItem>
+    fun observeGroupParticipants(conversationId: String): PagingSource<Int, ParticipantItem>
 
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
     @Query(
         """
             $PREFIX_PARTICIPANT_ITEM
             FROM participants p, users u
-            WHERE p.conversation_id = :conversationId 
+            WHERE p.conversation_id = :conversationId
             AND p.user_id = u.user_id
             AND (u.full_name LIKE '%' || :username || '%' ${BaseDao.ESCAPE_SUFFIX} OR u.identity_number like '%' || :identityNumber || '%' ${BaseDao.ESCAPE_SUFFIX})
             ORDER BY p.created_at DESC
@@ -70,7 +70,7 @@ interface ParticipantDao : BaseDao<Participant> {
         conversationId: String,
         username: String,
         identityNumber: String,
-    ): DataSource.Factory<Int, ParticipantItem>
+    ): PagingSource<Int, ParticipantItem>
 
     @Query("UPDATE participants SET role = :role where conversation_id = :conversationId AND user_id = :userId")
     fun updateParticipantRole(
@@ -123,6 +123,9 @@ interface ParticipantDao : BaseDao<Participant> {
         conversationId: String,
         userId: String,
     ): Participant?
+
+    @Query("SELECT role FROM participants WHERE conversation_id = :conversationId AND user_id = :userId")
+    fun observeParticipantRole(conversationId: String, userId: String): LiveData<String?>
 
     @Query("SELECT count(1) FROM participants WHERE conversation_id = :conversationId")
     suspend fun getParticipantsCount(conversationId: String): Int

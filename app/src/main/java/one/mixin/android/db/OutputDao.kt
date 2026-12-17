@@ -2,9 +2,10 @@ package one.mixin.android.db
 
 import androidx.lifecycle.LiveData
 import androidx.paging.PagingSource
-import androidx.room.Dao
-import androidx.room.Query
-import androidx.room.Transaction
+import androidx.room3.Dao
+import androidx.room3.Query
+import androidx.room3.RoomWarnings
+import androidx.room3.Transaction
 import one.mixin.android.ui.home.web3.components.InscriptionState
 import one.mixin.android.vo.UtxoItem
 import one.mixin.android.vo.safe.Output
@@ -13,6 +14,7 @@ import one.mixin.android.vo.safe.SafeCollection
 import timber.log.Timber
 
 @Dao
+@SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
 interface OutputDao : BaseDao<Output> {
     @Query("SELECT * FROM outputs WHERE (state = 'unspent' OR state = 'pending') AND asset = :asset AND (inscription_hash IS NULL OR inscription_hash = '') ORDER BY CASE WHEN state = 'pending' THEN 1 ELSE 0 END, sequence ASC LIMIT :limit")
     suspend fun findUnspentOutputsByAsset(
@@ -96,6 +98,17 @@ interface OutputDao : BaseDao<Output> {
         """,
     )
     fun collectiblesByHash(collectionHash: String): LiveData<List<SafeCollectible>>
+
+    @Query(
+        """
+        SELECT DISTINCT i.collection_hash, i.inscription_hash, ic.name, i.sequence, i.content_type, i.content_url, t.icon_url FROM outputs o
+        INNER JOIN inscription_items i ON i.inscription_hash = o.inscription_hash
+        INNER JOIN inscription_collections ic ON ic.collection_hash = i.collection_hash
+        INNER JOIN tokens t ON t.collection_hash = i.collection_hash
+        WHERE (o.state = 'unspent' OR o.state = 'pending') AND i.inscription_hash IN (:hashes)
+        """,
+    )
+    suspend fun findCollectiblesByHashes(hashes: List<String>): List<SafeCollectible>
 
     @Query(
         """

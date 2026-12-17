@@ -1,9 +1,15 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.home
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
-import androidx.paging.LivePagedListBuilder
-import androidx.paging.PagedList
+import androidx.lifecycle.asLiveData
+import androidx.lifecycle.viewModelScope
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,16 +56,16 @@ class ConversationListViewModel
         private val jobManager: MixinJobManager,
         private val cleanMessageHelper: CleanMessageHelper,
     ) : ViewModel() {
-        fun observeConversations(circleId: String?): LiveData<PagedList<ConversationItem>> {
-            return LivePagedListBuilder(
-                messageRepository.observeConversations(circleId),
-                PagedList.Config.Builder()
-                    .setPrefetchDistance(CONVERSATION_PAGE_SIZE * 2)
-                    .setPageSize(CONVERSATION_PAGE_SIZE)
-                    .setEnablePlaceholders(true)
-                    .build(),
-            ).build()
-        }
+        fun observeConversations(filter: ConversationFilter): LiveData<PagingData<ConversationItem>> =
+            Pager(
+                config =
+                    PagingConfig(
+                        pageSize = CONVERSATION_PAGE_SIZE,
+                        prefetchDistance = CONVERSATION_PAGE_SIZE * 2,
+                        enablePlaceholders = true,
+                    ),
+                pagingSourceFactory = { messageRepository.observeConversations(filter) },
+            ).flow.cachedIn(viewModelScope).asLiveData()
 
         suspend fun createGroupConversation(conversationId: String) {
             val c = messageRepository.getConversation(conversationId)
@@ -141,10 +147,7 @@ class ConversationListViewModel
                 val request = ConversationRequest(conversationId, ConversationCategory.GROUP.name, duration = duration)
                 return conversationRepository.muteSuspend(conversationId, request)
             } else {
-                var cid = messageRepository.getConversationIdIfExistsSync(recipientId!!)
-                if (cid == null) {
-                    cid = generateConversationId(senderId!!, recipientId)
-                }
+                val cid = generateConversationId(senderId!!, recipientId!!)
                 val participantRequest = ParticipantRequest(recipientId, "")
                 val request =
                     ConversationRequest(
@@ -174,6 +177,9 @@ class ConversationListViewModel
             offset: Int,
         ): String? =
             conversationRepository.findFirstUnreadMessageId(conversationId, offset)
+
+        suspend fun firstUnreadMessageId(conversationId: String): String? =
+            conversationRepository.firstUnreadMessageId(conversationId)
 
         fun observeAllCircleItem() = userRepository.observeAllCircleItem()
 

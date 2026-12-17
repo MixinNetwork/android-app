@@ -1,11 +1,14 @@
 package one.mixin.android.webrtc
 
 import android.annotation.SuppressLint
+import android.app.BackgroundServiceStartNotAllowedException
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.gson.JsonElement
+import com.google.gson.annotations.SerializedName
 import dagger.hilt.android.AndroidEntryPoint
 import io.reactivex.disposables.Disposable
 import one.mixin.android.Constants.SLEEP_MILLIS
@@ -14,6 +17,7 @@ import one.mixin.android.RxBus
 import one.mixin.android.api.response.UserSession
 import one.mixin.android.api.service.ConversationService
 import one.mixin.android.crypto.GroupCallSenderKey
+import one.mixin.android.crypto.requestResendKey as requestResendKeyCrypto
 import one.mixin.android.crypto.db.RatchetSenderKeyDao
 import one.mixin.android.db.ParticipantDao
 import one.mixin.android.db.ParticipantSessionDao
@@ -63,6 +67,7 @@ class GroupCallService : CallService() {
     private val scheduledExecutors = Executors.newScheduledThreadPool(1)
     private val scheduledFutures = mutableMapOf<String, ScheduledFuture<*>>()
     private var reconnectingTimeoutFuture: ScheduledFuture<*>? = null
+    private var initialMuteHandled = false
 
     @Inject
     lateinit var chatWebSocket: ChatWebSocket
@@ -602,14 +607,14 @@ class GroupCallService : CallService() {
     override fun needInitWebRtc(action: String) = action != ACTION_CHECK_PEER
 
     override fun onConnected() {
-        val fromReconnecting = callState.reconnecting
         super.onConnected()
         callExecutor.execute {
             reconnectTimeoutCount = 0
             reconnectingTimeoutFuture?.cancel(true)
 
-            if (fromReconnecting) return@execute
+            if (initialMuteHandled) return@execute
             val cid = callState.conversationId ?: return@execute
+            initialMuteHandled = true
             val needMute = callState.needMuteWhenJoin(cid)
             if (needMute) {
                 muteAudio<GroupCallService>(this, true)
@@ -732,7 +737,7 @@ class GroupCallService : CallService() {
             val address = SignalProtocolAddress(userId, deviceId)
             val status = ratchetSenderKeyDao.getRatchetSenderKey(cid, address.toString())?.status
             if (status == null) {
-                one.mixin.android.crypto.requestResendKey(
+                requestResendKeyCrypto(
                     gson,
                     jobManager,
                     ratchetSenderKeyDao,
@@ -748,6 +753,7 @@ class GroupCallService : CallService() {
     override fun onCallDisconnected() {
         disposable?.dispose()
         reconnectTimeoutCount = 0
+        initialMuteHandled = false
     }
 
     override fun onDestroyed() {
@@ -1019,34 +1025,58 @@ const val ERROR_PEER_CLOSED = 5002002
 const val ERROR_TRACK_NOT_FOUND = 5002003
 
 data class PeerList(
+    @SerializedName("peers")
     val peers: ArrayList<UserSession>?,
 )
+
+private fun startGroupCallService(
+    ctx: Context,
+    action: String,
+    putExtra: (intent: Intent) -> Unit = {},
+): Boolean =
+    try {
+        startService<GroupCallService>(ctx, action, putExtra)
+        true
+    } catch (e: IllegalStateException) {
+        val backgroundStartDenied =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                e is BackgroundServiceStartNotAllowedException
+            } else {
+                val message = e.message.orEmpty()
+                message.startsWith("Not allowed to start service ") && message.contains(": app is in background")
+            }
+        if (!backgroundStartDenied) throw e
+        Timber.d("$TAG_CALL Skipping GroupCallService start ($action) while background service starts are restricted")
+        false
+    }
 
 fun publish(
     ctx: Context,
     conversationId: String,
     users: ArrayList<String>? = null,
-) =
-    startService<GroupCallService>(ctx, ACTION_KRAKEN_PUBLISH) {
+) {
+    startGroupCallService(ctx, ACTION_KRAKEN_PUBLISH) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USERS, users)
     }
+}
 
 fun receivePublish(
     ctx: Context,
     data: BlazeMessageData,
-) =
-    startService<GroupCallService>(ctx, ACTION_KRAKEN_RECEIVE_PUBLISH) {
+) {
+    startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_PUBLISH) {
         it.putExtra(EXTRA_BLAZE, data)
     }
+}
 
 fun receiveInvite(
     ctx: Context,
     conversationId: String,
     userId: String? = null,
     playRing: Boolean,
-) =
-    startService<GroupCallService>(ctx, ACTION_KRAKEN_RECEIVE_INVITE) {
+): Boolean =
+    startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_INVITE) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USER_ID, userId)
         it.putExtra(EXTRA_PLAY_RING, playRing)
@@ -1056,46 +1086,60 @@ fun receiveEnd(
     ctx: Context,
     conversationId: String,
     userId: String,
-) =
-    startService<GroupCallService>(ctx, ACTION_KRAKEN_RECEIVE_END) {
+) {
+    startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_END) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USER_ID, userId)
     }
+}
 
 fun receiveCancel(
     ctx: Context,
     conversationId: String,
     userId: String,
-) =
-    startService<GroupCallService>(ctx, ACTION_KRAKEN_RECEIVE_CANCEL) {
+) {
+    startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_CANCEL) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USER_ID, userId)
     }
+}
 
 fun receiveDecline(
     ctx: Context,
     conversationId: String,
     userId: String,
-) =
-    startService<GroupCallService>(ctx, ACTION_KRAKEN_RECEIVE_DECLINE) {
+) {
+    startGroupCallService(ctx, ACTION_KRAKEN_RECEIVE_DECLINE) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
         it.putExtra(EXTRA_USER_ID, userId)
     }
+}
 
 fun checkPeers(
     ctx: Context,
     conversationId: String,
-) =
-    startService<GroupCallService>(ctx, ACTION_CHECK_PEER) {
+) {
+    startGroupCallService(ctx, ACTION_CHECK_PEER) {
         it.putExtra(EXTRA_CONVERSATION_ID, conversationId)
     }
+}
 
-fun acceptInvite(ctx: Context) = startService<GroupCallService>(ctx, ACTION_KRAKEN_ACCEPT_INVITE) {}
+fun acceptInvite(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_ACCEPT_INVITE)
+}
 
-fun krakenEnd(ctx: Context) = startService<GroupCallService>(ctx, ACTION_KRAKEN_END) {}
+fun krakenEnd(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_END)
+}
 
-fun krakenCancel(ctx: Context) = startService<GroupCallService>(ctx, ACTION_KRAKEN_CANCEL) {}
+fun krakenCancel(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_CANCEL)
+}
 
-fun krakenDecline(ctx: Context) = startService<GroupCallService>(ctx, ACTION_KRAKEN_DECLINE) {}
+fun krakenDecline(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_DECLINE)
+}
 
-fun krakenCancelSilently(ctx: Context) = startService<GroupCallService>(ctx, ACTION_KRAKEN_CANCEL_SILENTLY) {}
+fun krakenCancelSilently(ctx: Context) {
+    startGroupCallService(ctx, ACTION_KRAKEN_CANCEL_SILENTLY)
+}

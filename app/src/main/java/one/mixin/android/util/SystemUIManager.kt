@@ -1,17 +1,15 @@
 package one.mixin.android.util
 
 import android.annotation.SuppressLint
-import android.view.ViewGroup
+import android.view.View
 import android.view.Window
-import androidx.annotation.IdRes
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import one.mixin.android.R
-import one.mixin.android.extension.dp
+import one.mixin.android.extension.isCompactWindow
+import one.mixin.android.extension.isPhoneLandscape
 import one.mixin.android.extension.supportsPie
-import timber.log.Timber
 
 @SuppressLint("InlinedApi")
 object SystemUIManager {
@@ -50,42 +48,52 @@ object SystemUIManager {
         imePadding: Boolean = false
     ) {
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
-            val statusBarInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+            val phoneLandscape = window.context.isPhoneLandscape()
+            val compact = window.context.isCompactWindow() && !phoneLandscape
+            val statusBarInsets = insets.getInsets(statusBarInsetType(compact))
             val navBarInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             view.setPadding(
-                0,
+                if (compact) 0 else maxOf(statusBarInsets.left, navBarInsets.left),
                 if (onlyNav) 0 else statusBarInsets.top,
-                0,
+                if (compact) 0 else maxOf(statusBarInsets.right, navBarInsets.right),
                 if (onlyStatus) 0 else navBarInsets.bottom + if (imePadding) imeBottom else 0,
             )
             view.setBackgroundColor(color)
-            insets
+            if (phoneLandscape) insets.inset(view.paddingLeft, 0, view.paddingRight, 0) else insets
         }
     }
 
-    fun setSafePaddingOnce(
+    fun setSafeContainerPadding(
         window: Window,
+        container: View,
         color: Int,
-        @IdRes id : Int
     ) {
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
-            val statusBarInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+        container.setBackgroundColor(color)
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+            val phoneLandscape = window.context.isPhoneLandscape()
+            val compact = window.context.isCompactWindow() && !phoneLandscape
+            val statusBarInsets = insets.getInsets(statusBarInsetType(compact))
             val navBarInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            Timber.e("setSafePaddingOnce: $statusBarInsets ${navBarInsets.top} ${navBarInsets.bottom}")
-            view.findViewById<ViewGroup>(id)?.let {
-                it.setPadding(
-                    0,
-                    statusBarInsets.top,
-                    0,
-                    navBarInsets.bottom)
-                it.setBackgroundColor(color)
-
-            }
-            ViewCompat.setOnApplyWindowInsetsListener(view, null)
-            insets
+            container.setPadding(
+                if (compact) 0 else maxOf(statusBarInsets.left, navBarInsets.left),
+                statusBarInsets.top,
+                if (compact) 0 else maxOf(statusBarInsets.right, navBarInsets.right),
+                navBarInsets.bottom,
+            )
+            if (phoneLandscape) {
+                if (container !== window.decorView) window.decorView.setPadding(0, 0, 0, 0)
+                insets.inset(container.paddingLeft, 0, container.paddingRight, 0)
+            } else insets
         }
     }
+
+    private fun statusBarInsetType(compact: Boolean): Int =
+        if (compact) {
+            WindowInsetsCompat.Type.statusBars()
+        } else {
+            WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+        }
 
     fun fullScreen(window: Window) {
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->

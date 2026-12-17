@@ -20,7 +20,12 @@ internal suspend fun parseEthereum(
     getAssetPrecisionById: suspend (String) -> AssetPrecision?,
     balanceCheck: suspend (String, BigDecimal, String?, BigDecimal?) -> Unit,
 ): ExternalTransfer? {
-    val erc681 = EthereumURI(url).toERC681()
+    val normalized = if (url.startsWith("ethereum://", ignoreCase = true)) {
+        "ethereum:" + url.substring("ethereum://".length)
+    } else {
+        url
+    }
+    val erc681 = EthereumURI(normalized).toERC681()
     if (!erc681.valid) return null
 
     val chainId = erc681.chainId?.toInt() ?: 1
@@ -139,7 +144,11 @@ private val ethereumChainIdMap by lazy {
         10 to Constants.ChainId.Optimism,
         56 to Constants.ChainId.BinanceSmartChain,
         137 to Constants.ChainId.Polygon,
+        196 to Constants.ChainId.XLayer,
         8453 to Constants.ChainId.Base,
         42161 to Constants.ChainId.Arbitrum,
+        999 to Constants.ChainId.HyperEVM,
+        4663 to Constants.ChainId.Robinhood,
+        5042 to Constants.ChainId.Arc,
     )
 }

@@ -13,6 +13,8 @@ import one.mixin.android.Constants.Scheme.SEND
 import one.mixin.android.crypto.Base64
 import one.mixin.android.extension.isMixinUrl
 import one.mixin.android.extension.toDrawable
+import one.mixin.android.util.GsonHelper
+import timber.log.Timber
 import kotlin.math.max
 
 @Parcelize
@@ -25,17 +27,22 @@ data class AppCardData(
     val coverUrl: String?,
     @SerializedName("cover")
     val cover: Cover?,
+    @SerializedName("title")
     var title: String?,
+    @SerializedName("description")
     var description: String?,
+    @SerializedName("action")
     val action: String?,
     @SerializedName("updated_at")
     val updatedAt: String?,
+    @SerializedName("shareable")
     val shareable: Boolean?,
+    @SerializedName("actions")
     val actions: List<ActionButtonData>? = null,
 ) : Parcelable {
     init {
-        title = title?.take(36)
-        description = description?.take(512)
+        title = title?.take(APP_CARD_TITLE_MAX_LENGTH)
+        description = description?.take(APP_CARD_DESCRIPTION_MAX_LENGTH)
     }
 
     @IgnoredOnParcel
@@ -53,10 +60,55 @@ data class AppCardData(
                 })
             }
         }
+
+    val hashCover: Boolean
+        get() {
+            if (oldVersion) return false
+            return !coverUrl.isNullOrBlank() || !cover?.url.isNullOrBlank()
+        }
+
+    val hasMediaCover: Boolean
+        get() = !coverUrl.isNullOrBlank()
+
+    val hasValidCoverSize: Boolean
+        get() {
+            return cover?.let { it.width in APP_CARD_COVER_MIN_SIZE..APP_CARD_COVER_MAX_SIZE && it.height in APP_CARD_COVER_MIN_SIZE..APP_CARD_COVER_MAX_SIZE } ?: true
+        }
 }
 
+fun String.toAppCardDataOrNull(): AppCardData? =
+    runCatching {
+        GsonHelper.customGson.fromJson(this, AppCardData::class.java)
+    }.onFailure {
+        Timber.e(it, "Failed to parse AppCardData from JSON: $this")
+    }.getOrNull()
+
+fun AppCardData.shareDataErrorReasons(): List<String> {
+    val reasons = mutableListOf<String>()
+    if (!hasValidCoverSize) {
+        reasons.add("coverSize=${cover?.width}x${cover?.height}")
+    }
+    // title and description may be empty, only max length (in code points) is limited
+    val titleLength = title?.let { it.codePointCount(0, it.length) } ?: 0
+    if (titleLength > APP_CARD_TITLE_MAX_LENGTH) {
+        reasons.add("titleLength=$titleLength")
+    }
+    val descriptionLength = description?.let { it.codePointCount(0, it.length) } ?: 0
+    if (descriptionLength > APP_CARD_DESCRIPTION_MAX_LENGTH) {
+        reasons.add("descriptionLength=$descriptionLength")
+    }
+    return reasons
+}
+
+private const val APP_CARD_COVER_MIN_SIZE = 64
+private const val APP_CARD_COVER_MAX_SIZE = 1024
+private const val APP_CARD_TITLE_MAX_LENGTH = 128
+private const val APP_CARD_DESCRIPTION_MAX_LENGTH = 1024
+
 private fun String.isValidShareUrl(): Boolean {
-    return isValidSendUrl() || ((startsWith("HTTPS://", true) || startsWith("HTTP://", true)) && !startsWith(HTTPS_SEND, true))
+    return !startsWith(SEND, true) &&
+        !startsWith(MIXIN_SEND, true) &&
+        !startsWith(HTTPS_SEND, true)
 }
 
 fun String.isValidSendUrl(): Boolean {
@@ -93,8 +145,11 @@ fun String.getSendText(): String? {
 
 @Parcelize
 data class ActionButtonData(
+    @SerializedName("label")
     val label: String,
+    @SerializedName("color")
     val color: String,
+    @SerializedName("action")
     val action: String,
 ) : Parcelable {
     @IgnoredOnParcel
@@ -112,12 +167,16 @@ data class ActionButtonData(
 
 @Parcelize
 data class Cover(
+    @SerializedName("height")
     val height: Int,
+    @SerializedName("width")
     val width: Int,
     @SerializedName("mime_type")
     val mimeType: String,
+    @SerializedName("url")
     val url: String?,
-    val thumbnail: String?
+    @SerializedName("thumbnail")
+    val thumbnail: String?,
 ) : Parcelable {
     @IgnoredOnParcel
     val radio: Float
@@ -133,3 +192,22 @@ data class Cover(
             return thumbnail?.toDrawable(width, height)?.toBitmap()
         }
 }
+
+fun MessageItem.appCardCoverUrl(): String? =
+    if (isAppCard()) {
+        appCardData?.let { it.coverUrl?.takeIf(String::isNotBlank) ?: it.cover?.url?.takeIf(String::isNotBlank) }
+    } else {
+        null
+    }
+
+fun MessageItem.isAppCardWithMediaCover(): Boolean {
+    if (!isAppCard()) return false
+    return appCardData?.hasMediaCover == true
+}
+
+fun MessageItem.appCardMediaCoverUrl(): String? =
+    if (isAppCard()) {
+        appCardData?.coverUrl?.takeIf(String::isNotBlank)
+    } else {
+        null
+    }

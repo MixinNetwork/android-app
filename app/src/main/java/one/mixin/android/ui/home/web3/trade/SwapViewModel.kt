@@ -18,6 +18,7 @@ import one.mixin.android.api.response.CreateLimitOrderResponse
 import one.mixin.android.api.response.web3.QuoteResult
 import one.mixin.android.api.response.web3.SwapResponse
 import one.mixin.android.api.response.web3.SwapToken
+import one.mixin.android.api.service.RouteService
 import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.property.Web3PropertyHelper
 import one.mixin.android.db.web3.vo.Web3Chain
@@ -37,7 +38,11 @@ import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeQuoteReason
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeQuoteType
 import one.mixin.android.util.getMixinErrorStringByCode
+import one.mixin.android.vo.market.Market
+import one.mixin.android.vo.market.MarketCategory
 import one.mixin.android.vo.market.MarketItem
+import one.mixin.android.vo.market.MarketRefreshResult
+import one.mixin.android.vo.market.marketRefreshLimit
 import one.mixin.android.vo.route.Order
 import one.mixin.android.vo.safe.TokenItem
 import timber.log.Timber
@@ -57,15 +62,40 @@ class SwapViewModel
     internal constructor(
         private val assetRepository: AssetRepository,
         private val jobManager: MixinJobManager,
-        private val tokenRepository: TokenRepository,
-        private val userRepository: UserRepository,
-        private val web3Repository: Web3Repository,
-        private val walletDatabase: WalletDatabase,
-    ) : ViewModel() {
+    private val tokenRepository: TokenRepository,
+    private val userRepository: UserRepository,
+    private val web3Repository: Web3Repository,
+    private val routeService: RouteService,
+    private val walletDatabase: WalletDatabase,
+) : ViewModel() {
 
     suspend fun getBotPublicKey(botId: String, force: Boolean) = userRepository.getBotPublicKey(botId, force)
 
     suspend fun web3Tokens(source: String, category: String? = null): MixinResponse<List<SwapToken>> = assetRepository.web3Tokens(source, category)
+
+    suspend fun markets(
+        category: String? = null,
+        limit: Int? = null,
+        sort: String? = null,
+        duration: String? = null,
+    ): MixinResponse<List<Market>> = tokenRepository.markets(category = category, limit = limit, sort = sort, duration = duration)
+
+    fun observeRecommendedMarkets(category: MarketCategory): Flow<List<MarketItem>> =
+        tokenRepository.observeMarketsByCategory(category)
+
+    fun observeAllMarkets(): Flow<List<MarketItem>> =
+        tokenRepository.observeAllMarkets()
+
+    internal suspend fun refreshRecommendedMarkets(
+        category: MarketCategory,
+        duration: String? = null,
+    ): MarketRefreshResult =
+        tokenRepository.fetchMarketsResult(
+            category = category.apiValue,
+            duration = duration,
+            limit = marketRefreshLimit(category),
+            persist = true,
+        )
 
     suspend fun web3Quote(
         inputMint: String,
@@ -128,11 +158,20 @@ class SwapViewModel
                         AnalyticsTracker.TradeQuoteResult.SUCCESS,
                         type
                     )
+                    AnalyticsTracker.trackSpotQuote(
+                        AnalyticsTracker.TradeQuoteResult.SUCCESS,
+                        TradeQuoteType.SWAP
+                    )
                     Result.success(requireNotNull(response.data))
                 } else if (response.errorCode == INVALID_QUOTE_AMOUNT) {
                     AnalyticsTracker.trackTradeQuote(
                         AnalyticsTracker.TradeQuoteResult.FAILURE,
                         type,
+                        TradeQuoteReason.INVALID_AMOUNT
+                    )
+                    AnalyticsTracker.trackSpotQuote(
+                        AnalyticsTracker.TradeQuoteResult.FAILURE,
+                        TradeQuoteType.SWAP,
                         TradeQuoteReason.INVALID_AMOUNT
                     )
                     val extra = response.error?.extra?.asJsonObject?.get("data")?.asJsonObject
@@ -155,6 +194,11 @@ class SwapViewModel
                     AnalyticsTracker.trackTradeQuote(
                         AnalyticsTracker.TradeQuoteResult.FAILURE,
                         type,
+                        reason
+                    )
+                    AnalyticsTracker.trackSpotQuote(
+                        AnalyticsTracker.TradeQuoteResult.FAILURE,
+                        TradeQuoteType.SWAP,
                         reason
                     )
                     if (response.errorCode == NO_AVAILABLE_QUOTE || response.errorCode == INVALID_SWAP) {
@@ -249,26 +293,34 @@ class SwapViewModel
 
     suspend fun getAddresses(walletId: String) = web3Repository.getAddresses(walletId)
 
-    fun getPendingOrderCountByWallet(walletId: String): Flow<Int> {
-        return walletDatabase.orderDao().getPendingOrderCountByWallet(walletId)
-    }
+    fun observePendingOrderCount(walletId: String, orderType: String): Flow<Int> =
+        walletDatabase.orderDao().observePendingOrderCount(walletId, orderType)
 
     suspend fun refreshPendingOrders(): Boolean = withContext(Dispatchers.IO) {
-        val orderDao = walletDatabase.orderDao()
-        val pending = orderDao.getPendingOrders()
-        if (pending.isEmpty()) return@withContext false
-        val ids = pending.map { it.orderId }
-        val resp = assetRepository.getLimitOrders(ids)
-        if (resp.isSuccess && resp.data != null) {
-            orderDao.insertListSuspend(resp.data!!)
+        try {
+            val orderDao = walletDatabase.orderDao()
+            val pending = orderDao.getPendingOrders()
+            if (pending.isEmpty()) return@withContext false
+            val ids = pending.map { it.orderId }
+            val resp = assetRepository.getLimitOrders(ids)
+            if (resp.isSuccess && resp.data != null) {
+                orderDao.insertListSuspend(resp.data!!)
+            }
+            return@withContext true
+        } catch (t: Throwable) {
+            Timber.w(t, "refreshPendingOrders failed")
         }
-        return@withContext true
+        return@withContext false
     }
 
     suspend fun refreshOrders(walletId: String) = withContext(Dispatchers.IO) {
-        val offsetKey = "order_offset_$walletId"
-        val offset = Web3PropertyHelper.findValueByKey(offsetKey, "")
-        refreshOrdersInternal(walletId, offset.ifEmpty { null }, offsetKey)
+        try {
+            val offsetKey = "order_offset_$walletId"
+            val offset = Web3PropertyHelper.findValueByKey(offsetKey, "")
+            refreshOrdersInternal(walletId, offset.ifEmpty { null }, offsetKey)
+        } catch (t: Throwable) {
+            Timber.w(t, "refreshOrders failed for walletId=%s", walletId)
+        }
     }
 
     private suspend fun refreshOrdersInternal(walletId: String, offset: String?, offsetKey: String, previousLastCreatedAt: String? = null) {

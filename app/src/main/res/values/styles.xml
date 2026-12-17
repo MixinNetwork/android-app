@@ -30,6 +30,7 @@
         <item name="text_checked">@color/textPrimary</item>
 
         <item name="icon_default">@color/colorIcon</item>
+        <item name="icon_more">@color/more_icon</item>
         <item name="icon_white">@color/colorIconWhite</item>
         <item name="icon_black">@color/colorIcon</item>
         <item name="icon_google_black">@color/colorIconGoogleBlack</item>
@@ -84,6 +85,7 @@
         <item name="icon_chain">@color/iconChain</item>
         <item name="bg_market_card">@drawable/bg_market_card</item>
         <item name="ic_logo">@drawable/ic_logo_mixin</item>
+        <item name="market_logo">@drawable/market_logo_light</item>
         <item name="badge_red">@color/badgeRed</item>
 
         <item name="icon_emergency_contact">@drawable/ic_emergency_contact</item>
@@ -152,6 +154,20 @@
         <item name="android:windowBackground">#33000000</item>
     </style>
 
+    <style name="AppTheme.MediaOverlay" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
     <style name="MixinAlertDialogTheme" parent="Theme.AppCompat.DayNight.Dialog.Alert">
         <item name="colorAccent">@color/colorDarkBlue</item>
         <item name="android:textColorPrimary">?attr/text_primary</item>
@@ -171,7 +187,10 @@
         <item name="android:background">@null</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowFullscreen">false</item>
     </style>
@@ -413,8 +432,13 @@
     </style>
 
     <style name="BottomItemTextAppearance" parent="@android:style/TextAppearance.Medium">
-        <item name="android:textSize">12sp</item>
+        <item name="android:textSize">10sp</item>
         <item name="android:textColor">?attr/text_primary</item>
+        <item name="android:textFontWeight" tools:ignore="NewApi">500</item>
+    </style>
+
+    <style name="BottomItemTextAppearance.Active">
+        <item name="android:textFontWeight" tools:ignore="NewApi">600</item>
     </style>
 
     <style name="AppTheme.DatePicker" parent="@style/ThemeOverlay.MaterialComponents.MaterialCalendar">

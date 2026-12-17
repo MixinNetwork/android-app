@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.common
 
 import android.annotation.SuppressLint
@@ -5,8 +7,10 @@ import android.app.Dialog
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup.MarginLayoutParams
+import android.view.WindowManager
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
@@ -69,6 +73,19 @@ class QrBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
 
     private val binding by viewBinding(FragmentQrBottomSheetBinding::inflate)
 
+    override fun onCreateDialog(savedInstanceState: Bundle?): BottomSheet {
+        return super.onCreateDialog(savedInstanceState).apply {
+            if (type == TYPE_MNEMONIC_QR) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    override fun onDestroyView() {
+        dialog?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onDestroyView()
+    }
+
     @SuppressLint("RestrictedApi")
     override fun setupDialog(
         dialog: Dialog,
@@ -130,7 +147,13 @@ class QrBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
 
         if (type == TYPE_MNEMONIC_QR) {
             binding.qr.doOnPreDraw {
-                val r = content.generateQRCode(binding.qr.measuredWidth, innerPadding = 48.dp)
+                val r = content.generateQRCode(
+                    qrSize = binding.qr.measuredWidth,
+                    padding = 16.dp,
+                    cornerRadius = 12.dp.toFloat(),
+                    innerRatio = 0.24f,
+                    maxInnerPadding = 72.dp,
+                )
                 binding.badgeView.layoutParams =
                     binding.badgeView.layoutParams.apply {
                         width = r.second
@@ -162,9 +185,12 @@ class QrBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
                                 }
 
                             val r = code.generateQRCode(
-                                binding.qr.measuredWidth,
-                                innerPadding = 48.dp,
+                                qrSize = binding.qr.measuredWidth,
+                                padding = 16.dp,
                                 foregroundColor = if (type == TYPE_MY_QR) Color.parseColor("#0A6DE1") else Color.BLACK,
+                                cornerRadius = 12.dp.toFloat(),
+                                innerRatio = 0.24f,
+                                maxInnerPadding = 72.dp,
                             )
                             e.onNext(r)
                         }.subscribeOn(Schedulers.io())

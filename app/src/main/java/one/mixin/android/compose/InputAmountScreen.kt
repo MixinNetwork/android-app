@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.IconButton
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Text
@@ -48,7 +48,6 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import one.mixin.android.Constants
 import one.mixin.android.Constants.ChainId
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
@@ -56,11 +55,12 @@ import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.extension.clickVibrate
 import one.mixin.android.extension.generateQRCode
 import one.mixin.android.extension.tickVibrate
+import one.mixin.android.pay.generateDepositUri
 import one.mixin.android.session.Session
 import one.mixin.android.ui.home.web3.components.ActionButton
 import one.mixin.android.util.getChainName
 import one.mixin.android.vo.safe.TokenItem
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import one.mixin.android.ui.wallet.WalletViewModel
 import kotlinx.coroutines.launch
 import one.mixin.android.ui.home.inscription.component.AutoSizeConstraint
@@ -352,227 +352,19 @@ fun InputAmountScreen(
     }
 }
 
-// Helper function to generate deposit URI based on token chain and address
-private fun generateDepositUri(
-    assetId: String?,
-    chainId: String?,
-    assetKey: String?,
-    address: String?,
-    amount: String,
-    precision: Int? = null
-): String? {
-    if (assetId.isNullOrEmpty() || amount == "0") return null
-    if (address == null) {
-        val code =
-            "${Constants.Scheme.HTTPS_PAY}/${Session.getAccountId()}?asset=${assetId}&amount=$amount"
-        return code
-    }
-
-    val cleanAmount = amount.replace(Regex("[^0-9.]"), "") // Remove symbol and spaces
-    if (cleanAmount.isEmpty() || cleanAmount.toDoubleOrNull() == 0.0) return null
-
-    return when (chainId) {
-        ChainId.BITCOIN_CHAIN_ID -> {
-            "bitcoin:$address?amount=$cleanAmount"
-        }
-
-        ChainId.ETHEREUM_CHAIN_ID -> {
-            if (assetId == ChainId.ETHEREUM_CHAIN_ID) {
-                // Native ETH transfer
-                "ethereum:$address?amount=$cleanAmount"
-            } else {
-                // ERC20 token transfer - use precision for accurate conversion with BigDecimal
-                val uint256Amount = try {
-                    val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: 18 // Default to 18 if precision not available
-                    val multiplier = BigDecimal.TEN.pow(decimals)
-                    tokenAmount.multiply(multiplier).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ethereum:${assetKey}@1/transfer?address=$address&amount=$cleanAmount&uint256=$uint256Amount"
-            }
-        }
-
-        ChainId.Arbitrum -> {
-            if (assetId == ChainId.Arbitrum) {
-                "ethereum:$address@42161?amount=$cleanAmount"
-            } else {
-                val uint256Amount = try {
-                    val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: 18
-                    val multiplier = BigDecimal.TEN.pow(decimals)
-                    tokenAmount.multiply(multiplier).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ethereum:${assetKey}@42161/transfer?address=$address&amount=$cleanAmount&uint256=$uint256Amount"
-            }
-        }
-
-        ChainId.Optimism -> {
-            if (assetId == ChainId.Optimism) {
-                "ethereum:$address@10?amount=$cleanAmount"
-            } else {
-                val uint256Amount = try {
-                    val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: 18
-                    val multiplier = BigDecimal.TEN.pow(decimals)
-                    tokenAmount.multiply(multiplier).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ethereum:${assetKey}@10/transfer?address=$address&amount=$cleanAmount&uint256=$uint256Amount"
-            }
-        }
-
-        ChainId.Base -> {
-            if (assetId == ChainId.Base) {
-                "ethereum:$address@8453?amount=$cleanAmount"
-            } else {
-                val uint256Amount = try {
-                    val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: 18
-                    val multiplier = BigDecimal.TEN.pow(decimals)
-                    tokenAmount.multiply(multiplier).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ethereum:${assetKey}@8453/transfer?address=$address&amount=$cleanAmount&uint256=$uint256Amount"
-            }
-        }
-
-        ChainId.Polygon -> {
-            if (assetId == ChainId.Polygon) {
-                "ethereum:$address@137?amount=$cleanAmount"
-            } else {
-                val uint256Amount = try {
-                    val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: 18
-                    val multiplier = BigDecimal.TEN.pow(decimals)
-                    tokenAmount.multiply(multiplier).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ethereum:${assetKey}@137/transfer?address=$address&amount=$cleanAmount&uint256=$uint256Amount"
-            }
-        }
-
-        ChainId.BinanceSmartChain -> {
-            if (assetId == ChainId.BinanceSmartChain) {
-                "ethereum:$address@56?amount=$cleanAmount"
-            } else {
-                val uint256Amount = try {
-                    val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: 18
-                    val multiplier = BigDecimal.TEN.pow(decimals)
-                    tokenAmount.multiply(multiplier).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ethereum:${assetKey}@56/transfer?address=$address&amount=$cleanAmount&uint256=$uint256Amount"
-            }
-        }
-
-        ChainId.Avalanche -> {
-            if (assetId == ChainId.Avalanche) {
-                val weiAmount = try {
-                    BigDecimal(cleanAmount).multiply(BigDecimal.TEN.pow(18)).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ethereum:$address@43114?value=$weiAmount"
-            } else {
-                val uint256Amount = try {
-                    val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: 18
-                    val multiplier = BigDecimal.TEN.pow(decimals)
-                    tokenAmount.multiply(multiplier).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ethereum:${assetKey}@43114/transfer?address=$address&amount=$cleanAmount&uint256=$uint256Amount"
-            }
-        }
-
-        ChainId.Litecoin -> {
-            "litecoin:$address?amount=$cleanAmount"
-        }
-
-        ChainId.Dogecoin -> {
-            "dogecoin:$address?amount=$cleanAmount"
-        }
-
-        ChainId.Dash -> {
-            "dash:$address?amount=$cleanAmount&IS=1"
-        }
-
-        ChainId.Monero -> {
-            "monero:$address?tx_amount=$cleanAmount"
-        }
-
-        ChainId.Solana -> {
-            if (assetKey.isNullOrBlank()) {
-                "solana:$address?amount=$cleanAmount"
-            } else {
-                "solana:$address?amount=$cleanAmount&spl-token=${assetKey}&token=${assetKey}"
-            }
-        }
-
-        ChainId.TON_CHAIN_ID -> {
-            if (assetId == ChainId.TON_CHAIN_ID) {
-                // Native TON transfer - convert from nanotons to TON (divide by 1e9)
-                val tonAmount = try {
-                    val nanoAmount = BigDecimal(cleanAmount)
-                    val divisor = BigDecimal("1000000000") // 1e9 without scientific notation
-                    nanoAmount.multiply(divisor).stripTrailingZeros().toPlainString()
-                } catch (_: Exception) {
-                    cleanAmount
-                }
-                "ton://transfer/$address?amount=$tonAmount"
-            } else {
-                // Jetton token transfer - use precision for accurate conversion
-                val jettonAmount = try {
-                    val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: when (assetId) {
-                        Constants.AssetId.USDT_ASSET_TON_ID -> 6
-                        else -> 9 // TON standard
-                    }
-                    val multiplier = BigDecimal.TEN.pow(decimals)
-                    tokenAmount.multiply(multiplier).toBigInteger().toString()
-                } catch (_: Exception) {
-                    cleanAmount
-
-                }
-                "ton://transfer/$address?jetton=$assetKey&amount=$jettonAmount"
-            }
-        }
-
-        else -> null
-    }
-}
-
 // Helper function to generate QR code bitmap from deposit URI
-@Composable
-private fun generateQrCodeBitmap(
-    assetId: String,
-    chainId: String,
-    assetKey: String?,
-    address: String?,
-    amount: String,
-    precision: Int? = null
-): Bitmap {
-    val depositUri = generateDepositUri(
-        assetId = assetId,
-        chainId = chainId,
-        assetKey = assetKey,
-        address = address,
-        amount = amount.split(" ").first(),
-        precision = precision
-    )
-    return depositUri?.generateQRCode(200.dip, 0, 32.dip)?.first
-        ?: // Generate a fallback QR code with the address if URI generation fails
-        (address ?: "").generateQRCode(200.dip, 0, 32.dip).first
+private fun String.generateInputAmountQrCode(isLightning: Boolean): Bitmap {
+    val qrSize = 200.dip
+    val qrPadding = 8.dip
+    val qrContent = if (isLightning) uppercase() else this
+    return qrContent.generateQRCode(
+        qrSize = qrSize,
+        padding = qrPadding,
+        innerPadding = 44.dip,
+        outputSize = qrSize,
+        cornerRadius = 6.dip.toFloat(),
+        minModulePx = 8,
+    ).first
 }
 
 @Composable
@@ -696,28 +488,29 @@ fun InputAmountPreviewScreen(
             }
             Spacer(modifier = Modifier.height(20.dp))
 
+            val isLightning = tokenChainId == ChainId.LIGHTNING_NETWORK_CHAIN_ID
+            val qrBitmap = remember(finalDepositUri, isLightning) {
+                finalDepositUri.takeIf { it.isNotEmpty() }?.generateInputAmountQrCode(isLightning)?.asImageBitmap()
+            }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.padding(bottom = 40.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(200.dp),
+                        .size(200.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White),
                     contentAlignment = Alignment.Center
                 ) {
-                    Image(
-                        bitmap = invoiceUri?.generateQRCode(200.dip, 0, 32.dip)?.first?.asImageBitmap() ?: generateQrCodeBitmap(
-                            assetId = tokenAssetId,
-                            chainId = tokenChainId,
-                            assetKey = tokenAssetKey,
-                            address = address,
-                            amount = primaryAmount,
-                            precision = tokenPrecision
-                        ).asImageBitmap(),
-                        contentDescription = "QR Code",
-                        modifier = Modifier
-                            .fillMaxSize()
-                    )
+                    qrBitmap?.let { bitmap ->
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = "QR Code",
+                            modifier = Modifier
+                                .fillMaxSize()
+                        )
+                    }
                 }
 
                 // Token icon in the center
@@ -815,8 +608,8 @@ fun InputAmountPreviewScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 50.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(28.dp)
+                .padding(vertical = 16.dp, horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally)
         ) {
             if (invoiceUri != null) {
                 ActionButton(
@@ -896,7 +689,17 @@ fun NumberKeyboard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(horizontal = 16.dp)
         ) {
-            itemsIndexed(keys) { index, key ->
+            itemsIndexed(
+                items = keys,
+                key = { _, key -> key },
+                contentType = { _, key ->
+                    when (key) {
+                        "<<" -> "delete"
+                        "" -> "spacer"
+                        else -> "digit"
+                    }
+                },
+            ) { _, key ->
                 when {
                     key == "<<" -> {
                         Box(

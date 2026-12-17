@@ -2,6 +2,7 @@ package one.mixin.android.ui.conversation.markdown
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -9,7 +10,10 @@ import android.os.Bundle
 import android.print.PrintPdfCallback
 import android.print.printPdf
 import android.view.View
+import androidx.activity.ComponentActivity
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.core.net.toFile
+import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.uber.autodispose.autoDispose
@@ -37,14 +41,17 @@ import one.mixin.android.ui.common.BaseActivity
 import one.mixin.android.ui.conversation.link.LinkBottomSheetDialogFragment
 import one.mixin.android.ui.forward.ForwardActivity
 import one.mixin.android.ui.web.WebActivity
+import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.markdown.DefaultEntry
 import one.mixin.android.util.markdown.MarkwonUtil
 import one.mixin.android.util.markdown.SimpleEntry
 import one.mixin.android.util.markdown.table.TableEntry
 import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.vo.ForwardAction
+import one.mixin.android.vo.ForwardCategory
 import one.mixin.android.vo.ForwardMessage
 import one.mixin.android.vo.ShareCategory
+import one.mixin.android.websocket.DataMessagePayload
 import one.mixin.android.widget.BottomSheet
 import one.mixin.android.widget.WebControlView
 import org.commonmark.ext.gfm.tables.TableBlock
@@ -54,12 +61,16 @@ import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.html.AttributesCustomizer
 import org.intellij.markdown.html.DUMMY_ATTRIBUTES_CUSTOMIZER
 import org.intellij.markdown.html.HtmlGenerator
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
+import java.io.IOException
 import java.nio.charset.Charset
 
 @AndroidEntryPoint
 class MarkdownActivity : BaseActivity() {
     private lateinit var binding: ActivityMarkdownBinding
+    private var markdown: String? = null
+    private var attachment: DataMessagePayload? = null
 
     @SuppressLint("NotifyDataSetChanged")
     public override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,7 +81,7 @@ class MarkdownActivity : BaseActivity() {
         binding.control.callback =
             object : WebControlView.Callback {
                 override fun onMoreClick() {
-                    showBottomSheet()
+                    if (markdown != null) showBottomSheet()
                 }
 
                 override fun onCloseClick() {
@@ -117,9 +128,48 @@ class MarkdownActivity : BaseActivity() {
                     WebActivity.show(this, link, intent.getStringExtra(CONVERSATION_ID))
                 },
             )
-        val markdown = intent.getStringExtra(CONTENT) ?: return
-        adapter.setMarkdown(markwon, markdown)
-        adapter.notifyDataSetChanged()
+        val fileUrl = intent.getStringExtra(FILE_URL)
+        if (fileUrl == null) {
+            val content = intent.getStringExtra(CONTENT) ?: return
+            markdown = content
+            adapter.setMarkdown(markwon, content)
+            adapter.notifyDataSetChanged()
+            return
+        }
+        lifecycleScope.launch {
+            val fileName = requireNotNull(intent.getStringExtra(FILE_NAME))
+            val loaded = withContext(Dispatchers.IO) {
+                try {
+                    // Leave heap for UTF-16 text, the CommonMark tree and rendered spans.
+                    val inputBudget = Runtime.getRuntime().run { (maxMemory() - totalMemory() + freeMemory()) / 8 }
+                    val uri = fileUrl.toUri()
+                    if (uri.scheme == ContentResolver.SCHEME_FILE && uri.toFile().length() > inputBudget) return@withContext null
+                    contentResolver.openInputStream(uri)?.source()?.buffer()?.use { source ->
+                        if (source.request(inputBudget + 1)) return@use null
+                        val file = DataMessagePayload(fileUrl, fileName, "text/markdown", source.buffer.size)
+                        val content = source.readUtf8()
+                        val document = withContext(Dispatchers.Default) { markwon.parse(content) }
+                        Triple(content, file, document)
+                    }
+                } catch (_: IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: OutOfMemoryError) {
+                    null
+                }
+            }
+            if (loaded == null) {
+                toast(R.string.File_error)
+                finish()
+                return@launch
+            }
+            val (content, file, document) = loaded
+            attachment = file
+            markdown = content
+            adapter.setParsedMarkdown(markwon, document)
+            adapter.notifyDataSetChanged()
+        }
     }
 
     @SuppressLint("AutoDispose", "CheckResult")
@@ -135,12 +185,10 @@ class MarkdownActivity : BaseActivity() {
         builder.setCustomView(view)
         val bottomSheet = builder.create()
         viewBinding.forward.setOnClickListener {
-            val markdown = intent.getStringExtra(CONTENT) ?: return@setOnClickListener
-            ForwardActivity.show(
-                this,
-                arrayListOf(ForwardMessage(ShareCategory.Post, markdown)),
-                ForwardAction.App.Resultless(),
-            )
+            val message = attachment?.let {
+                ForwardMessage(ForwardCategory.Data, GsonHelper.customGson.toJson(it))
+            } ?: ForwardMessage(ShareCategory.Post, markdown ?: return@setOnClickListener)
+            ForwardActivity.show(this, arrayListOf(message), ForwardAction.App.Resultless())
             bottomSheet.dismiss()
         }
         viewBinding.pdf.setOnClickListener {
@@ -197,7 +245,7 @@ class MarkdownActivity : BaseActivity() {
 
     private fun savePost(dismissAction: () -> Unit) {
         lifecycleScope.launch {
-            val markdown = intent.getStringExtra(CONTENT) ?: return@launch
+            val markdown = markdown ?: return@launch
             try {
                 withContext(Dispatchers.IO) {
                     val path = getOtherPath()
@@ -219,7 +267,7 @@ class MarkdownActivity : BaseActivity() {
     @Suppress("BlockingMethodInNonBlockingContext")
     private fun savePdf(dismissAction: () -> Unit) =
         lifecycleScope.launch {
-            val src = intent.getStringExtra(CONTENT) ?: return@launch
+            val src = markdown ?: return@launch
 
             val dialog =
                 indeterminateProgressDialog(message = R.string.Please_wait_a_bit).apply {
@@ -236,7 +284,7 @@ class MarkdownActivity : BaseActivity() {
                 this@MarkdownActivity.getOtherPath()
                     .createPdfTemp()
             val flavour = GFMFlavourDescriptor()
-            val parsedTree = MarkdownParser(flavour).buildMarkdownTreeFromString(src)
+            val parsedTree = MarkdownParser(flavour, cancellationToken = CancellationToken.NonCancellable).buildMarkdownTreeFromString(src as CharSequence)
             val body =
                 HtmlGenerator(src, parsedTree, flavour, true)
                     .generateHtml(HtmlTagRenderer(DUMMY_ATTRIBUTES_CUSTOMIZER, true))
@@ -314,6 +362,40 @@ class MarkdownActivity : BaseActivity() {
     companion object {
         private const val CONTENT = "content"
         private const val CONVERSATION_ID = "conversation_id"
+        private const val FILE_URL = "file_url"
+        private const val FILE_NAME = "file_name"
+
+        fun showFileIfMarkdown(
+            context: ComponentActivity,
+            name: String?,
+            conversationId: String,
+            absolutePath: () -> String?,
+        ): Boolean {
+            if (name?.endsWith(".md", ignoreCase = true) != true) return false
+            context.lifecycleScope.launch {
+                val fileUrl = withContext(Dispatchers.IO) {
+                    try {
+                        absolutePath()
+                    } catch (_: NoSuchElementException) {
+                        null
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                }
+                if (fileUrl == null) {
+                    toast(R.string.File_does_not_exist)
+                    return@launch
+                }
+                context.startActivity(
+                    Intent(context, MarkdownActivity::class.java).apply {
+                        putExtra(FILE_URL, fileUrl)
+                        putExtra(FILE_NAME, name)
+                        putExtra(CONVERSATION_ID, conversationId)
+                    },
+                )
+            }
+            return true
+        }
 
         fun show(
             context: Context,

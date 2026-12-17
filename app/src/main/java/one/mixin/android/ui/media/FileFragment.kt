@@ -4,9 +4,13 @@ import android.os.Bundle
 import android.view.View
 import android.widget.ViewAnimator
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.lifecycleScope
+import androidx.paging.LoadState
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.timehop.stickyheadersrecyclerview.StickyRecyclerHeadersDecoration
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.databinding.LayoutRecyclerViewBinding
@@ -15,8 +19,10 @@ import one.mixin.android.extension.toast
 import one.mixin.android.extension.withArgs
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.conversation.markdown.MarkdownActivity
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.MediaStatus
+import one.mixin.android.vo.absolutePath
 
 @AndroidEntryPoint
 class FileFragment : BaseFragment(R.layout.layout_recycler_view) {
@@ -49,7 +55,12 @@ class FileFragment : BaseFragment(R.layout.layout_recycler_view) {
                     viewModel.cancel(messageItem.messageId, messageItem.conversationId)
                 }
                 MediaStatus.EXPIRED.name -> {}
-                else -> requireContext().openMedia(messageItem)
+                else -> {
+                    val handled = MarkdownActivity.showFileIfMarkdown(requireActivity(), messageItem.mediaName, conversationId) {
+                        messageItem.absolutePath()
+                    }
+                    if (!handled) requireContext().openMedia(messageItem)
+                }
             }
         }, { messageId ->
             onLongClickListener?.invoke(messageId)
@@ -69,15 +80,17 @@ class FileFragment : BaseFragment(R.layout.layout_recycler_view) {
         binding.recyclerView.layoutManager = LinearLayoutManager(requireContext())
         binding.recyclerView.addItemDecoration(StickyRecyclerHeadersDecoration(adapter))
         binding.recyclerView.adapter = adapter
+        viewLifecycleOwner.lifecycleScope.launch {
+            adapter.loadStateFlow.collectLatest { loadStates ->
+                if (loadStates.refresh is LoadState.NotLoading) {
+                    (view as ViewAnimator).displayedChild = if (adapter.itemCount <= 0) 1 else 0
+                }
+            }
+        }
         viewModel.getFileMessages(conversationId).observe(
             viewLifecycleOwner,
         ) {
-            if (it.size <= 0) {
-                (view as ViewAnimator).displayedChild = 1
-            } else {
-                (view as ViewAnimator).displayedChild = 0
-            }
-            adapter.submitList(it)
+            adapter.submitData(viewLifecycleOwner.lifecycle, it)
         }
     }
 }

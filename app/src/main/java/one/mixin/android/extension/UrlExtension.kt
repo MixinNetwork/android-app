@@ -13,13 +13,17 @@ import android.provider.Settings
 import android.webkit.WebView
 import androidx.fragment.app.FragmentManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import one.mixin.android.BuildConfig
 import one.mixin.android.Constants
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.crypto.Base64
 import one.mixin.android.db.MixinDatabase
+import one.mixin.android.db.PerpsDatabase
+import one.mixin.android.db.TokenDao
 import one.mixin.android.job.RefreshExternalSchemeJob.Companion.PREF_EXTERNAL_SCHEMES
 import one.mixin.android.pay.externalTransferAssetIdMap
 import one.mixin.android.session.Session
@@ -30,10 +34,18 @@ import one.mixin.android.ui.conversation.ConversationActivity
 import one.mixin.android.ui.conversation.link.LinkBottomSheetDialogFragment
 import one.mixin.android.ui.device.ConfirmBottomFragment
 import one.mixin.android.ui.forward.ForwardActivity
+import one.mixin.android.ui.home.web3.trade.SwapActivity
+import one.mixin.android.ui.home.web3.trade.TRADE_INPUT_MAX_DECIMAL_PLACES
+import one.mixin.android.ui.home.web3.trade.TradeFragment.Companion.PREF_TRADE_SELECTED_TAB_PREFIX
+import one.mixin.android.ui.home.web3.trade.TradeFragment.Companion.TAB_PERPETUAL
+import one.mixin.android.ui.home.web3.trade.perps.PerpsActivity
 import one.mixin.android.ui.setting.SettingActivity
 import one.mixin.android.ui.setting.member.MixinMemberUpgradeBottomSheetDialogFragment
 import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.ui.web.WebActivity
+import one.mixin.android.util.analytics.AnalyticsTracker
+import one.mixin.android.util.analytics.AnalyticsTracker.TradeSource
+import one.mixin.android.util.analytics.AnalyticsTracker.TradeWallet
 import one.mixin.android.vo.App
 import one.mixin.android.vo.AppCardData
 import one.mixin.android.vo.ForwardAction
@@ -45,6 +57,10 @@ import one.mixin.android.vo.getShareCategory
 import one.mixin.android.web3.js.Web3Signer
 import one.mixin.android.widget.gallery.MimeType
 import timber.log.Timber
+import java.math.BigDecimal
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 
 fun String.openAsUrlOrWeb(
     context: Context,
@@ -87,6 +103,7 @@ fun String.isMixinUrl(): Boolean {
         startsWith(Constants.Scheme.CONVERSATIONS, true) ||
         startsWith(Constants.Scheme.TIP, true) ||
         startsWith(Constants.Scheme.BUY, true) ||
+        startsWith(Constants.Scheme.MIXIN_BUY, true) ||
         startsWith(Constants.Scheme.MIXIN_PAY, true) ||
         startsWith(Constants.Scheme.HTTPS_SEND, true) ||
         startsWith(Constants.Scheme.HTTPS_MULTISIGS, true) ||
@@ -101,6 +118,7 @@ fun String.isMixinUrl(): Boolean {
         startsWith(Constants.Scheme.HTTPS_SWAP, true) ||
         startsWith(Constants.Scheme.MIXIN_SWAP, true) ||
         startsWith(Constants.Scheme.HTTPS_TRADE, true) ||
+        startsWith(Constants.Scheme.HTTPS_BUY, true) ||
         startsWith(Constants.Scheme.MIXIN_TRADE, true) ||
         startsWith(Constants.Scheme.DEBUG, true)
     ) {
@@ -122,7 +140,7 @@ fun String.isMixinUrl(): Boolean {
         } else if (startsWith(Constants.Scheme.HTTPS_TRANSFER, true)) {
             segments.size >= 2 && segments[1].isUUID()
         } else {
-            startsWith(Constants.Scheme.HTTPS_ADDRESS, true) || startsWith(Constants.Scheme.HTTPS_INSCRIPTION, true) || startsWith(Constants.Scheme.MIXIN_MARKET, true) || startsWith(Constants.Scheme.HTTPS_MARKET, true) || startsWith(Constants.Scheme.MIXIN_REFERRALS, true) || startsWith(Constants.Scheme.HTTPS_REFERRALS, true)
+            startsWith(Constants.Scheme.HTTPS_ADDRESS, true) || startsWith(Constants.Scheme.HTTPS_INSCRIPTION, true) || startsWith(Constants.Scheme.MIXIN_MARKET, true) || startsWith(Constants.Scheme.HTTPS_MARKET, true) || startsWith(Constants.Scheme.HTTPS_BUY, true) || startsWith(Constants.Scheme.MIXIN_BUY, true) || startsWith(Constants.Scheme.MIXIN_REFERRALS, true) || startsWith(Constants.Scheme.HTTPS_REFERRALS, true)
         }
     }
 }
@@ -189,6 +207,8 @@ BTC Address: ${Web3Signer.btcAddress}
         ConfirmBottomFragment.show(MixinApplication.appContext, supportFragmentManager, this)
     } else if (isUserScheme() || isAppScheme()) {
         checkUserOrApp(context, supportFragmentManager, scope)
+    } else if (isTradeScheme()) {
+        checkTradeUrl(context, supportFragmentManager, scope)
     } else if (isMembershipScheme()) {
         MixinMemberUpgradeBottomSheetDialogFragment.newInstance(Session.getAccount()?.membership?.plan).showNow(supportFragmentManager,
             MixinMemberUpgradeBottomSheetDialogFragment.TAG)
@@ -244,34 +264,58 @@ fun String.checkUserOrApp(
         return
     }
 
-    val db = MixinDatabase.getDatabase(ctx)
+    val identityNumber = Session.getAccount()?.identityNumber
+    if (identityNumber.isNullOrBlank()) {
+        val bottomSheet = LinkBottomSheetDialogFragment.newInstance(uri.toString())
+        bottomSheet.showNow(supportFragmentManager, LinkBottomSheetDialogFragment.TAG)
+        return
+    }
+    val db = MixinDatabase.getDatabase(ctx, identityNumber)
     val userDao = db.userDao()
     val appDao = db.appDao()
     scope.launch {
+        val isOpenApp = uri.shouldOpenAppHome()
+        if (isOpenApp) {
+            val localApp = appDao.findAppById(userId)
+            if (localApp != null) {
+                openSchemeApp(context, uri, localApp)
+                return@launch
+            }
+        }
         val user = userDao.suspendFindUserById(userId)
         if (user == null) {
             val bottomSheet = LinkBottomSheetDialogFragment.newInstance(uri.toString())
             bottomSheet.showNow(supportFragmentManager, LinkBottomSheetDialogFragment.TAG)
         } else {
-            val isOpenApp = isAppScheme && uri.getQueryParameter("action") == "open"
             if (isOpenApp && user.appId != null) {
                 val app = appDao.findAppById(user.appId!!)
                 if (app != null) {
-                    val url =
-                        try {
-                            app.homeUri.appendQueryParamsFromOtherUri(uri)
-                        } catch (e: Exception) {
-                            app.homeUri
-                        }
-                    WebActivity.show(context, url, null, app)
-                    if (context is UrlInterpreterActivity) {
-                        context.finish()
-                    }
+                    openSchemeApp(context, uri, app)
                     return@launch
                 }
             }
-            showUserBottom(supportFragmentManager, user)
+            showUserBottom(supportFragmentManager, user, botEntrySource = AnalyticsTracker.BotSource.SCHEME)
         }
+    }
+}
+
+internal fun Uri.shouldOpenAppHome(): Boolean =
+    toString().isAppScheme() && (getQueryParameter("action") == "open" || !getQueryParameter("page").isNullOrBlank())
+
+internal fun App.homeUriWithSchemeParameters(uri: Uri): String =
+    runCatching {
+        homeUri.appendQueryParamsFromOtherUri(uri)
+    }.getOrDefault(homeUri)
+
+private fun openSchemeApp(
+    context: Context,
+    uri: Uri,
+    app: App,
+) {
+    AnalyticsTracker.trackOpenBotHomePage(AnalyticsTracker.BotSource.SCHEME, app.appNumber)
+    WebActivity.show(context, app.homeUriWithSchemeParameters(uri), null, app)
+    if (context is UrlInterpreterActivity) {
+        context.finish()
     }
 }
 
@@ -284,7 +328,11 @@ fun String.checkConversation(
     val segments = uri.pathSegments
     if (segments.isEmpty()) return
     scope.launch {
-        val db = MixinDatabase.getDatabase(context)
+        val identityNumber = Session.getAccount()?.identityNumber ?: run {
+            elseAction.invoke()
+            return@launch
+        }
+        val db = MixinDatabase.getDatabase(context, identityNumber)
         val conversationDao = db.conversationDao()
         val conversationId = segments[0]
         if (!conversationId.isNullOrBlank() && conversationId.isUUID()) { // Judge in advance before displaying the interface
@@ -327,6 +375,271 @@ private fun String.isAppScheme() =
     startsWith(Constants.Scheme.APPS, true) ||
         startsWith(Constants.Scheme.HTTPS_APPS, true)
 
+fun String.isTradeScheme() =
+    startsWith(Constants.Scheme.HTTPS_SWAP, true) ||
+        startsWith(Constants.Scheme.MIXIN_SWAP, true) ||
+        startsWith(Constants.Scheme.HTTPS_TRADE, true) ||
+        startsWith(Constants.Scheme.MIXIN_TRADE, true)
+
+fun String.checkTradeUrl(
+    context: Context,
+    supportFragmentManager: FragmentManager,
+    scope: CoroutineScope,
+    from: Int = LinkBottomSheetDialogFragment.FROM_INTERNAL,
+) {
+    scope.launch {
+        if (openLocalMixinTradeAction(context)) return@launch
+
+        LinkBottomSheetDialogFragment.newInstance(this@checkTradeUrl, from)
+            .showNow(supportFragmentManager, LinkBottomSheetDialogFragment.TAG)
+    }
+}
+
+internal data class PerpsTradeAction(
+    val marketId: String?,
+    val leaderPositionId: String?,
+    val openPosition: PerpsOpenPositionAction? = null,
+    val addMargin: PerpsAddMarginAction? = null,
+)
+
+internal data class PerpsAddMarginAction(val margin: String?)
+
+internal data class PerpsOpenPositionAction(
+    val isLong: Boolean?,
+    val leverage: Int?,
+    val margin: String?,
+    val orderId: String? = null,
+)
+
+internal data class SpotTradeAction(
+    val input: String?,
+    val output: String?,
+    val amount: String?,
+    val referral: String?,
+    val openLimit: Boolean,
+)
+
+internal fun String.toPerpsTradeAction(): PerpsTradeAction? {
+    if (!startsWith(Constants.Scheme.HTTPS_TRADE, true) && !startsWith(Constants.Scheme.MIXIN_TRADE, true)) {
+        return null
+    }
+
+    val query = runCatching { URI(this).rawQuery }.getOrNull() ?: return null
+    val type = query.queryParameter("type") ?: return null
+    if (!type.equals("perps", true) && !type.equals("perpetual", true)) {
+        return null
+    }
+
+    val hasLeaderPositionId = query.hasQueryParameter("leader_position")
+    val leaderPositionId = query.queryParameter("leader_position")
+    if (hasLeaderPositionId && (leaderPositionId == null || !leaderPositionId.isUUID())) return null
+    val isAddMarginAction = query.queryParameter("action").equals("add_margin", true)
+    val marketId = query.queryParameter("market")?.takeIf(String::isNotBlank)
+        ?: return if (!hasLeaderPositionId && !isAddMarginAction) PerpsTradeAction(null, null) else null
+    if (!marketId.isUUID()) return null
+
+    if (isAddMarginAction) {
+        val margin = query.queryParameter("margin")?.toPerpsMarginOrNull()
+        if (query.hasQueryParameter("margin") && margin == null) return null
+        return PerpsTradeAction(marketId, leaderPositionId, addMargin = PerpsAddMarginAction(margin))
+    }
+
+    val isOpenAction = query.queryParameter("action").equals("open", true)
+    val openPosition = if (isOpenAction) {
+        val hasSide = query.hasQueryParameter("side")
+        val isLong = when {
+            !hasSide -> null
+            query.queryParameter("side").equals("long", true) -> true
+            query.queryParameter("side").equals("short", true) -> false
+            else -> return null
+        }
+        val hasLeverage = query.hasQueryParameter("leverage")
+        val leverage = query.queryParameter("leverage")?.toIntOrNull()?.takeIf { value -> value > 0 }
+        if (hasLeverage && leverage == null) return null
+
+        val hasMargin = query.hasQueryParameter("margin")
+        val margin = query.queryParameter("margin")?.toPerpsMarginOrNull()
+        if (hasMargin && margin == null) return null
+
+        val hasOrderId = query.hasQueryParameter("order_id")
+        val orderId = query.queryParameter("order_id")
+        if (hasOrderId && (orderId == null || !orderId.isUUID())) return null
+
+        PerpsOpenPositionAction(
+            isLong = isLong,
+            leverage = leverage,
+            margin = margin,
+            orderId = orderId,
+        )
+    } else {
+        null
+    }
+    return PerpsTradeAction(marketId, leaderPositionId, openPosition)
+}
+
+internal fun String.toSpotTradeAction(): SpotTradeAction? {
+    val isSwap = startsWith(Constants.Scheme.HTTPS_SWAP, true) || startsWith(Constants.Scheme.MIXIN_SWAP, true)
+    val isTrade = startsWith(Constants.Scheme.HTTPS_TRADE, true) || startsWith(Constants.Scheme.MIXIN_TRADE, true)
+    if (!isSwap && !isTrade) {
+        return null
+    }
+
+    val query = runCatching { URI(this).rawQuery }.getOrElse { return null }
+    val type = query?.queryParameter("type")
+    if (type.equals("perps", true) || type.equals("perpetual", true)) {
+        return null
+    }
+
+    val input = query?.queryParameter("input")?.takeIf(String::isNotBlank)
+    val output = query?.queryParameter("output")?.takeIf(String::isNotBlank)
+    if (input != null && !input.isUUID()) return null
+    if (output != null && !output.isUUID()) return null
+
+    return SpotTradeAction(
+        input = input,
+        output = output,
+        amount = query?.queryParameter("amount"),
+        referral = query?.queryParameter("referral"),
+        openLimit = type.equals("limit", true),
+    )
+}
+
+internal suspend fun String.openLocalMixinTradeAction(context: Context): Boolean {
+    val perpsTradeAction = toPerpsTradeAction()
+    if (perpsTradeAction != null) {
+        return openLocalPerpsTradeAction(context, perpsTradeAction)
+    }
+
+    val spotTradeAction = toSpotTradeAction() ?: return false
+    if (!hasLocalSpotTradeData(context, spotTradeAction)) return false
+
+    val source = tradeSource(context)
+    AnalyticsTracker.trackTradeStart(TradeWallet.MAIN, source)
+    context.defaultSharedPreferences.putInt(
+        "$PREF_TRADE_SELECTED_TAB_PREFIX${Session.getAccountId() ?: ""}",
+        if (spotTradeAction.openLimit) 1 else 0,
+    )
+    SwapActivity.show(
+        context,
+        spotTradeAction.input,
+        spotTradeAction.output,
+        spotTradeAction.amount,
+        spotTradeAction.referral,
+        entrySource = source,
+        entryType = if (spotTradeAction.openLimit) {
+            AnalyticsTracker.SpotTradeType.ADVANCED
+        } else {
+            AnalyticsTracker.SpotTradeType.SIMPLE
+        },
+    )
+    closeSourceWebActivityIfNeeded(context)
+    return true
+}
+
+private suspend fun openLocalPerpsTradeAction(
+    context: Context,
+    action: PerpsTradeAction,
+): Boolean {
+    if (action.openPosition != null || action.addMargin != null) return false
+
+    val marketId = action.marketId
+    if (marketId == null) {
+        context.defaultSharedPreferences.putInt(
+            "$PREF_TRADE_SELECTED_TAB_PREFIX${Session.getAccountId() ?: ""}",
+            TAB_PERPETUAL,
+        )
+        SwapActivity.show(
+            context,
+            entrySource = tradeSource(context),
+            entryType = AnalyticsTracker.SpotTradeType.PERPETUAL,
+        )
+        closeSourceWebActivityIfNeeded(context)
+        return true
+    }
+
+    val market = withContext(Dispatchers.IO) {
+        val identityNumber = Session.getAccount()?.identityNumber ?: return@withContext null
+        PerpsDatabase.getDatabase(context, identityNumber).perpsMarketDao().getMarket(marketId)
+    } ?: return false
+
+    PerpsActivity.showDetail(
+        context,
+        market.marketId,
+        market.displaySymbol,
+        market.displaySymbol,
+        market.tokenSymbol,
+        tradeSource(context),
+        leaderPositionId = action.leaderPositionId,
+    )
+    closeSourceWebActivityIfNeeded(context)
+    return true
+}
+
+private suspend fun hasLocalSpotTradeData(
+    context: Context,
+    action: SpotTradeAction,
+): Boolean {
+    val assetIds = listOfNotNull(action.input, action.output)
+    if (assetIds.isEmpty()) return true
+
+    return withContext(Dispatchers.IO) {
+        val identityNumber = Session.getAccount()?.identityNumber ?: return@withContext false
+        val tokenDao = MixinDatabase.getDatabase(context, identityNumber).tokenDao()
+        assetIds.all { assetId -> hasLocalTokenData(tokenDao, assetId) }
+    }
+}
+
+private suspend fun hasLocalTokenData(
+    tokenDao: TokenDao,
+    assetId: String,
+): Boolean {
+    val token = tokenDao.findAssetItemById(assetId) ?: return false
+    return token.assetId == token.chainId || tokenDao.findAssetItemById(token.chainId) != null
+}
+
+private fun tradeSource(context: Context) =
+    if (context is ConversationActivity) TradeSource.APP_CARD else TradeSource.SCHEMA
+
+private fun closeSourceWebActivityIfNeeded(context: Context) {
+    (context as? WebActivity)?.finish()
+}
+
+private fun String.queryParameter(name: String): String? =
+    split("&")
+        .asSequence()
+        .mapNotNull { parameter ->
+            val parts = parameter.split("=", limit = 2)
+            val key = parts.getOrNull(0)?.urlDecode()
+            val value = parts.getOrNull(1)?.urlDecode()
+            if (key == name) value else null
+        }
+        .firstOrNull()
+
+private fun String.hasQueryParameter(name: String): Boolean =
+    split("&").any { parameter ->
+        parameter.substringBefore("=").urlDecode() == name
+    }
+
+private fun String.urlDecode(): String? =
+    runCatching { URLDecoder.decode(this, StandardCharsets.UTF_8.name()) }.getOrNull()
+
+private fun String.toPerpsMarginOrNull(): String? {
+    if (isEmpty() || length > 64) return null
+    var hasDigit = false
+    var hasDecimalPoint = false
+    for (character in this) {
+        when {
+            character.isDigit() -> hasDigit = true
+            character == '.' && !hasDecimalPoint -> hasDecimalPoint = true
+            else -> return null
+        }
+    }
+    if (!hasDigit) return null
+    val amount = toBigDecimalOrNull()?.stripTrailingZeros() ?: return null
+    if (amount <= BigDecimal.ZERO || amount.scale() > TRADE_INPUT_MAX_DECIMAL_PLACES) return null
+    return amount.toPlainString()
+}
+
 private fun getUserOrAppNotFoundTip(isApp: Boolean) =
     if (isApp) R.string.Bot_not_found else R.string.User_not_found
 
@@ -356,7 +669,8 @@ fun Uri.handleSchemeSend(
     if (text != null) {
         if (userId != null) {
             scope.launch {
-                val db = MixinDatabase.getDatabase(context)
+                val identityNumber = Session.getAccount()?.identityNumber ?: return@launch
+                val db = MixinDatabase.getDatabase(context, identityNumber)
                 val userDao = db.userDao()
                 val user = userDao.suspendFindUserById(userId)
                 if (user == null) {
@@ -389,7 +703,8 @@ fun Uri.handleSchemeSend(
         if (shareCategory != null && data != null) {
             if (userId != null) {
                 scope.launch {
-                    val db = MixinDatabase.getDatabase(context)
+                    val identityNumber = Session.getAccount()?.identityNumber ?: return@launch
+                    val db = MixinDatabase.getDatabase(context, identityNumber)
                     val userDao = db.userDao()
                     val user = userDao.suspendFindUserById(userId)
                     if (user == null) {

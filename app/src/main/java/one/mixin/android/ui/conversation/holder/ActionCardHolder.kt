@@ -11,13 +11,17 @@ import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadRoundImage
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
+import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.util.GsonHelper
+import one.mixin.android.util.mention.MentionRenderCache
+import one.mixin.android.util.mention.rendMentionContent
 import one.mixin.android.vo.AppCardData
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
 
 class ActionCardHolder(val binding: ItemChatActionCardBinding) :
-    BaseViewHolder(binding.root) {
+    BaseViewHolder(binding.root),
+    Terminable {
         private val radius by lazy {
             4.dp
         }
@@ -70,9 +74,13 @@ class ActionCardHolder(val binding: ItemChatActionCardBinding) :
             }
             val actionCard =
                 GsonHelper.customGson.fromJson(messageItem.content, AppCardData::class.java)
+            val mentionUserMap =
+                messageItem.mentions
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { MentionRenderCache.singleton.getMentionRenderContext(it)?.userMap }
             binding.chatIcon.loadRoundImage(actionCard.iconUrl, radius, R.drawable.holder_bot)
             binding.chatTitle.text = actionCard.title
-            binding.chatDescription.text = actionCard.description
+            binding.chatDescription.text = rendMentionContent(actionCard.description, mentionUserMap)
             binding.chatLayout.setOnClickListener {
                 if (hasSelect) {
                     onItemListener.onSelect(!isSelect, messageItem, absoluteAdapterPosition)

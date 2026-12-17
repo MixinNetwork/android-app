@@ -14,7 +14,6 @@ import one.mixin.android.api.ResponseError
 import one.mixin.android.crypto.PinCipher
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.putLong
-import one.mixin.android.extension.toast
 import one.mixin.android.extension.updatePinCheck
 import one.mixin.android.tip.exception.TipCounterNotSyncedException
 import one.mixin.android.tip.exception.TipNetworkException
@@ -30,6 +29,8 @@ import one.mixin.android.widget.RoundTitleView
 import javax.inject.Inject
 
 abstract class BiometricBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
     private var biometricDialog: BiometricDialog? = null
 
     @Inject
@@ -162,9 +163,6 @@ abstract class BiometricBottomSheetDialogFragment : MixinBottomSheetDialogFragme
 
                 if (doWhenInvokeNetworkSuccess(response, pin)) {
                     dismiss()
-                    if (skip.not()) {
-                        toast(R.string.Successful)
-                    }
                 }
             } else {
                 handleWithErrorCodeAndDesc(pin, requireNotNull(response.error))
@@ -262,8 +260,6 @@ abstract class BiometricBottomSheetDialogFragment : MixinBottomSheetDialogFragme
     fun setCallback(cb: Callback) {
         callback = cb
     }
-
-    protected var skip = false
 
     // Keeping these callback methods can only be called at most once.
     open class Callback {

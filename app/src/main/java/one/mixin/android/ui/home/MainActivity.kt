@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.home
 
 import android.Manifest
@@ -7,26 +9,49 @@ import android.app.ActivityManager
 import android.app.Dialog
 import android.app.NotificationManager
 import android.content.Context
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.IntentSender
-import android.graphics.Color
+import android.content.res.Configuration
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.os.PowerManager
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.getSystemService
+import androidx.core.view.isVisible
+import androidx.core.view.marginBottom
+import androidx.core.view.updatePadding
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import androidx.room.util.readVersion
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.window.WindowSdkExtensions
+import androidx.window.embedding.ActivityEmbeddingController
+import androidx.window.embedding.ActivityStack
+import androidx.window.embedding.SplitController
+import one.mixin.android.db.readVersion
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.appsflyer.AppsFlyerLib
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
@@ -35,17 +60,18 @@ import com.google.android.play.core.install.InstallStateUpdatedListener
 import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
-import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import io.reactivex.Maybe
 import io.reactivex.android.schedulers.AndroidSchedulers
 import io.reactivex.schedulers.Schedulers
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import one.mixin.android.BuildConfig
 import one.mixin.android.Constants
 import one.mixin.android.Constants.APP_VERSION
@@ -59,23 +85,27 @@ import one.mixin.android.Constants.Account.PREF_LOGIN_VERIFY
 import one.mixin.android.Constants.Account.PREF_SYNC_CIRCLE
 import one.mixin.android.Constants.DEVICE_ID
 import one.mixin.android.Constants.DataBase.CURRENT_VERSION
-import one.mixin.android.Constants.DataBase.DB_NAME
 import one.mixin.android.Constants.DataBase.MINI_VERSION
 import one.mixin.android.Constants.INTERVAL_24_HOURS
 import one.mixin.android.Constants.INTERVAL_7_DAYS
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.RxBus
+import one.mixin.android.api.MixinResponse
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.api.request.SessionRequest
 import one.mixin.android.api.service.ConversationService
 import one.mixin.android.api.service.UserService
+import one.mixin.android.crypto.CryptoWalletHelper
+import one.mixin.android.crypto.CryptoWalletHelper.MissingUtxoAddress
 import one.mixin.android.crypto.PrivacyPreference.getIsLoaded
 import one.mixin.android.crypto.PrivacyPreference.getIsSyncSession
+import one.mixin.android.crypto.hasPendingImportMnemonic
 import one.mixin.android.databinding.ActivityMainBinding
 import one.mixin.android.db.ConversationDao
+import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.ParticipantDao
 import one.mixin.android.db.UserDao
-import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.property.PropertyHelper
 import one.mixin.android.event.BadgeEvent
 import one.mixin.android.event.TipEvent
@@ -88,8 +118,11 @@ import one.mixin.android.extension.getStringDeviceId
 import one.mixin.android.extension.inTransaction
 import one.mixin.android.extension.indeterminateProgressDialog
 import one.mixin.android.extension.isExternalTransferUrl
+import one.mixin.android.extension.isGlassBottomNavigationEnabled
 import one.mixin.android.extension.isLightningUrl
+import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.isPlayStoreInstalled
+import one.mixin.android.extension.isSharedDeviceId
 import one.mixin.android.extension.openExternalUrl
 import one.mixin.android.extension.openMarket
 import one.mixin.android.extension.putBoolean
@@ -97,10 +130,12 @@ import one.mixin.android.extension.putInt
 import one.mixin.android.extension.putLong
 import one.mixin.android.extension.putString
 import one.mixin.android.extension.remove
+import one.mixin.android.extension.supportsS
 import one.mixin.android.extension.toast
 import one.mixin.android.job.AttachmentMigrationJob
 import one.mixin.android.job.BackupJob
 import one.mixin.android.job.CleanCacheJob
+import one.mixin.android.job.CleanupMarketJob
 import one.mixin.android.job.CleanupQuoteContentJob
 import one.mixin.android.job.CleanupThumbJob
 import one.mixin.android.job.InscriptionCollectionMigrationJob
@@ -122,6 +157,7 @@ import one.mixin.android.job.RestoreTransactionJob
 import one.mixin.android.job.SyncOutputJob
 import one.mixin.android.job.TranscriptAttachmentMigrationJob
 import one.mixin.android.repository.AccountRepository
+import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.UserRepository
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
@@ -141,17 +177,21 @@ import one.mixin.android.ui.common.PinCodeFragment.Companion.PREF_LOGIN_FROM
 import one.mixin.android.ui.common.QrScanBottomSheetDialogFragment
 import one.mixin.android.ui.common.VerifyFragment
 import one.mixin.android.ui.common.biometric.buildTransferBiometricItem
+import one.mixin.android.ui.common.profile.InputReferralBottomSheetDialogFragment
+import one.mixin.android.ui.common.profile.ReferralBindPreviewBottomSheetDialogFragment
 import one.mixin.android.ui.conversation.ConversationActivity
 import one.mixin.android.ui.conversation.link.LinkBottomSheetDialogFragment
-import one.mixin.android.ui.home.ExploreFragment.Companion.PREF_BOT_CLICKED_IDS
-import one.mixin.android.ui.home.ExploreFragment.Companion.SHOW_DOT_BOT_IDS
 import one.mixin.android.ui.home.circle.CirclesFragment
 import one.mixin.android.ui.home.circle.ConversationCircleEditFragment
+import one.mixin.android.ui.home.reminder.RecoveryReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.reminder.ReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.MarketFragment
 import one.mixin.android.ui.landing.InitializeActivity
 import one.mixin.android.ui.landing.LandingActivity
+import one.mixin.android.ui.landing.PendingMnemonicStartupRoute
 import one.mixin.android.ui.landing.RestoreActivity
+import one.mixin.android.ui.landing.reuseOrCreateLoginPinGate
+import one.mixin.android.ui.landing.routePendingMnemonicStartup
 import one.mixin.android.ui.qr.CaptureActivity
 import one.mixin.android.ui.qr.CaptureActivity.Companion.ARGS_SHOW_SCAN
 import one.mixin.android.ui.search.SearchMessageFragment
@@ -161,6 +201,8 @@ import one.mixin.android.ui.tip.TipActivity
 import one.mixin.android.ui.tip.TipBundle
 import one.mixin.android.ui.tip.TipType
 import one.mixin.android.ui.tip.TryConnecting
+import one.mixin.android.ui.tip.PendingMnemonicResolution
+import one.mixin.android.ui.tip.resolvePendingMnemonicForWalletsOrNull
 import one.mixin.android.ui.tip.wc.WalletConnectActivity
 import one.mixin.android.ui.wallet.TokenListBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.TokenListBottomSheetDialogFragment.Companion.ASSET_PREFERENCE
@@ -169,14 +211,20 @@ import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.wallet.WalletActivity.Companion.BUY
 import one.mixin.android.ui.wallet.WalletFragment
 import one.mixin.android.ui.wallet.WalletMissingBtcAddressFragment
+import one.mixin.android.ui.wallet.WalletSecurityActivity
 import one.mixin.android.ui.wallet.components.WalletDestination
+import one.mixin.android.ui.wallet.components.walletDestinationFromJson
+import one.mixin.android.ui.wallet.components.walletDestinationForWallet
+import one.mixin.android.ui.wallet.components.walletDestinationToJson
 import one.mixin.android.util.BiometricUtil
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.ErrorHandler.Companion.SERVER
-import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.RomUtil
 import one.mixin.android.util.RootUtil
+import one.mixin.android.ui.wallet.fiatmoney.CalculateFragment
 import one.mixin.android.util.analytics.AnalyticsTracker
+import one.mixin.android.util.analytics.ThirdPartyUserIdentity
+import one.mixin.android.util.database.databaseFile
 import one.mixin.android.util.reportException
 import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.vo.Conversation
@@ -193,6 +241,8 @@ import one.mixin.android.worker.SessionWorker
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+import javax.inject.Provider
+import one.mixin.android.ui.conversation.ConversationEmbedding
 
 @AndroidEntryPoint
 class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callback {
@@ -208,28 +258,60 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     lateinit var userService: UserService
 
     @Inject
-    lateinit var conversationDao: ConversationDao
+    lateinit var conversationDaoProvider: Provider<ConversationDao>
 
     @Inject
-    lateinit var userDao: UserDao
+    lateinit var userDaoProvider: Provider<UserDao>
 
     @Inject
-    lateinit var userRepo: UserRepository
+    lateinit var userRepoProvider: Provider<UserRepository>
 
     @Inject
-    lateinit var accountRepo: AccountRepository
+    lateinit var accountRepoProvider: Provider<AccountRepository>
 
     @Inject
-    lateinit var web3Repository: Web3Repository
+    lateinit var referralRepositoryProvider: Provider<ReferralRepository>
 
-    private var lastBottomNavItemId: Int = R.id.nav_chat
+    @Inject
+    lateinit var web3RepositoryProvider: Provider<Web3Repository>
+
+    // Compose reads this, so the rail follows restores, reverts, and tab changes.
+    private val currentSectionId = mutableIntStateOf(R.id.nav_chat)
+    private val walletBadgeVisible = mutableStateOf(false)
+    private val moreBadgeVisible = mutableStateOf(false)
+
+    private var lastBottomNavItemId: Int
+        get() = currentSectionId.intValue
+        set(value) {
+            currentSectionId.intValue = value
+        }
     private var isRestoringBottomNavSelection: Boolean = false
 
+    private val homeFilterViewModel: HomeFilterViewModel by viewModels()
+
     @Inject
-    lateinit var participantDao: ParticipantDao
+    lateinit var participantDaoProvider: Provider<ParticipantDao>
 
     @Inject
     lateinit var tip: Tip
+
+    private val conversationDao: ConversationDao
+        get() = conversationDaoProvider.get()
+
+    private val userDao: UserDao
+        get() = userDaoProvider.get()
+
+    private val userRepo: UserRepository
+        get() = userRepoProvider.get()
+
+    private val accountRepo: AccountRepository
+        get() = accountRepoProvider.get()
+
+    private val web3Repository: Web3Repository
+        get() = web3RepositoryProvider.get()
+
+    private val participantDao: ParticipantDao
+        get() = participantDaoProvider.get()
 
     private val appUpdateManager by lazy { AppUpdateManagerFactory.create(this) }
     private val updatedListener =
@@ -250,12 +332,66 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
     private lateinit var binding: ActivityMainBinding
 
+    private var pendingReferralCheckJob: Job? = null
+
+    private var isBottomNavigationGlassEnabled: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (::binding.isInitialized) updateBottomNavigationStyle()
+        }
+
+    var homeContentInset by mutableIntStateOf(0)
+        private set
+
+    override fun onResume() {
+        super.onResume()
+        if (!::binding.isInitialized) return
+        isBottomNavigationGlassEnabled = isGlassBottomNavigationEnabled()
+        maybeShowPendingReferral()
+    }
+
+    private fun updateBottomNavigationStyle() {
+        val nightMode = isNightMode()
+        val glassBackground = if (nightMode) R.drawable.bg_bottom_navigation_glass_night else R.drawable.bg_bottom_navigation_glass
+        binding.bottomNav.apply {
+            itemIconTintList = null
+            isItemActiveIndicatorEnabled = false
+            itemBackgroundResource = if (nightMode) R.drawable.bg_bottom_navigation_item_night else R.drawable.bg_bottom_navigation_item
+            setBackgroundResource(if (isBottomNavigationGlassEnabled) glassBackground else R.drawable.bg_bottom_navigation)
+        }
+        binding.bottomNavBackdrop.setBackgroundResource(glassBackground)
+        binding.bottomNavBackdrop.source = binding.rootView
+        updateBottomNavigationLayout()
+        supportsS({
+            binding.bottomNavBackdrop.blurEffect =
+                if (isBottomNavigationGlassEnabled) {
+                    val radius = resources.getDimension(R.dimen.home_navigation_glass_blur_radius)
+                    val saturation = ColorMatrix().apply { setSaturation(1.15f) }
+                    RenderEffect.createColorFilterEffect(
+                        ColorMatrixColorFilter(saturation),
+                        RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP),
+                    )
+                } else {
+                    null
+                }
+        })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        val restoreState = if (Session.checkToken()) savedInstanceState else null
+        super.onCreate(restoreState)
+        if (BuildConfig.APPSFLYER_DEV_KEY.isNotBlank()) {
+            AppsFlyerLib.getInstance().collectDataFromLauncherActivity(this)
+        }
         navigationController = NavigationController()
 
         var deviceId = defaultSharedPreferences.getString(DEVICE_ID, null)
         if (deviceId == null) {
+            deviceId = this.getStringDeviceId()
+            defaultSharedPreferences.putString(DEVICE_ID, deviceId)
+        } else if (isSharedDeviceId(deviceId)) {
+            // Replace the shared id without signing out
             deviceId = this.getStringDeviceId()
             defaultSharedPreferences.putString(DEVICE_ID, deviceId)
         } else if (deviceId != this.getStringDeviceId()) {
@@ -266,6 +402,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         }
 
         if (!Session.checkToken()) {
+            forwardOneLinkIfNeeded(intent)
             run {
                 startActivity(Intent(this, LandingActivity::class.java))
                 finish()
@@ -274,12 +411,14 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         }
 
         if (Session.getAccount()?.fullName.isNullOrBlank()) {
+            forwardOneLinkIfNeeded(intent)
             InitializeActivity.showSetupName(this)
             finish()
             return
         }
 
         if (Session.getAccount()?.hasPin == false) {
+            forwardOneLinkIfNeeded(intent)
             InitializeActivity.showSetupPin(this)
             finish()
             return
@@ -295,6 +434,10 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             InitializeActivity.showWongTime(this)
             finish()
             return
+        }
+
+        Session.getAccount()?.let {
+            MixinDatabase.migrateRelatedDatabaseFilesIfNeeded(this, it)
         }
 
         MixinApplication.get().isOnline.set(true)
@@ -317,16 +460,35 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             finish()
             return
         }
-
-        WalletDatabase.moveTempDatabaseFileIfNeeded(this, Session.getAccount()?.identityNumber)
+        when (
+            routePendingMnemonicStartup(
+                hasPendingImport = hasPendingImportMnemonic(this),
+                hasSafe = Session.hasSafe(),
+            )
+        ) {
+            PendingMnemonicStartupRoute.Continue -> Unit
+            PendingMnemonicStartupRoute.ResumeAccountSetup -> {
+                Timber.e("LoginFlow main_pending_import_resume_account_setup")
+                InitializeActivity.showLoading(this, false)
+                finish()
+                return
+            }
+        }
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        initFragmentsFromSavedState(savedInstanceState)
+        initFragmentsFromSavedState(restoreState)
+        findLoginPinGate()?.let { dialog ->
+            if (hasPendingImportMnemonic(this)) {
+                bindPendingMnemonicPinGate(dialog)
+            } else if (defaultSharedPreferences.getBoolean(PREF_LOGIN_VERIFY, false)) {
+                bindLoginVerificationPinGate(dialog)
+            }
+        }
 
         val account = Session.getAccount()
         account?.let {
-            FirebaseCrashlytics.getInstance().setUserId(it.userId)
+            ThirdPartyUserIdentity.setUser(it)
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
@@ -337,6 +499,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         handlerCode(intent)
 
         updateSessionWhenOpen()
+
         checkAsync()
 
         RxBus.listen(TipEvent::class.java)
@@ -347,27 +510,9 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         RxBus.listen(BadgeEvent::class.java)
             .autoDispose(destroyScope)
             .subscribe { e ->
-                lifecycleScope.launch{
+                lifecycleScope.launch {
                     when (e.badge) {
-                        Account.PREF_HAS_USED_SWAP, Account.PREF_HAS_USED_BUY, Account.PREF_HAS_USED_WALLET_LIST -> {
-                            binding.bottomNav.getOrCreateBadge(R.id.nav_wallet).apply {
-                                isVisible = defaultSharedPreferences.getBoolean(Account.PREF_HAS_USED_WALLET_LIST, true) || defaultSharedPreferences.getBoolean(Account.PREF_HAS_USED_BUY, true) ||
-                                        defaultSharedPreferences.getBoolean(Account.PREF_HAS_USED_SWAP, true)
-                                backgroundColor = Color.RED
-                            }
-                        }
-
-                        Account.PREF_HAS_USED_MARKET, PREF_BOT_CLICKED_IDS  -> {
-                            binding.bottomNav.getOrCreateBadge(R.id.nav_more).apply {
-                                isVisible = try {
-                                    defaultSharedPreferences.getString(PREF_BOT_CLICKED_IDS, "")
-                                        ?.split(",")?.toSet() ?: emptySet()
-                                } catch (_: Exception) {
-                                    emptySet()
-                                }.size != SHOW_DOT_BOT_IDS.size || defaultSharedPreferences.getBoolean(Account.PREF_HAS_USED_MARKET, true)
-                                backgroundColor = Color.RED
-                            }
-                        }
+                        Account.PREF_NAV_MORE_BADGE_DISMISSED -> updateNavMoreBadge()
                     }
                 }
             }
@@ -375,11 +520,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             .autoDispose(destroyScope)
             .subscribe { e ->
                 lifecycleScope.launch {
-                    if (e is WCEvent.V2) {
-                        WalletConnectActivity.show(this@MainActivity, e)
-                    } else {
-                        WalletConnectActivity.show(this@MainActivity, e)
-                    }
+                    WalletConnectActivity.show(this@MainActivity, e)
                 }
             }
         RxBus.listen(WCErrorEvent::class.java)
@@ -400,23 +541,23 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                     jobManager.addJobInBackground(RefreshAccountJob(checkTip = true))
                     val isLoginVerified: Boolean = defaultSharedPreferences.getBoolean(PREF_LOGIN_VERIFY, false)
                     val shouldGoWallet: Boolean = defaultSharedPreferences.getBoolean(PREF_LOGIN_OR_SIGN_UP, false)
-                    val shouldBlockNavigation: Boolean = shouldShowWalletMissingBtcAddress()
+                    val shouldBlockNavigation: Boolean = findMissingUtxoAddress() != null
                     Timber.e("isLoginVerified: $isLoginVerified, shouldGoWallet: $shouldGoWallet, shouldBlockNavigation: $shouldBlockNavigation")
+                    if (hasPendingImportMnemonic(this@MainActivity)) {
+                        if (isLoginVerified) {
+                            AnalyticsTracker.trackLoginPinVerify("pin_verify")
+                            showPendingMnemonicPinGate()
+                        } else {
+                            openPendingMnemonicNext()
+                        }
+                        return@launch
+                    }
                     if (isLoginVerified) {
                         AnalyticsTracker.trackLoginPinVerify("pin_verify")
-                        LoginVerifyBottomSheetDialogFragment.newInstance().apply {
-                            onDismissCallback = { success ->
-                                if (success) {
-                                    defaultSharedPreferences.putBoolean(PREF_LOGIN_VERIFY, false)
-                                }
-                            }
-                        }.showNow(supportFragmentManager, LoginVerifyBottomSheetDialogFragment.TAG)
+                        showLoginVerificationPinGate()
                     }
                     if (shouldGoWallet && !shouldBlockNavigation) {
-                        binding.bottomNav.selectedItemId = R.id.nav_wallet
-                        switchToDestination(NavigationController.Wallet)
-                        lastBottomNavItemId = R.id.nav_wallet
-                        defaultSharedPreferences.putBoolean(PREF_LOGIN_OR_SIGN_UP, false)
+                        openWalletTabFromLogin()
                     }
                 } else {
                     CheckRegisterBottomSheetDialogFragment.newInstance()
@@ -427,25 +568,189 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
         lifecycleScope.launch(Dispatchers.IO) {
             delay(10_000)
-            if (MixinApplication.get().isAppAuthShown()) {
+            if (MixinApplication.get().appAuth.isLocked) {
                 return@launch
             }
             checkUpdate()
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                PendingReferralStore.pendingCodeFlow.collect { code ->
+                    if (code != null) {
+                        maybeShowPendingReferral()
+                    }
+                }
+            }
         }
 
         jobManager.addJobInBackground(SyncOutputJob())
         jobManager.addJobInBackground(RefreshDappJob())
         jobManager.addJobInBackground(RestoreTransactionJob())
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && Session.isHomeReminderDelayPassed()) {
             RxPermissions(this)
                 .request(Manifest.permission.POST_NOTIFICATIONS)
                 .autoDispose(stopScope)
                 .subscribe(
-                    { _ -> },
+                    { _ -> 
+                        AnalyticsTracker.setNotificationAuthStatus(this)
+                    },
                     {},
                 )
         }
+    }
+
+    private fun showPendingMnemonicPinGate() {
+        reuseOrCreateLoginPinGate(
+            existing = findLoginPinGate(),
+            create = LoginVerifyBottomSheetDialogFragment::newInstance,
+            bind = ::bindPendingMnemonicPinGate,
+            show = { dialog ->
+                dialog.showNow(supportFragmentManager, LoginVerifyBottomSheetDialogFragment.TAG)
+            },
+        )
+    }
+
+    private fun findLoginPinGate(): LoginVerifyBottomSheetDialogFragment? =
+        supportFragmentManager.findFragmentByTag(LoginVerifyBottomSheetDialogFragment.TAG) as? LoginVerifyBottomSheetDialogFragment
+
+    private fun bindPendingMnemonicPinGate(dialog: LoginVerifyBottomSheetDialogFragment) {
+        dialog.onDismissCallback = { success, pin ->
+            if (success) {
+                this@MainActivity.lifecycleScope.launch {
+                    openPendingMnemonicNext(pin)
+                }
+            }
+        }
+    }
+
+    private fun showLoginVerificationPinGate() {
+        reuseOrCreateLoginPinGate(
+            existing = findLoginPinGate(),
+            create = LoginVerifyBottomSheetDialogFragment::newInstance,
+            bind = ::bindLoginVerificationPinGate,
+            show = { dialog ->
+                dialog.showNow(supportFragmentManager, LoginVerifyBottomSheetDialogFragment.TAG)
+            },
+        )
+    }
+
+    private fun bindLoginVerificationPinGate(dialog: LoginVerifyBottomSheetDialogFragment) {
+        dialog.onDismissCallback = { success, _ ->
+            if (success) {
+                defaultSharedPreferences.putBoolean(PREF_LOGIN_VERIFY, false)
+                maybeShowPendingReferral()
+            }
+        }
+    }
+
+    private fun forwardOneLinkIfNeeded(intent: Intent?) {
+        val oneLinkUrl = intent?.dataString?.takeIf(PendingReferralStore::isOneLinkUrl) ?: return
+        forwardOneLinkUrl(oneLinkUrl)
+    }
+
+    private fun forwardOneLinkUrl(oneLinkUrl: String) {
+        if (BuildConfig.APPSFLYER_DEV_KEY.isBlank()) return
+        AppsFlyerLib.getInstance().performDeepLinking(oneLinkUrl, false)
+    }
+
+    private fun maybeShowPendingReferral() {
+        if (!canShowPendingReferral() || pendingReferralCheckJob?.isActive == true) return
+
+        PendingReferralStore.get(this) ?: return
+        pendingReferralCheckJob = lifecycleScope.launch {
+            try {
+                val hasBeenInvited = withContext(Dispatchers.IO) {
+                    referralRepositoryProvider.get().fetchHasBeenInvitedOrNull("post_sign_up_referral")
+                }
+
+                if (!canShowPendingReferral() || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    return@launch
+                }
+                val latestCode = PendingReferralStore.getAfterInvitedCheck(this@MainActivity, hasBeenInvited) ?: return@launch
+                AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.SIGNUP)
+                InputReferralBottomSheetDialogFragment
+                    .newInstance(defaultValue = latestCode, isPostSignUp = true)
+                    .showNow(supportFragmentManager, InputReferralBottomSheetDialogFragment.TAG)
+            } finally {
+                pendingReferralCheckJob = null
+            }
+        }
+    }
+
+    private fun canShowPendingReferral(): Boolean {
+        if (!::binding.isInitialized || isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return false
+        if (!Session.checkToken() || !Session.hasSafe() || Session.getAccount()?.hasPin != true) return false
+        if (MixinApplication.get().appAuth.isLocked) return false
+        if (defaultSharedPreferences.getBoolean(PREF_LOGIN_VERIFY, false) || hasPendingImportMnemonic(this)) return false
+        if (findLoginPinGate() != null) return false
+        if (supportFragmentManager.findFragmentByTag(CheckRegisterBottomSheetDialogFragment.TAG) != null) return false
+        if (supportFragmentManager.findFragmentByTag(InputReferralBottomSheetDialogFragment.TAG) != null) return false
+        if (supportFragmentManager.findFragmentByTag(ReferralBindPreviewBottomSheetDialogFragment.TAG) != null) return false
+        return true
+    }
+
+    private suspend fun openPendingMnemonicNext(pin: String? = null): Boolean {
+        val wallets = web3Repository.syncWalletsFromRoute()
+        val resolution = resolvePendingMnemonicForWalletsOrNull(
+            context = this,
+            tip = tip,
+            web3Repository = web3Repository,
+            wallets = wallets,
+            pin = pin,
+            source = "main",
+        ) ?: return false
+        return when (resolution) {
+            is PendingMnemonicResolution.WalletHome -> {
+                Timber.e(
+                    "LoginFlow pending_import_wallet_open source=main wallet_id=${resolution.walletId} category=${resolution.walletCategory}"
+                )
+                defaultSharedPreferences.putBoolean(PREF_LOGIN_VERIFY, false)
+                val walletDestination = walletDestinationForWallet(
+                    resolution.walletId,
+                    resolution.walletCategory,
+                )
+                openWalletTabFromLogin(walletDestination)
+                true
+            }
+            PendingMnemonicResolution.ImportMnemonic -> {
+                defaultSharedPreferences.putBoolean(PREF_LOGIN_VERIFY, false)
+                WalletSecurityActivity.show(this, WalletSecurityActivity.Mode.LOGIN_IMPORT_MNEMONIC, pin = pin)
+                true
+            }
+            PendingMnemonicResolution.NeedPin -> {
+                showPendingMnemonicPinGate()
+                false
+            }
+            PendingMnemonicResolution.LocalSaveFailed -> {
+                if (pin == null) {
+                    showPendingMnemonicPinGate()
+                } else {
+                    Snackbar.make(binding.container, R.string.Save_failure, Snackbar.LENGTH_INDEFINITE)
+                        .setAction(R.string.Retry) {
+                            lifecycleScope.launch {
+                                openPendingMnemonicNext(pin)
+                            }
+                        }
+                        .show()
+                }
+                false
+            }
+        }
+    }
+
+    private fun openWalletTabFromLogin(walletDestination: WalletDestination? = null) {
+        walletDestination?.let { destination ->
+            val json = walletDestinationToJson(destination)
+            defaultSharedPreferences.putString(Account.PREF_USED_WALLET, json)
+            intent.putExtra(WALLET_DESTINATION, json)
+        }
+        binding.bottomNav.selectedItemId = R.id.nav_wallet
+        switchToDestination(NavigationController.Wallet)
+        intent.removeExtra(WALLET_DESTINATION)
+        lastBottomNavItemId = R.id.nav_wallet
+        defaultSharedPreferences.putBoolean(PREF_LOGIN_OR_SIGN_UP, false)
     }
 
     override fun onStart() {
@@ -453,6 +758,15 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         val notificationManager = getSystemService<NotificationManager>() ?: return
         if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && notificationManager.areBubblesAllowedCompat()).not()) {
             notificationManager.cancelAll()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::binding.isInitialized) {
+            setBottomNavigationCollapsed(false, animate = false)
+            updateRailVisibility()
+            updateBottomNavigationStyle()
         }
     }
 
@@ -557,33 +871,9 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
             jobManager.addJobInBackground(RefreshContactJob())
             jobManager.addJobInBackground(RefreshSafeAccountsJob())
+            jobManager.addJobInBackground(CleanupMarketJob())
 
-            val isLoginVerified: Boolean = defaultSharedPreferences.getBoolean(PREF_LOGIN_VERIFY, false)
-            val hasClassicWallet: Boolean = web3Repository.hasClassicWallet()
-            // Only show login verify when it has not been verified and there is no classic wallet.
-            Timber.e("isLoginVerified: $isLoginVerified, hasClassicWallet: $hasClassicWallet")
-            if (!isLoginVerified && !hasClassicWallet) {
-                lifecycleScope.launch {
-                    withContext(Dispatchers.Main) {
-                        try {
-                            if (!isFinishing && !supportFragmentManager.isStateSaved && !supportFragmentManager.isDestroyed) {
-                                LoginVerifyBottomSheetDialogFragment.newInstance().apply {
-                                    onDismissCallback = { success ->
-                                        if (success) {
-                                            defaultSharedPreferences.putBoolean(PREF_LOGIN_VERIFY, false)
-                                        }
-                                        jobManager.addJobInBackground(RefreshWeb3Job())
-                                    }
-                                }.show(supportFragmentManager, LoginVerifyBottomSheetDialogFragment.TAG)
-                            }
-                        } catch (e: Exception) {
-                            Timber.w(e)
-                        }
-                    }
-                }
-            } else {
-              jobManager.addJobInBackground(RefreshWeb3Job())
-            }
+            jobManager.addJobInBackground(RefreshWeb3Job())
         }
 
     private suspend fun updateSessionIfNeeded() {
@@ -625,9 +915,18 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
     @SuppressLint("RestrictedApi")
     private fun checkNeedGo2MigrationPage(): Boolean {
+        val dbFile =
+            Session.getAccount()?.identityNumber?.let { identityNumber ->
+                val scopedDbFile = databaseFile(this, identityNumber)
+                if (scopedDbFile.exists()) {
+                    scopedDbFile
+                } else {
+                    null
+                }
+            } ?: return false
         val currentVersion =
             try {
-                readVersion(getDatabasePath(DB_NAME))
+                readVersion(dbFile)
             } catch (_: Exception) {
                 0
             }
@@ -780,6 +1079,8 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     private suspend fun initWalletConnect() {
         if (!WalletConnect.isEnabled()) return
         try {
+            // Access initializes the WalletConnect singleton.
+            @Suppress("UNUSED_EXPRESSION")
             WalletConnectV2
             val classicWalletId = web3Repository.getClassicWalletId()
             Web3Signer.init(
@@ -798,6 +1099,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handlerCode(intent)
     }
 
@@ -820,7 +1122,25 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     private var bottomSheet: DialogFragment? = null
     private var alertDialog: Dialog? = null
 
-    private fun handlerCode(intent: Intent) {
+    fun handlerCode(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_EMBEDDING_RELAYOUT, false)) return
+        intent.getBundleExtra(ConversationEmbedding.EXTRA_CONVERSATION)?.let { extras ->
+            clearCodeAfterConsume(intent, ConversationEmbedding.EXTRA_CONVERSATION)
+            binding.bottomNav.selectedItemId = R.id.nav_chat
+            ConversationEmbedding.conversationIntent(this, extras)?.let(::startActivity)
+            return
+        }
+        if (
+            consumeOneLinkIntentIfNeeded(
+                action = intent.action,
+                dataString = intent.dataString,
+                onForwardOneLink = ::forwardOneLinkUrl,
+                onClearData = { intent.data = null },
+            )
+        ) {
+            binding.bottomNav.selectedItemId = R.id.nav_chat
+            return
+        }
         if (intent.hasExtra(EXTRA_NAV_ITEM_ID)) {
             val selectedItemId: Int = intent.getIntExtra(EXTRA_NAV_ITEM_ID, R.id.nav_chat)
             binding.bottomNav.selectedItemId = selectedItemId
@@ -837,15 +1157,43 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             bottomSheet?.showNow(supportFragmentManager, LinkBottomSheetDialogFragment.TAG)
             clearCodeAfterConsume(intent, URL)
         } else if (intent.hasExtra(WALLET)) {
+            intent.getStringExtra(WALLET_DESTINATION)?.let { json ->
+                if (walletDestinationFromJson(json) != null) {
+                    defaultSharedPreferences.putString(Account.PREF_USED_WALLET, json)
+                }
+            }
             binding.bottomNav.selectedItemId = R.id.nav_wallet
             if (intent.getBooleanExtra(BUY, false)) {
-                WalletActivity.showBuy(this, false, null, null)
+                WalletActivity.showBuy(
+                    this, false, null, null,
+                    source = intent.getStringExtra(CalculateFragment.ARGS_BUY_SOURCE) ?: AnalyticsTracker.TradeSource.WALLET_HOME,
+                )
+                clearCodeAfterConsume(intent, CalculateFragment.ARGS_BUY_SOURCE)
                 clearCodeAfterConsume(intent, BUY)
             }
+            clearCodeAfterConsume(intent, WALLET_DESTINATION)
             clearCodeAfterConsume(intent, WALLET)
         } else if (intent.hasExtra(TRANSFER)) {
             val userId = intent.getStringExtra(TRANSFER) ?: return
             if (Session.getAccount()?.hasPin == true) {
+                if (
+                    RecoveryReminderBottomSheetDialogFragment.showForRiskAction(supportFragmentManager) {
+                        lifecycleScope.launch {
+                            val user = userRepo.refreshUser(userId) ?: return@launch
+                            val bottom = TokenListBottomSheetDialogFragment.newInstance(TYPE_FROM_TRANSFER)
+                                .apply {
+                                    asyncOnAsset = { selectedAsset ->
+                                        this@MainActivity.defaultSharedPreferences.putString(ASSET_PREFERENCE, selectedAsset.assetId)
+                                        WalletActivity.navigateToWalletActivity(this@MainActivity, buildTransferBiometricItem(user, selectedAsset, "", null, null, null))
+                                    }
+                                }
+                            bottom.show(supportFragmentManager, TokenListBottomSheetDialogFragment.TAG)
+                        }
+                    }
+                ) {
+                    clearCodeAfterConsume(intent, TRANSFER)
+                    return
+                }
                 lifecycleScope.launch {
                     val user = userRepo.refreshUser(userId) ?: return@launch
                     val bottom = TokenListBottomSheetDialogFragment.newInstance(TYPE_FROM_TRANSFER)
@@ -908,6 +1256,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                                     ownerId,
                                     data.category,
                                     data.name,
+                                    data.iconUrl,
                                     data.announcement,
                                     data.muteUntil,
                                     data.createdAt,
@@ -976,6 +1325,25 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         }
     }
 
+    private fun <T> requireMixinData(
+        response: MixinResponse<T>,
+        action: String,
+    ): T {
+        if (!response.isSuccess) {
+            throw IllegalStateException("$action failed: ${response.errorDescription}")
+        }
+        return requireNotNull(response.data) { "$action returned empty data" }
+    }
+
+    private fun requireMixinSuccess(
+        response: MixinResponse<*>,
+        action: String,
+    ) {
+        if (!response.isSuccess) {
+            throw IllegalStateException("$action failed: ${response.errorDescription}")
+        }
+    }
+
     private fun showDialog() {
         alertDialog?.dismiss()
         alertDialog =
@@ -1009,42 +1377,73 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     }
 
     private fun initBottomNav() {
+        updateBottomNavigationStyle()
         binding.apply {
             bottomNav.setOnApplyWindowInsetsListener(null)
-            bottomNav.setPadding(0,0,0,0)
-            bottomNav.itemIconTintList = null
-            bottomNav.menu.findItem(R.id.nav_chat).isChecked = true
+            bottomNav.setPadding(0, 0, 0, 0)
+            // The backdrop re-records the root view's children by reference, so their content updates
+            // without invalidating it every frame. Only layout changes (fragment switches) need a re-record.
+            rootView.viewTreeObserver.addOnGlobalLayoutListener {
+                if (bottomNavBackdrop.isVisible) bottomNavBackdrop.invalidate()
+            }
+            supportFragmentManager.addOnBackStackChangedListener { updateBottomNavigationLayout() }
+            bottomNav.menu.findItem(lastBottomNavItemId).isChecked = true
 
             bottomNav.setOnItemSelectedListener {
                 if (isRestoringBottomNavSelection) {
                     isRestoringBottomNavSelection = false
                     return@setOnItemSelectedListener true
                 }
+                setBottomNavigationCollapsed(false)
                 handleNavigationItemSelected(it.itemId)
                 return@setOnItemSelectedListener it.itemId in listOf(R.id.nav_chat, R.id.nav_wallet, R.id.nav_more, R.id.nav_market)
             }
+            ConversationEmbedding.updateHomeSection(homeSectionFor(lastBottomNavItemId))
+            observeEmbeddedSplits()
         }
+
+        updateRailVisibility()
 
         lifecycleScope.launch {
-            val swap = defaultSharedPreferences.getBoolean(Account.PREF_HAS_USED_WALLET_LIST, true) || defaultSharedPreferences.getBoolean(Account.PREF_HAS_USED_BUY, true) ||
-                    defaultSharedPreferences.getBoolean(Account.PREF_HAS_USED_SWAP, true)
-
             binding.bottomNav.getOrCreateBadge(R.id.nav_wallet).apply {
-                isVisible = swap
+                isVisible = false
                 backgroundColor = this@MainActivity.colorFromAttribute(R.attr.badge_red)
             }
-
-            val market = try {
-                defaultSharedPreferences.getString(PREF_BOT_CLICKED_IDS, "")
-                    ?.split(",")?.toSet() ?: emptySet()
-            } catch (_: Exception) {
-                emptySet()
-            }.size < SHOW_DOT_BOT_IDS.size || defaultSharedPreferences.getBoolean(Account.PREF_HAS_USED_MARKET, true)
-            binding.bottomNav.getOrCreateBadge(R.id.nav_more).apply {
-                isVisible = market
-                backgroundColor = this@MainActivity.colorFromAttribute(R.attr.badge_red)
-            }
+            updateNavMoreBadge()
         }
+    }
+
+    private fun setupHomeRail() {
+        binding.homeRail.setContent {
+            HomeRail(
+                viewModel = homeFilterViewModel,
+                compactLandscape = homeRailModeState.value == HomeRailMode.CompactLandscape,
+                sectionId = currentSectionId.intValue,
+                showWalletBadge = walletBadgeVisible.value,
+                showMoreBadge = moreBadgeVisible.value,
+                onFilterSelected = { filter ->
+                    homeFilterViewModel.select(filter)
+                    binding.bottomNav.selectedItemId = R.id.nav_chat
+                },
+                onSectionSelected = { itemId ->
+                    binding.bottomNav.selectedItemId = itemId
+                },
+            )
+        }
+    }
+
+    private fun updateNavMoreBadge() {
+        val dismissed = defaultSharedPreferences.getBoolean(Account.PREF_NAV_MORE_BADGE_DISMISSED, false)
+        binding.bottomNav.getOrCreateBadge(R.id.nav_more).apply {
+            isVisible = !dismissed
+            backgroundColor = this@MainActivity.colorFromAttribute(R.attr.badge_red)
+        }
+        syncRailBadges()
+    }
+
+    private fun syncRailBadges() {
+        walletBadgeVisible.value = binding.bottomNav.getBadge(R.id.nav_wallet)?.isVisible == true
+        moreBadgeVisible.value = binding.bottomNav.getBadge(R.id.nav_more)?.isVisible == true
     }
 
     private fun switchToDestination(destination: NavigationController.Destination) {
@@ -1061,47 +1460,48 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                 is NavigationController.Market -> MarketFragment()
             }
         } else if (fragment is WalletFragment) {
-            // Ensure wallet fragment refreshes its content when switching back
-            fragment.update()
+            fragment.selectWalletDestination(loadInitialWalletDestination())
         }
 
         navigationController.navigate(fm, destination, fragment)
     }
 
     private fun loadInitialWalletDestination(): WalletDestination {
+        intent.getStringExtra(WALLET_DESTINATION)?.let { json ->
+            walletDestinationFromJson(json)?.let { return it }
+        }
+
         val walletPref = defaultSharedPreferences.getString(
             Account.PREF_USED_WALLET, null
         )
 
-        return walletPref?.let { pref ->
-            try {
-                GsonHelper.customGson.fromJson(pref, WalletDestination::class.java)
-            } catch (_: Exception) {
-                WalletDestination.Privacy
-            }
-        } ?: WalletDestination.Privacy
+        return walletPref?.let(::walletDestinationFromJson) ?: WalletDestination.Privacy
     }
 
     private fun handleNavigationItemSelected(itemId: Int) {
         when (itemId) {
             R.id.nav_chat -> {
+                AnalyticsTracker.trackHomeTabSwitch(AnalyticsTracker.HomeTabMethod.CHATS)
                 switchToDestination(NavigationController.ConversationList)
                 lastBottomNavItemId = itemId
+                syncHomeSection(itemId)
             }
 
             R.id.nav_wallet -> {
+                AnalyticsTracker.trackHomeTabSwitch(AnalyticsTracker.HomeTabMethod.WALLETS)
                 Timber.e("nav_wallet: ${Session.getAccount()?.hasPin}")
                 if (Session.getAccount()?.hasPin == true) {
                     lifecycleScope.launch {
-                        val shouldBlockNavigation: Boolean = shouldShowWalletMissingBtcAddress()
-                        if (shouldBlockNavigation) {
-                            showWalletMissingBtcAddressFragment()
+                        val missingUtxoAddress = findMissingUtxoAddress()
+                        if (missingUtxoAddress != null) {
+                            showWalletMissingBtcAddressFragment(missingUtxoAddress)
                             isRestoringBottomNavSelection = true
                             binding.bottomNav.selectedItemId = lastBottomNavItemId
                             return@launch
                         }
                         switchToDestination(NavigationController.Wallet)
                         lastBottomNavItemId = itemId
+                        syncHomeSection(itemId)
                     }
                 } else {
                     val id = requireNotNull(defaultSharedPreferences.getString(DEVICE_ID, null)) { "required deviceId can not be null" }
@@ -1111,16 +1511,25 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             }
 
             R.id.nav_market -> {
+                AnalyticsTracker.trackMoreTabSwitch(AnalyticsTracker.MoreTabMethod.MARKETS)
                 switchToDestination(NavigationController.Market)
                 lastBottomNavItemId = itemId
+                syncHomeSection(itemId)
                 findFragmentByTagTyped<MarketFragment>(NavigationController.Market.tag)?.updateUI()
 
                 findFragmentByTagTyped<ConversationListFragment>(NavigationController.ConversationList.tag)?.hideCircles()
             }
 
             R.id.nav_more -> {
+                AnalyticsTracker.trackHomeTabSwitch(AnalyticsTracker.HomeTabMethod.MORE)
+                AnalyticsTracker.trackMoreTabSwitch(AnalyticsTracker.MoreTabMethod.BOTS)
+                if (!defaultSharedPreferences.getBoolean(Account.PREF_NAV_MORE_BADGE_DISMISSED, false)) {
+                    defaultSharedPreferences.putBoolean(Account.PREF_NAV_MORE_BADGE_DISMISSED, true)
+                    RxBus.publish(BadgeEvent(Account.PREF_NAV_MORE_BADGE_DISMISSED))
+                }
                 switchToDestination(NavigationController.Explore)
                 lastBottomNavItemId = itemId
+                syncHomeSection(itemId)
                 findFragmentByTagTyped<ConversationListFragment>(NavigationController.ConversationList.tag)?.hideCircles()
             }
 
@@ -1131,25 +1540,36 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         findFragmentByTagTyped<ConversationListFragment>(NavigationController.ConversationList.tag)?.hideContainer()
     }
 
-    private suspend fun shouldShowWalletMissingBtcAddress(): Boolean {
+    private suspend fun findMissingUtxoAddress(): MissingUtxoAddress? {
         return withContext(Dispatchers.IO) {
-            if (!defaultSharedPreferences.getBoolean(Account.PREF_WEB3_ADDRESSES_SYNCED, false)) return@withContext false
+            if (!defaultSharedPreferences.getBoolean(Account.PREF_WEB3_ADDRESSES_SYNCED, false)) return@withContext null
             val wallets = web3Repository.getAllWallets().filter { walletItem ->
                 walletItem.category == WalletCategory.CLASSIC.value || (walletItem.category == WalletCategory.IMPORTED_MNEMONIC.value && walletItem.hasLocalPrivateKey)
             }
-            if (wallets.isEmpty()) return@withContext false
-            val shouldShowBtcAddress: Boolean = wallets.any { walletItem ->
-                web3Repository.getAddressesByChainId(walletItem.id, Constants.ChainId.BITCOIN_CHAIN_ID) == null
+            if (wallets.isEmpty()) return@withContext null
+            val missingUtxoAddresses = wallets.mapNotNull { walletItem ->
+                val addresses = web3Repository.getAddresses(walletItem.id)
+                CryptoWalletHelper.missingUtxoAddress(
+                    chainIds = addresses.map { it.chainId },
+                )
             }
-            return@withContext shouldShowBtcAddress
+            return@withContext when {
+                MissingUtxoAddress.PEARL in missingUtxoAddresses -> MissingUtxoAddress.PEARL
+                MissingUtxoAddress.BITCOIN in missingUtxoAddresses -> MissingUtxoAddress.BITCOIN
+                MissingUtxoAddress.LITECOIN in missingUtxoAddresses -> MissingUtxoAddress.LITECOIN
+                else -> null
+            }
         }
     }
 
-    private fun showWalletMissingBtcAddressFragment() {
+    private fun showWalletMissingBtcAddressFragment(missingUtxoAddress: MissingUtxoAddress) {
         val fragment = supportFragmentManager.findFragmentByTag(WalletMissingBtcAddressFragment.TAG)
         if (fragment != null) return
         val newFragment = WalletMissingBtcAddressFragment
-            .newInstance()
+            .newInstance(
+                showPearlTitle = missingUtxoAddress == MissingUtxoAddress.PEARL,
+                showLitecoinTitle = missingUtxoAddress == MissingUtxoAddress.LITECOIN,
+            )
         supportFragmentManager
             .beginTransaction()
             .setReorderingAllowed(true)
@@ -1171,10 +1591,141 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         binding.bottomNav.selectedItemId = R.id.nav_wallet
         switchToDestination(NavigationController.Wallet)
         lastBottomNavItemId = R.id.nav_wallet
+        syncHomeSection(R.id.nav_wallet)
     }
 
-    private fun <T : Fragment> findFragmentByTagTyped(tag: String): T? =
+    private inline fun <reified T : Fragment> findFragmentByTagTyped(tag: String): T? =
         supportFragmentManager.findFragmentByTag(tag) as? T
+
+    private var embeddedSecondaries: List<ActivityStack> = emptyList()
+    private var homeRailComposed = false
+    private val homeRailModeState = mutableStateOf(HomeRailMode.None)
+
+    override fun onWindowLayoutModeChanged() {
+        updateRailVisibility()
+    }
+    private var homeSearchOpen = false
+
+    // Search covers the whole window on large screens, so the rail steps aside while it is open.
+    fun setHomeSearchOpen(open: Boolean) {
+        homeSearchOpen = open
+        updateRailVisibility()
+    }
+
+    private fun updateRailVisibility() {
+        if (!::binding.isInitialized) return
+        homeRailModeState.value = homeRailMode()
+        val showRail = homeRailModeState.value != HomeRailMode.None
+        binding.homeRail.isVisible = showRail && !homeSearchOpen
+        binding.bottomNav.isVisible = !showRail
+        updateBottomNavigationLayout()
+        if (showRail) {
+            if (!homeRailComposed) {
+                homeRailComposed = true
+                setupHomeRail()
+            }
+        } else if (homeRailComposed) {
+            binding.homeRail.disposeComposition()
+            homeRailComposed = false
+        }
+    }
+
+    private fun updateBottomNavigationLayout() {
+        // Pages pushed onto the tabs are not inset-aware, so they keep the content above the navigation.
+        val overlayContent = supportFragmentManager.backStackEntryCount == 0
+        binding.bottomNavBackdrop.isVisible = isBottomNavigationGlassEnabled && overlayContent && binding.bottomNav.isVisible
+        bottomNavExpandedHeight = binding.bottomNav.homeNavigationExpandedHeight()
+        applyBottomNavigationCollapse(bottomNavCollapseProgress)
+        if (!overlayContent || !binding.bottomNav.isVisible) setBottomNavigationCollapsed(false, animate = false)
+        val bottomInset = if (binding.bottomNav.isVisible) {
+            bottomNavExpandedHeight + binding.bottomNav.marginBottom + resources.getDimensionPixelSize(R.dimen.padding8)
+        } else {
+            0
+        }
+        homeContentInset = if (overlayContent) bottomInset else 0
+        binding.rootView.updatePadding(bottom = if (overlayContent) 0 else bottomInset)
+    }
+
+    private var bottomNavCollapsed = false
+    private var bottomNavCollapseProgress = 0f
+    private var bottomNavExpandedHeight = 0
+    private var bottomNavCollapseAnimator: ValueAnimator? = null
+    private var homeScrollDistance = 0
+
+    fun onHomeContentScrolled(dy: Int) {
+        if (dy == 0) return
+        if ((dy > 0) != (homeScrollDistance > 0)) homeScrollDistance = 0
+        homeScrollDistance += dy
+        if (abs(homeScrollDistance) >= ViewConfiguration.get(this).scaledTouchSlop) {
+            setBottomNavigationCollapsed(homeScrollDistance > 0)
+        }
+    }
+
+    fun setBottomNavigationCollapsed(collapsed: Boolean, animate: Boolean = true) {
+        if (!::binding.isInitialized) return
+        val target = collapsed && binding.bottomNav.isVisible && supportFragmentManager.backStackEntryCount == 0
+        if (target == bottomNavCollapsed) return
+        bottomNavCollapsed = target
+        homeScrollDistance = 0
+        bottomNavCollapseAnimator?.cancel()
+        val end = if (target) 1f else 0f
+        if (!animate) {
+            applyBottomNavigationCollapse(end)
+            return
+        }
+        bottomNavCollapseAnimator = ValueAnimator.ofFloat(bottomNavCollapseProgress, end).apply {
+            duration = 250
+            interpolator = FastOutSlowInInterpolator()
+            addUpdateListener { applyBottomNavigationCollapse(it.animatedValue as Float) }
+            start()
+        }
+    }
+
+    private fun applyBottomNavigationCollapse(progress: Float) {
+        bottomNavCollapseProgress = progress
+        binding.bottomNav.applyHomeNavigationCollapse(progress, bottomNavExpandedHeight)
+    }
+
+    private fun observeEmbeddedSplits() {
+        if (SplitController.getInstance(this).splitSupportStatus != SplitController.SplitSupportStatus.SPLIT_AVAILABLE) return
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                SplitController.getInstance(this@MainActivity).splitInfoList(this@MainActivity).collect { infos ->
+                    embeddedSecondaries = infos.map { it.secondaryActivityStack }
+                    updateRailVisibility()
+                }
+            }
+        }
+    }
+
+    private fun homeSectionFor(itemId: Int): ConversationEmbedding.HomeSection = when (itemId) {
+        R.id.nav_wallet -> ConversationEmbedding.HomeSection.WALLET
+        R.id.nav_market -> ConversationEmbedding.HomeSection.MARKET
+        R.id.nav_more -> ConversationEmbedding.HomeSection.MORE
+        else -> ConversationEmbedding.HomeSection.CHAT
+    }
+
+    private fun syncHomeSection(itemId: Int) {
+        val section = homeSectionFor(itemId)
+        val changed = ConversationEmbedding.homeSection != section
+        ConversationEmbedding.updateHomeSection(section)
+        if (changed) closeEmbeddedSecondaries()
+    }
+
+    private fun closeEmbeddedSecondaries() {
+        val embedding = ActivityEmbeddingController.getInstance(this)
+        if (!embedding.isActivityEmbedded(this)) return
+        if (WindowSdkExtensions.getInstance().extensionVersion >= 5) {
+            val stacks = embeddedSecondaries.toSet()
+            if (stacks.isNotEmpty()) embedding.finishActivityStacks(stacks)
+        } else {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    .putExtra(EXTRA_EMBEDDING_RELAYOUT, true),
+            )
+        }
+    }
 
     fun showUpdate(releaseUrl: String?) {
         if (isPlayStoreInstalled()) {
@@ -1245,6 +1796,38 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         findFragmentByTagTyped<ConversationListFragment>(NavigationController.ConversationList.tag)?.sortAction()
     }
 
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_F && event?.isCtrlPressed == true) {
+            val hasOverlay =
+                supportFragmentManager.findFragmentByTag(SearchMessageFragment.TAG) != null ||
+                    supportFragmentManager.findFragmentByTag(SearchSingleFragment.TAG) != null ||
+                    supportFragmentManager.findFragmentByTag(ConversationCircleEditFragment.TAG) != null
+            val conversationListFragment = findFragmentByTagTyped<ConversationListFragment>(NavigationController.ConversationList.tag)
+            if (!hasOverlay && conversationListFragment != null && conversationListFragment.isAdded && conversationListFragment.isVisible) {
+                conversationListFragment.openSearch()
+                return true
+            }
+        }
+        return super.onKeyShortcut(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && event != null && !event.isCanceled && event.hasNoModifiers()) {
+            val conversationListFragment = findFragmentByTagTyped<ConversationListFragment>(NavigationController.ConversationList.tag)
+            val hasOverlay =
+                supportFragmentManager.findFragmentByTag(SearchMessageFragment.TAG) != null ||
+                    supportFragmentManager.findFragmentByTag(SearchSingleFragment.TAG) != null ||
+                    supportFragmentManager.findFragmentByTag(ConversationCircleEditFragment.TAG) != null ||
+                    (conversationListFragment != null && conversationListFragment.isAdded && (conversationListFragment.isOpen() || conversationListFragment.containerDisplay()))
+            if (hasOverlay) {
+                @Suppress("DEPRECATION")
+                onBackPressed()
+                return true
+            }
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val searchMessageFragment =
@@ -1288,10 +1871,17 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_LAST_BOTTOM_NAV, lastBottomNavItemId)
+    }
+
     private fun initFragmentsFromSavedState(savedInstanceState: Bundle?) {
+        if (savedInstanceState != null) {
+            lastBottomNavItemId = savedInstanceState.getInt(KEY_LAST_BOTTOM_NAV, R.id.nav_chat)
+            return
+        }
         navigationController.navigate(supportFragmentManager, NavigationController.ConversationList, ConversationListFragment.newInstance())
-        binding.bottomNav.selectedItemId = R.id.nav_chat
-        Timber.e("initFragmentsFromSavedState: nav_chat")
     }
 
     companion object {
@@ -1299,16 +1889,27 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         const val SCAN = "scan"
         const val TRANSFER = "transfer"
         private const val WALLET = "wallet"
+        private const val WALLET_DESTINATION = "wallet_destination"
         const val WALLET_CONNECT = "wallet_connect"
         const val EXTRA_NAV_ITEM_ID: String = "NAV_ITEM_ID"
+        private const val KEY_LAST_BOTTOM_NAV = "last_bottom_nav_item_id"
+        private const val EXTRA_EMBEDDING_RELAYOUT = "embedding_relayout"
 
         fun showWallet(
             context: Context,
             buy: Boolean = false,
+            walletDestination: WalletDestination? = null,
+            buySource: String = AnalyticsTracker.TradeSource.WALLET_HOME,
         ) {
             Intent(context, MainActivity::class.java).apply {
                 putExtra(WALLET, true)
                 putExtra(BUY, buy)
+                if (buy) putExtra(CalculateFragment.ARGS_BUY_SOURCE, buySource)
+                walletDestination?.let {
+                    val json = walletDestinationToJson(it)
+                    context.defaultSharedPreferences.putString(Account.PREF_USED_WALLET, json)
+                    putExtra(WALLET_DESTINATION, json)
+                }
                 addCategory(Intent.CATEGORY_LAUNCHER)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             }.run {
@@ -1326,7 +1927,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
         fun show(context: Context) {
             Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }.run {
                 context.startActivity(this)
             }
@@ -1335,7 +1936,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         fun getSingleIntent(context: Context): Intent {
             return Intent(context, MainActivity::class.java).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             }
         }
 
@@ -1355,6 +1956,20 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             }
         }
     }
+}
+
+internal fun consumeOneLinkIntentIfNeeded(
+    action: String?,
+    dataString: String?,
+    onForwardOneLink: (String) -> Unit,
+    onClearData: () -> Unit,
+): Boolean {
+    if (action != Intent.ACTION_VIEW) return false
+    val oneLinkUrl = dataString?.takeIf(PendingReferralStore::isOneLinkUrl) ?: return false
+    // Forward to AppsFlyer before clearing intent.data so warm-start onNewIntent() does not drop the URL before resume.
+    onForwardOneLink(oneLinkUrl)
+    onClearData()
+    return true
 }
 
 @Suppress("SameParameterValue")

@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.logs
 
 import android.content.Intent
@@ -13,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,6 +47,7 @@ import one.mixin.android.R
 
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.toast
+import one.mixin.android.widget.components.MixinButton
 import java.io.File
 
 @Composable
@@ -54,6 +58,7 @@ fun LogViewerScreen(
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val share = stringResource(R.string.Share)
 
     LaunchedEffect(Unit) {
         viewModel.loadPreLoginLogs()
@@ -117,30 +122,33 @@ fun LogViewerScreen(
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
                                         context.startActivity(
-                                            Intent.createChooser(shareIntent, context.getString(R.string.Share))
+                                            Intent.createChooser(shareIntent, share)
                                         )
                                     } catch (e: Exception) {
                                         toast(e.message ?: "Error sharing log file")
                                     }
                                 },
                                 shape = RoundedCornerShape(32.dp),
+                                elevation = ButtonDefaults.elevation(
+                                    defaultElevation = 0.dp,
+                                    pressedElevation = 0.dp,
+                                    hoveredElevation = 0.dp,
+                                    focusedElevation = 0.dp,
+                                ),
                             ) {
                                 Text(text = stringResource(R.string.Share), color = MixinAppTheme.colors.accent)
                             }
-                            Button(
+                            MixinButton(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    backgroundColor =  MixinAppTheme.colors.accent
-                                ),
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(state.content))
                                     toast(R.string.copied_to_clipboard)
                                 },
                                 shape = RoundedCornerShape(32.dp),
                             ) {
-                                Text(text = stringResource(R.string.Copy), color = Color.White)
+                                Text(text = stringResource(R.string.Copy), fontSize = 16.sp, color = Color.White)
                             }
                         }
                     } else {
@@ -158,6 +166,12 @@ fun LogViewerScreen(
                                 shape = RoundedCornerShape(32.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     backgroundColor =  MixinAppTheme.colors.accent
+                                ),
+                                elevation = ButtonDefaults.elevation(
+                                    defaultElevation = 0.dp,
+                                    pressedElevation = 0.dp,
+                                    hoveredElevation = 0.dp,
+                                    focusedElevation = 0.dp,
                                 ),
                             ) {
                                 Text(text = stringResource(R.string.Done), color = Color.White)
@@ -188,12 +202,17 @@ fun LogViewerScreen(
                             if (state.content.isBlank()) {
                                 Text("Log file is empty.")
                             } else {
+                                val logLines = remember(state.content) { state.content.lines() }
                                 LazyColumn(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(horizontal = 16.dp, vertical = 8.dp)
                                 ) {
-                                    items(state.content.lines()) { line ->
+                                    itemsIndexed(
+                                        items = logLines,
+                                        key = { index, _ -> index },
+                                        contentType = { _, _ -> "log_line" },
+                                    ) { _, line ->
                                         Text(
                                             text = line,
                                             color = MixinAppTheme.colors.textPrimary,

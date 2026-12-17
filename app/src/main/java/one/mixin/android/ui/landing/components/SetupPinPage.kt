@@ -1,6 +1,6 @@
 package one.mixin.android.ui.landing.components
 
-import PageScaffold
+import one.mixin.android.ui.home.web3.components.PageScaffold
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
@@ -66,12 +66,14 @@ import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.pxToDp
 import one.mixin.android.extension.tickVibrate
+import one.mixin.android.util.analytics.AnalyticsTracker
 
 @Composable
 fun SetupPinPage(
     next: (String) -> Unit,
     errorMessage: String = "",
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    onTopBarLongClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -119,9 +121,17 @@ fun SetupPinPage(
     PageScaffold(
         title = "",
         verticalScrollable = false,
+        onTopBarLongClick = onTopBarLongClick,
         actions = {
             IconButton(onClick = {
-                context.openUrl(Constants.HelpLink.CUSTOMER_SERVICE)
+                context.openUrl(
+                    Constants.HelpLink.CUSTOMER_SERVICE,
+                    source = when (pinCodeAttempts) {
+                        0 -> AnalyticsTracker.CustomerServiceSource.SIGN_UP_PIN_SET_1
+                        1 -> AnalyticsTracker.CustomerServiceSource.SIGN_UP_PIN_SET_2
+                        else -> AnalyticsTracker.CustomerServiceSource.SIGN_UP_PIN_SET_3
+                    },
+                )
             }) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_support),
@@ -311,7 +321,9 @@ fun SetupPinPage(
                     text = stringResource(
                         if (errorMessage.isNotEmpty()) R.string.Retry else R.string.Next
                     ),
-                    color = Color.White
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.W500,
                 )
             }
         }
@@ -335,7 +347,17 @@ fun SetupPinPage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 columns = GridCells.Fixed(3),
                 content = {
-                    items(list.size) { index ->
+                    items(
+                        count = list.size,
+                        key = { list[it] },
+                        contentType = { index ->
+                            when (index) {
+                                9 -> "empty"
+                                11 -> "delete"
+                                else -> "digit"
+                            }
+                        },
+                    ) { index ->
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier =

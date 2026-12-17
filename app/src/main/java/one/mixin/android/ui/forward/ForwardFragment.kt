@@ -19,7 +19,6 @@ import androidx.collection.ArraySet
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.net.toFile
 import androidx.core.net.toUri
-import androidx.core.os.bundleOf
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
@@ -28,7 +27,6 @@ import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import io.reactivex.android.schedulers.AndroidSchedulers
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.MixinApplication
@@ -113,10 +111,10 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
         ): ForwardFragment {
             val fragment = ForwardFragment()
             val b =
-                bundleOf(
-                    ARGS_MESSAGES to messages,
-                    ARGS_ACTION to action,
-                )
+                Bundle().apply {
+                    putParcelableArrayList(ARGS_MESSAGES, messages)
+                    putParcelable(ARGS_ACTION, action)
+                }
             fragment.arguments = b
             return fragment
         }
@@ -127,10 +125,10 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
         ): ForwardFragment {
             val fragment = ForwardFragment()
             val b =
-                bundleOf(
-                    ARGS_COMBINE_MESSAGES to messages,
-                    ARGS_ACTION to action,
-                )
+                Bundle().apply {
+                    putParcelableArrayList(ARGS_COMBINE_MESSAGES, messages)
+                    putParcelable(ARGS_ACTION, action)
+                }
             fragment.arguments = b
             return fragment
         }
@@ -402,7 +400,7 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
             requireActivity().finish()
         }
 
-    private fun checkPermission(afterGranted: () -> Job) {
+    private fun checkPermission(afterGranted: () -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             RxPermissions(requireActivity())
                 .request(WRITE_EXTERNAL_STORAGE)
@@ -473,7 +471,7 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
                                 if (errorRes != null) {
                                     withContext(Dispatchers.Main) {
                                         errorString = requireContext().getString(errorRes)
-                                        toast(errorString!!)
+                                        toast(errorString)
                                     }
                                 }
                             },
@@ -482,9 +480,6 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
                     ShareCategory.Contact -> {
                         val contactData = GsonHelper.customGson.fromJson(content, ContactMessagePayload::class.java) ?: return@checkData
                         chatViewModel.sendContactMessage(conversationId, sender, contactData.userId, encryptCategory)
-                    }
-                    ShareCategory.Contact -> {
-                        chatViewModel.sendPostMessage(conversationId, sender, content, encryptCategory)
                     }
                     ShareCategory.AppCard -> {
                         chatViewModel.sendAppCardMessage(conversationId, sender, content)
@@ -768,7 +763,7 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
                 return@launch
             }
 
-            if (!MixinApplication.get().checkAndShowAppAuth(requireActivity())) {
+            if (!MixinApplication.get().appAuth.checkAndShow(requireActivity())) {
                 sendAndGo2Chat(cid)
             }
         }
@@ -859,7 +854,7 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
         getEditorResult.launch(Pair(uri, getString(R.string.Share)))
 
         if (action is ForwardAction.System && action.conversationId != null) {
-            MixinApplication.get().checkAndShowAppAuth(requireActivity())
+            MixinApplication.get().appAuth.checkAndShow(requireActivity())
         }
     }
 

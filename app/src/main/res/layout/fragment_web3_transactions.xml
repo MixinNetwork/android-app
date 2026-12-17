@@ -30,10 +30,9 @@
                 android:id="@+id/spam_ll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
+                android:layout_marginStart="10dp"
                 android:layout_marginTop="10dp"
-                android:layout_marginEnd="20dp"
-                android:layout_marginBottom="10dp"
+                android:layout_marginEnd="10dp"
                 android:background="@drawable/bg_token_spam"
                 android:orientation="horizontal"
                 android:paddingStart="12dp"
@@ -63,14 +62,14 @@
                 android:id="@+id/top_ll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
+                android:layout_marginStart="10dp"
                 android:layout_marginTop="10dp"
-                android:layout_marginEnd="20dp"
-                android:layout_marginBottom="10dp"
-                android:background="?attr/bg_market_card">
+                android:layout_marginEnd="10dp"
+                android:background="?attr/bg_market_card"
+                android:clipToOutline="true">
 
                 <LinearLayout
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
@@ -85,8 +84,8 @@
                             android:layout_width="48dp"
                             android:layout_height="48dp"
                             android:layout_alignParentEnd="true"
-                            android:layout_marginTop="20dp"
-                            android:layout_marginEnd="26dp"
+                            android:layout_marginTop="16dp"
+                            android:layout_marginEnd="16dp"
                             android:layout_marginBottom="16dp"
                             tools:ignore="ContentDescription" />
 
@@ -100,6 +99,7 @@
                             android:text="@string/Balance"
                             android:textColor="?attr/text_minor"
                             android:textSize="14sp"
+                            android:includeFontPadding="false"
                             tools:ignore="RelativeOverlap" />
 
                         <TextView
@@ -109,11 +109,13 @@
                             android:layout_below="@+id/title"
                             android:layout_alignParentStart="true"
                             android:layout_marginStart="@dimen/margin16"
-                            android:layout_marginTop="10dp"
+                            android:layout_marginTop="8dp"
                             android:layout_marginEnd="12dp"
                             android:layout_toStartOf="@id/avatar"
                             android:textIsSelectable="true"
                             android:textSize="14sp"
+                            android:lineHeight="30sp"
+                            android:includeFontPadding="false"
                             tools:ignore="RelativeOverlap" />
 
                         <TextView
@@ -123,9 +125,11 @@
                             android:layout_below="@+id/balance"
                             android:layout_alignParentStart="true"
                             android:layout_marginStart="@dimen/margin16"
-                            android:layout_marginTop="4dp"
+                            android:layout_marginTop="0dp"
                             android:layout_marginEnd="@dimen/activity_horizontal_margin"
-                            android:textColor="?attr/text_assist" />
+                            android:includeFontPadding="false"
+                            android:textSize="13sp"
+                            android:textColor="?attr/text_remarks" />
 
                     </RelativeLayout>
 
@@ -133,10 +137,9 @@
                         android:id="@+id/send_receive_view"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginTop="30dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_marginBottom="24dp" />
+                        android:layout_marginTop="22dp"
+                        android:layout_marginBottom="12dp"
+                        app:walletHomeStyle="true" />
 
                     <View
                         android:id="@+id/empty"
@@ -151,11 +154,12 @@
                 android:id="@+id/market_rl"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
-                android:layout_marginTop="2dp"
-                android:layout_marginEnd="20dp"
-                android:layout_marginBottom="2dp"
-                android:background="?attr/bg_market_card">
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginEnd="10dp"
+                android:background="?attr/bg_market_card"
+                android:clipToOutline="true"
+                android:foreground="?android:attr/selectableItemBackground">
 
                 <RelativeLayout
                     android:layout_width="match_parent"
@@ -166,7 +170,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
-                        android:layout_marginTop="20dp"
+                        android:layout_marginTop="16dp"
                         android:layout_marginEnd="@dimen/margin16"
                         android:src="@drawable/ic_arrow_gray_right"
                         tools:ignore="ContentDescription" />
@@ -215,8 +219,8 @@
                         android:id="@+id/watch_layout"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="20dp"
-                        android:layout_marginEnd="20dp"
+                        android:layout_marginStart="16dp"
+                        android:layout_marginEnd="16dp"
                         android:layout_marginBottom="24dp"
                         android:layout_marginTop="30dp"
                         android:background="@drawable/bg_round_window_btn"
@@ -251,20 +255,20 @@
                 layout="@layout/view_web3_sol_stake"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
+                android:layout_marginStart="10dp"
                 android:layout_marginTop="10dp"
-                android:layout_marginEnd="20dp"
-                android:layout_marginBottom="10dp" />
+                android:layout_marginEnd="10dp" />
 
             <FrameLayout
                 android:id="@+id/bottom_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
+                android:layout_marginStart="10dp"
                 android:layout_marginTop="10dp"
-                android:layout_marginEnd="20dp"
+                android:layout_marginEnd="10dp"
                 android:layout_marginBottom="10dp"
-                android:background="?attr/bg_market_card">
+                android:background="?attr/bg_market_card"
+                android:clipToOutline="true">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -275,9 +279,8 @@
                         android:id="@+id/transactions_title_ll"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
                         android:foreground="?android:attr/selectableItemBackground"
-                        android:paddingTop="10dp"
+                        android:paddingTop="16dp"
                         android:paddingBottom="10dp">
 
                         <ImageView

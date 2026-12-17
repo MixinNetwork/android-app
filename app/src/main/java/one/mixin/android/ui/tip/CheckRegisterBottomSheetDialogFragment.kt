@@ -8,9 +8,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import one.mixin.android.Constants.Account.ChainAddress.EVM_ADDRESS
-import one.mixin.android.Constants.Account.ChainAddress.SOLANA_ADDRESS
 import one.mixin.android.Constants.ChainId.ETHEREUM_CHAIN_ID
+import one.mixin.android.Constants.ChainId.PEARL_CHAIN_ID
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.R
 import one.mixin.android.RxBus
@@ -21,7 +20,6 @@ import one.mixin.android.api.service.AccountService
 import one.mixin.android.crypto.initFromSeedAndSign
 import one.mixin.android.crypto.newKeyPairFromSeed
 import one.mixin.android.databinding.FragmentCheckRegisterBottomSheetBinding
-import one.mixin.android.db.property.PropertyHelper
 import one.mixin.android.event.TipEvent
 import one.mixin.android.extension.hexString
 import one.mixin.android.extension.toHex
@@ -63,6 +61,9 @@ class CheckRegisterBottomSheetDialogFragment : BiometricBottomSheetDialogFragmen
 
     @Inject
     lateinit var tipCounterSynced: TipCounterSyncedLiveData
+
+    @Inject
+    lateinit var tipFlowInteractor: TipFlowInteractor
 
     @SuppressLint("RestrictedApi")
     override fun setupDialog(
@@ -168,9 +169,7 @@ class CheckRegisterBottomSheetDialogFragment : BiometricBottomSheetDialogFragmen
                 val account = requireNotNull(meResp.data) { "required account can not be null" }
                 Session.storeAccount(account)
                 if (account.hasSafe) {
-                    dismiss()
-                    AnalyticsTracker.trackLoginEnd()
-                    toast(R.string.Successful)
+                    finishSafeRegistration(pin)
                     return
                 }
             } else {
@@ -204,18 +203,9 @@ class CheckRegisterBottomSheetDialogFragment : BiometricBottomSheetDialogFragmen
                         ),
                 )
             if (resp.isSuccess) {
-                val solAddress = bottomViewModel.getTipAddress(requireContext(), pin, SOLANA_CHAIN_ID)
-                PropertyHelper.updateKeyValue(SOLANA_ADDRESS, solAddress)
-                Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Solana.name, solAddress)
-                val evmAddress = bottomViewModel.getTipAddress(requireContext(), pin, ETHEREUM_CHAIN_ID)
-                PropertyHelper.updateKeyValue(EVM_ADDRESS, evmAddress)
-                Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Ethereum.name, evmAddress)
-                resp.data?.let { account ->
-                    Session.storeAccount(account)
-                    dismiss()
-                    AnalyticsTracker.trackLoginEnd()
-                    toast(R.string.Successful)
-                }
+                val account = requireNotNull(resp.data) { "required account can not be null" }
+                Session.storeAccount(account)
+                finishSafeRegistration(pin)
             } else {
                 val error = requireNotNull(resp.error)
                 val errorCode = error.code
@@ -232,6 +222,22 @@ class CheckRegisterBottomSheetDialogFragment : BiometricBottomSheetDialogFragmen
             reportException(msg, e)
             showErrorWhenRegisterFailed(pin, e.message ?: "register public key failed, please retry")
         }
+    }
+
+    private suspend fun finishSafeRegistration(pin: String) {
+        if (tipFlowInteractor.ensureClassicWallet(requireContext(), pin) == null) {
+            showErrorWhenRegisterFailed(pin, getString(R.string.Save_failure))
+            return
+        }
+        val solAddress = bottomViewModel.getTipAddress(requireContext(), pin, SOLANA_CHAIN_ID)
+        Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Solana.name, solAddress)
+        val evmAddress = bottomViewModel.getTipAddress(requireContext(), pin, ETHEREUM_CHAIN_ID)
+        Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Ethereum.name, evmAddress)
+        val pearlAddress = bottomViewModel.getTipAddress(requireContext(), pin, PEARL_CHAIN_ID)
+        Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Pearl.name, pearlAddress)
+        dismiss()
+        AnalyticsTracker.trackLoginEnd()
+        toast(R.string.Successful)
     }
 
     private fun showErrorWhenRefreshAccountFailed(errorString: String) {

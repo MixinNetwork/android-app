@@ -3,7 +3,9 @@
 /local.properties
 /.idea
 /build
+build/
 /captures
+/docs/
 google-services.json
 .DS_Store
 /.kotlin
@@ -11,3 +13,12 @@ google-services.json
 .externalNativeBuild
 sentry.properties
 gemini.md
+GEMINI.md
+AGENTS.md
+CLAUDE.md
+agent.md
+.claude/
+.codex/
+.codegraph/
+.github/copilot-instructions.md
+.vscode/

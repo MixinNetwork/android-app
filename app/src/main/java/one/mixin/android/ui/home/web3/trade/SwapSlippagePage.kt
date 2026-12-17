@@ -22,6 +22,7 @@ import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import one.mixin.android.R
 
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.extension.tickVibrate
+import one.mixin.android.ui.common.compose.rememberSyncedTextFieldState
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -121,8 +124,7 @@ private fun Auto(
     originAuto: Boolean,
     originBps: Int,
 ) {
-    val context = LocalContext.current
-    val text = context.getString(R.string.slippage_auto) + if (originAuto) " (${originBps.slippageBpsDisplay()}%)" else ""
+    val text = stringResource(R.string.slippage_auto) + if (originAuto) " (${originBps.slippageBpsDisplay()}%)" else ""
     Column(
         modifier =
             Modifier
@@ -146,7 +148,7 @@ private fun Auto(
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = context.getString(R.string.slippage_auto_desc),
+            text = stringResource(R.string.slippage_auto_desc),
             style =
                 TextStyle(
                     fontSize = 14.sp,
@@ -161,6 +163,12 @@ private fun Custom(
     bps: MutableState<String>,
 ) {
     val context = LocalContext.current
+    val isInvalid = !bps.value.isSlippageValid()
+    LaunchedEffect(isInvalid) {
+        if (isInvalid) {
+            context.tickVibrate()
+        }
+    }
     Column(
         modifier =
             Modifier
@@ -172,7 +180,7 @@ private fun Custom(
         horizontalAlignment = Alignment.Start,
     ) {
         Text(
-            text = context.getString(R.string.slippage_custom),
+            text = stringResource(R.string.Custom),
             style =
                 TextStyle(
                     fontSize = 18.sp,
@@ -181,7 +189,7 @@ private fun Custom(
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = context.getString(R.string.slippage_custom_desc),
+            text = stringResource(R.string.slippage_custom_desc),
             style =
                 TextStyle(
                     fontSize = 14.sp,
@@ -192,12 +200,13 @@ private fun Custom(
         val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         val interactionSource = remember { MutableInteractionSource() }
         val focused = remember { mutableStateOf(false) }
+        val textFieldState = rememberSyncedTextFieldState(
+            value = bps.value,
+            onValueChange = { bps.value = it },
+        )
         Spacer(modifier = Modifier.height(10.dp))
         BasicTextField(
-            value = bps.value,
-            onValueChange = {
-                bps.value = it
-            },
+            state = textFieldState,
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -217,39 +226,40 @@ private fun Custom(
                     textAlign = TextAlign.Start,
                 ),
             cursorBrush = SolidColor(MixinAppTheme.colors.accent),
-        ) { innerTextField ->
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, color = MixinAppTheme.colors.borderColor, RoundedCornerShape(8.dp))
-                        .padding(10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Box(contentAlignment = Alignment.CenterStart) {
-                    innerTextField()
-                    if (bps.value.isEmpty()) {
-                        Text(
-                            text = "0.1 - 50",
-                            fontSize = 16.sp,
-                            color = MixinAppTheme.colors.textAssist,
-                        )
+            decorator = { innerTextField ->
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, color = MixinAppTheme.colors.borderColor, RoundedCornerShape(8.dp))
+                            .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        innerTextField()
+                        if (textFieldState.text.isEmpty()) {
+                            Text(
+                                text = "0.1 - 50",
+                                fontSize = 16.sp,
+                                color = MixinAppTheme.colors.textAssist,
+                            )
+                        }
                     }
+                    Text(
+                        text = "%",
+                        style =
+                            TextStyle(
+                                fontSize = 20.sp,
+                                color = MixinAppTheme.colors.textPrimary,
+                            ),
+                    )
                 }
-                Text(
-                    text = "%",
-                    style =
-                        TextStyle(
-                            fontSize = 20.sp,
-                            color = MixinAppTheme.colors.textPrimary,
-                        ),
-                )
-            }
-        }
-        if (!bps.value.isSlippageValid()) {
+            },
+        )
+        if (isInvalid) {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = context.getString(R.string.slippage_invalid),
+                text = stringResource(R.string.slippage_invalid),
                 style =
                     TextStyle(
                         fontSize = 14.sp,

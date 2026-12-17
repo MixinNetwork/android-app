@@ -2,20 +2,27 @@ package one.mixin.android.ui.media
 
 import android.os.Bundle
 import android.view.View
+import android.widget.ImageView
 import android.widget.ViewAnimator
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import one.mixin.android.Constants.ARGS_CONVERSATION_ID
 import one.mixin.android.R
 import one.mixin.android.databinding.LayoutRecyclerViewBinding
 import one.mixin.android.extension.dp
-import one.mixin.android.extension.realSize
+import one.mixin.android.extension.messageAreaWidth
 import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.recyclerview.StickyRecyclerHeadersDecorationForGrid
 import one.mixin.android.ui.conversation.adapter.StickerSpacingItemDecoration
 import one.mixin.android.ui.media.pager.MediaPagerActivity
+import one.mixin.android.ui.media.pager.overlay.MediaThumbLocation
+import one.mixin.android.ui.media.pager.overlay.MediaViewerOverlay
+import one.mixin.android.ui.media.pager.overlay.createMediaThumbProvider
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.MessageItem
 
@@ -48,7 +55,25 @@ class MediaFragment : BaseFragment(R.layout.layout_recycler_view) {
                 imageView: View,
                 messageItem: MessageItem,
             ) {
-                MediaPagerActivity.show(requireActivity(), imageView, conversationId, messageItem.messageId, messageItem, MediaPagerActivity.MediaSource.SharedMedia)
+                val thumbProvider = binding.recyclerView.createMediaThumbProvider()
+                val initialThumb =
+                    thumbProvider.findThumbLocation(messageItem.messageId)
+                        ?: MediaThumbLocation.fromView(
+                            view = imageView,
+                            clipHost = binding.recyclerView,
+                            contentWidth = messageItem.mediaWidth ?: 0,
+                            contentHeight = messageItem.mediaHeight ?: 0,
+                            scaleType = ImageView.ScaleType.CENTER_CROP,
+                        )
+                MediaViewerOverlay.showConversation(
+                    activity = requireActivity(),
+                    conversationId = conversationId,
+                    messageId = messageItem.messageId,
+                    initialItem = messageItem,
+                    mediaSource = MediaPagerActivity.MediaSource.SharedMedia,
+                    initialThumb = initialThumb,
+                    thumbProvider = thumbProvider,
+                )
             },
             fun(messageId: String) {
                 onLongClickListener?.invoke(messageId)
@@ -64,7 +89,7 @@ class MediaFragment : BaseFragment(R.layout.layout_recycler_view) {
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
-        adapter.size = (requireContext().realSize().x - (COLUMN - 1) * padding) / COLUMN
+        adapter.size = (requireContext().messageAreaWidth() - (COLUMN - 1) * padding) / COLUMN
         val lm = GridLayoutManager(requireContext(), COLUMN)
         lm.spanSizeLookup =
             object : GridLayoutManager.SpanSizeLookup() {
@@ -87,15 +112,15 @@ class MediaFragment : BaseFragment(R.layout.layout_recycler_view) {
         binding.recyclerView.adapter = adapter
         binding.emptyIv.setImageResource(R.drawable.ic_empty_media)
         binding.emptyTv.setText(R.string.NO_MEDIA)
+        viewLifecycleOwner.lifecycleScope.launch {
+            adapter.onPagesUpdatedFlow.collectLatest {
+                (view as ViewAnimator).displayedChild = if (adapter.itemCount <= 0) 1 else 0
+            }
+        }
         viewModel.getMediaMessagesExcludeLive(conversationId).observe(
             viewLifecycleOwner,
         ) {
-            if (it.size <= 0) {
-                (view as ViewAnimator).displayedChild = 1
-            } else {
-                (view as ViewAnimator).displayedChild = 0
-            }
-            adapter.submitList(it)
+            adapter.submitData(viewLifecycleOwner.lifecycle, it)
         }
     }
 

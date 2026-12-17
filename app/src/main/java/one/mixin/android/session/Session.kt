@@ -1,6 +1,5 @@
 package one.mixin.android.session
 
-import com.bugsnag.android.Bugsnag
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import ed25519.Ed25519
@@ -14,7 +13,9 @@ import okhttp3.Request
 import okio.ByteString.Companion.encode
 import okio.ByteString.Companion.toByteString
 import one.mixin.android.Constants.Account.PREF_TRIED_UPDATE_KEY
+import one.mixin.android.Constants.INTERVAL_1_HOUR
 import one.mixin.android.MixinApplication
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.crypto.EdKeyPair
 import one.mixin.android.crypto.aesDecrypt
 import one.mixin.android.crypto.calculateAgreement
@@ -41,6 +42,7 @@ import one.mixin.android.extension.startsWithIgnoreCase
 import one.mixin.android.extension.toHex
 import one.mixin.android.tip.storeEncryptedSalt
 import one.mixin.android.util.reportException
+import one.mixin.android.util.analytics.ThirdPartyUserIdentity
 import one.mixin.android.util.xinDialCode
 import one.mixin.android.vo.Account
 import one.mixin.eddsa.Ed25519Sign
@@ -63,14 +65,18 @@ object Session {
     private const val PREF_PIN_TOKEN = "pref_pin_token"
     private const val PREF_NAME_ACCOUNT = "pref_name_account"
     private const val PREF_NAME_TOKEN = "pref_name_token"
+    private const val PREF_HOME_REMINDER_START = "pref_home_reminder_start"
     private const val PREF_ED25519_PRIVATE_KEY = "pref_ed25519_private_key"
 
     fun storeAccount(account: Account) {
         self = account
         val preference = MixinApplication.appContext.sharedPreferences(PREF_SESSION)
         preference.putString(PREF_NAME_ACCOUNT, Gson().toJson(account.copy(salt = null)))
+        if (preference.getLong(PREF_HOME_REMINDER_START, 0L) <= 0L) {
+            preference.putLong(PREF_HOME_REMINDER_START, System.currentTimeMillis())
+        }
 
-        Bugsnag.setUser(account.userId, account.identityNumber, account.fullName)
+        ThirdPartyUserIdentity.setUser(account)
         val salt = account.salt
         if (salt.isNullOrEmpty()) {
             return
@@ -118,11 +124,23 @@ object Session {
         return Instant.parse(exportedSaltAt).isAfter(baseInstant)
     }
 
+    // The timer lives in PREF_SESSION, so clearAccount() resets it on logout.
+    fun isHomeReminderDelayPassed(): Boolean {
+        val preference = MixinApplication.appContext.sharedPreferences(PREF_SESSION)
+        val start = preference.getLong(PREF_HOME_REMINDER_START, 0L)
+        return start <= 0L || System.currentTimeMillis() - start >= INTERVAL_1_HOUR
+    }
+
+    fun skipHomeReminderDelay() {
+        MixinApplication.appContext.sharedPreferences(PREF_SESSION).putLong(PREF_HOME_REMINDER_START, 1L)
+    }
+
     fun clearAccount() {
         self = null
         val preference = MixinApplication.appContext.sharedPreferences(PREF_SESSION)
         preference.clear()
-        Bugsnag.setUser(null, null, null)
+        ThirdPartyUserIdentity.clearUser()
+        PendingReferralStore.clear(MixinApplication.appContext)
     }
 
     fun storeEd25519Seed(token: String) {
@@ -287,8 +305,8 @@ object Session {
         if (acct == null || key == null) {
             return ""
         }
-        val expire = currentTimeSeconds() + 1800
         val iat = currentTimeSeconds()
+        val expire = iat + 300
 
         var content = "${request.method}${request.url.cutOut()}"
         request.body?.apply {

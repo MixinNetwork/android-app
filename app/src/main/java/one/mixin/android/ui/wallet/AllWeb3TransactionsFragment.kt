@@ -13,10 +13,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.util.Pair
 import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
-import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.findNavController
-import androidx.paging.PagedList
+import androidx.paging.LoadState
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.datepicker.CalendarConstraints
@@ -25,6 +24,7 @@ import com.google.android.material.datepicker.MaterialDatePicker
 import com.timehop.stickyheadersrecyclerview.StickyRecyclerHeadersDecoration
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import one.mixin.android.R
 import one.mixin.android.databinding.FragmentAllTransactionsBinding
@@ -45,12 +45,18 @@ import one.mixin.android.ui.wallet.Web3FilterParams.Companion.FILTER_GOOD_AND_UN
 import one.mixin.android.ui.wallet.Web3FilterParams.Companion.FILTER_MASK
 import one.mixin.android.ui.wallet.adapter.Web3TransactionPagedAdapter
 import one.mixin.android.util.viewBinding
+import one.mixin.android.vo.AddressItem
+import one.mixin.android.vo.Recipient
+import one.mixin.android.vo.toAddressItem
 import one.mixin.android.web3.details.Web3TransactionFragment
+import one.mixin.android.web3.details.navigateToWeb3Transaction
+import one.mixin.android.web3.details.openWeb3AssetTransactions
+import one.mixin.android.web3.details.tokenNavigationTarget
 import one.mixin.android.widget.BottomSheet
 import timber.log.Timber
 
 @AndroidEntryPoint
-class AllWeb3TransactionsFragment : BaseTransactionsFragment<PagedList<Web3TransactionItem>>(R.layout.fragment_all_transactions) {
+class AllWeb3TransactionsFragment : BaseTransactionsFragment(R.layout.fragment_all_transactions), MultiSelectRecipientsListBottomSheetDialogFragment.DataProvider {
     companion object {
         const val TAG = "AllTransactionsFragment"
         const val ARGS_TOKEN = "args_token"
@@ -65,7 +71,7 @@ class AllWeb3TransactionsFragment : BaseTransactionsFragment<PagedList<Web3Trans
                 lifecycleScope.launch {
                     val token = web3ViewModel.web3TokenItemById(filterParams.walletId,transaction.getMainAssetId()) ?: return@launch
                     val wallet = web3ViewModel.findWalletById(filterParams.walletId) ?: return@launch
-                    this@AllWeb3TransactionsFragment.view?.findNavController()?.navigate(
+                    this@AllWeb3TransactionsFragment.view?.findNavController()?.navigateToWeb3Transaction(
                         R.id.action_all_web3_transactions_fragment_to_web3_transaction_fragment,
                         Bundle().apply {
                             putParcelable("args_transaction", transaction)
@@ -77,6 +83,16 @@ class AllWeb3TransactionsFragment : BaseTransactionsFragment<PagedList<Web3Trans
                 }
             }
         })
+        setOnTokenClickListener { transaction ->
+            val target = transaction.tokenNavigationTarget() ?: return@setOnTokenClickListener
+            lifecycleScope.launch {
+                openWeb3AssetTransactions(
+                    web3ViewModel = web3ViewModel,
+                    walletId = filterParams.walletId,
+                    assetId = target.assetId,
+                )
+            }
+        }
     }
 
     private val filterParams by lazy {
@@ -122,16 +138,14 @@ class AllWeb3TransactionsFragment : BaseTransactionsFragment<PagedList<Web3Trans
                 },
             )
         }
-        dataObserver =
-            Observer { pagedList ->
-                if (pagedList.isNotEmpty()) {
-                    showEmpty(false)
-                } else {
-                    showEmpty(true)
-                }
-                adapter.submitList(pagedList)
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            adapter.loadStateFlow.collectLatest { loadStates ->
+                val isEmpty = loadStates.refresh is LoadState.NotLoading && adapter.itemCount == 0
+                showEmpty(isEmpty)
             }
-        bindLiveData()
+        }
+
         binding.apply {
             filterType.setOnClickListener {
                 filterType.open()
@@ -148,7 +162,13 @@ class AllWeb3TransactionsFragment : BaseTransactionsFragment<PagedList<Web3Trans
             filterAsset.setOnClickListener {
                 selectAsset()
             }
-            filterUser.isVisible = false
+            filterUser.setOnClickListener {
+                filterUser.open()
+                multiSelectRecipientsListBottomSheetDialogFragment.showNow(
+                    parentFragmentManager,
+                    MultiSelectRecipientsListBottomSheetDialogFragment.TAG,
+                )
+            }
             filterReputation.setOnClickListener {
                 val builder = BottomSheet.Builder(requireActivity())
                 val viewBinding = ViewReputationBottomBinding.inflate(
@@ -216,6 +236,10 @@ class AllWeb3TransactionsFragment : BaseTransactionsFragment<PagedList<Web3Trans
         binding.apply {
             filterType.updateWeb3TokenFilterType(filterParams.tokenFilterType)
             filterAsset.updateWeb3Tokens(R.string.Assets, filterParams.tokenItems)
+            filterUser.updateUsers(
+                R.string.Opponents,
+                filterParams.addresses ?: filterParams.address?.let { listOf(it.toAddressItem()) },
+            )
             filterTime.setTitle(filterParams.selectTime ?: getString(R.string.Date))
             filterReputation.updateLevel(getString(R.string.Reputation), filterParams.level)
             titleView.setSubTitle(
@@ -238,7 +262,7 @@ class AllWeb3TransactionsFragment : BaseTransactionsFragment<PagedList<Web3Trans
     }
 
     private fun bindLiveData() {
-        bindLiveData(walletViewModel.allWeb3Transaction(initialLoadKey = initialLoadKey, filterParams))
+        bindPagingData(adapter, walletViewModel.allWeb3Transaction(filterParams))
     }
 
     private fun showEmpty(show: Boolean) {
@@ -403,5 +427,25 @@ class AllWeb3TransactionsFragment : BaseTransactionsFragment<PagedList<Web3Trans
                 }
             })
     }
-}
 
+    private val multiSelectRecipientsListBottomSheetDialogFragment by lazy {
+        MultiSelectRecipientsListBottomSheetDialogFragment.newInstance(addressOnly = true)
+            .setDateProvider(this@AllWeb3TransactionsFragment)
+            .setOnMultiSelectUserListener(object : MultiSelectRecipientsListBottomSheetDialogFragment.OnMultiSelectRecipientListener {
+                override fun onRecipientSelect(users: List<Recipient>?) {
+                    binding.filterUser.close()
+                    filterParams.addresses = users?.filterIsInstance<AddressItem>()?.takeIf { it.isNotEmpty() }
+                    filterParams.address = null
+                    loadFilter()
+                }
+
+                override fun onDismiss() {
+                    binding.filterUser.close()
+                }
+            })
+    }
+
+    override fun getCurrentRecipients(): List<Recipient> {
+        return filterParams.addresses ?: filterParams.address?.let { listOf(it.toAddressItem()) } ?: emptyList()
+    }
+}

@@ -1,7 +1,7 @@
 package one.mixin.android.db.web3.vo
 
 import android.os.Parcelable
-import androidx.room.ColumnInfo
+import androidx.room3.ColumnInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
@@ -18,6 +18,7 @@ import one.mixin.android.vo.Fiats
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.web3.Rpc
 import one.mixin.android.web3.Web3Exception
+import one.mixin.android.web3.isNativeSolAsset
 import one.mixin.android.web3.js.JsSignMessage
 import one.mixin.android.web3.js.SolanaTxSource
 import one.mixin.android.web3.js.Web3Signer
@@ -41,7 +42,6 @@ import org.web3j.utils.Numeric
 import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
-import org.bitcoinj.core.Transaction as BtcTransaction
 
 @Parcelize
 data class Web3TokenItem(
@@ -89,7 +89,12 @@ data class Web3TokenItem(
             chainId == Constants.ChainId.Optimism -> "Optimism"
             chainId == Constants.ChainId.Polygon -> "Polygon"
             chainId == Constants.ChainId.BinanceSmartChain -> "BNB Chain"
+            chainId == Constants.ChainId.XLayer -> "X Layer"
+            chainId == Constants.ChainId.Robinhood -> "Robinhood"
+            chainId == Constants.ChainId.Arc -> "Arc"
             chainId == Constants.ChainId.BITCOIN_CHAIN_ID -> "Bitcoin"
+            chainId == Constants.ChainId.PEARL_CHAIN_ID -> "Pearl"
+            chainId == Constants.ChainId.Litecoin -> "Litecoin"
             chainId == Constants.ChainId.SOLANA_CHAIN_ID -> "Solana"
             else -> chainId
         }
@@ -195,11 +200,26 @@ fun Web3TokenItem.getChainFromName(): Chain {
         chainId == Constants.ChainId.Polygon-> Chain.Polygon
         chainId == Constants.ChainId.BinanceSmartChain-> Chain.BinanceSmartChain
         chainId == Constants.ChainId.Avalanche -> Chain.Avalanche
+        chainId == Constants.ChainId.HyperEVM -> Chain.HyperEVM
+        chainId == Constants.ChainId.XLayer -> Chain.XLayer
+        chainId == Constants.ChainId.Robinhood -> Chain.Robinhood
+        chainId == Constants.ChainId.Arc -> Chain.Arc
         chainId == Constants.ChainId.SOLANA_CHAIN_ID -> Chain.Solana
         chainId == Constants.ChainId.BITCOIN_CHAIN_ID -> Chain.Bitcoin
+        chainId == Constants.ChainId.PEARL_CHAIN_ID -> Chain.Bitcoin
+        chainId == Constants.ChainId.Litecoin -> Chain.Bitcoin
         else -> throw IllegalArgumentException("Not support: $chainId")
     }
 }
+
+fun Web3TokenItem.isTransferSupported(): Boolean {
+    return isWeb3TransferSupported(chainId)
+}
+
+fun isWeb3TransferSupported(chainId: String): Boolean =
+    chainId in Constants.Web3EvmChainIds ||
+        chainId == Constants.ChainId.SOLANA_CHAIN_ID ||
+        chainId in Constants.Web3UtxoChainIds
 
 fun Web3TokenItem.getChainSymbolFromName(): String {
     return when {
@@ -208,13 +228,40 @@ fun Web3TokenItem.getChainSymbolFromName(): String {
         chainId == Constants.ChainId.Optimism -> "ETH"
         chainId == Constants.ChainId.Arbitrum -> "ETH"
         chainId == Constants.ChainId.Avalanche -> "AVAX"
+        chainId == Constants.ChainId.HyperEVM -> "HYPE"
         chainId == Constants.ChainId.BinanceSmartChain -> "BNB"
         chainId == Constants.ChainId.Polygon -> "POL"
+        chainId == Constants.ChainId.XLayer -> "OKB"
+        chainId == Constants.ChainId.Robinhood -> "ETH"
+        chainId == Constants.ChainId.Arc -> "USDC"
         chainId == Constants.ChainId.BITCOIN_CHAIN_ID -> "BTC"
+        chainId == Constants.ChainId.PEARL_CHAIN_ID -> "PRL"
+        chainId == Constants.ChainId.Litecoin -> "LTC"
         chainId == Constants.ChainId.SOLANA_CHAIN_ID -> "SOL"
         else -> throw IllegalArgumentException("Not support: $chainId")
     }
 }
+
+fun Web3TokenItem.isNativeEvmAsset(): Boolean =
+    when (chainId) {
+        Constants.ChainId.Polygon ->
+            assetKey == "0x0000000000000000000000000000000000000000" ||
+                assetKey == "0x0000000000000000000000000000000000001010"
+        Constants.ChainId.Arc ->
+            assetKey == "0x0000000000000000000000000000000000000000" ||
+                assetKey == "0x3600000000000000000000000000000000000000"
+        Constants.ChainId.ETHEREUM_CHAIN_ID,
+        Constants.ChainId.Base,
+        Constants.ChainId.Optimism,
+        Constants.ChainId.Arbitrum,
+        Constants.ChainId.Avalanche,
+        Constants.ChainId.HyperEVM,
+        Constants.ChainId.BinanceSmartChain,
+        Constants.ChainId.XLayer,
+        Constants.ChainId.Robinhood,
+        -> assetKey == "0x0000000000000000000000000000000000000000"
+        else -> false
+    }
 
 
 suspend fun Web3TokenItem.buildTransaction(
@@ -231,7 +278,7 @@ suspend fun Web3TokenItem.buildTransaction(
         val sender = PublicKey(fromAddress)
         val receiver = PublicKey(toAddress)
         val instructions = mutableListOf<Instruction>()
-        if (isNativeSolToken()) {
+        if (isNativeSolAsset()) {
             val amount = solToLamport(v).toLong()
             instructions.add(TransferInstruction(sender, receiver, amount))
         } else {
@@ -301,16 +348,8 @@ suspend fun Web3TokenItem.buildTransaction(
         return JsSignMessage(0, JsSignMessage.TYPE_RAW_TRANSACTION, data = tx, solanaTxSource = SolanaTxSource.InnerTransfer)
     } else if (chainId in Constants.Web3EvmChainIds) {
         Web3Signer.useEvm()
-        // (chainId.equals("blast", true) && assetKey == "0x0000000000000000000000000000000000000000") ||
         val transaction =
-            if ((chainId == Constants.ChainId.Base && assetKey == "0x0000000000000000000000000000000000000000") ||
-                (chainId == Constants.ChainId.ETHEREUM_CHAIN_ID && assetKey == "0x0000000000000000000000000000000000000000") ||
-                (chainId == Constants.ChainId.Polygon && (assetKey == "0x0000000000000000000000000000000000000000" || assetKey == "0x0000000000000000000000000000000000001010")) ||
-                (chainId == Constants.ChainId.BinanceSmartChain && assetKey == "0x0000000000000000000000000000000000000000") ||
-                (chainId == Constants.ChainId.Optimism && assetKey == "0x0000000000000000000000000000000000000000") ||
-                (chainId == Constants.ChainId.Arbitrum && assetKey == "0x0000000000000000000000000000000000000000") ||
-                (chainId == Constants.ChainId.Avalanche && assetKey == "0x0000000000000000000000000000000000000000")
-            ) {
+            if (isNativeEvmAsset()) {
                 val value = Numeric.toHexStringWithPrefix(Convert.toWei(v, Convert.Unit.ETHER).toBigInteger())
                 WCEthereumTransaction(fromAddress, toAddress, null, null, null, null, null, null, value, null)
             } else {
@@ -327,11 +366,12 @@ suspend fun Web3TokenItem.buildTransaction(
                 WCEthereumTransaction(fromAddress, assetKey, null, null, null, null, null, null, "0x0", data)
             }
         return JsSignMessage(0, JsSignMessage.TYPE_TRANSACTION, transaction)
-    } else if (chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
+    } else if (chainId in Constants.Web3UtxoChainIds) {
         if (!localUtxos.isNullOrEmpty()) {
             val feeRate: BigDecimal = rate ?: BigDecimal.ONE
             val minFeeBtc: BigDecimal? = minFee?.toBigDecimalOrNull()
             val built: BtcTransactionBuilder.BuiltBtcTransaction = BtcTransactionBuilder.buildSendTransaction(
+                chainId = chainId,
                 fromAddress = fromAddress,
                 toAddress = toAddress,
                 amountBtc = v,
@@ -342,10 +382,11 @@ suspend fun Web3TokenItem.buildTransaction(
             Timber.e("rawTxHex: ${built.rawHex} virtualSize: ${built.virtualSize} rate: $rate")
             return JsSignMessage(
                 callbackId = 0,
-                type = JsSignMessage.TYPE_BTC_TRANSACTION,
+                type = JsSignMessage.TYPE_UTXO_TRANSACTION,
                 data = built.rawHex,
                 fee = built.feeBtc,
                 virtualSize = built.virtualSize,
+                utxoChainId = chainId,
             )
 
         } else {
@@ -355,4 +396,3 @@ suspend fun Web3TokenItem.buildTransaction(
         throw IllegalStateException("Not support: $chainId")
     }
 }
-

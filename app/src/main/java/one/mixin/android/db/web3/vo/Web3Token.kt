@@ -1,8 +1,8 @@
 package one.mixin.android.db.web3.vo
 
 import android.os.Parcelable
-import androidx.room.ColumnInfo
-import androidx.room.Entity
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
 import com.google.gson.annotations.SerializedName
 import kotlinx.parcelize.Parcelize
 import one.mixin.android.Constants
@@ -111,9 +111,6 @@ data class Web3Token(
     fun isNotVerified() = level < Constants.AssetLevel.VERIFIED
 }
 
-fun Web3TokenItem.isNativeSolToken(): Boolean {
-    return isSolanaChain() && assetId == Constants.ChainId.SOLANA_CHAIN_ID
-}
 fun Long.solLamportToAmount(scale: Int = 9): BigDecimal {
     return BigDecimal(this).divide(BigDecimal.TEN.pow(9)).setScale(scale, RoundingMode.CEILING)
 }

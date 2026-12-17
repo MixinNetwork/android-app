@@ -1,6 +1,7 @@
 package one.mixin.android.ui.address.page
 
-import PageScaffold
+import one.mixin.android.ui.home.web3.components.PageScaffold
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,27 +15,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
-import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
-import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -45,19 +49,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.extension.openUrl
-import one.mixin.android.ui.address.component.TokenInfoHeader
 import one.mixin.android.ui.wallet.alert.components.cardBackground
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.vo.safe.TokenItem
 
 @Composable
 fun AddressInputPage(
     token: TokenItem?,
     web3Token: Web3TokenItem?,
+    networkChainId: String? = token?.chainId ?: web3Token?.chainId,
+    networkName: String = token?.chainName ?: web3Token?.chainName.orEmpty(),
+    onNetworkClick: (() -> Unit)? = null,
     contentText: String = "",
     onNext: (String) -> Unit,
     pop: () -> Unit,
@@ -65,9 +73,16 @@ fun AddressInputPage(
     errorInfo: String? = null,
     isLoading: Boolean = false
 ) {
-    var address by remember(contentText) { mutableStateOf(contentText) }
+    val addressState = rememberTextFieldState(initialText = contentText)
+    LaunchedEffect(contentText, networkChainId) {
+        if (addressState.text.toString() != contentText) {
+            addressState.setTextAndPlaceCursorAtEnd(contentText)
+        }
+    }
+    val address = addressState.text.toString()
     val focusRequester = remember { FocusRequester() }
-    val clipboardManager = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         awaitFrame()
         focusRequester.requestFocus()
@@ -75,12 +90,20 @@ fun AddressInputPage(
 
     val context = LocalContext.current
     PageScaffold(
-        title = stringResource(R.string.Address),
+        title = stringResource(R.string.Add_address),
         verticalScrollable = false,
         pop = pop,
         actions = {
             IconButton(onClick = {
-                context.openUrl(Constants.HelpLink.CUSTOMER_SERVICE)
+                context.openUrl(
+                    Constants.HelpLink.CUSTOMER_SERVICE,
+                    source = AnalyticsTracker.CustomerServiceSource.ADDRESS_BOOK_ADD_ADDRESS,
+                    wallet = if (web3Token != null) {
+                        AnalyticsTracker.TradeWallet.WEB3
+                    } else {
+                        AnalyticsTracker.TradeWallet.MAIN
+                    },
+                )
             }) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_support),
@@ -93,10 +116,45 @@ fun AddressInputPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Column(modifier = Modifier.imePadding()) {
-                TokenInfoHeader(token = token, web3Token = web3Token)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .cardBackground(
+                            Color.Transparent,
+                            MixinAppTheme.colors.borderColor,
+                            cornerRadius = 8.dp,
+                        )
+                        .then(if (onNetworkClick != null) Modifier.clickable(onClick = onNetworkClick) else Modifier)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.network),
+                            color = MixinAppTheme.colors.textAssist,
+                            fontSize = 12.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = networkName,
+                            color = MixinAppTheme.colors.textPrimary,
+                            fontSize = 16.sp,
+                            lineHeight = 20.sp,
+                        )
+                    }
+                    if (onNetworkClick != null) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_keyboard_arrow_down),
+                            contentDescription = null,
+                            tint = MixinAppTheme.colors.iconGray,
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -106,27 +164,13 @@ fun AddressInputPage(
                             cornerRadius = 8.dp
                         ),
                 ) {
-                    OutlinedTextField(
-                        value = address,
-                        onValueChange = { address = it },
+                    BasicTextField(
+                        state = addressState,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .height(120.dp)
                             .focusRequester(focusRequester),
-                        colors = TextFieldDefaults.outlinedTextFieldColors(
-                            backgroundColor = Color.Transparent,
-                            textColor = MixinAppTheme.colors.textPrimary,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedBorderColor = Color.Transparent,
-                            cursorColor = MixinAppTheme.colors.textBlue
-                        ),
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.hint_address),
-                                color = MixinAppTheme.colors.textAssist,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp
-                            )
-                        },
+                        cursorBrush = SolidColor(MixinAppTheme.colors.textBlue),
                         textStyle = TextStyle(
                             fontSize = 14.sp,
                             lineHeight = 20.sp,
@@ -137,14 +181,30 @@ fun AddressInputPage(
                             keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Done
                         ),
-                        minLines = 3,
-                        maxLines = 3
+                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 3, maxHeightInLines = 3),
+                        decorator = { innerTextField ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                            ) {
+                                if (address.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.hint_address),
+                                        color = MixinAppTheme.colors.textAssist,
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
                     )
 
                     if (address.isNotBlank()) {
                         IconButton(
                             onClick = {
-                                address = ""
+                                addressState.clearText()
                             }, modifier = Modifier.align(Alignment.BottomEnd)
                         ) {
                             Icon(
@@ -157,8 +217,10 @@ fun AddressInputPage(
                         Row(modifier = Modifier.align(Alignment.BottomEnd)) {
                             IconButton(
                                 onClick = {
-                                    clipboardManager.getText()?.let {
-                                        address = it.text
+                                    coroutineScope.launch {
+                                        clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()?.let {
+                                            addressState.setTextAndPlaceCursorAtEnd(it)
+                                        }
                                     }
                                 }
                             ) {
@@ -223,12 +285,13 @@ fun AddressInputPage(
                     } else {
                         Text(
                             text = stringResource(R.string.Next),
+                            fontSize = 16.sp,
                             color = if (address.isBlank()
                             ) MixinAppTheme.colors.textAssist else Color.White,
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

@@ -8,6 +8,7 @@ import one.mixin.android.Constants.Account.Migration.PREF_MIGRATION_INSCRIPTION
 import one.mixin.android.Constants.Account.Migration.PREF_MIGRATION_TRANSCRIPT_ATTACHMENT
 import one.mixin.android.Constants.Account.Migration.PREF_MIGRATION_TRANSCRIPT_ATTACHMENT_LAST
 import one.mixin.android.Constants.Account.PREF_BACKUP
+import one.mixin.android.Constants.Account.PREF_CASH_ACCOUNT
 import one.mixin.android.Constants.Account.PREF_CLEANUP_QUOTE_CONTENT
 import one.mixin.android.Constants.Account.PREF_CLEANUP_THUMB
 import one.mixin.android.Constants.Account.PREF_DUPLICATE_TRANSFER
@@ -21,16 +22,22 @@ import one.mixin.android.Constants.Download.MOBILE_DEFAULT
 import one.mixin.android.Constants.Download.ROAMING_DEFAULT
 import one.mixin.android.Constants.Download.WIFI_DEFAULT
 import one.mixin.android.MixinApplication
+import one.mixin.android.api.response.CashAccount
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.PropertyDao
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.job.ClearFts4Job.Companion.FTS_CLEAR
 import one.mixin.android.job.MigratedFts4Job.Companion.FTS_NEED_MIGRATED_LAST_ROW_ID
+import one.mixin.android.session.Session
+import one.mixin.android.util.GsonHelper
 import one.mixin.android.vo.Property
 
 object PropertyHelper {
     private const val PREF_PROPERTY_MIGRATED = "pref_property_migrated"
+
+    private fun identityNumber() =
+        requireNotNull(Session.getAccount()) { "Account is required for database access." }.identityNumber
 
     suspend fun checkAttachmentMigrated(action: () -> Unit) {
         val value = findValueByKey(PREF_MIGRATION_ATTACHMENT, false)
@@ -103,8 +110,7 @@ object PropertyHelper {
     }
 
     suspend fun checkMigrated(): PropertyDao {
-        val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext).propertyDao()
-        val messageDao = MixinDatabase.getDatabase(MixinApplication.appContext).messageDao()
+        val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext, identityNumber()).propertyDao()
         if (!hasMigrated(propertyDao)) {
             migrateProperties(propertyDao)
         }
@@ -115,7 +121,7 @@ object PropertyHelper {
         key: String,
         value: String,
     ) {
-        val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext).propertyDao()
+        val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext, identityNumber()).propertyDao()
         propertyDao.insertSuspend(Property(key, value, nowInUtc()))
     }
 
@@ -141,15 +147,38 @@ object PropertyHelper {
     }
 
     suspend fun deleteKeyValue(key: String) {
-        val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext).propertyDao()
+        val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext, identityNumber()).propertyDao()
         propertyDao.deletePropertyByKey(key)
     }
 
+    suspend fun updateCashAccount(account: CashAccount?) {
+        val value = runCatching {
+            account?.takeIf { it.balance.isNotBlank() && it.minAmount.isNotBlank() }?.let {
+                GsonHelper.customGson.toJson(it)
+            }
+        }.getOrNull()
+        if (value == null) {
+            deleteKeyValue(PREF_CASH_ACCOUNT)
+        } else {
+            updateKeyValue(PREF_CASH_ACCOUNT, value)
+        }
+    }
+
+    suspend fun findCashAccount(): CashAccount? {
+        val value = findValueByKey(PREF_CASH_ACCOUNT, "")
+        if (value.isBlank()) return null
+        return runCatching {
+            val account = GsonHelper.customGson.fromJson(value, CashAccount::class.java) ?: return@runCatching null
+            account.takeIf { it.balance.isNotBlank() && it.minAmount.isNotBlank() }
+        }.getOrNull()
+    }
+
+    @Suppress("UNCHECKED_CAST")
     suspend fun <T> findValueByKey(
         key: String,
         default: T,
     ): T {
-        val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext).propertyDao()
+        val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext, identityNumber()).propertyDao()
         val value = propertyDao.findValueByKey(key) ?: return default
         return try {
             when (default) {
@@ -204,9 +233,9 @@ object PropertyHelper {
 
     suspend fun migration() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val messageDao = MixinDatabase.getDatabase(MixinApplication.appContext).messageDao()
-            val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext).propertyDao()
-            val transcriptDao = MixinDatabase.getDatabase(MixinApplication.appContext).transcriptDao()
+            val messageDao = MixinDatabase.getDatabase(MixinApplication.appContext, identityNumber()).messageDao()
+            val propertyDao = MixinDatabase.getDatabase(MixinApplication.appContext, identityNumber()).propertyDao()
+            val transcriptDao = MixinDatabase.getDatabase(MixinApplication.appContext, identityNumber()).transcriptDao()
             val updatedAt = nowInUtc()
             propertyDao.insertSuspend(Property(PREF_MIGRATION_ATTACHMENT, (messageDao.hasDoneAttachment()).toString(), updatedAt))
             val lastDoneAttachmentId = transcriptDao.lastDoneAttachmentId() ?: 0

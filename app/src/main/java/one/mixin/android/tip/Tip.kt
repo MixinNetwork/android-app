@@ -10,6 +10,7 @@ import one.mixin.android.api.request.PinRequest
 import one.mixin.android.api.request.TipSecretAction
 import one.mixin.android.api.request.TipSecretReadRequest
 import one.mixin.android.api.request.TipSecretRequest
+import one.mixin.android.api.response.ExportRequest
 import one.mixin.android.api.response.TipSigner
 import one.mixin.android.api.service.AccountService
 import one.mixin.android.api.service.TipService
@@ -19,14 +20,17 @@ import one.mixin.android.crypto.aesDecrypt
 import one.mixin.android.crypto.aesEncrypt
 import one.mixin.android.crypto.argon2IHash
 import one.mixin.android.crypto.generateRandomBytes
+import one.mixin.android.crypto.getPendingImportMnemonicEntropy
 import one.mixin.android.crypto.getValueFromEncryptedPreferences
+import one.mixin.android.crypto.initFromSeedAndSign
 import one.mixin.android.crypto.isMnemonicValid
 import one.mixin.android.crypto.newKeyPairFromMnemonic
 import one.mixin.android.crypto.newKeyPairFromSeed
 import one.mixin.android.crypto.removeValueFromEncryptedPreferences
+import one.mixin.android.crypto.replacePendingImportMnemonicEntropy
 import one.mixin.android.crypto.sha3Sum256
 import one.mixin.android.crypto.storeValueInEncryptedPreferences
-import one.mixin.android.crypto.toCompleteMnemonic
+import one.mixin.android.crypto.toMnemonicWithChecksum
 import one.mixin.android.crypto.toMnemonic
 import one.mixin.android.event.TipEvent
 import one.mixin.android.extension.base64RawURLDecode
@@ -179,18 +183,50 @@ class Tip
                 }
             } else {
                 val local = getMnemonicFromEncryptedPreferences(context)
-                if (local != null && !salt.contentEquals(local)) {
-                    // Clear local mnemonic if salt not matched
-                    removeValueFromEncryptedPreferences(context, Constants.Tip.MNEMONIC)
+                if (local != null && !shouldRemoveLocalMnemonic(local, salt)) {
+                    reportMnemonicMismatch()
                 }
             }
+        }
+
+        suspend fun removeLocalMnemonicIfSafeMatches(
+            context: Context,
+            pin: String,
+            tipPriv: ByteArray? = null,
+        ): ByteArray? {
+            val local = getMnemonicFromEncryptedPreferences(context) ?: return null
+            val privateKey = tipPriv ?: getOrRecoverTipPriv(context, pin).getOrThrow()
+            val safeEntropy = getSalt(getEncryptedSalt(context), pin, privateKey)
+            removeLocalMnemonicIfSafeMatches(context, local, safeEntropy)
+            return safeEntropy
+        }
+
+        private fun removeLocalMnemonicIfSafeMatches(
+            context: Context,
+            local: ByteArray?,
+            safeEntropy: ByteArray,
+        ) {
+            if (local == null) return
+            if (!shouldRemoveLocalMnemonic(local, safeEntropy)) {
+                reportMnemonicMismatch()
+                return
+            }
+            replacePendingImportMnemonicEntropy(safeEntropy)
+            removeValueFromEncryptedPreferences(context, Constants.Tip.MNEMONIC)
+        }
+
+        private fun reportMnemonicMismatch() {
+            reportException(IllegalStateException("Safe mnemonic does not match local mnemonic"))
         }
 
         suspend fun getEncryptSalt(context: Context, pin: String, tipPriv: ByteArray, isAnonymous: Boolean): String {
             val rawSalt = if (isAnonymous) {
                 ByteArray(16)
             } else {
-                requireNotNull(getMnemonicFromEncryptedPreferences(context)) // Only register safe
+                requireNotNull(
+                    getMnemonicFromEncryptedPreferences(context)
+                        ?: getPendingImportMnemonicEntropy()
+                )
             }
             val saltAESKey = generateSaltAESKey(pin, tipPriv)
             val encryptedSalt = aesEncrypt(saltAESKey, rawSalt)
@@ -208,16 +244,23 @@ class Tip
         fun generateEntropyAndStore(context: Context): ByteArray {
             var entropy: ByteArray
             var mnemonicPhrase: List<String>
-            do {
+            // Non-standard: BIP39 permits duplicate words, but we reject them to avoid
+            // confusing users during backup/restore. Negligible entropy impact at 128 bits.
+            while (true) {
                 entropy = generateRandomBytes(16)
-                mnemonicPhrase = toCompleteMnemonic(toMnemonic(entropy))
-            } while (mnemonicPhrase.distinct().size != mnemonicPhrase.size && isMnemonicValid(mnemonicPhrase))
+                val words = toMnemonic(entropy).split(" ")
+                if (words.distinct().size != words.size) continue
+                if (!isMnemonicValid(words)) continue
+                mnemonicPhrase = toMnemonicWithChecksum(words)
+                if (mnemonicPhrase.distinct().size == mnemonicPhrase.size) break
+            }
             storeValueInEncryptedPreferences(context, Constants.Tip.MNEMONIC, entropy)
             return entropy
         }
 
         suspend fun getMnemonicEdKey(context: Context, pin: String, tipPriv: ByteArray): EdKeyPair {
             var entropy = getMnemonicFromEncryptedPreferences(context)
+                ?: getPendingImportMnemonicEntropy()
             if (entropy == null) { // If not exist, get it from safe and decrypt it
                 val saltAESKey = generateSaltAESKey(pin, tipPriv)
                 val encryptedSalt = getEncryptedSalt(context)
@@ -232,13 +275,66 @@ class Tip
             if (entropy != null) {
                 return toMnemonic(entropy).split(" ")
             } else {
-                val tipPrivateKey = getOrRecoverTipPriv(context, pin).getOrThrow()
-                val safeEntropy = getSalt(getEncryptedSalt(context), pin, tipPrivateKey)
+                val safeEntropy = getMnemonicEntropyFromSafe(context, pin)
                 if (safeEntropy.contentEquals(ByteArray(16))) return null
                 val mn = toMnemonic(safeEntropy) // legacy user salt 32 bytes
                 storeValueInEncryptedPreferences(context, Constants.Tip.MNEMONIC, safeEntropy)
                 return mn.split(" ")
             }
+        }
+
+        suspend fun getPendingImportMnemonic(context: Context, pin: String): List<String>? {
+            val pendingEntropy = getPendingImportMnemonicEntropy()
+            val localEntropy = getMnemonicFromEncryptedPreferences(context)
+            val hasPhone = Session.hasPhone()
+            val (entropy, shouldMarkAsExported) = if (hasPhone) {
+                val safeEntropy = getMnemonicEntropyFromSafe(context, pin)
+                removeLocalMnemonicIfSafeMatches(context, localEntropy, safeEntropy)
+                resolvePhonePendingImportEntropy(pendingEntropy, localEntropy, safeEntropy) to
+                    shouldMarkPendingMnemonicAsExported(hasPhone, localEntropy, safeEntropy)
+            } else {
+                (pendingEntropy ?: localEntropy ?: getMnemonicEntropyFromSafe(context, pin)) to
+                    shouldMarkPendingMnemonicAsExported(hasPhone, localEntropy, null)
+            }
+            if (entropy.contentEquals(ByteArray(16))) return null
+            if (shouldMarkAsExported) {
+                markPendingMnemonicAsExported(context, pin, entropy)
+            }
+            return toMnemonic(entropy).split(" ")
+        }
+
+        private suspend fun markPendingMnemonicAsExported(
+            context: Context,
+            pin: String,
+            entropy: ByteArray,
+        ) {
+            if (Session.saltExported()) return
+            runCatching {
+                val userId = requireNotNull(Session.getAccountId())
+                val tipPrivateKey = getOrRecoverTipPriv(context, pin).getOrThrow()
+                val edKey = newKeyPairFromMnemonic(toMnemonic(entropy))
+                val pinToken = Session.getPinToken()?.decodeBase64() ?: throw TipNullException("No pin token")
+                tipNetwork {
+                    accountService.saltExport(
+                        ExportRequest(
+                            publicKey = edKey.publicKey.toHex(),
+                            signature = initFromSeedAndSign(edKey.privateKey, userId.toByteArray()).toHex(),
+                            pinBase64 = encryptTipPinInternal(pinToken, tipPrivateKey, TipBody.forExport(userId)),
+                        )
+                    )
+                }.getOrThrow()
+            }.onSuccess { account ->
+                Session.storeAccount(account)
+                Timber.i("LoginFlow mnemonic_login_backup_mark_result success=true")
+            }.onFailure {
+                Timber.i("LoginFlow mnemonic_login_backup_mark_result success=false")
+                Timber.e(it, "Failed to mark mnemonic login as backed up")
+            }
+        }
+
+        private suspend fun getMnemonicEntropyFromSafe(context: Context, pin: String): ByteArray {
+            val tipPrivateKey = getOrRecoverTipPriv(context, pin).getOrThrow()
+            return getSalt(getEncryptedSalt(context), pin, tipPrivateKey)
         }
 
         suspend fun getEncryptedSalt(context: Context): ByteArray {
@@ -247,7 +343,11 @@ class Tip
                 return salt
             }
             val account = tipNetwork { accountService.getMeSuspend() }.getOrThrow()
-            val pinTokenEncryptedSalt = account.salt?.base64RawURLDecode() ?: throw TipNullException("account has no salt")
+            val pinTokenEncryptedSalt = account.salt
+                ?.takeIf { it.isNotBlank() }
+                ?.base64RawURLDecode()
+                ?.takeIf { it.isNotEmpty() }
+                ?: throw TipNullException("account has no salt")
             Session.storeAccount(account)
             val pinToken = Session.getPinToken()?.decodeBase64() ?: throw TipNullException("no pin token")
             salt = aesDecrypt(pinToken, pinTokenEncryptedSalt)
@@ -281,6 +381,7 @@ class Tip
 
         fun getSpendPriv(context: Context, seed: ByteArray): ByteArray {
             var entropy = getMnemonicFromEncryptedPreferences(context)
+                ?: getPendingImportMnemonicEntropy()
             if (entropy == null) { // Register safe must generate mnemonic, Only once
                 if (Session.getAccount() != null && !Session.hasPhone() && !Session.saltExported()) {
                     throw IllegalStateException("Entropy lost")
@@ -537,7 +638,6 @@ class Tip
             Session.storeAccount(account)
         }
 
-        @Throws(TipException::class)
         private fun encryptAndSaveTipPriv(
             context: Context,
             pin: String,
@@ -546,9 +646,7 @@ class Tip
         ) {
             val privTipKey = (aesKey + pin.toByteArray()).sha3Sum256()
             val privTip = aesEncrypt(privTipKey, tipPriv)
-            if (!storeTipPriv(context, privTip)) {
-                throw TipException("Store tip error")
-            }
+            storeTipPrivSafely(context, privTip)
         }
 
         @Throws(TipException::class)
@@ -603,7 +701,7 @@ class Tip
                             timestamp = ts,
                         )
                     Timber.e("use go-ed25519 before updateTipSecret")
-                    tipNetworkNullable { tipService.updateTipSecret(request) }.getOrThrow()
+                    val _ = tipNetworkNullable { tipService.updateTipSecret(request) }.getOrThrow()
                     reportException("Tip tip-secret go update success after bad data", e)
                 } else {
                     Bugsnag.notify(e) { report ->
@@ -635,7 +733,11 @@ class Tip
                 )
             Timber.e("getAesKey before readTipSecret")
             val response = tipNetwork { tipService.readTipSecret(tipSecretReadRequest) }.getOrThrow()
-            return response.seedBase64?.base64RawURLDecode() ?: throw TipNullException("Not get tip secret")
+            return response.seedBase64
+                ?.takeIf { it.isNotBlank() }
+                ?.base64RawURLDecode()
+                ?.takeIf { it.isNotEmpty() }
+                ?: throw TipNullException("Not get tip secret")
         }
 
         private fun signTimestamp(
@@ -679,20 +781,8 @@ class Tip
             return cipher.doFinal(ciphertext)
         }
 
-        private fun storeTipPriv(
-            context: Context,
-            tipPriv: ByteArray,
-        ): Boolean {
-            val cipher = getEncryptCipher(Constants.Tip.ALIAS_TIP_PRIV)
-            val edit = context.defaultSharedPreferences.edit()
-            val ciphertext = cipher.doFinal(tipPriv)
-            edit.putString(Constants.Tip.TIP_PRIV, (cipher.iv + ciphertext).toHex())
-            return edit.commit()
-        }
-
         private fun clearTipPriv(context: Context) {
-            context.defaultSharedPreferences.remove(Constants.Tip.TIP_PRIV)
-            deleteKeyByAlias(Constants.Tip.ALIAS_TIP_PRIV)
+            clearTipPrivStorage(context)
         }
 
         fun getMnemonicFromEncryptedPreferences(context: Context): ByteArray? {
@@ -718,3 +808,53 @@ class Tip
             fun onNodeFailed(info: String)
         }
     }
+
+internal fun shouldRemoveLocalMnemonic(
+    local: ByteArray?,
+    safeEntropy: ByteArray,
+): Boolean = local?.contentEquals(safeEntropy) == true
+
+internal fun resolvePhonePendingImportEntropy(
+    pendingEntropy: ByteArray?,
+    localEntropy: ByteArray?,
+    safeEntropy: ByteArray,
+): ByteArray =
+    if (localEntropy == null || shouldRemoveLocalMnemonic(localEntropy, safeEntropy)) {
+        safeEntropy
+    } else {
+        pendingEntropy ?: localEntropy
+    }
+
+internal fun shouldMarkPendingMnemonicAsExported(
+    hasPhone: Boolean,
+    localEntropy: ByteArray?,
+    safeEntropy: ByteArray?,
+): Boolean =
+    !hasPhone ||
+        localEntropy == null ||
+        safeEntropy?.let { shouldRemoveLocalMnemonic(localEntropy, it) } == true
+
+internal fun storeTipPrivSafely(
+    context: Context,
+    privTip: ByteArray,
+) {
+    try {
+        val cipher = getEncryptCipher(Constants.Tip.ALIAS_TIP_PRIV)
+        val edit = context.defaultSharedPreferences.edit()
+        val ciphertext = cipher.doFinal(privTip)
+        edit.putString(Constants.Tip.TIP_PRIV, (cipher.iv + ciphertext).toHex())
+        if (!edit.commit()) {
+            Timber.e("Store tip priv returned false")
+            clearTipPrivStorage(context)
+        }
+    } catch (e: Exception) {
+        // TIP priv is recoverable from nodes; avoid failing when local KeyStore cannot encrypt.
+        reportKeyStoreError("storeTipPriv", e)
+        clearTipPrivStorage(context)
+    }
+}
+
+internal fun clearTipPrivStorage(context: Context) {
+    context.defaultSharedPreferences.remove(Constants.Tip.TIP_PRIV)
+    deleteKeyByAlias(Constants.Tip.ALIAS_TIP_PRIV)
+}

@@ -3,19 +3,35 @@ package one.mixin.android.repository
 import android.content.Context
 import androidx.lifecycle.liveData
 import androidx.lifecycle.switchMap
-import androidx.paging.DataSource
-import androidx.room.RoomRawQuery
+import androidx.paging.PagingSource
+import androidx.room3.RoomRawQuery
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.withContext
 import one.mixin.android.Constants
 import one.mixin.android.MixinApplication
 import one.mixin.android.api.request.AddressSearchRequest
+import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.request.web3.EstimateFeeRequest
+import one.mixin.android.api.request.web3.GaslessFeeRequest
+import one.mixin.android.api.request.web3.GaslessTxRequest
+import one.mixin.android.api.request.web3.SubmitGaslessTxRequest
 import one.mixin.android.api.request.web3.WalletRequest
+import one.mixin.android.api.response.perps.PerpsMarket
+import one.mixin.android.api.response.perps.withDefaults
+import one.mixin.android.api.response.web3.GaslessSponsorTransactionResponse
+import one.mixin.android.api.response.web3.SubmitGaslessTxResponse
 import one.mixin.android.api.service.RouteService
 import one.mixin.android.crypto.CryptoWalletHelper
+import one.mixin.android.crypto.UtxoKeyGenerator
 import one.mixin.android.db.property.Web3PropertyHelper
 import one.mixin.android.db.OrderDao
+import one.mixin.android.db.WalletDatabase
+import one.mixin.android.db.perps.PerpsMarketDao
 import one.mixin.android.db.web3.Web3AddressDao
 import one.mixin.android.db.web3.Web3ChainDao
 import one.mixin.android.db.web3.Web3TokenDao
@@ -33,14 +49,17 @@ import one.mixin.android.db.web3.vo.Web3TransactionItem
 import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.db.web3.vo.isWatch
+import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.nowInUtc
+import one.mixin.android.extension.putBoolean
 import one.mixin.android.ui.wallet.Web3FilterParams
+import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
+import one.mixin.android.vo.Address as WalletAddress
 import one.mixin.android.vo.WalletCategory
 import one.mixin.android.vo.route.Order
 import one.mixin.android.vo.safe.toWeb3TokenItem
 import org.bitcoinj.base.Address
-import org.bitcoinj.base.AddressParser
 import timber.log.Timber
 import org.bitcoinj.core.Transaction
 import org.bitcoinj.script.Script
@@ -50,13 +69,11 @@ import java.math.BigDecimal
 import java.nio.ByteBuffer
 import java.util.UUID
 import javax.inject.Inject
-import javax.inject.Singleton
 
-@Singleton
 class Web3Repository
 @Inject
 constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     val routeService: RouteService,
     val web3TokenDao: Web3TokenDao,
     val web3TransactionDao: Web3TransactionDao,
@@ -67,21 +84,44 @@ constructor(
     val userRepository: UserRepository,
     val web3ChainDao: Web3ChainDao,
     val orderDao: OrderDao,
+    val perpsMarketDao: PerpsMarketDao,
     val walletOutputDao: WalletOutputDao,
+    private val walletDatabase: WalletDatabase,
 ) {
     suspend fun estimateFee(request: EstimateFeeRequest) = routeService.estimateFee(request)
 
-    suspend fun refreshBitcoinTokenAmount(walletId: String, address: String) {
-        if (walletId.isBlank() || address.isBlank()) return
-        val wallet = web3WalletDao.getWalletById(walletId) ?:return
-        if (wallet.isWatch()) return
-        val totalAmount: BigDecimal = walletOutputDao.sumPendingAndUnspentAmount(address, Constants.ChainId.BITCOIN_CHAIN_ID)
-        val amount: String = totalAmount.stripTrailingZeros().toPlainString()
-        web3TokenDao.updateTokenAmount(walletId, Constants.ChainId.BITCOIN_CHAIN_ID, amount)
+    suspend fun gaslessFee(request: GaslessFeeRequest) = routeService.gaslessFee(request)
+
+    suspend fun gaslessTx(request: GaslessTxRequest) = routeService.gaslessTx(request)
+
+    suspend fun submitGaslessTx(request: SubmitGaslessTxRequest): MixinResponse<SubmitGaslessTxResponse> =
+        routeService.submitGaslessTx(request)
+
+    suspend fun gaslessTransaction(id: String): MixinResponse<GaslessSponsorTransactionResponse> =
+        routeService.gaslessTransaction(id)
+
+    suspend fun getPerpsMarket(marketId: String): PerpsMarket? {
+        val response = routeService.getPerpsMarket(marketId)
+        return response.data?.withDefaults()?.also { market ->
+            perpsMarketDao.upsertSuspend(market)
+        }
     }
 
-    suspend fun insertBitcoinChangeOutputs(fromAddress: String, signedHex: String): Int {
-        val addressParser = AddressParser.getDefault()
+    suspend fun refreshUtxoTokenAmount(walletId: String, address: String, assetId: String) {
+        if (walletId.isBlank() || address.isBlank() || assetId !in Constants.Web3UtxoChainIds) return
+        val wallet = web3WalletDao.getWalletById(walletId) ?:return
+        if (wallet.isWatch()) return
+        val totalAmount: BigDecimal = walletOutputDao.sumPendingAndUnspentAmount(address, assetId)
+        val amount: String = totalAmount.stripTrailingZeros().toPlainString()
+        web3TokenDao.updateTokenAmount(walletId, assetId, amount)
+    }
+
+    suspend fun refreshBitcoinTokenAmount(walletId: String, address: String) {
+        refreshUtxoTokenAmount(walletId, address, Constants.ChainId.BITCOIN_CHAIN_ID)
+    }
+
+    suspend fun insertUtxoChangeOutputs(fromAddress: String, signedHex: String, assetId: String): Int {
+        if (assetId !in Constants.Web3UtxoChainIds) return 0
         val cleanedHex: String = signedHex.removePrefix("0x").trim()
         if (fromAddress.isBlank() || cleanedHex.isBlank()) return 0
         val tx: Transaction = runCatching {
@@ -92,11 +132,11 @@ constructor(
             val outPoint = input.outpoint ?: return@mapNotNull null
             val previousHash: String = outPoint.hash().toString()
             val outputIndex: Long = outPoint.index()
-            walletOutputDao.outputByOutpoint(previousHash, outputIndex, Constants.ChainId.BITCOIN_CHAIN_ID)?.address
+            walletOutputDao.outputByOutpoint(previousHash, outputIndex, assetId)?.address
         }.toSet()
         if (inputAddresses.isEmpty()) return 0
         val inputScriptBytesByAddress: Map<String, ByteArray> = inputAddresses.mapNotNull { address ->
-            val parsedAddress: Address = runCatching { addressParser.parseAddress(address) }.getOrNull() ?: return@mapNotNull null
+            val parsedAddress: Address = runCatching { parseUtxoAddress(assetId, address) }.getOrNull() ?: return@mapNotNull null
             val script: Script = runCatching { ScriptBuilder.createOutputScript(parsedAddress) }.getOrNull() ?: return@mapNotNull null
             address to script.program()
         }.toMap()
@@ -110,7 +150,7 @@ constructor(
             val outputId: String = UUID.nameUUIDFromBytes("$txHash:$index".toByteArray()).toString()
             WalletOutput(
                 outputId = outputId,
-                assetId = Constants.ChainId.BITCOIN_CHAIN_ID,
+                assetId = assetId,
                 transactionHash = txHash,
                 outputIndex = index.toLong(),
                 amount = amount,
@@ -127,19 +167,28 @@ constructor(
         return changeOutputs.size
     }
 
-    suspend fun deleteBitcoinUnspentChangeOutputs(fromAddress: String, rawTransactionHex: String): Int {
+    suspend fun insertBitcoinChangeOutputs(fromAddress: String, signedHex: String): Int {
+        return insertUtxoChangeOutputs(fromAddress, signedHex, Constants.ChainId.BITCOIN_CHAIN_ID)
+    }
+
+    private fun parseUtxoAddress(assetId: String, address: String): Address =
+        UtxoKeyGenerator.parseAddress(address, assetId)
+
+    suspend fun deleteUtxoUnspentChangeOutputs(fromAddress: String, rawTransactionHex: String, assetId: String): Int {
+        if (assetId !in Constants.Web3UtxoChainIds) return 0
         val cleanedHex: String = rawTransactionHex.removePrefix("0x").trim()
         if (fromAddress.isBlank() || cleanedHex.isBlank()) return 0
         val tx: Transaction = runCatching {
             Transaction.read(ByteBuffer.wrap(cleanedHex.hexStringToByteArray()))
         }.getOrNull() ?: return 0
         val txHash: String = tx.txId.toString()
-        val deletedOutputsCount: Int = walletOutputDao.deleteByTransactionHash(txHash, Constants.ChainId.BITCOIN_CHAIN_ID)
+        val deletedOutputsCount: Int = walletOutputDao.deleteByTransactionHash(txHash, assetId)
         return deletedOutputsCount
     }
 
-    suspend fun hasBitcoinSignedOutputsByTransactionHash(transactionHash: String): Boolean {
-        val signedCount: Int = walletOutputDao.countSignedByTransactionHash(transactionHash, Constants.ChainId.BITCOIN_CHAIN_ID)
+    suspend fun hasUtxoSignedOutputsByTransactionHash(transactionHash: String, assetId: String): Boolean {
+        if (assetId !in Constants.Web3UtxoChainIds) return false
+        val signedCount: Int = walletOutputDao.countSignedByTransactionHash(transactionHash, assetId)
         return signedCount > 0
     }
 
@@ -147,9 +196,20 @@ constructor(
 
     fun web3TokenItemById(walletId: String, assetId: String) = web3TokenDao.web3TokenItemById(walletId, assetId)
 
+    suspend fun findTokenLevel(walletId: String, assetId: String) = web3TokenDao.findTokenLevel(walletId, assetId)
+
     fun observeWeb3TokenItemById(walletId: String, assetId: String) = web3TokenDao.observeWeb3TokenItemById(walletId, assetId)
     
     fun web3TokensExcludeHidden(walletId: String) = web3TokenDao.web3TokenItemsExcludeHidden(walletId)
+
+    fun walletHomeWeb3TokenPreview(
+        walletId: String,
+        limit: Int,
+    ) = web3TokenDao.walletHomeWeb3TokenPreview(walletId, limit)
+
+    fun walletHomeWeb3TokenSummary(walletId: String) = web3TokenDao.walletHomeWeb3TokenSummary(walletId)
+
+    fun topWeb3TokenItems(walletId: String) = web3TokenDao.topWeb3TokenItems(walletId)
 
     fun web3TokensExcludeHiddenRaw(walletId: String, defaultIconUrl: String = Constants.DEFAULT_ICON_URL) = web3TokenDao.web3TokenItemsExcludeHiddenRaw(
         RoomRawQuery(
@@ -175,8 +235,8 @@ constructor(
         }
     }
 
-    fun web3Transactions(walletId: String, assetId: String) =
-        web3TransactionDao.web3Transactions(walletId, assetId).switchMap { list ->
+    fun web3Transactions(walletId: String, assetId: String, fallbackLevel: Int = Constants.AssetLevel.UNKNOWN) =
+        web3TransactionDao.web3Transactions(walletId, assetId, fallbackLevel).switchMap { list ->
             liveData {
                 val assetIds = list.flatMap { it.senders.map { it.assetId } + it.receivers.map { it.assetId } + (it.approvals?.map { it.assetId } ?: emptyList()) }.distinct()
                 val tokens = web3TokenDao.findWeb3TokenItemsByIds(walletId, assetIds).associateBy { it.assetId }
@@ -197,22 +257,63 @@ constructor(
             }
         }
 
-    fun allWeb3Transaction(filterParams: Web3FilterParams): DataSource.Factory<Int, Web3TransactionItem> {
-        return web3TransactionDao.allTransactions(filterParams.buildQuery()).map { transaction ->
-            val assetIds = transaction.senders.map { it.assetId } + transaction.receivers.map { it.assetId } + (transaction.approvals?.map { it.assetId } ?: emptyList())
-            val tokens = web3TokenDao.findWeb3TokenItemsByIdsSync(filterParams.walletId, assetIds.distinct()).associateBy { it.assetId }
-            transaction.copy(
-                senders = transaction.senders.map {
-                    it.copy(symbol = tokens[it.assetId]?.symbol)
-                },
-                receivers = transaction.receivers.map {
-                    it.copy(symbol = tokens[it.assetId]?.symbol)
-                },
-                approvals = transaction.approvals?.map {
-                    it.copy(symbol = tokens[it.assetId]?.symbol)
+    fun recentWeb3Transactions(walletId: String) =
+        web3TransactionDao.recentWeb3Transactions(walletId).switchMap { list ->
+            liveData {
+                val assetIds = list.flatMap { transaction ->
+                    transaction.senders.map { it.assetId } +
+                        transaction.receivers.map { it.assetId } +
+                        (transaction.approvals?.map { it.assetId } ?: emptyList())
+                }.distinct()
+                val tokens = web3TokenDao.findWeb3TokenItemsByIds(walletId, assetIds).associateBy { it.assetId }
+                val result = list.map { transaction ->
+                    transaction.copy(
+                        senders = transaction.senders.map {
+                            it.copy(symbol = tokens[it.assetId]?.symbol)
+                        },
+                        receivers = transaction.receivers.map {
+                            it.copy(symbol = tokens[it.assetId]?.symbol)
+                        },
+                        approvals = transaction.approvals?.map {
+                            it.copy(symbol = tokens[it.assetId]?.symbol)
+                        }
+                    )
                 }
-            )
+                emit(result)
+            }
         }
+
+    fun web3TransactionPagingSource(filterParams: Web3FilterParams): PagingSource<Int, Web3TransactionItem> {
+        return web3TransactionDao.allTransactions(filterParams.buildQuery())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun recentAddressTransactions(address: WalletAddress, walletId: String): Flow<List<Web3TransactionItem>> =
+        walletDatabase.invalidationTracker.createFlow(
+            "transactions", "tokens", "chains", "addresses",
+        ).mapLatest {
+            web3TransactionDao.transactionItems(Web3FilterParams(walletId = walletId, address = address).buildQuery(limit = 11))
+                .map { mapWeb3Transaction(it, walletId) }
+        }.flowOn(Dispatchers.IO)
+
+    suspend fun getPendingTransactionItems(walletId: String): List<Web3TransactionItem> =
+        web3TransactionDao.getPendingTransactionItems(walletId).map { mapWeb3Transaction(it, walletId) }
+
+    suspend fun mapWeb3Transaction(transaction: Web3TransactionItem, walletId: String): Web3TransactionItem = withContext(Dispatchers.IO) {
+        val assetIds = transaction.senders.map { it.assetId } + transaction.receivers.map { it.assetId } + (transaction.approvals?.map { it.assetId } ?: emptyList()) + transaction.sponsorFeeAssetId.orEmpty()
+        val tokens = web3TokenDao.findWeb3TokenItemsByIdsSync(walletId, assetIds.filter(String::isNotBlank).distinct()).associateBy { it.assetId }
+        transaction.copy(
+            senders = transaction.senders.map {
+                it.copy(symbol = tokens[it.assetId]?.symbol)
+            },
+            receivers = transaction.receivers.map {
+                it.copy(symbol = tokens[it.assetId]?.symbol)
+            },
+            approvals = transaction.approvals?.map {
+                it.copy(symbol = tokens[it.assetId]?.symbol)
+            },
+            sponsorFeeAssetSymbol = tokens[transaction.sponsorFeeAssetId]?.symbol ?: transaction.sponsorFeeAssetSymbol,
+        )
     }
 
     fun observeOutputsByAddress(address: String, assetId: String): Flow<List<WalletOutput>> {
@@ -233,6 +334,58 @@ constructor(
     suspend fun createWallet(request: WalletRequest) = routeService.createWallet(request)
 
     suspend fun updateWallet(walletId: String, request: WalletRequest) = routeService.updateWallet(walletId, request)
+
+    suspend fun syncWalletsFromRoute(): List<Web3Wallet>? {
+        return requestRouteAPI(
+            invokeNetwork = { routeService.getWallets() },
+            successBlock = { response ->
+                val wallets = response.data ?: emptyList()
+                if (wallets.isEmpty()) {
+                    return@requestRouteAPI wallets
+                }
+                web3WalletDao.insertListSuspend(wallets)
+                wallets.forEach { wallet ->
+                    val embeddedAddresses = wallet.addresses
+                    if (embeddedAddresses.isNullOrEmpty()) {
+                        syncWalletAddressesFromRoute(wallet.id)
+                    } else {
+                        web3AddressDao.insertListSuspend(embeddedAddresses)
+                        context.defaultSharedPreferences.putBoolean(Constants.Account.PREF_WEB3_ADDRESSES_SYNCED, true)
+                    }
+                }
+                wallets
+            },
+            failureBlock = { response ->
+                Timber.e("Failed to sync wallets from route ${response.errorCode} - ${response.errorDescription}")
+                false
+            },
+            requestSession = { ids ->
+                userRepository.fetchSessionsSuspend(ids)
+            },
+            defaultErrorHandle = {},
+        )
+    }
+
+    private suspend fun syncWalletAddressesFromRoute(walletId: String) {
+        requestRouteAPI(
+            invokeNetwork = { routeService.getWalletAddresses(walletId) },
+            successBlock = { response ->
+                val addresses = response.data ?: emptyList()
+                if (addresses.isNotEmpty()) {
+                    web3AddressDao.insertListSuspend(addresses)
+                    context.defaultSharedPreferences.putBoolean(Constants.Account.PREF_WEB3_ADDRESSES_SYNCED, true)
+                }
+            },
+            failureBlock = { response ->
+                Timber.e("Failed to sync wallet addresses from route ${response.errorCode} - ${response.errorDescription}")
+                false
+            },
+            requestSession = { ids ->
+                userRepository.fetchSessionsSuspend(ids)
+            },
+            defaultErrorHandle = {},
+        )
+    }
 
     suspend fun insertWallet(wallet: Web3Wallet) = web3WalletDao.insertSuspend(wallet)
 
@@ -263,9 +416,24 @@ constructor(
 
     suspend fun deleteTransactionsByWalletId(walletId: String) = web3TransactionDao.deleteByWalletId(walletId)
 
-    suspend fun getAddressesByChainId(walletId: String, chainId: String) = web3AddressDao.getAddressesByChainId(walletId, chainId)
+    suspend fun getAddressesByChainId(walletId: String, chainId: String): Web3Address? {
+        val address = web3AddressDao.getAddressesByChainId(walletId, chainId)
+        if (address != null) return address
+        // EVM chains share the same derived address; fall back to Ethereum entry for non-Ethereum EVM chains
+        if (chainId != Constants.ChainId.ETHEREUM_CHAIN_ID && chainId in Constants.Web3EvmChainIds) {
+            return web3AddressDao.getAddressesByChainId(walletId, Constants.ChainId.ETHEREUM_CHAIN_ID)
+        }
+        return null
+    }
 
     suspend fun getAddresses(walletId: String) = web3AddressDao.getAddressesByWalletId(walletId)
+
+    suspend fun getOrSyncAddresses(walletId: String): List<Web3Address> {
+        val addresses = getAddresses(walletId)
+        if (addresses.isNotEmpty()) return addresses
+        syncWalletAddressesFromRoute(walletId)
+        return getAddresses(walletId)
+    }
 
     suspend fun getAddressesGroupedByDestination(walletId: String) = web3AddressDao.getAddressesGroupedByDestination(walletId)
 
@@ -275,10 +443,16 @@ constructor(
     suspend fun getSafeWalletsByChainId(chainId: String) =
         web3WalletDao.getSafeWalletsByChainId(chainId).updateWithLocalKeyInfo(context)
     suspend fun getWalletsExcluding(excludeWalletId: String, chainId: String, query: String): List<WalletItem> {
-        val wallets = if (chainId.isBlank()) {
+        // EVM chains share the same derived address stored under ETHEREUM_CHAIN_ID
+        val effectiveChainId = if (chainId != Constants.ChainId.ETHEREUM_CHAIN_ID && chainId in Constants.Web3EvmChainIds) {
+            Constants.ChainId.ETHEREUM_CHAIN_ID
+        } else {
+            chainId
+        }
+        val wallets = if (effectiveChainId.isBlank()) {
             web3WalletDao.getWalletsExcludingByNameAllChains(excludeWalletId, query)
         } else {
-            web3WalletDao.getWalletsExcludingByName(excludeWalletId, chainId, query)
+            web3WalletDao.getWalletsExcludingByName(excludeWalletId, effectiveChainId, query)
         }
         return wallets.updateWithLocalKeyInfo(context)
     }

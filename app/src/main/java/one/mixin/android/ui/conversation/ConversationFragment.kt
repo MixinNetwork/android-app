@@ -1,5 +1,8 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.conversation
 
+import one.mixin.android.extension.refreshHoldersOnWidthChange
 import android.Manifest
 import android.annotation.SuppressLint
 import android.annotation.TargetApi
@@ -31,8 +34,10 @@ import android.view.View
 import android.view.View.GONE
 import android.view.View.INVISIBLE
 import android.view.View.VISIBLE
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import android.widget.PopupWindow
 import android.widget.TextView
 import androidx.activity.result.ActivityResultLauncher
@@ -52,14 +57,15 @@ import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.core.widget.PopupWindowCompat
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.snackbar.Snackbar
-import com.twilio.audioswitch.AudioSwitch
 import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import io.reactivex.android.schedulers.AndroidSchedulers
@@ -92,6 +98,7 @@ import one.mixin.android.event.GroupEvent
 import one.mixin.android.event.MentionReadEvent
 import one.mixin.android.event.MessageEventAction
 import one.mixin.android.event.RecallEvent
+import one.mixin.android.extension.AudioSwitch
 import one.mixin.android.extension.REQUEST_CAMERA
 import one.mixin.android.extension.REQUEST_FILE
 import one.mixin.android.extension.REQUEST_GALLERY
@@ -125,7 +132,6 @@ import one.mixin.android.extension.isImageSupport
 import one.mixin.android.extension.isStickerSupport
 import one.mixin.android.extension.isVideo
 import one.mixin.android.extension.isWebp
-import one.mixin.android.extension.lateOneHours
 import one.mixin.android.extension.networkConnected
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.extension.openAsUrlOrWeb
@@ -137,6 +143,7 @@ import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.putBoolean
 import one.mixin.android.extension.putLong
 import one.mixin.android.extension.putString
+import one.mixin.android.extension.remove
 import one.mixin.android.extension.replaceFragment
 import one.mixin.android.extension.safeActivate
 import one.mixin.android.extension.safeStop
@@ -163,6 +170,7 @@ import one.mixin.android.tip.Tip
 import one.mixin.android.ui.call.CallActivity
 import one.mixin.android.ui.call.GroupUsersBottomSheetDialogFragment
 import one.mixin.android.ui.call.GroupUsersBottomSheetDialogFragment.Companion.GROUP_VOICE_MAX_COUNT
+import one.mixin.android.ui.common.DisappearingFragment
 import one.mixin.android.ui.common.GroupBottomSheetDialogFragment
 import one.mixin.android.ui.common.LinkFragment
 import one.mixin.android.ui.common.UserBottomSheetDialogFragment
@@ -189,6 +197,9 @@ import one.mixin.android.ui.forward.ForwardActivity.Companion.ARGS_RESULT
 import one.mixin.android.ui.imageeditor.ImageEditorActivity
 import one.mixin.android.ui.media.SharedMediaActivity
 import one.mixin.android.ui.media.pager.MediaPagerActivity
+import one.mixin.android.ui.media.pager.overlay.MediaThumbLocation
+import one.mixin.android.ui.media.pager.overlay.MediaViewerOverlay
+import one.mixin.android.ui.media.pager.overlay.createMediaThumbProvider
 import one.mixin.android.ui.oldwallet.OldTransactionFragment
 import one.mixin.android.ui.player.FloatingPlayer
 import one.mixin.android.ui.player.MusicActivity
@@ -214,6 +225,7 @@ import one.mixin.android.util.ErrorHandler.Companion.FORBIDDEN
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.MusicPlayer
 import one.mixin.android.util.SINGLE_DB_THREAD
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.debug.debugLongClick
 import one.mixin.android.util.markdown.MarkwonUtil.Companion.getMiniMarkwon
 import one.mixin.android.util.mention.mentionDisplay
@@ -240,7 +252,7 @@ import one.mixin.android.vo.TranscriptMessage
 import one.mixin.android.vo.User
 import one.mixin.android.vo.UserRelationship
 import one.mixin.android.vo.absolutePath
-import one.mixin.android.vo.canRecall
+import one.mixin.android.vo.canRecallBy
 import one.mixin.android.vo.generateConversationId
 import one.mixin.android.vo.getEncryptedCategory
 import one.mixin.android.vo.getSendText
@@ -251,6 +263,7 @@ import one.mixin.android.vo.isAudio
 import one.mixin.android.vo.isData
 import one.mixin.android.vo.isImage
 import one.mixin.android.vo.isLive
+import one.mixin.android.vo.isRecall
 import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isText
 import one.mixin.android.vo.isTranscript
@@ -277,13 +290,16 @@ import one.mixin.android.widget.ChatControlView
 import one.mixin.android.widget.CircleProgress.Companion.STATUS_PLAY
 import one.mixin.android.widget.ContentEditText
 import one.mixin.android.widget.DraggableRecyclerView
+import one.mixin.android.widget.GroupCallEdgeDrawable
 import one.mixin.android.widget.LinearSmoothScrollerCustom
 import one.mixin.android.widget.MixinHeadersDecoration
 import one.mixin.android.widget.buildBottomSheetView
+import one.mixin.android.widget.gallery.MimeType
 import one.mixin.android.widget.gallery.ui.GalleryActivity.Companion.IS_VIDEO
 import one.mixin.android.widget.keyboard.KeyboardLayout.OnKeyboardHiddenListener
 import one.mixin.android.widget.keyboard.KeyboardLayout.OnKeyboardShownListener
 import one.mixin.android.widget.linktext.AutoLinkMode
+import one.mixin.android.widget.picker.DEFAULT_NEW_CHAT_EXPIRE_IN
 import timber.log.Timber
 import java.io.File
 import java.util.UUID
@@ -307,9 +323,12 @@ class ConversationFragment() :
         const val RECIPIENT_ID = "recipient_id"
         const val RECIPIENT = "recipient"
         const val MESSAGE_ID = "initial_position_message_id"
+        const val INITIAL_UNREAD_MESSAGE_ID = "initial_unread_message_id"
+        const val INITIAL_UNREAD_COUNT = "initial_unread_count"
         const val TRANSCRIPT_DATA = "transcript_data"
-        private const val KEY_WORD = "key_word"
-        private const val START_PARAM = "start_param"
+        internal const val KEY_WORD = "key_word"
+        internal const val START_PARAM = "start_param"
+        private const val PREF_QUOTE_DRAFT = "quote_draft"
 
         fun putBundle(
             conversationId: String?,
@@ -317,7 +336,8 @@ class ConversationFragment() :
             keyword: String?,
             messageId: String? = null,
             transcriptData: TranscriptData? = null,
-            startParam: String? = null
+            startParam: String? = null,
+            initialUnreadCount: Int? = null,
         ): Bundle =
             Bundle().apply {
                 require(!(conversationId == null && recipientId == null)) { "lose data" }
@@ -329,6 +349,7 @@ class ConversationFragment() :
                 putString(MESSAGE_ID, messageId)
                 putParcelable(TRANSCRIPT_DATA, transcriptData)
                 startParam?.let { putString(START_PARAM, startParam) }
+                initialUnreadCount?.let { putInt(INITIAL_UNREAD_COUNT, it) }
             }
 
         fun newInstance(bundle: Bundle) = ConversationFragment().apply { arguments = bundle }
@@ -392,7 +413,7 @@ class ConversationFragment() :
             lifecycleScope.launch {
                 val (_, data) = messageFetcher.initMessages(conversationId, null, true)
                 messageAdapter.refreshData(data)
-                messageLayoutManager.scrollWithOffset(messageAdapter.itemCount - 1, messageRvOffset)
+                messageLayoutManager.scrollToPositionWithOffset(messageAdapter.itemCount - 1, messageRvOffset)
             }
         }
     }
@@ -452,7 +473,6 @@ class ConversationFragment() :
 
     private val onItemListener: MessageAdapter.OnItemListener by lazy {
         @UnstableApi object : MessageAdapter.OnItemListener() {
-            @SuppressLint("NotifyDataSetChanged")
             override fun onSelect(
                 isSelect: Boolean,
                 messageItem: MessageItem,
@@ -507,10 +527,9 @@ class ConversationFragment() :
                 } else {
                     binding.toolView.forwardIv.visibility = VISIBLE
                 }
-                messageAdapter.notifyDataSetChanged()
+                messageAdapter.notifyItemRangeChanged(0, messageAdapter.itemCount)
             }
 
-            @SuppressLint("NotifyDataSetChanged")
             override fun onLongClick(
                 messageItem: MessageItem,
                 position: Int,
@@ -546,7 +565,7 @@ class ConversationFragment() :
                         binding.toolView.replyIv.visibility = VISIBLE
                     }
                     checkPinMessage()
-                    messageAdapter.notifyDataSetChanged()
+                    messageAdapter.notifyItemRangeChanged(0, messageAdapter.itemCount)
                     binding.toolView.fadeIn()
                 }
                 return b
@@ -620,32 +639,35 @@ class ConversationFragment() :
                 messageItem: MessageItem,
                 view: View,
             ) {
-                starTransition = true
-                if (messageItem.isLive()) {
-                    getMediaResult.launch(
-                        MediaPagerActivity.MediaParam(
-                            messageItem.conversationId,
-                            messageItem.messageId,
-                            messageItem,
-                            MediaPagerActivity.MediaSource.Chat,
-                        ),
-                        MediaPagerActivity.getOptions(requireActivity(), view),
-                    )
+                if (!messageItem.isLive() && !messageItem.isAppCard() && !messageItem.mediaExists()) {
+                    toast(R.string.File_does_not_exist)
                     return
                 }
-                if (messageItem.mediaExists()) {
-                    getMediaResult.launch(
-                        MediaPagerActivity.MediaParam(
-                            messageItem.conversationId,
-                            messageItem.messageId,
-                            messageItem,
-                            MediaPagerActivity.MediaSource.Chat,
-                        ),
-                        MediaPagerActivity.getOptions(requireActivity(), view),
-                    )
-                } else {
-                    toast(R.string.File_does_not_exist)
-                }
+                val thumbProvider = binding.messageRv.createMediaThumbProvider()
+                val initialThumb =
+                    thumbProvider.findThumbLocation(messageItem.messageId)
+                        ?: MediaThumbLocation.fromView(
+                            view = view,
+                            clipHost = binding.messageRv,
+                            contentWidth = messageItem.mediaWidth ?: 0,
+                            contentHeight = messageItem.mediaHeight ?: 0,
+                        )
+                MediaViewerOverlay.showConversation(
+                    activity = requireActivity(),
+                    conversationId = messageItem.conversationId,
+                    messageId = messageItem.messageId,
+                    initialItem = messageItem,
+                    mediaSource = MediaPagerActivity.MediaSource.Chat,
+                    initialThumb = initialThumb,
+                    thumbProvider = thumbProvider,
+                    onShowInChat = { jumpId ->
+                        binding.messageRv.postDelayed({
+                            scrollToMessage(jumpId) {
+                                positionBeforeClickQuote = null
+                            }
+                        }, 100)
+                    },
+                )
             }
 
             override fun onStickerClick(messageItem: MessageItem) {
@@ -657,7 +679,10 @@ class ConversationFragment() :
 
             @TargetApi(Build.VERSION_CODES.O)
             override fun onFileClick(messageItem: MessageItem) {
-                showBottomSheet(messageItem)
+                val handled = MarkdownActivity.showFileIfMarkdown(requireActivity(), messageItem.mediaName, conversationId) {
+                    messageItem.absolutePath()
+                }
+                if (!handled) showBottomSheet(messageItem)
             }
 
             override fun onAudioFileClick(messageItem: MessageItem) {
@@ -703,6 +728,24 @@ class ConversationFragment() :
 
             override fun onUrlClick(url: String) {
                 url.openAsUrlOrWeb(requireContext(), conversationId, parentFragmentManager, lifecycleScope)
+            }
+
+            override fun onDisappearingMessagesClick() {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val canEdit = !isGroup || withContext(Dispatchers.IO) {
+                        val role = Session.getAccountId()?.let { chatViewModel.findParticipantById(conversationId, it)?.role }
+                        role == ParticipantRole.OWNER.name || role == ParticipantRole.ADMIN.name
+                    }
+                    if (canEdit) {
+                        activity?.addFragment(
+                            this@ConversationFragment,
+                            DisappearingFragment.newInstance(conversationId, recipient?.userId),
+                            DisappearingFragment.TAG,
+                        )
+                    } else {
+                        getString(R.string.disappearing_message_url).openAsUrlOrWeb(requireContext(), conversationId, parentFragmentManager, lifecycleScope)
+                    }
+                }
             }
 
             override fun onInscriptionClick(
@@ -817,8 +860,9 @@ class ConversationFragment() :
                 if (openInputAction(action)) return
 
                 lifecycleScope.launch {
+                    val context = context ?: return@launch
                     val app = chatViewModel.findAppById(appId ?: userId)
-                    action.openAsUrlOrWeb(requireContext(), conversationId, parentFragmentManager, lifecycleScope, app)
+                    action.openAsUrlOrWeb(context, conversationId, parentFragmentManager, lifecycleScope, app)
                 }
             }
 
@@ -874,6 +918,7 @@ class ConversationFragment() :
                                 } else {
                                     null
                                 },
+                                botEntrySource = AnalyticsTracker.BotSource.CHAT_MESSAGE_CONTACT,
                             )
                         }
                     },
@@ -933,13 +978,9 @@ class ConversationFragment() :
                             .show()
                     }
                 } else {
-                    if (checkFloatingPermission()) {
-                        checkVoicePermissions {
-                            initAudioSwitch()
-                            voiceCall()
-                        }
-                    } else {
-                        requireActivity().showPipPermissionNotification(MusicActivity::class.java, getString(R.string.web_floating_permission))
+                    checkVoicePermissions {
+                        initAudioSwitch()
+                        voiceCall()
                     }
                 }
             }
@@ -1003,6 +1044,20 @@ class ConversationFragment() :
         requireArguments().getString(MESSAGE_ID, null)
     }
 
+    private val initialUnreadMessageId: String? by lazy {
+        requireArguments().getString(INITIAL_UNREAD_MESSAGE_ID, null)
+    }
+
+    private val initialUnreadCount: Int? by lazy {
+        requireArguments().let { arguments ->
+            if (arguments.containsKey(INITIAL_UNREAD_COUNT)) {
+                arguments.getInt(INITIAL_UNREAD_COUNT)
+            } else {
+                null
+            }
+        }
+    }
+
     private var keyword: String? = null
 
     private val sender: User by lazy { Session.getAccount()!!.toUser() }
@@ -1053,7 +1108,6 @@ class ConversationFragment() :
     lateinit var getForwardResult: ActivityResultLauncher<Pair<ArrayList<ForwardMessage>, String?>>
     private lateinit var getCombineForwardResult: ActivityResultLauncher<ArrayList<TranscriptMessage>>
     private lateinit var getChatHistoryResult: ActivityResultLauncher<Triple<String, Boolean, Int>>
-    private lateinit var getMediaResult: ActivityResultLauncher<MediaPagerActivity.MediaParam>
     private lateinit var getShareMediaResult: ActivityResultLauncher<Pair<String, Boolean>>
     private lateinit var pickFileLauncher: ActivityResultLauncher<Array<String>>
     private lateinit var pickMedia: ActivityResultLauncher<PickVisualMediaRequest>
@@ -1066,7 +1120,6 @@ class ConversationFragment() :
         getForwardResult = registerForActivityResult(ForwardActivity.ForwardContract(), resultRegistry, ::callbackForward)
         getCombineForwardResult = registerForActivityResult(ForwardActivity.CombineForwardContract(), resultRegistry, ::callbackForward)
         getChatHistoryResult = registerForActivityResult(ChatHistoryContract(), resultRegistry, ::callbackChatHistory)
-        getMediaResult = registerForActivityResult(MediaPagerActivity.MediaContract(), resultRegistry, ::callbackChatHistory)
         getShareMediaResult = registerForActivityResult(SharedMediaActivity.SharedMediaContract(), resultRegistry, ::callbackChatHistory)
         getEditorResult = registerForActivityResult(ImageEditorActivity.ImageEditorContract(), resultRegistry, ::callbackEditor)
         pickFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1104,6 +1157,9 @@ class ConversationFragment() :
         savedInstanceState: Bundle?,
     ): View = inflater.inflate(R.layout.fragment_conversation, container, false)
 
+    override val showConnectionStatus: Boolean
+        get() = activity?.let { !androidx.window.embedding.ActivityEmbeddingController.getInstance(it).isActivityEmbedded(it) } ?: true
+
     override fun getContentView(): View = binding.root
 
     override fun onViewCreated(
@@ -1111,6 +1167,7 @@ class ConversationFragment() :
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
+        binding.messageRv.refreshHoldersOnWidthChange()
         initView()
         AudioPlayer.setStatusListener(this)
         RxBus.listen(ExitEvent::class.java)
@@ -1154,7 +1211,6 @@ class ConversationFragment() :
     }
 
     private var paused = false
-    private var starTransition = false
 
     @SuppressLint("NotifyDataSetChanged")
     override fun onResume() {
@@ -1221,7 +1277,7 @@ class ConversationFragment() :
 
     override fun onPause() {
         // don't stop audio player if triggered by screen off or app lock overlay
-        if (powerManager.isInteractive && !MixinApplication.get().isAppAuthShown()) {
+        if (powerManager.isInteractive && !MixinApplication.get().appAuth.isLocked) {
             AudioPlayer.pause()
         }
         sensorManager.unregisterListener(this)
@@ -1299,6 +1355,7 @@ class ConversationFragment() :
         markRead()
         val draftText = binding.chatControl.chatEt.text?.toString() ?: ""
         chatRoomHelper.saveDraft(conversationId, draftText)
+        saveQuoteDraft()
 
         if (OpusAudioRecorder.state != STATE_NOT_INIT) {
             OpusAudioRecorder.get(conversationId).stopRecording(AudioEndStatus.PREVIEW, vibrate = false, false)
@@ -1383,10 +1440,6 @@ class ConversationFragment() :
                 binding.chatControl.cancelExternal()
                 true
             }
-            binding.chatControl.replyView.visibility == VISIBLE -> {
-                binding.chatControl.replyView.animateHeight(53.dp, 0)
-                true
-            }
             else -> false
         }
     }
@@ -1403,11 +1456,10 @@ class ConversationFragment() :
         }
     }
 
-    @SuppressLint("NotifyDataSetChanged")
     private fun closeTool() {
         messageAdapter.selectSet.clear()
         if (!binding.messageRv.isComputingLayout) {
-            messageAdapter.notifyDataSetChanged()
+            messageAdapter.notifyItemRangeChanged(0, messageAdapter.itemCount)
         }
         binding.toolView.fadeOut()
     }
@@ -1433,7 +1485,7 @@ class ConversationFragment() :
             }
 
             fun scroll() {
-                val targetPosition = messageAdapter.itemCount
+                val targetPosition = messageAdapter.itemCount - 1
                 findFirstVisibleItemPosition().let { firstPosition ->
                     if (abs(targetPosition - firstPosition) > MessageFetcher.PAGE_SIZE) {
                         scrollToPositionWithOffset(targetPosition - MessageFetcher.PAGE_SIZE / 2, 0)
@@ -1464,7 +1516,10 @@ class ConversationFragment() :
                 if (viewDestroyed()) return@launch
 
                 binding.messageRv.post {
-                    messageAdapter.submitPrevious(pageData)
+                    if (viewDestroyed()) return@post
+                    if (messageAdapter.data.firstOrNull()?.messageId == id) {
+                        messageAdapter.submitPrevious(pageData)
+                    }
                 }
             }
         }
@@ -1477,14 +1532,23 @@ class ConversationFragment() :
                 if (viewDestroyed()) return@launch
 
                 binding.messageRv.post {
-                    messageAdapter.submitNext(pageData)
+                    if (viewDestroyed()) return@post
+                    if (messageAdapter.data.lastOrNull()?.messageId == id) {
+                        messageAdapter.submitNext(pageData)
+                    }
                 }
             }
         }
     }
 
     private fun initView() {
-        binding.inputLayout.backgroundImage = WallpaperManager.getWallpaper(requireContext())
+        viewLifecycleOwner.lifecycleScope.launch {
+            val context = requireContext()
+            val wallpaper = withContext(Dispatchers.IO) {
+                WallpaperManager.getWallpaper(context)
+            }
+            binding.inputLayout.backgroundImage = wallpaper
+        }
         binding.chatControl.callback = chatControlCallback
         binding.chatControl.activity = requireActivity()
         binding.chatControl.inputLayout = binding.inputLayout
@@ -1501,9 +1565,12 @@ class ConversationFragment() :
                     flags: Int,
                     opts: Bundle?,
                 ) {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        if (inputContentInfo != null) {
-                            sendImageMessage(inputContentInfo.contentUri, false, null, true)
+                    val uri = inputContentInfo?.contentUri ?: return
+                    if (opts?.getBoolean(ContentEditText.OPTION_FROM_CLIPBOARD, false) == true) {
+                        handleClipboardImage(uri, opts.getString(ContentEditText.OPTION_CONTENT_MIME_TYPE))
+                    } else {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            sendImageMessage(uri, false, null, true)
                         }
                     }
                 }
@@ -1586,6 +1653,7 @@ class ConversationFragment() :
             }
         }
         lifecycleScope.launch {
+            val replyVersion = binding.chatControl.replyView.messageItemVersion
             val conversationDraft =
                 withContext(SINGLE_DB_THREAD) {
                     chatViewModel.getConversationDraftById(conversationId)
@@ -1593,6 +1661,7 @@ class ConversationFragment() :
             if (!viewDestroyed() && conversationDraft.isNotEmpty()) {
                 binding.chatControl.chatEt.setText(conversationDraft)
             }
+            restoreQuoteDraft(replyVersion)
         }
         binding.toolView.closeIv.setOnClickListener {
             if (binding.toolView.isVisible) {
@@ -1740,6 +1809,98 @@ class ConversationFragment() :
             requireActivity().sharedPreferences(RefreshConversationJob.PREFERENCES_CONVERSATION).putBoolean(conversationId, false)
             binding.groupFlag.isVisible = false
         }
+        binding.tapJoinView.root.apply {
+            val container = parent as View
+            val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+            val edgeDrawable = GroupCallEdgeDrawable(this)
+            val snapInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+            var dockedLeft: Boolean? = false
+            var downX = 0f
+            var downY = 0f
+            var startX = 0f
+            var startY = 0f
+            var dragging = false
+
+            fun constrainPosition() {
+                if (!isLaidOut) return
+                val maxX = (container.width - width).coerceAtLeast(0).toFloat()
+                val inputTop = if (binding.chatControl.isVisible) binding.chatControl.top else binding.bottomLayout.top
+                val maxY = minOf(container.height, binding.rootView.top + inputTop) - height
+                val minY = minOf(10.dp, maxY.coerceAtLeast(0)).toFloat()
+                x = dockedLeft?.let { if (it) 0f else maxX } ?: x.coerceIn(0f, maxX)
+                y = y.coerceIn(minY, maxY.coerceAtLeast(0).toFloat())
+                edgeDrawable.update()
+            }
+
+            fun snapToEdge() {
+                constrainPosition()
+                val maxX = (container.width - width).coerceAtLeast(0).toFloat()
+                val toLeft = x < maxX / 2f
+                animate()
+                    .x(if (toLeft) 0f else maxX)
+                    .setDuration(250L)
+                    .setInterpolator(snapInterpolator)
+                    .setUpdateListener { edgeDrawable.update() }
+                    .withEndAction {
+                        dockedLeft = toLeft
+                        constrainPosition()
+                    }
+                    .start()
+            }
+
+            container.overlay.add(edgeDrawable)
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) {
+                    container.overlay.add(edgeDrawable)
+                    constrainPosition()
+                }
+
+                override fun onViewDetachedFromWindow(view: View) {
+                    animate().cancel()
+                    container.overlay.remove(edgeDrawable)
+                }
+            })
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> constrainPosition() }
+            container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> constrainPosition() }
+            binding.chatControl.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> constrainPosition() }
+            binding.bottomLayout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> constrainPosition() }
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        animate().cancel()
+                        downX = event.rawX
+                        downY = event.rawY
+                        startX = x
+                        startY = y
+                        dragging = false
+                        parent.requestDisallowInterceptTouchEvent(true)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                            dragging = true
+                            dockedLeft = null
+                        }
+                        if (dragging) {
+                            x = startX + dx
+                            y = startY + dy
+                            constrainPosition()
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        parent.requestDisallowInterceptTouchEvent(false)
+                        if (dockedLeft == null) snapToEdge()
+                        if (!dragging) view.performClick()
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        parent.requestDisallowInterceptTouchEvent(false)
+                        if (dockedLeft == null) snapToEdge()
+                    }
+                }
+                true
+            }
+        }
         binding.tapJoinView.root.setOnClickListener {
             if (!requireContext().networkConnected()) {
                 toast(R.string.Network_error)
@@ -1755,13 +1916,9 @@ class ConversationFragment() :
                     .show()
                 return@setOnClickListener
             }
-            if (checkFloatingPermission()) {
-                checkBlueToothConnectPermissions {
-                    initAudioSwitch()
-                    receiveInvite(requireContext(), conversationId, playRing = false)
-                }
-            } else {
-                requireActivity().showPipPermissionNotification(MusicActivity::class.java, getString(R.string.web_floating_permission))
+            checkBlueToothConnectPermissions {
+                initAudioSwitch()
+                receiveInvite(requireContext(), conversationId, playRing = false)
             }
         }
         callState.observe(viewLifecycleOwner) { state ->
@@ -1853,37 +2010,49 @@ class ConversationFragment() :
     private var deleteDialog: AlertDialog? = null
 
     private fun deleteMessage(messages: List<MessageItem>) {
-        deleteDialog?.dismiss()
-        val showRecall =
-            messages.all { item ->
-                item.userId == sender.userId && item.status != MessageStatus.SENDING.name && !item.createdAt.lateOneHours() && item.canRecall()
-            }
-        val deleteDialogLayoutBinding = generateDeleteDialogLayout()
-        deleteDialog =
-            alertDialogBuilder()
-                .setMessage(requireContext().resources.getQuantityString(R.plurals.chat_delete_message, messages.size, messages.size))
-                .setView(deleteDialogLayoutBinding.root)
-                .create()
-        if (showRecall) {
-            deleteDialogLayoutBinding.deleteEveryone.setOnClickListener {
-                if (defaultSharedPreferences.getBoolean(Constants.Account.PREF_RECALL_SHOW, true)) {
-                    deleteDialog?.dismiss()
-                    deleteAlert(messages)
-                    defaultSharedPreferences.putBoolean(Constants.Account.PREF_RECALL_SHOW, false)
+        lifecycleScope.launch {
+            val canRecallOthers =
+                if (isGroup) {
+                    val role =
+                        withContext(Dispatchers.IO) {
+                            chatViewModel.findParticipantById(conversationId, sender.userId)?.role
+                        }
+                    role == ParticipantRole.OWNER.name || role == ParticipantRole.ADMIN.name
                 } else {
-                    chatViewModel.sendRecallMessage(conversationId, sender, messages)
-                    deleteDialog?.dismiss()
+                    true
                 }
-            }
-            deleteDialogLayoutBinding.deleteEveryone.visibility = VISIBLE
-        } else {
-            deleteDialogLayoutBinding.deleteEveryone.visibility = GONE
-        }
-        deleteDialogLayoutBinding.deleteMe.setOnClickListener {
-            chatViewModel.deleteMessages(messages)
             deleteDialog?.dismiss()
+            val showRecall =
+                messages.all { item ->
+                    item.canRecallBy(sender.userId, isGroup, canRecallOthers)
+                }
+            val deleteDialogLayoutBinding = generateDeleteDialogLayout()
+            deleteDialog =
+                alertDialogBuilder()
+                    .setMessage(requireContext().resources.getQuantityString(R.plurals.chat_delete_message, messages.size, messages.size))
+                    .setView(deleteDialogLayoutBinding.root)
+                    .create()
+            if (showRecall) {
+                deleteDialogLayoutBinding.deleteEveryone.setOnClickListener {
+                    if (defaultSharedPreferences.getBoolean(Constants.Account.PREF_RECALL_SHOW, true)) {
+                        deleteDialog?.dismiss()
+                        deleteAlert(messages)
+                        defaultSharedPreferences.putBoolean(Constants.Account.PREF_RECALL_SHOW, false)
+                    } else {
+                        chatViewModel.sendRecallMessage(conversationId, sender, messages)
+                        deleteDialog?.dismiss()
+                    }
+                }
+                deleteDialogLayoutBinding.deleteEveryone.visibility = VISIBLE
+            } else {
+                deleteDialogLayoutBinding.deleteEveryone.visibility = GONE
+            }
+            deleteDialogLayoutBinding.deleteMe.setOnClickListener {
+                chatViewModel.deleteMessages(messages)
+                deleteDialog?.dismiss()
+            }
+            deleteDialog?.show()
         }
-        deleteDialog?.show()
     }
 
     private var permissionAlert: AlertDialog? = null
@@ -1942,7 +2111,13 @@ class ConversationFragment() :
     private fun initMessageRecyclerView() {
         lifecycleScope.launch {
             // init message data
-            val (position, data, unreadMessageId) = messageFetcher.initMessages(conversationId, initialMessageId)
+            val (position, data, unreadMessageId) =
+                messageFetcher.initMessages(
+                    conversationId = conversationId,
+                    messageId = initialMessageId,
+                    initialUnreadMessageId = initialUnreadMessageId,
+                    initialUnreadCount = initialUnreadCount,
+                )
             if (isFirstMessage && data.isNotEmpty()) {
                 isFirstMessage = false
             }
@@ -1953,6 +2128,7 @@ class ConversationFragment() :
                     onItemListener,
                     previousAction,
                     nextAction,
+                    messageFetcher::onWindowTrimmed,
                     isGroup = isGroup,
                     unreadMessageId = if (initialMessageId != null) null else unreadMessageId,
                     recipient = recipient,
@@ -1961,6 +2137,22 @@ class ConversationFragment() :
                     keyword = keyword,
                 )
             binding.messageRv.adapter = messageAdapter
+            if (isGroup) {
+                Session.getAccountId()?.let { accountId ->
+                    chatViewModel.observeParticipantRole(conversationId, accountId).observe(viewLifecycleOwner) { role ->
+                        messageAdapter.canEditDisappearingMessages = role == ParticipantRole.OWNER.name || role == ParticipantRole.ADMIN.name
+                    }
+                }
+            }
+            chatViewModel.observeConversation(conversationId).observe(viewLifecycleOwner) { conversation ->
+                val expireIn = if (conversation == null && !isGroup) {
+                    DEFAULT_NEW_CHAT_EXPIRE_IN
+                } else {
+                    conversation?.expireIn ?: 0L
+                }
+                binding.actionBar.setExpireIconVisible(expireIn > 0L)
+                messageAdapter.expireIn = expireIn
+            }
             binding.messageRv.addItemDecoration(decoration)
             binding.messageRv.itemAnimator = null
             binding.messageRv.layoutManager = messageLayoutManager
@@ -1994,7 +2186,7 @@ class ConversationFragment() :
                         if (messageFetcher.isBottom()) {
                             val message = messageFetcher.findMessageById(event.ids)
                             if (message.isNotEmpty()) {
-                                (binding.messageRv.adapter as MessageAdapter).insert(message)
+                                (binding.messageRv.adapter as MessageAdapter).insert(message, isBottom)
                             }
                             if (isBottom) {
                                 scrollToDown()
@@ -2130,6 +2322,25 @@ class ConversationFragment() :
     private fun encryptCategory(): EncryptCategory = getEncryptedCategory(isBot, app)
 
     private var lastSendMessageId: String? = null
+
+    private fun handleClipboardImage(
+        uri: Uri,
+        mimeType: String?,
+    ) {
+        val imageMimeType = mimeType ?: getMimeType(uri, true)
+        when {
+            imageMimeType.equals(MimeType.GIF.toString(), true) ||
+                imageMimeType.equals(MimeType.WEBP.toString(), true) -> {
+                showPreview(uri, getString(R.string.Send), false) { imageUri, _, _ ->
+                    sendImageMessage(imageUri, mimeType = imageMimeType)
+                }
+            }
+            imageMimeType?.isImageSupport() == true -> {
+                getEditorResult.launch(Pair(uri, getString(R.string.Send)))
+            }
+            else -> toast(R.string.Format_not_supported)
+        }
+    }
 
     private fun sendImageMessage(
         uri: Uri,
@@ -2381,6 +2592,7 @@ class ConversationFragment() :
                     info.count,
                 ),
             )
+            binding.actionBar.titleTv.setGroupName(info.name)
             binding.actionBar.avatarIv.setGroup(info.iconUrl)
             inGroup = info.isExist
             if (inGroup) {
@@ -2454,6 +2666,7 @@ class ConversationFragment() :
                 } else {
                     null
                 },
+                botEntrySource = AnalyticsTracker.BotSource.CHAT_AVATAR_DIALOG,
             )
         }
         binding.bottomUnblock.setOnClickListener {
@@ -2662,13 +2875,9 @@ class ConversationFragment() :
                                         .show()
                                 }
                             } else {
-                                if (checkFloatingPermission()) {
-                                    checkVoicePermissions {
-                                        initAudioSwitch()
-                                        voiceCall()
-                                    }
-                                } else {
-                                    requireActivity().showPipPermissionNotification(MusicActivity::class.java, getString(R.string.web_floating_permission))
+                                checkVoicePermissions {
+                                    initAudioSwitch()
+                                    voiceCall()
                                 }
                             }
                         }
@@ -2687,6 +2896,8 @@ class ConversationFragment() :
                         MenuType.App -> {
                             menu.app?.let { app ->
                                 binding.chatControl.chatEt.hideKeyboard()
+                                AnalyticsTracker.trackOpenBotHomePage(AnalyticsTracker.BotSource.CHAT_BOTTOM_MENU, app.appNumber)
+                                AnalyticsTracker.trackOpenBotConversation(AnalyticsTracker.BotSource.CHAT_MORE_MENU, app.appNumber)
                                 WebActivity.show(
                                     requireActivity(),
                                     app.homeUri,
@@ -3009,12 +3220,13 @@ class ConversationFragment() :
         audioSwitch.selectSpeakerphone()
     }
 
-    private fun openBotHome() {
+    private fun openBotHome(source: String = AnalyticsTracker.BotSource.CHAT_MORE_MENU) {
         hideIfShowBottomSheet()
         recipient?.userId?.let { id ->
             chatViewModel.refreshUser(id, true)
         }
         app?.let {
+            AnalyticsTracker.trackOpenBotHomePage(source, it.appNumber)
             open(it.homeUri, it, null)
         }
     }
@@ -3100,7 +3312,7 @@ class ConversationFragment() :
             }
 
             override fun onBotClick() {
-                openBotHome()
+                openBotHome(AnalyticsTracker.BotSource.CHAT_BOTTOM_MENU)
             }
 
             override fun onGalleryClick() {
@@ -3161,15 +3373,18 @@ class ConversationFragment() :
         }
     }
 
-    private fun checkPeerIfNeeded() =
-        lifecycleScope.launch {
-            if (!isGroup) return@launch
+    private fun checkPeerIfNeeded() {
+        if (!isGroup) return
 
-            delay(1000)
-            if (callState.getGroupCallStateOrNull(conversationId) != null) return@launch
-
-            checkPeers(requireContext(), conversationId)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                delay(1000)
+                if (callState.getGroupCallStateOrNull(conversationId) == null) {
+                    checkPeers(requireContext(), conversationId)
+                }
+            }
         }
+    }
 
     private var snackBar: Snackbar? = null
 
@@ -3186,7 +3401,7 @@ class ConversationFragment() :
                 }.setActionTextColor(ContextCompat.getColor(requireContext(), R.color.wallet_blue)).apply {
                     (view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)).setTextColor(ContextCompat.getColor(requireContext(), R.color.white))
                 }.apply {
-                    snackBar?.config(binding.barLayout.context)
+                    config(binding.barLayout.context)
                 }
         snackBar?.show()
     }
@@ -3207,6 +3422,42 @@ class ConversationFragment() :
             val notCompress = data.getBooleanExtra(ImageEditorActivity.ARGS_NOT_COMPRESS, false)
             sendImageMessage(uri, notCompress)
         }
+    }
+
+    private val quoteDraftPreferences by lazy {
+        requireContext().sharedPreferences(PREF_QUOTE_DRAFT)
+    }
+
+    // Keyed by account because the same group conversation id can exist under multiple accounts
+    private val quoteDraftKey: String
+        get() = "${Session.getAccountId()}_$conversationId"
+
+    private fun saveQuoteDraft() {
+        val replyView = binding.chatControl.replyView
+        val quoteMessageId = replyView.messageItem?.takeIf { replyView.isVisible }?.messageId
+        if (quoteMessageId == null) {
+            quoteDraftPreferences.remove(quoteDraftKey)
+        } else {
+            quoteDraftPreferences.putString(quoteDraftKey, quoteMessageId)
+        }
+    }
+
+    private suspend fun restoreQuoteDraft(replyVersion: Int) {
+        val quoteMessageId = quoteDraftPreferences.getString(quoteDraftKey, null) ?: return
+        val messageItem =
+            withContext(Dispatchers.IO) {
+                chatViewModel.findMessageItemById(conversationId, quoteMessageId)
+            }
+        if (viewDestroyed()) return
+        if (messageItem == null || messageItem.isRecall()) {
+            quoteDraftPreferences.remove(quoteDraftKey)
+            return
+        }
+        val replyView = binding.chatControl.replyView
+        // Skip if the user picked, closed or sent a quote while the draft was loading
+        if (replyView.messageItemVersion != replyVersion) return
+        replyView.bind(messageItem)
+        if (!replyView.isVisible) replyView.animateHeight(0, 53.dp)
     }
 
     private fun displayReplyView() {
@@ -3347,12 +3598,8 @@ class ConversationFragment() :
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             RxPermissions(this)
                 .request(Manifest.permission.BLUETOOTH_CONNECT)
-                .autoDispose(stopScope).subscribe({ granted ->
-                    if (granted) {
-                        callback.invoke()
-                    } else {
-                        context?.openPermissionSetting()
-                    }
+                .autoDispose(stopScope).subscribe({
+                    callback.invoke()
                 }, {
                     reportException(it)
                 })
@@ -3363,18 +3610,10 @@ class ConversationFragment() :
 
     private fun checkVoicePermissions(callback: () -> Unit) {
         RxPermissions(this)
-            .request(
-                * (
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
-                    } else {
-                        arrayOf(Manifest.permission.RECORD_AUDIO)
-                    }
-                ),
-            )
+            .request(Manifest.permission.RECORD_AUDIO)
             .autoDispose(stopScope).subscribe({ granted ->
                 if (granted) {
-                    callback.invoke()
+                    checkBlueToothConnectPermissions(callback)
                 } else {
                     context?.openPermissionSetting()
                 }
@@ -3386,7 +3625,7 @@ class ConversationFragment() :
     private var initAudioSwitch = false
 
     private fun initAudioSwitch() {
-        if (!requireContext().isAuto() && !initAudioSwitch && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)) {
+        if (!requireContext().isAuto() && !initAudioSwitch) {
             initAudioSwitch = true
             audioSwitch.start()
         }

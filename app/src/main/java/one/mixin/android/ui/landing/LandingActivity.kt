@@ -17,9 +17,9 @@ import one.mixin.android.extension.putInt
 import one.mixin.android.extension.replaceFragment
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.ui.common.BaseActivity
+import one.mixin.android.ui.landing.MobileFragment.Companion.ARGS_PHONE_NUM
 import one.mixin.android.ui.landing.MobileFragment.Companion.FROM_CHANGE_PHONE_ACCOUNT
 import one.mixin.android.ui.landing.MobileFragment.Companion.FROM_VERIFY_MOBILE_REMINDER
-import one.mixin.android.ui.landing.MobileFragment.Companion.ARGS_PHONE_NUM
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.viewBinding
 import timber.log.Timber
@@ -63,9 +63,13 @@ class LandingActivity : BaseActivity() {
         SystemUIManager.setSafePadding(window, color = colorFromAttribute(R.attr.bg_white), imePadding = true)
         checkVersion()
         setContentView(binding.root)
+        binding.configurePanel()
         val pin = intent.getStringExtra(ARGS_PIN)
         val from = intent.getIntExtra(ARGS_FROM, -1)
         val phoneNumber = intent.getStringExtra(ARGS_PHONE_NUM)
+        if (pin == null && from != FROM_CHANGE_PHONE_ACCOUNT && from != FROM_VERIFY_MOBILE_REMINDER) {
+            preventLandingDismiss()
+        }
         val fragment =
             if (pin != null) {
                 MobileFragment.newInstance(pin, FROM_CHANGE_PHONE_ACCOUNT)

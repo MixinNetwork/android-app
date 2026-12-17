@@ -107,14 +107,48 @@
                         android:layout_below="@+id/value_tv"
                         android:layout_centerHorizontal="true"
                         android:layout_marginTop="@dimen/margin10"
-                        android:layout_marginBottom="24dp"
                         android:textColor="?attr/text_assist" />
+
+                    <TextView
+                        android:id="@+id/value_as_tv"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_below="@+id/status"
+                        android:layout_centerHorizontal="true"
+                        android:layout_marginTop="@dimen/margin10"
+                        android:textColor="?attr/text_assist"
+                        android:visibility="gone" />
+
+                    <ViewAnimator
+                        android:id="@+id/that_va"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_below="@id/value_as_tv"
+                        android:layout_centerHorizontal="true"
+                        android:layout_marginTop="6dp"
+                        android:layout_marginBottom="16dp"
+                        android:visibility="gone">
+
+                        <ProgressBar
+                            style="?android:attr/progressBarStyleSmall"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:theme="@style/AppTheme.BlueAccent" />
+
+                        <TextView
+                            android:id="@+id/that_tv"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textColor="?attr/text_assist" />
+                    </ViewAnimator>
 
                     <one.mixin.android.widget.TransactionActionsView
                         android:id="@+id/actions"
                         android:layout_width="match_parent"
                         android:layout_height="44dp"
-                        android:layout_below="@+id/status"
+                        android:layout_below="@+id/that_va"
+                        android:layout_marginTop="24dp"
                         android:layout_marginBottom="16dp"
                         android:layout_marginStart="16dp"
                         android:layout_marginEnd="16dp"
@@ -268,11 +302,38 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
-                    <TextView
-                        style="@style/TransactionTitleTextStyle"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/Network_Fee" />
+                        android:layout_marginStart="20dp"
+                        android:layout_marginTop="12dp"
+                        android:layout_marginEnd="20dp"
+                        android:layout_marginBottom="5dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/fee_title_tv"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/Network_Fee"
+                            android:textColor="?attr/text_assist"
+                            android:textSize="14sp" />
+
+                        <ImageView
+                            android:id="@+id/fee_tip_iv"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_marginStart="-2dp"
+                            android:layout_marginTop="-6dp"
+                            android:layout_marginBottom="-6dp"
+                            android:background="@drawable/mixin_ripple_small"
+                            android:contentDescription="@string/Network_Fee"
+                            android:padding="7.5dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_tip"
+                            app:tint="?attr/text_assist" />
+                    </LinearLayout>
 
                     <TextView
                         android:id="@+id/fee_tv"

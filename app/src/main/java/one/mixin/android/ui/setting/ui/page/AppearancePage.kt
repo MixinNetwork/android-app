@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.setting.ui.page
 
 import android.os.Build
@@ -15,10 +17,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.RadioButton
 import androidx.compose.material.RadioButtonDefaults
 import androidx.compose.material.Scaffold
+import androidx.compose.material.Switch
+import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,9 +41,12 @@ import one.mixin.android.R
 import one.mixin.android.compose.MixinAlertDialog
 import one.mixin.android.compose.MixinBackButton
 import one.mixin.android.compose.MixinTopAppBar
+import one.mixin.android.compose.SettingTile
+import one.mixin.android.compose.booleanValueAsState
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.findFragmentActivityOrNull
+import one.mixin.android.extension.isGlassBottomNavigationEnabled
 import one.mixin.android.extension.putInt
 import one.mixin.android.extension.singleChoice
 import one.mixin.android.session.Session
@@ -70,6 +79,9 @@ fun AppearancePage() {
     ) {
         Column(Modifier.padding(it)) {
             ThemeItem()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                GlassBottomNavigationItem()
+            }
 
             Box(modifier = Modifier.height(20.dp))
 
@@ -104,9 +116,38 @@ fun AppearancePage() {
 }
 
 @Composable
+private fun GlassBottomNavigationItem() {
+    val context = LocalContext.current
+    var checked by context.defaultSharedPreferences.booleanValueAsState(
+        key = Constants.Account.PREF_GLASS_BOTTOM_NAV,
+        defaultValue = context.isGlassBottomNavigationEnabled(),
+    )
+    SettingTile(
+        title = stringResource(R.string.Glass_navigation_bar),
+        trailing = {
+            Switch(
+                checked = checked,
+                colors =
+                    SwitchDefaults.colors(
+                        checkedThumbColor = MixinAppTheme.colors.accent,
+                        uncheckedThumbColor = MixinAppTheme.colors.unchecked,
+                        checkedTrackColor = MixinAppTheme.colors.accent,
+                        uncheckedTrackColor = MixinAppTheme.colors.unchecked,
+                    ),
+                onCheckedChange = null,
+            )
+        },
+    ) {
+        checked = !checked
+    }
+}
+
+@Composable
 private fun ThemeItem() {
     val context = LocalContext.current
     val preference = context.defaultSharedPreferences
+    val themeTitle = stringResource(id = R.string.Theme)
+    val themeOptions = stringArrayResource(R.array.setting_night_array_oreo)
 
     val currentThemeId =
         remember {
@@ -123,11 +164,11 @@ private fun ThemeItem() {
         }
 
     AppearanceItem(
-        label = stringResource(id = R.string.Theme),
-        value = context.resources.getStringArray(R.array.setting_night_array_oreo)[currentThemeId.value],
+        label = themeTitle,
+        value = themeOptions[currentThemeId.value],
     ) {
         context.singleChoice(
-            context.getString(R.string.Theme),
+            themeTitle,
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 R.array.setting_night_array
             } else {
@@ -206,6 +247,8 @@ private fun LanguageItem() {
                         AppearanceFragment.POS_RUSSIAN,
                         AppearanceFragment.POS_INDONESIA,
                         AppearanceFragment.POS_Malay,
+                        AppearanceFragment.POS_Spanish,
+                        AppearanceFragment.POS_KOREAN,
                     ).forEach { index ->
                         LanguageRadioItem(
                             name = languageNames[index],
@@ -236,6 +279,8 @@ private fun LanguageItem() {
                                 AppearanceFragment.POS_RUSSIAN -> Constants.Locale.Russian.Language
                                 AppearanceFragment.POS_INDONESIA -> Constants.Locale.Indonesian.Language
                                 AppearanceFragment.POS_Malay -> Constants.Locale.Malay.Language
+                                AppearanceFragment.POS_Spanish -> Constants.Locale.Spanish.Language
+                                AppearanceFragment.POS_KOREAN -> Constants.Locale.Korean.Language
                                 else -> Locale.US.language
                             }
                         val selectedCountry =
@@ -246,6 +291,8 @@ private fun LanguageItem() {
                                 AppearanceFragment.POS_RUSSIAN -> Constants.Locale.Russian.Country
                                 AppearanceFragment.POS_INDONESIA -> Constants.Locale.Indonesian.Country
                                 AppearanceFragment.POS_Malay -> Constants.Locale.Malay.Country
+                                AppearanceFragment.POS_Spanish -> Constants.Locale.Spanish.Country
+                                AppearanceFragment.POS_KOREAN -> Constants.Locale.Korean.Country
                                 else -> Locale.US.country
                             }
                         val newLocale = Locale(selectedLang, selectedCountry)
@@ -384,19 +431,17 @@ fun LanguageRadioItemPreview() {
         Column(
             modifier = Modifier.background(MixinAppTheme.colors.background),
         ) {
-            listOf(
-                LanguageRadioItem(
-                    name = "name",
-                    selected = true,
-                    onOptionSelected = {
-                    },
-                ),
-                LanguageRadioItem(
-                    name = "name",
-                    selected = false,
-                    onOptionSelected = {
-                    },
-                ),
+            LanguageRadioItem(
+                name = "name",
+                selected = true,
+                onOptionSelected = {
+                },
+            )
+            LanguageRadioItem(
+                name = "name",
+                selected = false,
+                onOptionSelected = {
+                },
             )
         }
     }

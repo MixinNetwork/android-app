@@ -1,6 +1,7 @@
 package one.mixin.android.ui.wallet
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.view.ContextThemeWrapper
@@ -12,15 +13,18 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
 import one.mixin.android.Constants.AssetId.XIN_ASSET_ID
+import one.mixin.android.Constants.MIXIN_EARN_USER_ID
+import one.mixin.android.Constants.Scheme
 import one.mixin.android.R
 import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.databinding.FragmentTransactionsBinding
 import one.mixin.android.databinding.ViewWalletTransactionsBottomBinding
-import one.mixin.android.extension.buildAmountSymbol
+import one.mixin.android.extension.buildBalanceAmountSymbol
 import one.mixin.android.extension.colorAttr
 import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.dp
@@ -30,8 +34,9 @@ import one.mixin.android.extension.navigate
 import one.mixin.android.extension.navigationBarHeight
 import one.mixin.android.extension.numberFormat
 import one.mixin.android.extension.numberFormat2
+import one.mixin.android.extension.openAsUrlOrWeb
 import one.mixin.android.extension.priceFormat
-import one.mixin.android.extension.screenHeight
+import one.mixin.android.extension.windowHeight
 import one.mixin.android.extension.setQuoteText
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.extension.viewDestroyed
@@ -39,17 +44,21 @@ import one.mixin.android.job.CheckBalanceJob
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshMarketJob
 import one.mixin.android.job.RefreshPriceJob
-import one.mixin.android.session.Session
 import one.mixin.android.tip.Tip
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.NonMessengerUserBottomSheetDialogFragment
 import one.mixin.android.ui.common.UserBottomSheetDialogFragment
 import one.mixin.android.ui.home.market.Market
+import one.mixin.android.ui.home.reminder.RecoveryReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.trade.SwapActivity
 import one.mixin.android.ui.wallet.AllTransactionsFragment.Companion.ARGS_TOKEN
 import one.mixin.android.ui.wallet.MarketDetailsFragment.Companion.ARGS_ASSET_ID
 import one.mixin.android.ui.wallet.MarketDetailsFragment.Companion.ARGS_MARKET
+import one.mixin.android.ui.wallet.MarketDetailsFragment.Companion.ARGS_MARKET_SOURCE
 import one.mixin.android.ui.wallet.adapter.OnSnapshotListener
+import one.mixin.android.ui.wallet.home.toWalletEarnDetails
+import one.mixin.android.ui.wallet.home.tokenAmountText
+import one.mixin.android.ui.wallet.home.usdCurrencyAmountText
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeSource
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeWallet
@@ -74,6 +83,7 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
         const val TAG = "TransactionsFragment"
         const val ARGS_ASSET = "args_asset"
         const val ARGS_FROM_MARKET = "args_from_market"
+        const val ARGS_SOURCE = "args_source"
     }
 
     private val binding by viewBinding(FragmentTransactionsBinding::bind)
@@ -93,6 +103,9 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
     private val fromMarket by lazy {
         requireArguments().getBoolean(ARGS_FROM_MARKET, false)
     }
+    private val source by lazy {
+        requireArguments().getString(ARGS_SOURCE)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,11 +119,17 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
         scrollY = binding.scrollView.scrollY
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshEarnDetails()
+    }
+
     override fun onViewCreated(
         view: View,
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
+        AnalyticsTracker.trackAssetDetail(TradeWallet.MAIN, resolveAssetDetailSource(fromMarket, source))
         jobManager.addJobInBackground(CheckBalanceJob(arrayListOf(assetIdToAsset(asset.assetId))))
         jobManager.addJobInBackground(RefreshPriceJob(asset.assetId))
 
@@ -127,6 +146,28 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
         }
         binding.apply {
             sendReceiveView.swap.setOnClickListener {
+                if (
+                    showRecoveryReminderForRiskAction {
+                        AnalyticsTracker.trackTradeStart(TradeWallet.MAIN, TradeSource.ASSET_DETAIL)
+                        lifecycleScope.launch {
+                            val output = if (asset.assetId == USDT_ASSET_ETH_ID) {
+                                XIN_ASSET_ID
+                            } else {
+                                USDT_ASSET_ETH_ID
+                            }
+                            SwapActivity.show(
+                                requireActivity(),
+                                inMixin = true,
+                                input = asset.assetId,
+                                output = output,
+                                entrySource = TradeSource.ASSET_DETAIL,
+                                entryType = AnalyticsTracker.SpotTradeType.SIMPLE,
+                            )
+                        }
+                    }
+                ) {
+                    return@setOnClickListener
+                }
                 AnalyticsTracker.trackTradeStart(TradeWallet.MAIN, TradeSource.ASSET_DETAIL)
                 lifecycleScope.launch {
                     val output = if (asset.assetId == USDT_ASSET_ETH_ID) {
@@ -138,7 +179,9 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
                         requireActivity(),
                         inMixin = true,
                         input = asset.assetId,
-                        output = output
+                        output = output,
+                        entrySource = TradeSource.ASSET_DETAIL,
+                        entryType = AnalyticsTracker.SpotTradeType.SIMPLE,
                     )
                 }
             }
@@ -174,13 +217,14 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
                     },
                 )
             }
+            earnCard.setOnClickListener {
+                openEarnHome()
+            }
             transactionsRv.listener = this@TransactionsFragment
             bottomCard.post {
+                if (this@TransactionsFragment.view !== view) return@post
                 bottomCard.isVisible = true
-                val remainingHeight = requireContext().screenHeight() - requireContext().statusBarHeight() - requireContext().navigationBarHeight() - titleView.height - topLl.height - marketRl.height - 70.dp
-                bottomRl.updateLayoutParams {
-                    height = remainingHeight
-                }
+                updateBottomEmptyHeight()
                 transactionsRv.list = snapshotItems
                 if (scrollY > 0) {
                     scrollView.isInvisible = true
@@ -214,6 +258,7 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
                         Bundle().apply {
                             putParcelable(ARGS_MARKET, market)
                             putString(ARGS_ASSET_ID, asset.assetId)
+                            putString(ARGS_MARKET_SOURCE, AnalyticsTracker.MarketSource.TOKEN_DETAIL)
                         },
                     )
                 }
@@ -225,10 +270,10 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
                 transactionsRv.isVisible = list.isNotEmpty()
                 bottomRl.isVisible = list.isEmpty()
                 if (snapshotItems != list) {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        snapshotItems = list.map {
+                    viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                        val items = list.map {
                             if (!it.withdrawal?.receiver.isNullOrBlank()) {
-                                val receiver = it.withdrawal!!.receiver
+                                val receiver = it.withdrawal.receiver
                                 val index: Int = receiver.indexOf(":")
                                 if (index == -1) {
                                     it.label = walletViewModel.findAddressByReceiver(receiver, "", asset.chainId)
@@ -241,7 +286,8 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
                             it
                         }
                         withContext(Dispatchers.Main) {
-                            transactionsRv.list = snapshotItems
+                            snapshotItems = items
+                            transactionsRv.list = items
                         }
                     }
                 }
@@ -267,6 +313,63 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
     }
 
     private var snapshotItems: List<SnapshotItem> = emptyList()
+    private var earnProductionId: String? = null
+
+    private fun refreshEarnDetails() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val details = runCatching {
+                val response = walletViewModel.earnAccounts()
+                if (!response.isSuccess) return@runCatching null
+                response.data
+                    .orEmpty()
+                    .toWalletEarnDetails(asset.assetId, asset.priceUsd)
+            }.getOrNull()
+            if (!isActive) return@launch
+
+            binding.earnCard.isVisible = details != null
+            if (details != null) {
+                earnProductionId = details.productionId
+                binding.earnTotalEarnings.text = usdCurrencyAmountText(details.totalEarningsUsd)
+                binding.earnTotalAmountValue.text = "${tokenAmountText(details.totalPrincipal)} ${asset.symbol}"
+                binding.earnPendingValue.text = "${tokenAmountText(details.yesterdayEarnings)} ${asset.symbol}"
+                binding.earnRateValue.text = details.rewardRate
+                    ?.let { getString(R.string.cash_account_apy, it) }
+                    ?: getString(R.string.N_A)
+            }
+            updateBottomEmptyHeight()
+        }
+    }
+
+    private fun openEarnHome() {
+        Uri.parse("${Scheme.APPS}/$MIXIN_EARN_USER_ID")
+            .buildUpon()
+            .appendQueryParameter("action", "open")
+            .apply {
+                earnProductionId?.let { appendQueryParameter("production", it) }
+            }
+            .build()
+            .toString()
+            .openAsUrlOrWeb(requireActivity(), null, parentFragmentManager, lifecycleScope)
+    }
+
+    private fun updateBottomEmptyHeight() {
+        val currentView = view ?: return
+        binding.bottomCard.post {
+            if (view !== currentView) return@post
+            val earnCardHeight = if (binding.earnCard.isVisible) binding.earnCard.height + 12.dp else 0
+            val remainingHeight = requireContext().windowHeight() -
+                requireContext().statusBarHeight() -
+                requireContext().navigationBarHeight() -
+                binding.titleView.height -
+                binding.topLl.height -
+                binding.marketRl.height -
+                earnCardHeight -
+                70.dp
+            binding.bottomRl.updateLayoutParams {
+                height = remainingHeight.coerceAtLeast(0)
+            }
+        }
+    }
 
     override fun onDestroyView() {
         _bottomBinding = null
@@ -300,12 +403,10 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
                                 walletViewModel.clearPendingDepositsByAssetId(asset.assetId)
                                 return@let
                             }
-                            lifecycleScope.launch {
-                                snapshots.map { it.assetId }.distinct().forEach {
-                                    walletViewModel.findOrSyncAsset(it)
-                                }
-                                walletViewModel.insertPendingDeposit(snapshots)
+                            snapshots.map { it.assetId }.distinct().forEach {
+                                walletViewModel.findOrSyncAsset(it)
                             }
+                            walletViewModel.insertPendingDeposit(snapshots)
                         }
                     }
                 },
@@ -322,8 +423,10 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
         bottomBinding.apply {
             hide.setText(if (asset.hidden == true) R.string.Show else R.string.Hide)
             hide.setOnClickListener {
+                val hidden = asset.hidden != true
+                AnalyticsTracker.trackAssetVisibility(hidden, TradeWallet.MAIN, AnalyticsTracker.AssetSource.ASSET_DETAIL)
                 lifecycleScope.launch(Dispatchers.IO) {
-                    walletViewModel.updateAssetHidden(asset.assetId, asset.hidden != true)
+                    walletViewModel.updateAssetHidden(asset.assetId, hidden)
                 }
                 bottomSheet.dismiss()
                 mainThreadDelayed({ activity?.onBackPressedDispatcher?.onBackPressed() }, 200)
@@ -335,6 +438,7 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
     }
 
     override fun <T> onNormalItemClick(item: T) {
+        AnalyticsTracker.trackTransactionDetail(AnalyticsTracker.AssetSource.ASSET_DETAIL)
         view?.navigate(
             R.id.action_transactions_fragment_to_transaction_fragment,
             Bundle().apply {
@@ -362,6 +466,7 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
     }
 
     override fun onMoreClick() {
+        AnalyticsTracker.trackAllTransactions(AnalyticsTracker.AssetSource.ASSET_DETAIL)
         view?.navigate(
             R.id.action_transactions_fragment_to_all_transactions_fragment,
             Bundle().apply {
@@ -371,6 +476,7 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
     }
 
     private fun navigateToTransferDestination(asset: TokenItem) {
+        AnalyticsTracker.trackAssetSendStart(TradeWallet.MAIN, AnalyticsTracker.AssetSource.ASSET_DETAIL)
         findNavController().navigate(
             R.id.action_transactions_to_transfer_destination,
             Bundle().apply {
@@ -389,31 +495,35 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
             }
             updateHeader(asset)
             sendReceiveView.send.setOnClickListener {
+                if (showRecoveryReminderForRiskAction { navigateToTransferDestination(asset) }) return@setOnClickListener
                 navigateToTransferDestination(asset)
             }
             sendReceiveView.receive.setOnClickListener {
-                if (!Session.saltExported() && Session.isAnonymous()) {
-                    BackupMnemonicPhraseWarningBottomSheetDialogFragment.newInstance()
-                        .apply {
-                            laterCallback = {
-                                sendReceiveView.navigate(
-                                    R.id.action_transactions_to_deposit,
-                                    Bundle().apply { putParcelable(ARGS_ASSET, asset) },
-                                )
-                            }
-                        }
-                        .show(parentFragmentManager, BackupMnemonicPhraseWarningBottomSheetDialogFragment.TAG)
-                } else {
-                    sendReceiveView.navigate(
-                        R.id.action_transactions_to_deposit,
-                        Bundle().apply { putParcelable(ARGS_ASSET, asset) },
-                    )
+                if (
+                    showRecoveryReminderForRiskAction {
+                        AnalyticsTracker.trackAssetReceiveStart(AnalyticsTracker.AssetSource.ASSET_DETAIL, TradeWallet.MAIN)
+                        sendReceiveView.navigate(
+                            R.id.action_transactions_to_deposit,
+                            Bundle().apply { putParcelable(ARGS_ASSET, asset) },
+                        )
+                    }
+                ) {
+                    return@setOnClickListener
                 }
+                AnalyticsTracker.trackAssetReceiveStart(AnalyticsTracker.AssetSource.ASSET_DETAIL, TradeWallet.MAIN)
+                sendReceiveView.navigate(
+                    R.id.action_transactions_to_deposit,
+                    Bundle().apply { putParcelable(ARGS_ASSET, asset) },
+                )
             }
             marketView.setContent {
                 Market(asset.assetId)
             }
         }
+    }
+
+    private fun showRecoveryReminderForRiskAction(onContinue: (() -> Unit)? = null): Boolean {
+        return RecoveryReminderBottomSheetDialogFragment.showForRiskAction(parentFragmentManager, onContinue)
     }
 
     private fun updateHeader(asset: TokenItem) {
@@ -429,7 +539,7 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
                     asset.balance.numberFormat()
                 }
             val color = requireContext().colorFromAttribute(R.attr.text_primary)
-            balance.text = buildAmountSymbol(requireContext(), amountText, asset.symbol, color, color)
+            balance.text = buildBalanceAmountSymbol(requireContext(), amountText, asset.symbol, color, color)
             balanceAs.text =
                 try {
                     if (asset.fiat().toFloat() == 0f) {
@@ -459,3 +569,6 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
         }
     }
 }
+
+internal fun resolveAssetDetailSource(fromMarket: Boolean, source: String?): String =
+    if (fromMarket) AnalyticsTracker.AssetSource.MARKET_DETAIL else source ?: AnalyticsTracker.AssetSource.WALLET_HOME

@@ -6,9 +6,6 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.reactivex.Observable
-import io.reactivex.android.schedulers.AndroidSchedulers
-import io.reactivex.schedulers.Schedulers
 import kernel.Kernel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -18,7 +15,6 @@ import one.mixin.android.Constants
 import one.mixin.android.Constants.ChainId.ETHEREUM_CHAIN_ID
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.Constants.MIXIN_FREE_FEE
-import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.api.MixinResponse
@@ -48,12 +44,13 @@ import one.mixin.android.api.response.AuthorizationResponse
 import one.mixin.android.api.response.ConversationResponse
 import one.mixin.android.api.response.TransactionResponse
 import one.mixin.android.api.response.getTransactionResult
+import one.mixin.android.api.response.perps.PerpsMarket
 import one.mixin.android.api.response.signature.SignatureAction
-import one.mixin.android.api.response.web3.ParsedTx
 import one.mixin.android.api.service.UtxoService
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.PinCipher
 import one.mixin.android.db.MixinDatabase
+import one.mixin.android.db.runInTransaction
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.extension.decodeBase64
@@ -120,6 +117,7 @@ import one.mixin.android.vo.Trace
 import one.mixin.android.vo.User
 import one.mixin.android.vo.UserItem
 import one.mixin.android.vo.VerifiedTransactionData
+import one.mixin.android.vo.WalletCategory
 import one.mixin.android.vo.assetIdToAsset
 import one.mixin.android.vo.createConversation
 import one.mixin.android.vo.generateConversationId
@@ -141,7 +139,6 @@ import one.mixin.android.vo.utxo.SignResult
 import one.mixin.android.vo.utxo.SignedTransaction
 import one.mixin.android.vo.utxo.changeToOutput
 import one.mixin.android.vo.utxo.consolidationOutput
-import one.mixin.android.vo.WalletCategory
 import one.mixin.android.web3.js.JsSignMessage
 import one.mixin.android.web3.js.Web3Signer
 import org.bitcoinj.base.ScriptType
@@ -178,8 +175,7 @@ class BottomSheetViewModel
                 accountRepository.searchCode(code)
             }
 
-        fun join(code: String): Observable<MixinResponse<ConversationResponse>> =
-            accountRepository.join(code).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
+        suspend fun join(code: String): MixinResponse<ConversationResponse> = accountRepository.join(code)
 
         fun refreshConversation(conversationId: String) {
             jobManager.addJobInBackground(RefreshConversationJob(conversationId))
@@ -215,6 +211,13 @@ class BottomSheetViewModel
 
 
         fun assetItemsWithBalance(): LiveData<List<TokenItem>> = tokenRepository.assetItemsWithBalance()
+
+        suspend fun findAssetItemsWithBalance(): List<TokenItem> =
+            withContext(Dispatchers.IO) {
+                tokenRepository.findAssetItemsWithBalance()
+            }
+
+        fun usdAssetItemsWithBalance(): LiveData<List<TokenItem>> = tokenRepository.usdAssetItemsWithBalance()
 
         fun assetItemsNotHidden(): LiveData<List<TokenItem>> = tokenRepository.assetItemsNotHidden()
 
@@ -942,8 +945,7 @@ class BottomSheetViewModel
                     ghostKeyResponse.data!!
                 } else {
                     throw IllegalArgumentException("Transfer has no recipient")
-                    null
-                } ?: throw IllegalArgumentException("Transfer has no recipient")
+                }
                 Timber.e("Kernel Invoice Transaction UtxoWrapper: $amount $assetId $asset")
                 val utxoWrapper = UtxoWrapper(packUtxo(asset, amount, null))
                 val input = utxoWrapper.input
@@ -1208,7 +1210,7 @@ class BottomSheetViewModel
 
         suspend fun simpleAssetItem(id: String) = tokenRepository.simpleAssetItem(id)
 
-        fun findUserById(id: String): LiveData<User> = userRepository.findUserById(id)
+        fun findUserById(id: String): LiveData<User?> = userRepository.findUserById(id)
 
         suspend fun suspendFindUserById(id: String) = userRepository.suspendFindUserById(id)
 
@@ -1248,10 +1250,7 @@ class BottomSheetViewModel
                 val request = ConversationRequest(conversationId, ConversationCategory.GROUP.name, duration = duration)
                 conversationRepo.muteSuspend(conversationId, request)
             } else {
-                var cid = conversationRepo.getConversationIdIfExistsSync(recipientId!!)
-                if (cid == null) {
-                    cid = generateConversationId(senderId!!, recipientId)
-                }
+                val cid = generateConversationId(senderId!!, recipientId!!)
                 val participantRequest = ParticipantRequest(recipientId, "")
                 val request =
                     ConversationRequest(
@@ -1283,6 +1282,8 @@ class BottomSheetViewModel
         }
 
         suspend fun findAppById(id: String) = userRepository.findAppById(id)
+
+        suspend fun findUserByAppId(appId: String) = userRepository.findUserByAppId(appId)
 
         suspend fun getAppAndCheckUser(
             userId: String,
@@ -1323,6 +1324,11 @@ class BottomSheetViewModel
                 ),
             )
         }
+
+        suspend fun updateGroupIcon(
+            conversationId: String,
+            iconBase64: String,
+        ) = conversationRepo.updateGroupIcon(conversationId, iconBase64)
 
         fun updateGroup(
             conversationId: String,
@@ -1369,22 +1375,16 @@ class BottomSheetViewModel
             verificationId: String,
         ): MixinResponse<Account> = accountRepository.deactivate(pin, verificationId)
 
-        fun trendingGifs(
+        suspend fun trendingGifs(
             limit: Int,
             offset: Int,
-        ): Observable<List<Gif>> =
-            accountRepository.trendingGifs(limit, offset).map { it.data }
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
+        ): List<Gif> = accountRepository.trendingGifs(limit, offset).data
 
-        fun searchGifs(
+        suspend fun searchGifs(
             query: String,
             limit: Int,
             offset: Int,
-        ): Observable<List<Gif>> =
-            accountRepository.searchGifs(query, limit, offset).map { it.data }
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
+        ): List<Gif> = accountRepository.searchGifs(query, limit, offset).data
 
         suspend fun getLogoutTipBody(
             sessionId: String,
@@ -1557,8 +1557,7 @@ class BottomSheetViewModel
                 tokenRepository.insertSnapshot(snapshot)
             }
 
-        fun update(request: AccountUpdateRequest): Observable<MixinResponse<Account>> =
-            accountRepository.update(request).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
+        suspend fun update(request: AccountUpdateRequest): MixinResponse<Account> = accountRepository.update(request)
 
         fun insertUser(user: User) =
             viewModelScope.launch(Dispatchers.IO) {
@@ -1689,6 +1688,9 @@ class BottomSheetViewModel
                 tokenRepository.fuzzySearchAssetIgnoreAmount(escapedQuery)
             }
 
+        suspend fun getWeb3Address(walletId: String, chainId: String) =
+            web3Repository.getAddressesByChainId(walletId, chainId)
+
         suspend fun queryAsset(walletId: String?, query: String, web3: Boolean = false): List<TokenItem> =
             tokenRepository.queryAsset(walletId, query, web3)
 
@@ -1771,7 +1773,7 @@ class BottomSheetViewModel
             return@withContext tokenRepository.refreshInscription(inscriptionHash)
         }
 
-        fun findAddressByDestination(receiver: String, tag: String, chainId: String?) = tokenRepository.findAddressByDestination(receiver, tag, chainId)
+        suspend fun findAddressByDestination(receiver: String, tag: String, chainId: String?) = tokenRepository.findAddressByDestination(receiver, tag, chainId)
 
         suspend fun checkMarketById(id: String): MarketItem? = withContext(Dispatchers.IO) {
             tokenRepository.checkMarketById(id)
@@ -1818,154 +1820,6 @@ class BottomSheetViewModel
             )
         }
 
-        suspend fun ensureClassicWallet(pin: String) {
-            val context: Context = MixinApplication.appContext
-            val classicWalletId: String? = web3Repository.getClassicWalletId()
-            if (classicWalletId != null) {
-                return
-            }
-            syncWalletsFromRoute()
-            val syncedClassicWalletId: String? = web3Repository.getClassicWalletId()
-            if (syncedClassicWalletId != null) {
-                return
-            }
-            val tipPrivResult = tip.getOrRecoverTipPriv(context, pin)
-            val spendKey: ByteArray = tip.getSpendPrivFromEncryptedSalt(
-                tip.getMnemonicFromEncryptedPreferences(context),
-                tip.getEncryptedSalt(context),
-                pin,
-                tipPrivResult.getOrThrow()
-            )
-            val walletName: String = context.getString(R.string.Common_Wallet)
-            val classicIndex = 0
-            val btcAddress: String = privateKeyToAddress(spendKey, Constants.ChainId.BITCOIN_CHAIN_ID, classicIndex)
-            val evmAddress: String = privateKeyToAddress(spendKey, Constants.ChainId.ETHEREUM_CHAIN_ID, classicIndex)
-            val solAddress: String = privateKeyToAddress(spendKey, Constants.ChainId.SOLANA_CHAIN_ID, classicIndex)
-            val addresses: List<Web3AddressRequest> = listOf(
-                createSignedWeb3AddressRequest(
-                    destination = evmAddress,
-                    chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
-                    path = Bip44Path.ethereumPathString(classicIndex),
-                    privateKey = tipPrivToPrivateKey(spendKey, Constants.ChainId.ETHEREUM_CHAIN_ID, classicIndex),
-                    category = WalletCategory.CLASSIC.value
-                ),
-                createSignedWeb3AddressRequest(
-                    destination = solAddress,
-                    chainId = Constants.ChainId.SOLANA_CHAIN_ID,
-                    path = Bip44Path.solanaPathString(classicIndex),
-                    privateKey = tipPrivToPrivateKey(spendKey, Constants.ChainId.SOLANA_CHAIN_ID, classicIndex),
-                    category = WalletCategory.CLASSIC.value
-                ),
-                createSignedWeb3AddressRequest(
-                    destination = btcAddress,
-                    chainId = Constants.ChainId.BITCOIN_CHAIN_ID,
-                    path = Bip44Path.bitcoinSegwitPathString(classicIndex),
-                    privateKey = tipPrivToPrivateKey(spendKey, Constants.ChainId.BITCOIN_CHAIN_ID, classicIndex),
-                    category = WalletCategory.CLASSIC.value
-                ),
-            )
-            val walletRequest = WalletRequest(
-                name = walletName,
-                category = WalletCategory.CLASSIC.value,
-                addresses = addresses
-            )
-            requestRouteAPI(
-                invokeNetwork = { web3Repository.createWallet(walletRequest) },
-                successBlock = { response ->
-                    response.data?.let { wallet ->
-                        web3Repository.insertWallet(
-                            Web3Wallet(
-                                id = wallet.id,
-                                name = wallet.name,
-                                category = wallet.category,
-                                createdAt = wallet.createdAt,
-                                updatedAt = wallet.updatedAt,
-                            )
-                        )
-                        val walletAddresses = wallet.addresses ?: emptyList()
-                        if (walletAddresses.isNotEmpty()) {
-                            web3Repository.insertAddressList(walletAddresses)
-                            MixinApplication.appContext.defaultSharedPreferences.putBoolean(Constants.Account.PREF_WEB3_ADDRESSES_SYNCED, true)
-                        }
-                    }
-                },
-                requestSession = { ids ->
-                    userRepository.fetchSessionsSuspend(ids)
-                }
-            )
-        }
-
-        private suspend fun syncWalletsFromRoute() {
-            requestRouteAPI(
-                invokeNetwork = { web3Repository.routeService.getWallets() },
-                successBlock = { response ->
-                    val wallets = response.data ?: emptyList()
-                    if (wallets.isEmpty()) {
-                        return@requestRouteAPI
-                    }
-                    web3Repository.web3WalletDao.insertListSuspend(wallets)
-                    wallets.forEach { wallet ->
-                        requestRouteAPI(
-                            invokeNetwork = { web3Repository.routeService.getWalletAddresses(wallet.id) },
-                            successBlock = { addressResponse ->
-                                val addresses = addressResponse.data ?: emptyList()
-                                if (addresses.isNotEmpty()) {
-                                    web3Repository.web3AddressDao.insertListSuspend(addresses)
-                                }
-                            },
-                            requestSession = { ids ->
-                                userRepository.fetchSessionsSuspend(ids)
-                            }
-                        )
-                    }
-                    MixinApplication.appContext.defaultSharedPreferences.putBoolean(Constants.Account.PREF_WEB3_ADDRESSES_SYNCED, true)
-                },
-                requestSession = { ids ->
-                    userRepository.fetchSessionsSuspend(ids)
-                }
-            )
-        }
-
-        private fun createSignedWeb3AddressRequest(
-            destination: String,
-            chainId: String,
-            path: String?,
-            privateKey: ByteArray?,
-            category: String,
-        ): Web3AddressRequest {
-            val selfId = Session.getAccountId()
-            if (category == WalletCategory.WATCH_ADDRESS.value) {
-                return Web3AddressRequest(
-                    destination = destination,
-                    chainId = chainId,
-                    path = path,
-                )
-            }
-            val now = Instant.now()
-            val signature: String? = if (privateKey != null) {
-                val message = "$destination\n$selfId\n${now.epochSecond}"
-                if (chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
-                    Numeric.prependHexPrefix(Web3Signer.signSolanaMessage(privateKey, message.toByteArray()))
-                } else if (chainId in Constants.Web3EvmChainIds) {
-                    Web3Signer.signEthMessage(privateKey, message.toByteArray().toHexString(), JsSignMessage.TYPE_PERSONAL_MESSAGE)
-                } else if (chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
-                    val ecKey: ECKey = ECKey.fromPrivate(BigInteger(1, privateKey), true)
-                    Numeric.toHexString(ecKey.signMessage(message, ScriptType.P2WPKH).decodeBase64())
-                } else {
-                    null
-                }
-            } else {
-                null
-            }
-            return Web3AddressRequest(
-                destination = destination,
-                chainId = chainId,
-                path = path,
-                signature = signature,
-                timestamp = now.toString()
-            )
-        }
-
         fun web3TokenItems(walletId: String) = tokenRepository.web3TokenItems(walletId)
 
         fun web3TokenItemsExcludeHidden(walletId: String, isSend: Boolean): LiveData<List<Web3TokenItem>> {
@@ -2001,31 +1855,6 @@ class BottomSheetViewModel
             }
         }
 
-        suspend fun simulateWeb3Tx(tx: String, chainId: String, from: String?, to: String?): ParsedTx? {
-            var meet401 = false
-            var parsedTx: ParsedTx? = null
-            handleMixinResponse(
-                invokeNetwork = { tokenRepository.simulateWeb3Tx(Web3RawTransactionRequest(chainId, tx, from, to)) },
-                successBlock = { parsedTx = it.data },
-                failureBlock = {
-                    if (it.errorCode == ErrorHandler.SIMULATE_TRANSACTION_FAILED) {
-                        parsedTx = ParsedTx(code = ErrorHandler.SIMULATE_TRANSACTION_FAILED)
-                        return@handleMixinResponse true
-                    } else if (it.errorCode == 401) {
-                        meet401 = true
-                        return@handleMixinResponse true
-                    }
-                    return@handleMixinResponse false
-                }
-            )
-            if (parsedTx == null && meet401) {
-                userRepository.getBotPublicKey(ROUTE_BOT_USER_ID, true)
-                return simulateWeb3Tx(tx, chainId, from, to)
-            } else {
-                return parsedTx
-            }
-        }
-
         suspend fun estimateFee(request: EstimateFeeRequest) = web3Repository.estimateFee(request)
 
         suspend fun bindReferral(code: String) = userRepository.bindReferral(code)
@@ -2033,4 +1862,8 @@ class BottomSheetViewModel
         suspend fun fetchSessionsSuspend(ids: List<String>) = userRepository.fetchSessionsSuspend(ids)
 
         suspend fun getReferralCodeInfo(code: String) = userRepository.getReferralCodeInfo(code)
+
+        suspend fun getPerpsMarket(marketId: String): PerpsMarket? = withContext(Dispatchers.IO) {
+            web3Repository.getPerpsMarket(marketId)
+        }
 }

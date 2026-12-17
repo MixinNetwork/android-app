@@ -1,8 +1,8 @@
 package one.mixin.android.vo
 
-import androidx.room.ColumnInfo
-import androidx.room.Entity
-import androidx.room.PrimaryKey
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
 import com.google.gson.annotations.Expose
 import com.google.gson.annotations.SerializedName
 
@@ -20,6 +20,7 @@ data class Circle(
     val createdAt: String,
     @Expose
     @ColumnInfo(name = "ordered_at")
+    @SerializedName("orderedAt")
     val orderedAt: String?,
 )
 
@@ -30,4 +31,7 @@ data class CircleOrder(
     val orderedAt: String,
 )
 
-data class CircleName(val name: String)
+data class CircleName(
+    @SerializedName("name")
+    val name: String,
+)

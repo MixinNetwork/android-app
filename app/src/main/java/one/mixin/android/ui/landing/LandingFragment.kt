@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -18,9 +19,9 @@ import one.mixin.android.R
 import one.mixin.android.databinding.FragmentLandingBinding
 import one.mixin.android.extension.addFragment
 import one.mixin.android.extension.colorFromAttribute
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.navTo
 import one.mixin.android.extension.openUrl
-import one.mixin.android.ui.landing.MobileFragment.Companion.FROM_LANDING
 import one.mixin.android.ui.setting.diagnosis.DiagnosisFragment
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.analytics.AnalyticsTracker
@@ -84,20 +85,37 @@ class LandingFragment : Fragment(R.layout.fragment_landing) {
         binding.featurePager.adapter = LandingFeatureAdapter(features)
         binding.featurePager.offscreenPageLimit = features.size
         
-        val screenHeightPx = binding.root.resources.displayMetrics.heightPixels
-        val screenHeightDp = resources.configuration.screenHeightDp
-        val targetHeightDp = 156f
-        val targetHeightPx = targetHeightDp * resources.displayMetrics.density
-        val calculatedPercent = targetHeightPx / screenHeightPx
-        val basePercent = if (screenHeightDp <= 700) 0.35f else 0.4f
-        val finalPercent = basePercent + calculatedPercent
-        
-        (binding.featurePager.layoutParams as ConstraintLayout.LayoutParams).apply {
-            matchConstraintPercentHeight = finalPercent
-            height = 0
+        var lastIndicatorHeight = 0
+        binding.root.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val height = bottom - top
+            if (height > 0) {
+                val heightDp = height / resources.displayMetrics.density
+                val basePercent = if (heightDp <= 700) 0.35f else 0.48f
+                val percent = basePercent + 156f / heightDp
+                val params = binding.featurePager.layoutParams as ConstraintLayout.LayoutParams
+                val indicatorParams = binding.featureIndicator.layoutParams as ConstraintLayout.LayoutParams
+                // Keep the indicator clear of the bottom buttons on short windows
+                val indicatorHeight = binding.featureIndicator.height.takeIf { it > 0 }
+                    ?.also { lastIndicatorHeight = it }
+                    ?: lastIndicatorHeight.takeIf { it > 0 }
+                    ?: resources.getDimensionPixelSize(R.dimen.landing_indicator_dot_size)
+                val available = binding.createTv.top - params.bottomMargin - indicatorParams.topMargin -
+                    indicatorHeight - 16.dp
+                if (available <= 0) {
+                    binding.featurePager.isVisible = false
+                    binding.featureIndicator.isVisible = false
+                } else {
+                    binding.featurePager.isVisible = true
+                    binding.featureIndicator.isVisible = true
+                    val target = minOf((height * percent).toInt(), available).coerceAtLeast(1)
+                    if (params.height != target) {
+                        params.height = target
+                        binding.featurePager.layoutParams = params
+                    }
+                }
+            }
         }
-        binding.featurePager.requestLayout()
-        
+
         binding.featurePager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageScrollStateChanged(state: Int) {
                 if (state == ViewPager2.SCROLL_STATE_DRAGGING) {
@@ -144,15 +162,15 @@ class LandingFragment : Fragment(R.layout.fragment_landing) {
         binding.featureIndicator.getTabAt(binding.featurePager.currentItem)?.customView?.isSelected = true
         binding.featureIndicator.addOnTabSelectedListener(
             object : TabLayout.OnTabSelectedListener {
-                override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
+                override fun onTabSelected(tab: TabLayout.Tab) {
                     tab.customView?.isSelected = true
                 }
 
-                override fun onTabUnselected(tab: com.google.android.material.tabs.TabLayout.Tab) {
+                override fun onTabUnselected(tab: TabLayout.Tab) {
                     tab.customView?.isSelected = false
                 }
 
-                override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab) {
+                override fun onTabReselected(tab: TabLayout.Tab) {
                 }
             }
         )
@@ -170,13 +188,20 @@ class LandingFragment : Fragment(R.layout.fragment_landing) {
 
         binding.version.text = getString(R.string.current_version, BuildConfig.VERSION_NAME)
         binding.createTv.setOnClickListener {
-            AnalyticsTracker.trackSignUpStart()
+            AnalyticsTracker.trackSignUpStart(AnalyticsTracker.SignUpStartSource.LANDING)
             CreateAccountConfirmBottomSheetDialogFragment.newInstance()
                 .setOnCreateAccount {
                     activity?.addFragment(
                         this@LandingFragment,
                         MnemonicPhraseFragment.newInstance(),
                         MnemonicPhraseFragment.TAG,
+                    )
+                }
+                .setOnImportWallet {
+                    activity?.addFragment(
+                        this@LandingFragment,
+                        LandingMnemonicPhraseFragment.newInstance(LoginMnemonicMode.TWELVE_OR_TWENTY_FOUR),
+                        LandingMnemonicPhraseFragment.TAG,
                     )
                 }
                 .setOnPrivacyPolicy {
@@ -190,8 +215,8 @@ class LandingFragment : Fragment(R.layout.fragment_landing) {
         binding.continueTv.setOnClickListener {
             activity?.addFragment(
                 this@LandingFragment,
-                MobileFragment.newInstance(from = FROM_LANDING),
-                MobileFragment.TAG,
+                LoginMethodFragment.newInstance(),
+                LoginMethodFragment.TAG,
             )
         }
     }

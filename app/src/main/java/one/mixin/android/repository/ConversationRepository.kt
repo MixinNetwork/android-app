@@ -1,15 +1,14 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.repository
 
 import android.os.CancellationSignal
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.map
-import androidx.paging.DataSource
-import androidx.paging.LivePagedListBuilder
-import androidx.paging.PagedList
+import androidx.paging.PagingSource
 import io.reactivex.Observable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import one.mixin.android.Constants.DB_DELETE_LIMIT
 import one.mixin.android.MixinApplication
 import one.mixin.android.RxBus
 import one.mixin.android.api.MixinResponse
@@ -29,15 +28,19 @@ import one.mixin.android.db.ConversationExtDao
 import one.mixin.android.db.JobDao
 import one.mixin.android.db.MessageDao
 import one.mixin.android.db.MessageMentionDao
+import one.mixin.android.db.deleteMessageByIds
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.ParticipantDao
 import one.mixin.android.db.ParticipantSessionDao
 import one.mixin.android.db.PinMessageDao
 import one.mixin.android.db.RemoteMessageStatusDao
 import one.mixin.android.db.TranscriptMessageDao
+import one.mixin.android.db.datasource.RoomDatabaseCompat
+import one.mixin.android.db.fetcher.MessageDataSource
 import one.mixin.android.db.flow.MessageFlow
 import one.mixin.android.db.insertMessage
 import one.mixin.android.db.provider.DataProvider
+import one.mixin.android.db.runInTransaction
 import one.mixin.android.event.GroupEvent
 import one.mixin.android.extension.joinStar
 import one.mixin.android.extension.putBoolean
@@ -49,7 +52,7 @@ import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshConversationJob
 import one.mixin.android.job.RefreshUserJob
 import one.mixin.android.session.Session
-import one.mixin.android.ui.media.pager.MediaPagerActivity
+import one.mixin.android.ui.home.ConversationFilter
 import one.mixin.android.util.SINGLE_DB_THREAD
 import one.mixin.android.vo.ChatMinimal
 import one.mixin.android.vo.CircleConversation
@@ -61,6 +64,8 @@ import one.mixin.android.vo.ConversationMinimal
 import one.mixin.android.vo.ConversationStatus
 import one.mixin.android.vo.ConversationStorageUsage
 import one.mixin.android.vo.GroupInfo
+import one.mixin.android.vo.isAppCard
+import one.mixin.android.vo.isAppCardWithMediaCover
 import one.mixin.android.vo.Job
 import one.mixin.android.vo.Message
 import one.mixin.android.vo.MessageItem
@@ -74,9 +79,7 @@ import one.mixin.android.vo.PinMessageItem
 import one.mixin.android.vo.SearchMessageDetailItem
 import one.mixin.android.vo.SearchMessageItem
 import javax.inject.Inject
-import javax.inject.Singleton
 
-@Singleton
 class ConversationRepository
     @Inject
     internal constructor(
@@ -98,17 +101,37 @@ class ConversationRepository
         private val jobManager: MixinJobManager,
         private val ftsDbHelper: FtsDatabase,
     ) {
+        private val messageDataSource = MessageDataSource(appDatabase)
+
+        private fun identityNumber(): String =
+            requireNotNull(Session.getAccount()) { "Account is required for database access." }.identityNumber
+
         suspend fun getChatMessages(
             conversationId: String,
             offset: Int,
             limit: Int,
-        ): List<MessageItem> = messageDao.getChatMessages(conversationId, offset, limit)
+        ): List<MessageItem> =
+            withContext(RoomDatabaseCompat.queryContext(appDatabase)) {
+                messageDataSource.loadChatMessagesByOffset(conversationId, offset, limit)
+            }
 
-        fun observeConversations(circleId: String?): DataSource.Factory<Int, ConversationItem> =
-            if (circleId.isNullOrBlank()) {
-                DataProvider.observeConversations(MixinDatabase.getDatabase(MixinApplication.appContext))
-            } else {
-                DataProvider.observeConversationsByCircleId(circleId, MixinDatabase.getDatabase(MixinApplication.appContext))
+        fun observeConversations(filter: ConversationFilter): PagingSource<Int, ConversationItem> {
+            val database = MixinDatabase.getDatabase(MixinApplication.appContext, identityNumber())
+            return when (filter) {
+                ConversationFilter.All -> DataProvider.observeConversations(database)
+                is ConversationFilter.Circle -> DataProvider.observeConversationsByCircleId(filter.circleId, database)
+                else -> DataProvider.observeConversationsByCategory(filter, database)
+            }
+        }
+
+        fun observeUnseenCount(filter: ConversationFilter): LiveData<Int> =
+            when (filter) {
+                ConversationFilter.All -> conversationDao.observeUnseenCount()
+                ConversationFilter.Contacts -> conversationDao.observeContactsUnseenCount()
+                ConversationFilter.Groups -> conversationDao.observeGroupsUnseenCount()
+                ConversationFilter.Bots -> conversationDao.observeBotsUnseenCount()
+                ConversationFilter.Strangers -> conversationDao.observeStrangersUnseenCount()
+                is ConversationFilter.Circle -> conversationDao.observeCircleUnseenCount(filter.circleId)
             }
 
         suspend fun successConversationList(): List<ConversationMinimal> =
@@ -141,7 +164,7 @@ class ConversationRepository
         ): LiveData<GroupInfo?> =
             conversationDao.getConversationInfoById(conversationId, userId)
 
-        fun getConversationById(conversationId: String): LiveData<Conversation> =
+        fun getConversationById(conversationId: String): LiveData<Conversation?> =
             conversationDao.getConversationById(conversationId)
 
         fun findConversationById(conversationId: String): Observable<Conversation> =
@@ -154,7 +177,14 @@ class ConversationRepository
 
         fun findMessageById(messageId: String) = messageDao.findMessageById(messageId)
 
+        fun findMessageItemByMessageId(messageId: String) = messageDao.findMessageItemByMessageId(messageId)
+
         suspend fun suspendFindMessageById(messageId: String) = messageDao.suspendFindMessageById(messageId)
+
+        suspend fun findMessageItemById(
+            conversationId: String,
+            messageId: String,
+        ): MessageItem? = messageDao.suspendFindMessageItemById(conversationId, messageId)
 
         fun getConversation(conversationId: String) =
             conversationDao.findConversationById(conversationId)
@@ -175,7 +205,7 @@ class ConversationRepository
             query: String,
             conversationId: String,
             cancellationSignal: CancellationSignal,
-        ): DataSource.Factory<Int, SearchMessageDetailItem> {
+        ): PagingSource<Int, SearchMessageDetailItem> {
             val queryString = query.joinStar().replaceQuotationMark()
             return DataProvider.fuzzySearchMessageDetail(ftsDbHelper, queryString, conversationId, appDatabase, cancellationSignal)
         }
@@ -210,36 +240,24 @@ class ConversationRepository
                 messageDao.countIndexMediaMessages(conversationId)
             }
 
-        fun getMediaMessages(
+        fun getMediaMessagesPagingSource(
             conversationId: String,
-            index: Int,
             excludeLive: Boolean,
-        ): LiveData<PagedList<MessageItem>> {
-            val dataSource =
-                if (excludeLive) {
-                    messageDao.getMediaMessagesExcludeLive(conversationId)
-                } else {
-                    messageDao.getMediaMessages(conversationId)
-                }
-            val config =
-                PagedList.Config.Builder()
-                    .setPrefetchDistance(MediaPagerActivity.PAGE_SIZE)
-                    .setPageSize(MediaPagerActivity.PAGE_SIZE)
-                    .setEnablePlaceholders(true)
-                    .build()
-            return LivePagedListBuilder(dataSource, config)
-                .setInitialLoadKey(index)
-                .build()
+        ): PagingSource<Int, MessageItem> {
+            return if (excludeLive) {
+                messageDao.getMediaMessagesExcludeLive(conversationId)
+            } else {
+                messageDao.getMediaMessages(conversationId)
+            }
         }
 
         suspend fun getMediaMessage(
             conversationId: String,
             messageId: String,
-        ) =
-            messageDao.getMediaMessage(conversationId, messageId)
-
-        suspend fun getConversationIdIfExistsSync(recipientId: String) =
-            conversationDao.getConversationIdIfExistsSync(recipientId)
+        ): MessageItem? {
+            val item = messageDao.getMediaMessage(conversationId, messageId) ?: return null
+            return if (item.isAppCard() && !item.isAppCardWithMediaCover()) null else item
+        }
 
         fun getUnreadMessage(
             conversationId: String,
@@ -261,10 +279,10 @@ class ConversationRepository
         suspend fun getParticipantsWithoutBot(conversationId: String) =
             participantDao.getParticipantsWithoutBot(conversationId)
 
-        fun observeGroupParticipants(conversationId: String) =
+        fun observeGroupParticipantsPagingSource(conversationId: String) =
             participantDao.observeGroupParticipants(conversationId)
 
-        fun fuzzySearchGroupParticipants(
+        fun fuzzySearchGroupParticipantsPagingSource(
             conversationId: String,
             username: String,
             identityNumber: String,
@@ -331,6 +349,9 @@ class ConversationRepository
         ) =
             participantDao.findParticipantById(conversationId, userId)
 
+        fun observeParticipantRole(conversationId: String, userId: String) =
+            participantDao.observeParticipantRole(conversationId, userId)
+
         suspend fun getParticipantsCount(conversationId: String) =
             participantDao.getParticipantsCount(conversationId)
 
@@ -358,10 +379,6 @@ class ConversationRepository
             accountId: String,
         ) =
             messageDao.findUnreadMessagesSync(conversationId, accountId)
-
-        fun findContactConversationByOwnerId(ownerId: String): Conversation? {
-            return conversationDao.findContactConversationByOwnerId(ownerId)
-        }
 
         fun insertList(it: List<Job>) {
             jobDao.insertList(it)
@@ -418,6 +435,7 @@ class ConversationRepository
                     ownerId,
                     data.category,
                     data.name,
+                    data.iconUrl,
                     data.announcement,
                     data.muteUntil,
                     data.createdAt,
@@ -436,6 +454,9 @@ class ConversationRepository
             offset: Int,
         ): String? =
             messageDao.findFirstUnreadMessageId(conversationId, offset)
+
+        suspend fun firstUnreadMessageId(conversationId: String): String? =
+            remoteMessageStatusDao.firstUnreadMessageId(conversationId)
 
         suspend fun findLastMessage(conversationId: String) = messageDao.findLastMessage(conversationId)
 
@@ -496,6 +517,20 @@ class ConversationRepository
 
         fun observeAllConversationUnread() = conversationDao.observeAllConversationUnread()
 
+        suspend fun updateGroupIcon(
+            conversationId: String,
+            iconBase64: String,
+        ): MixinResponse<ConversationResponse> = withContext(Dispatchers.IO) {
+            val response = conversationService.updateSuspend(
+                conversationId,
+                ConversationRequest(conversationId, iconBase64 = iconBase64),
+            )
+            if (response.isSuccess) {
+                response.data?.let { insertOrUpdateConversation(it) }
+            }
+            response
+        }
+
         suspend fun muteSuspend(
             id: String,
             request: ConversationRequest,
@@ -518,20 +553,6 @@ class ConversationRepository
         suspend fun getConversationNameById(cid: String) = conversationDao.getConversationNameById(cid)
 
         // DELETE
-        fun deleteMediaMessageByConversationAndCategory(
-            conversationId: String,
-            signalCategory: String,
-            plainCategory: String,
-            encryptedCategory: String,
-        ) {
-            val count = messageDao.countDeleteMediaMessageByConversationAndCategory(conversationId, signalCategory, plainCategory, encryptedCategory)
-            repeat((count / DB_DELETE_LIMIT) + 1) {
-                val ids = messageDao.findMediaMessageByConversationAndCategory(conversationId, signalCategory, plainCategory, encryptedCategory, DB_DELETE_LIMIT)
-                messageDao.deleteMessageById(ids)
-                MessageFlow.delete(conversationId, ids)
-            }
-        }
-
         suspend fun findTranscriptIdByConversationId(conversationId: String) = messageDao.findTranscriptIdByConversationId(conversationId)
 
         suspend fun createSuspend(request: ConversationRequest) = conversationService.createSuspend(request)
@@ -727,7 +748,7 @@ class ConversationRepository
 
         suspend fun exists(messageId: String) = messageDao.exists(messageId)
 
-        fun findAudiosByConversationId(conversationId: String): DataSource.Factory<Int, MessageItem> =
+        fun findAudiosByConversationId(conversationId: String): PagingSource<Int, MessageItem> =
             messageDao.findAudiosByConversationId(conversationId)
 
         suspend fun indexAudioByConversationId(
@@ -735,4 +756,10 @@ class ConversationRepository
             conversationId: String,
         ): Int =
             messageDao.indexAudioByConversationId(messageId, conversationId)
+
+        suspend fun getMediaMessagesList(conversationId: String) = messageDao.getMediaMessagesList(conversationId)
+
+        suspend fun getMediaMessagesExcludeLiveList(conversationId: String) = messageDao.getMediaMessagesExcludeLiveList(conversationId)
+
+        suspend fun getAudioMessagesList(conversationId: String) = messageDao.getAudioMessagesList(conversationId)
     }

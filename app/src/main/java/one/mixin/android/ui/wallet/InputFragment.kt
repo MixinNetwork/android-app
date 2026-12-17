@@ -3,6 +3,7 @@ package one.mixin.android.ui.wallet
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Paint
 import android.os.Bundle
 import android.util.TypedValue
@@ -16,22 +17,34 @@ import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.findNavController
+import com.google.gson.JsonElement
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import one.mixin.android.BuildConfig
 import one.mixin.android.Constants
 import one.mixin.android.R
+import one.mixin.android.api.MixinResponse
+import one.mixin.android.api.request.web3.GaslessFeeRequest
+import one.mixin.android.api.request.web3.GaslessTxRequest
+import one.mixin.android.api.request.web3.SubmitGaslessTxRequest
+import one.mixin.android.api.request.web3.WEB3_FEE_TYPE_FREE
 import one.mixin.android.api.response.PaymentStatus
+import one.mixin.android.api.response.web3.EthGaslessTxPayload
+import one.mixin.android.api.response.web3.QuoteResult
 import one.mixin.android.databinding.FragmentInputBinding
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.buildTransaction
 import one.mixin.android.db.web3.vo.getChainSymbolFromName
-import one.mixin.android.db.web3.vo.isNativeSolToken
+import one.mixin.android.db.web3.vo.isTransferSupported
+import one.mixin.android.extension.base64Encode
 import one.mixin.android.extension.clickVibrate
+import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.formatPublicKey
 import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.hideKeyboard
@@ -43,12 +56,15 @@ import one.mixin.android.extension.numberFormat12
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.openUrl
+import one.mixin.android.extension.putLong
+import one.mixin.android.extension.stripAmountZero
 import one.mixin.android.extension.textColor
 import one.mixin.android.extension.tickVibrate
 import one.mixin.android.extension.toast
+import one.mixin.android.extension.updatePinCheck
 import one.mixin.android.extension.viewDestroyed
 import one.mixin.android.job.MixinJobManager
-import one.mixin.android.job.RefreshWeb3BitCoinJob
+import one.mixin.android.job.RefreshWeb3UtxoJob
 import one.mixin.android.job.SyncOutputJob
 import one.mixin.android.session.Session
 import one.mixin.android.ui.address.ReceiveSelectionBottom.OnReceiveSelectionClicker
@@ -69,23 +85,38 @@ import one.mixin.android.ui.common.editDialog
 import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.home.web3.showBrowserBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.trade.SwapActivity
+import one.mixin.android.ui.wallet.home.cashAccountApyText
 import one.mixin.android.ui.wallet.transfer.TransferBottomSheetDialogFragment
 import one.mixin.android.util.ErrorHandler
+import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeSource
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeWallet
+import one.mixin.android.util.getMixinErrorStringByCode
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.Address
 import one.mixin.android.vo.Fiats
 import one.mixin.android.vo.User
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.vo.safe.TokensExtra
+import one.mixin.android.vo.safe.toWeb3TokenItem
 import one.mixin.android.vo.toUser
 import one.mixin.android.web3.Rpc
+import one.mixin.android.web3.SOLANA_RENT_EXEMPTION
+import one.mixin.android.web3.SolanaRecipientAccountState
+import one.mixin.android.web3.hasSolBalanceAfterFeeAndRent
+import one.mixin.android.web3.isNativeSolAsset
+import one.mixin.android.web3.js.JsSignMessage
 import one.mixin.android.web3.js.Web3Signer
+import one.mixin.android.web3.nativeSolSpendableBalance
+import one.mixin.android.web3.send.BtcTransactionBuilder
 import one.mixin.android.web3.send.InsufficientBtcBalanceException
+import one.mixin.android.web3.solanaRecipientAccountState
+import one.mixin.android.web3.solanaTransferAmountRange
 import one.mixin.android.widget.Keyboard
-import org.sol4k.PublicKey
+import org.sol4k.Base58
+import org.sol4k.Constants.SIGNATURE_LENGTH
+import org.sol4kt.VersionedTransactionCompat
 import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -108,6 +139,13 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         const val ARGS_TOKEN = "args_token"
 
         const val ARGS_BIOMETRIC_ITEM = "args_biometric_item"
+        const val ARGS_CASH_ACCOUNT_TRANSFER = "args_cash_account_transfer"
+        const val ARGS_CASH_BALANCE = "args_cash_balance"
+        const val ARGS_CASH_MIN_AMOUNT = "args_cash_min_amount"
+        const val ARGS_CASH_REWARD_APY = "args_cash_reward_apy"
+        private const val CASH_ACCOUNT_QUOTE_DELAY_MS = 350L
+        private const val CASH_ACCOUNT_QUOTE_SOURCE = "mixin"
+        private const val CASH_ACCOUNT_RECEIVE_SYMBOL = "USD"
 
         enum class TransferType {
             USER,
@@ -161,6 +199,22 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         requireArguments().getString(ARGS_TO_ADDRESS_TAG) ?: (assetBiometricItem as? WithdrawBiometricItem)?.address?.tag
     }
 
+    private val isCashAccountTransfer by lazy {
+        requireArguments().getBoolean(ARGS_CASH_ACCOUNT_TRANSFER, false)
+    }
+
+    private val cashBalance by lazy {
+        requireNotNull(requireArguments().getString(ARGS_CASH_BALANCE))
+    }
+
+    private val cashMinAmount by lazy {
+        requireNotNull(requireArguments().getString(ARGS_CASH_MIN_AMOUNT))
+    }
+
+    private val cashRewardApy by lazy {
+        arguments?.getString(ARGS_CASH_REWARD_APY)
+    }
+
     private val currencyName by lazy {
         Fiats.getAccountCurrencyAppearance()
     }
@@ -186,7 +240,19 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
 
     private var currentNote: String? = null
 
-    private var isSolanaToAccountExists = true
+    private var cashQuoteJob: Job? = null
+    private var cashQuoteAmount: String? = null
+    private var cashQuote: QuoteResult? = null
+    private var cashQuoteError: String? = null
+    private var cashQuoteLoading = false
+    private var cashQuoteReviewing = false
+
+    private data class CashAccountQuoteResult(
+        val quote: QuoteResult? = null,
+        val errorText: String? = null,
+    )
+
+    private var solanaRecipientAccountState = SolanaRecipientAccountState.EXISTS
 
     @Inject
     lateinit var jobManager: MixinJobManager
@@ -196,7 +262,23 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
 
     override fun onResume() {
         super.onResume()
-        binding.root.hideKeyboard()
+        bindingOrNull()?.root?.hideKeyboard()
+    }
+
+    override fun onDestroyView() {
+        web3FeeRefreshJob?.cancel()
+        web3FeeRefreshJob = null
+        btcFeeRecalculateJob?.cancel()
+        btcFeeRecalculateJob = null
+        cashQuoteJob?.cancel()
+        cashQuoteJob = null
+        if (dialog.isShowing) {
+            dialog.dismiss()
+        }
+        if (alertDialog.isShowing) {
+            alertDialog.dismiss()
+        }
+        super.onDestroyView()
     }
 
     @SuppressLint("SetTextI18n")
@@ -205,8 +287,9 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
+        AnalyticsTracker.trackAssetSendAmount()
         jobManager.addJobInBackground(SyncOutputJob())
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             binding.apply {
                 if (requireActivity() !is WalletActivity){
                     root.fitsSystemWindows = false
@@ -220,10 +303,18 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                     activity?.onBackPressedDispatcher?.onBackPressed()
                 }
                 titleView.rightIb.setOnClickListener {
-                    requireContext().openUrl(Constants.HelpLink.CUSTOMER_SERVICE)
+                    requireContext().openUrl(
+                        Constants.HelpLink.CUSTOMER_SERVICE,
+                        source = AnalyticsTracker.CustomerServiceSource.SEND_AMOUNT,
+                        wallet = if (transferType == TransferType.WEB3) TradeWallet.WEB3 else TradeWallet.MAIN,
+                    )
                 }
                 binding.insufficientFeeBalance.text = getString(R.string.insufficient_gas, getString(R.string.Token))
-                binding.insufficientFunds.text = getString(R.string.send_sol_for_rent, "0.00203928")
+                binding.insufficientFunds.text =
+                    getString(
+                        R.string.send_sol_for_rent,
+                        SOLANA_RENT_EXEMPTION.stripTrailingZeros().toPlainString(),
+                    )
                 initTitle()
                 keyboard.tipTitleEnabled = false
                 keyboard.disableNestedScrolling()
@@ -235,6 +326,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                             value: String,
                         ) {
                             context?.tickVibrate()
+                            pendingWeb3ShortcutPercentage = null
                             if (position == 11) {
                                 v =
                                     if (v == "0") {
@@ -268,6 +360,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                             value: String,
                         ) {
                             if (position == 11) {
+                                pendingWeb3ShortcutPercentage = null
                                 v = "0"
                                 updateUI()
                             }
@@ -317,12 +410,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                                 inMixin = false
                                             )
                                         } else if (type == AddFeeBottomSheetDialogFragment.ActionType.DEPOSIT) {
-                                            val address =
-                                                when (web3Token?.chainId) {
-                                                    Constants.ChainId.SOLANA_CHAIN_ID -> Web3Signer.solanaAddress
-                                                    in Constants.Web3EvmChainIds -> Web3Signer.evmAddress
-                                                    else -> null
-                                                }
+                                            val address = Web3Signer.addressByChainId(web3Token?.chainId)
                                             this@InputFragment.view?.navigate(
                                                 R.id.action_input_fragment_to_web3_address_fragment,
                                                 Bundle().apply {
@@ -365,6 +453,36 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                     AddFeeBottomSheetDialogFragment.TAG
                                 )
                         }
+                    } else if (transferType == TransferType.WEB3 && shouldUseGaslessFlow() && currentGaslessFee != null) { // Insufficient gasless fee Balance
+                        val gaslessToken = gaslessFeeToken ?: currentGaslessFee!!.token.toWeb3TokenItem(requireNotNull(web3Token).walletId)
+                        AddFeeBottomSheetDialogFragment.newInstance(gaslessToken)
+                            .apply {
+                                onWeb3Action = { type, t ->
+                                    if (type == AddFeeBottomSheetDialogFragment.ActionType.SWAP) {
+                                        AnalyticsTracker.trackTradeStart(TradeWallet.WEB3, TradeSource.FEE)
+                                        SwapActivity.show(
+                                            requireActivity(),
+                                            input = Constants.AssetId.USDT_ASSET_ETH_ID,
+                                            output = t.assetId,
+                                            walletId = Web3Signer.currentWalletId,
+                                            inMixin = false
+                                        )
+                                    } else if (type == AddFeeBottomSheetDialogFragment.ActionType.DEPOSIT) {
+                                        val address = Web3Signer.addressByChainId(web3Token?.chainId)
+                                        this@InputFragment.view?.navigate(
+                                            R.id.action_input_fragment_to_web3_address_fragment,
+                                            Bundle().apply {
+                                                putString("address", address)
+                                                putParcelable("web3_token", t)
+                                                putBoolean("args_hide_network_switch", true)
+                                            }
+                                        )
+                                    }
+                                }
+                            }.showNow(
+                                parentFragmentManager,
+                                AddFeeBottomSheetDialogFragment.TAG
+                            )
                     } else if (gas != null && chainToken != null) { // Insufficient gas Balance
                         AddFeeBottomSheetDialogFragment.newInstance(chainToken!!)
                             .apply {
@@ -379,12 +497,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                             inMixin = false
                                         )
                                     } else if (type == AddFeeBottomSheetDialogFragment.ActionType.DEPOSIT) {
-                                        val address =
-                                            when (web3Token?.chainId) {
-                                                Constants.ChainId.SOLANA_CHAIN_ID -> Web3Signer.solanaAddress
-                                                in Constants.Web3EvmChainIds -> Web3Signer.evmAddress
-                                                else -> null
-                                            }
+                                        val address = Web3Signer.addressByChainId(web3Token?.chainId)
                                         this@InputFragment.view?.navigate(
                                             R.id.action_input_fragment_to_web3_address_fragment,
                                             Bundle().apply {
@@ -428,10 +541,17 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                             )
                     }
                 }
+                val showFeeInfo = {
+                    NetworkFeeInfoBottomSheetDialogFragment.newInstance(token?.chainName ?: web3Token?.getChainDisplayName().orEmpty())
+                        .show(parentFragmentManager, NetworkFeeInfoBottomSheetDialogFragment.TAG)
+                }
+                binding.feeTipIv.setOnClickListener { showFeeInfo() }
                 when(transferType) {
                     TransferType.USER, TransferType.BIOMETRIC_ITEM -> {
                         if (assetBiometricItem is WithdrawBiometricItem) {
                             binding.titleTextView.setText(R.string.Network_Fee)
+                            binding.titleTextView.setOnClickListener { showFeeInfo() }
+                            binding.feeTipIv.isVisible = true
                         } else {
                             binding.infoLinearLayout.setOnClickListener {
                                 noteDialog()
@@ -449,9 +569,18 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                     }
                     else -> {
                         binding.titleTextView.setText(R.string.Network_Fee)
+                        binding.titleTextView.setOnClickListener { showFeeInfo() }
+                        binding.feeTipIv.isVisible = true
                     }
                 }
+                if (isCashAccountTransfer) {
+                    applyCashAccountInfo()
+                }
                 continueVa.setOnClickListener {
+                    if (isCashAccountTransfer) {
+                        prepareCashAccountTransfer(currentInputAmount())
+                        return@setOnClickListener
+                    }
                     when  {
                         transferType == TransferType.ADDRESS  || (transferType == TransferType.BIOMETRIC_ITEM && assetBiometricItem is WithdrawBiometricItem)-> {
                             val toAddress = requireNotNull(toAddress)
@@ -463,9 +592,9 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                 } else {
                                     v
                                 }
-                            lifecycleScope.launch(
+                            viewLifecycleOwner.lifecycleScope.launch(
                                 CoroutineExceptionHandler { _, error ->
-                                    ErrorHandler.Companion.handleError(error)
+                                    ErrorHandler.handleError(error)
                                     alertDialog.dismiss()
                                 },
                             ) {
@@ -530,30 +659,63 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                             val token = requireNotNull(web3Token)
                             val fromAddress = requireNotNull(fromAddress)
                             val toAddress = requireNotNull(toAddress)
-                            val amount =
-                                if (isReverse) {
-                                    binding.minorTv.text.toString().split(" ")[1].replace(",", "")
-                                } else {
-                                    v
-                                }
-                            lifecycleScope.launch(
+                            val amount = currentInputAmount()
+                            viewLifecycleOwner.lifecycleScope.launch(
                                 CoroutineExceptionHandler { _, error ->
                                     Timber.e("Error: ${error.message}")
                                     ErrorHandler.handleError(error)
                                     alertDialog.dismiss()
                                 },
                             ) {
-                                if (token.chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
-                                    val minBtcAmount = BigDecimal("0.00001") // 1,000 sat
+                                if (!token.isTransferSupported()) {
+                                    toast(R.string.Not_support)
+                                    return@launch
+                                }
+                                if (shouldUseGaslessFlow()) {
+                                    if (!isGaslessFeeEnough(amount)) {
+                                        binding.insufficientFeeBalance.isVisible = true
+                                        binding.insufficientBalance.isVisible = false
+                                        binding.insufficientFunds.isVisible = false
+                                        binding.addTv.text = "${getString(R.string.Add)} ${currentGaslessFee?.token?.symbol ?: ""}"
+                                        return@launch
+                                    }
+                                    val previewFeeToken = gaslessFeeToken ?: currentGaslessFee?.token?.toWeb3TokenItem(token.walletId)
+                                    showBrowserBottomSheetDialogFragment(
+                                        requireActivity(),
+                                        JsSignMessage(
+                                            callbackId = 0L,
+                                            type = JsSignMessage.TYPE_GASLESS_TRANSFER,
+                                        ),
+                                        amount = amount,
+                                        token = token,
+                                        chainToken = chainToken,
+                                        feeAmount = currentGaslessFee?.fee,
+                                        feeToken = previewFeeToken,
+                                        toAddress = toAddress,
+                                        toUser = user,
+                                        onCustomPinAction = { pin ->
+                                            submitGaslessTransfer(pin)
+                                        },
+                                        onDismiss = { isDone ->
+                                            if (isDone) {
+                                                handleSuccessfulWeb3Transfer()
+                                            }
+                                        },
+                                        isFeeWaived = isFeeWaived,
+                                    )
+                                    return@launch
+                                }
+                                if (token.chainId in Constants.Web3UtxoChainIds) {
+                                    val minimumAmount = BtcTransactionBuilder.minimumTransferAmount(token.chainId)
                                     val inputAmount: BigDecimal = amount.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                                    if (inputAmount < minBtcAmount) {
-                                        toast(getString(R.string.single_transaction_should_be_greater_than, minBtcAmount.toPlainString(), token.symbol))
+                                    if (inputAmount < minimumAmount) {
+                                        toast(getString(R.string.single_transaction_should_be_greater_than, minimumAmount.toPlainString(), token.symbol))
                                         return@launch
                                     }
                                 }
-                                val transaction = if (token.chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
+                                val transaction = if (token.chainId in Constants.Web3UtxoChainIds) {
                                     runCatching {
-                                        token.buildTransaction(rpc, fromAddress, toAddress, amount, web3ViewModel.outputsByAddress(fromAddress, token.assetId), rate, miniFee)
+                                        token.buildTransaction(rpc, fromAddress, toAddress, amount, web3ViewModel.outputsByAddress(fromAddress, token.chainId), rate, miniFee)
                                     }.onFailure { e ->
                                         Timber.e("Build Transaction Error: ${e.message}")
                                         if (e is EmptyUtxoException) {
@@ -576,41 +738,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                     },
                                     onDismiss = { isDone ->
                                         if (isDone) {
-                                            val navController = findNavController()
-                                            val backStackEntryCount = parentFragmentManager.backStackEntryCount
-
-                                            // Check if current fragment is the start destination of navigation
-                                            val currentDestination = navController.currentDestination?.id
-                                            val startDestination = navController.graph.startDestinationId
-                                            val isStartDestination = currentDestination == startDestination || backStackEntryCount <= 1
-
-                                            if (isStartDestination) {
-                                                // If InputFragment or TransferDestinationInputFragment is start destination, exit activity
-                                                requireActivity().finish()
-                                            } else {
-                                                // Otherwise, navigate back to TransferDestinationInputFragment and pop it
-                                                parentFragmentManager.apply {
-                                                    // Pop all fragments back to TransferDestinationInputFragment
-                                                    var foundTransferDestFragment = false
-                                                    val fragmentCount = backStackEntryCount
-                                                    for (i in 0 until fragmentCount) {
-                                                        val topFragment = fragments.lastOrNull()
-                                                        if (topFragment is TransferDestinationInputFragment) {
-                                                            // Found TransferDestinationInputFragment, pop it too
-                                                            popBackStackImmediate()
-                                                            foundTransferDestFragment = true
-                                                            break
-                                                        } else {
-                                                            popBackStackImmediate()
-                                                        }
-                                                    }
-
-                                                    // If no TransferDestinationInputFragment found in stack, just pop all
-                                                    if (!foundTransferDestFragment) {
-                                                        popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
-                                                    }
-                                                }
-                                            }
+                                            handleSuccessfulWeb3Transfer()
                                         }
                                     }
                                 )
@@ -647,6 +775,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                     }
                 }
                 switchIv.setOnClickListener {
+                    pendingWeb3ShortcutPercentage = null
                     isReverse = !isReverse
                     v =
                         if (isReverse) {
@@ -668,6 +797,11 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     }
 
     private fun applyFeeUi() {
+        if (isCashAccountTransfer) {
+            applyCashAccountInfo()
+            return
+        }
+        val binding = bindingOrNull() ?: return
         val hasFeeText: Boolean = binding.contentTextView.text.toString().isNotEmpty()
         val showFee: Boolean = isFeeWaived && hasFeeText
         binding.contentTextView.paintFlags =
@@ -679,10 +813,48 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         binding.feeTv.isVisible = showFee
     }
 
+    private fun cashAccountBalanceText(): String {
+        val amount = cashBalance
+            .toBigDecimalOrNull()
+            ?.numberFormat2()
+            ?: cashBalance
+        return "$amount USD"
+    }
+
+    private fun applyCashAccountInfo() {
+        val binding = bindingOrNull() ?: return
+        val apyText = cashAccountApyText(cashRewardApy)?.let {
+            getString(R.string.cash_account_apy, it)
+        }
+        binding.titleTextView.setText(R.string.cash_balance)
+        binding.titleTextView.setOnClickListener(null)
+        binding.feeTipIv.isVisible = false
+        binding.feeTv.isVisible = apyText != null
+        binding.feeTv.text = apyText
+        binding.feeTv.setBackgroundResource(R.drawable.bg_round_wallet_green_tv)
+        binding.feeTv.setOnClickListener(null)
+        binding.contentTextView.isVisible = true
+        binding.contentTextView.text = cashAccountBalanceText()
+        binding.contentTextView.paintFlags = binding.contentTextView.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
+        binding.loadingProgressBar.isVisible = false
+        binding.iconImageView.isVisible = false
+        binding.infoLinearLayout.setOnClickListener(null)
+    }
+
     private var addressLabel:String? = null
 
     private fun initTitle() {
         binding.apply {
+            if (isCashAccountTransfer) {
+                titleView.setLabel(
+                    getString(R.string.Send_To_Title),
+                    getString(R.string.Cash_Account),
+                    "",
+                    labelBackgroundRes = R.drawable.bg_label_cash_account,
+                )
+                addressLabel = getString(R.string.Cash_Account)
+                return
+            }
             when (transferType) {
                 TransferType.USER -> {
                     titleView.setSubTitle(getString(R.string.Send_To_Title), user)
@@ -700,16 +872,18 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                 }
                 TransferType.BIOMETRIC_ITEM -> {
                     assetBiometricItem?.let { item ->
-                        when {
-                            item is WithdrawBiometricItem -> {
+                        when (item) {
+                            is WithdrawBiometricItem -> {
                                 // isFeeWaived todo check is my wallet
                                 titleView.setLabel(getString(R.string.Send_To_Title), addressLabel, "")
                             }
-                            item is AddressTransferBiometricItem -> {
+
+                            is AddressTransferBiometricItem -> {
                                 titleView.setLabel(getString(R.string.Send_To_Title), null, (if (toAddress == null) item.address else "$toAddress${addressTag?.let { ":$it" } ?: ""}").formatPublicKey(16))
                                 renderTitle(toAddress ?: item.address, addressTag)
                             }
-                            item is TransferBiometricItem -> {
+
+                            is TransferBiometricItem -> {
                                 titleView.setSubTitle(getString(R.string.Send_To_Title), item.users) {
                                     showUserList(item.users)
                                 }
@@ -724,7 +898,6 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                         }
                     }
                 }
-                else -> {}
             }
         }
     }
@@ -785,14 +958,475 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         val normalizedText: String = rawText.trim().replace(",", "")
         val pastedValue: String = normalizedText.filter { it.isDigit() || it == '.' }
         if (pastedValue.isBlank()) return
+        pendingWeb3ShortcutPercentage = null
         v = pastedValue
         updateUI()
+    }
+
+    private fun currentInputAmount(): String {
+        return if (isReverse) {
+            binding.minorTv.text.toString().split(" ").getOrNull(1)?.replace(",", "") ?: "0"
+        } else {
+            v
+        }
+    }
+
+    private fun cashMinimumReceiveAmount(): BigDecimal =
+        cashMinAmount.toBigDecimalOrNull() ?: BigDecimal.ZERO
+
+    private fun cashQuoteReceiveAmount(quote: QuoteResult? = cashQuote): BigDecimal? =
+        quote?.outAmount?.toBigDecimalOrNull()
+
+    private fun isCurrentCashQuoteBelowMinimum(amount: String): Boolean {
+        if (!isCashAccountTransfer || cashQuoteAmount != amount) return false
+        val receiveAmount = cashQuoteReceiveAmount() ?: return false
+        return receiveAmount < cashMinimumReceiveAmount()
+    }
+
+    private fun shouldShowCurrentCashQuoteUnavailable(amount: String): Boolean {
+        if (!isCashAccountTransfer || cashQuoteAmount != amount) return false
+        return !cashQuoteError.isNullOrBlank() || isCurrentCashQuoteBelowMinimum(amount)
+    }
+
+    private fun cashQuoteUnavailableText(amount: String): String {
+        val receiveAmount = cashQuoteReceiveAmount()
+        val minimumAmount = cashMinimumReceiveAmount()
+        return when {
+            cashQuoteLoading || cashQuoteAmount != amount -> getString(R.string.calculating)
+            !cashQuoteError.isNullOrBlank() -> cashQuoteError!!
+            receiveAmount != null && receiveAmount < minimumAmount ->
+                getString(R.string.cash_account_minimum_receive, minimumAmount.numberFormat8(), CASH_ACCOUNT_RECEIVE_SYMBOL)
+            else -> getString(R.string.no_available_quotes_found)
+        }
+    }
+
+    private fun cashAccountQuotePrecheckText(amount: String): String? {
+        return when (cashAccountQuotePrecheckError(amount, token?.priceUsd ?: web3Token?.priceUsd, cashMinAmount)) {
+            CashAccountQuotePrecheckError.BELOW_MINIMUM_RECEIVE ->
+                getString(R.string.cash_account_minimum_receive, cashMinimumReceiveAmount().numberFormat8(), CASH_ACCOUNT_RECEIVE_SYMBOL)
+            CashAccountQuotePrecheckError.UNSUPPORTED_TOKEN -> getString(R.string.cash_account_invalid_token)
+            null -> null
+        }
+    }
+
+    private fun showCashAccountQuoteError(amount: String, errorText: String, updateUi: Boolean = true) {
+        cashQuoteJob?.cancel()
+        cashQuoteJob = null
+        cashQuoteAmount = amount
+        cashQuote = null
+        cashQuoteError = errorText
+        cashQuoteLoading = false
+        cashQuoteReviewing = false
+        if (updateUi && !viewDestroyed()) {
+            updateUI()
+        }
+    }
+
+    private fun resetCashAccountQuote() {
+        cashQuoteJob?.cancel()
+        cashQuoteJob = null
+        cashQuoteAmount = null
+        cashQuote = null
+        cashQuoteError = null
+        cashQuoteLoading = false
+        cashQuoteReviewing = false
+    }
+
+    private fun scheduleCashAccountQuote(amount: String) {
+        if (!isCashAccountTransfer || cashQuoteReviewing) return
+        val amountValue = amount.toBigDecimalOrNull()
+        if (amountValue == null || amountValue <= BigDecimal.ZERO) {
+            resetCashAccountQuote()
+            return
+        }
+        cashAccountQuotePrecheckText(amount)?.let { errorText ->
+            showCashAccountQuoteError(amount, errorText, updateUi = false)
+            return
+        }
+        if (cashQuoteAmount == amount && (cashQuoteLoading || cashQuote != null || cashQuoteError != null)) return
+
+        cashQuoteJob?.cancel()
+        cashQuoteAmount = amount
+        cashQuote = null
+        cashQuoteError = null
+        cashQuoteLoading = true
+        cashQuoteJob = viewLifecycleOwner.lifecycleScope.launch {
+            delay(CASH_ACCOUNT_QUOTE_DELAY_MS)
+            val result = runCatching {
+                requestCashAccountQuote(amount)
+            }.onFailure { error ->
+                if (cashQuoteAmount == amount) {
+                    cashQuoteError = ErrorHandler.getErrorMessage(error)
+                }
+            }.getOrNull()
+            if (cashQuoteAmount != amount) return@launch
+            cashQuote = result?.quote
+            cashQuoteError = result?.errorText
+            cashQuoteLoading = false
+            if (!viewDestroyed()) {
+                updateUI()
+            }
+        }
+    }
+
+    private suspend fun requestCashAccountQuote(amount: String): CashAccountQuoteResult {
+        val sourceToken = token ?: return CashAccountQuoteResult(errorText = getString(R.string.Data_error))
+        val response = withContext(Dispatchers.IO) {
+            web3ViewModel.web3Quote(
+                inputMint = sourceToken.assetId,
+                outputMint = Constants.AssetId.USDC_ASSET_SOL_ID,
+                amount = amount,
+                source = CASH_ACCOUNT_QUOTE_SOURCE,
+            )
+        }
+        if (response.isSuccess) {
+            return response.data?.let { CashAccountQuoteResult(quote = it) }
+                ?: CashAccountQuoteResult(errorText = getString(R.string.Data_error))
+        }
+        return CashAccountQuoteResult(errorText = cashQuoteErrorText(response))
+    }
+
+    private fun cashQuoteErrorText(
+        response: MixinResponse<QuoteResult>,
+    ): String {
+        return when (response.errorCode) {
+            ErrorHandler.INVALID_QUOTE_AMOUNT -> getString(R.string.cash_account_invalid_amount_with_code, response.errorCode)
+            ErrorHandler.NO_AVAILABLE_QUOTE,
+            ErrorHandler.INVALID_SWAP -> getString(R.string.cash_account_invalid_token_with_code, response.errorCode)
+            else -> requireContext().getMixinErrorStringByCode(
+                response.errorCode,
+                response.error?.description ?: response.errorDescription,
+            )
+        }
+    }
+
+    private fun shouldOfferLegacyWeb3FeeOption(): Boolean {
+        return BuildConfig.DEBUG
+    }
+
+    private fun currentSolanaTransferRange() =
+        web3Token
+            ?.takeIf { it.chainId == Constants.ChainId.SOLANA_CHAIN_ID }
+            ?.let { transferToken ->
+                if (shouldUseGaslessFlow()) {
+                    val feeAmount = currentGaslessFee?.fee?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+                    val feeToken = when (currentGaslessFee?.token?.assetId) {
+                        transferToken.assetId -> transferToken
+                        else -> gaslessFeeToken ?: currentGaslessFee?.token?.toWeb3TokenItem(transferToken.walletId)
+                    }
+                    solanaTransferAmountRange(
+                        token = transferToken,
+                        feeToken = feeToken,
+                        feeAmount = feeAmount,
+                        recipientAccountState = solanaRecipientAccountState,
+                        allowZeroBalance = true,
+                        includeAtaCreationReserve = false,
+                    )
+                } else {
+                    val feeAmount = gas ?: BigDecimal.ZERO
+                    val feeToken = if (transferToken.assetId == chainToken?.assetId) {
+                        transferToken
+                    } else {
+                        chainToken
+                    }
+                    solanaTransferAmountRange(
+                        token = transferToken,
+                        feeToken = feeToken,
+                        feeAmount = feeAmount,
+                        recipientAccountState = solanaRecipientAccountState,
+                        allowZeroBalance = transferToken.isNativeSolAsset(),
+                        includeAtaCreationReserve = transferToken.assetId != chainToken?.assetId,
+                    )
+                }
+            }
+
+    private fun currentSolanaMinimumAmount(): BigDecimal {
+        return currentSolanaTransferRange()?.minAmount ?: BigDecimal.ZERO
+    }
+
+    private fun isCurrentWeb3SolanaTransfer(): Boolean {
+        return transferType == TransferType.WEB3 && web3Token?.chainId == Constants.ChainId.SOLANA_CHAIN_ID
+    }
+
+    private fun isBelowCurrentSolanaMinimum(amount: String): Boolean {
+        val inputAmount = amount.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        val minimumAmount = currentSolanaMinimumAmount()
+        return minimumAmount > BigDecimal.ZERO && inputAmount < minimumAmount
+    }
+
+    private fun hasCurrentSolanaRentIssue(amount: String): Boolean {
+        if (!isCurrentWeb3SolanaTransfer()) return false
+        val inputAmount = amount.toBigDecimalOrNull() ?: return false
+        val range = currentSolanaTransferRange() ?: return false
+        return isBelowCurrentSolanaMinimum(amount) ||
+            (web3Token?.isNativeSolAsset() == true && range.hasNativeSolRentIssue(inputAmount))
+    }
+
+    private fun updateSolanaMinimumAmountHint() {
+        val minimumAmount = if (isCurrentWeb3SolanaTransfer()) {
+            currentSolanaMinimumAmount().takeIf { it > BigDecimal.ZERO } ?: SOLANA_RENT_EXEMPTION
+        } else {
+            SOLANA_RENT_EXEMPTION
+        }
+        binding.insufficientFunds.text =
+            getString(
+                R.string.send_sol_for_rent,
+                minimumAmount.stripTrailingZeros().toPlainString(),
+            )
+    }
+
+    private fun web3SpendableBalance(): BigDecimal {
+        val transferToken = web3Token ?: return BigDecimal.ZERO
+        if (transferToken.chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
+            return currentSolanaTransferRange()?.maxAmount ?: BigDecimal.ZERO
+        }
+        val transferBalance = transferToken.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        val selectedGaslessFee = currentGaslessFee?.fee?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        return when {
+            shouldUseGaslessFlow() && currentGaslessFee?.token?.assetId == transferToken.assetId -> {
+                if (transferToken.isNativeSolAsset()) {
+                    nativeSolSpendableBalance(transferBalance, selectedGaslessFee, allowZeroBalance = true)
+                } else {
+                    transferBalance.subtract(selectedGaslessFee).max(BigDecimal.ZERO)
+                }
+            }
+            shouldUseGaslessFlow() && transferToken.isNativeSolAsset() -> {
+                nativeSolSpendableBalance(transferBalance, allowZeroBalance = true)
+            }
+            transferToken.assetId == chainToken?.assetId -> {
+                if (transferToken.isNativeSolAsset()) {
+                    nativeSolSpendableBalance(transferBalance, gas ?: BigDecimal.ZERO)
+                } else {
+                    transferBalance.subtract(gas ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+                }
+            }
+            transferToken.isNativeSolAsset() -> {
+                nativeSolSpendableBalance(transferBalance)
+            }
+            else -> transferBalance
+        }
+    }
+
+    private fun hasNativeGasIssue(amount: String): Boolean {
+        val token = web3Token ?: return false
+        val chainAsset = chainToken ?: return true
+        val gasAmount = gas ?: return true
+        val inputAmount = amount.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        if (token.chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
+            return !(currentSolanaTransferRange()?.canTransfer(inputAmount) ?: false)
+        }
+        val chainBalance = chainAsset.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        return if (token.isNativeSolAsset()) {
+            inputAmount > nativeSolSpendableBalance(chainBalance, gasAmount)
+        } else if (chainAsset.isNativeSolAsset()) {
+            !hasSolBalanceAfterFeeAndRent(chainBalance, gasAmount)
+        } else if (token.assetId == chainAsset.assetId) {
+            chainBalance < gasAmount.add(amount.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+        } else {
+            chainBalance < gasAmount
+        }
+    }
+
+    private fun isGaslessFeeEnough(amount: String): Boolean {
+        val transferToken = web3Token ?: return false
+        val fee = currentGaslessFee ?: return false
+        val inputAmount = amount.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        if (transferToken.chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
+            return currentSolanaTransferRange()?.canTransfer(inputAmount) ?: false
+        }
+        val feeTokenBalance = gaslessFeeToken?.balance?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        val transferBalance = transferToken.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        val feeAmount = fee.fee.toBigDecimalOrNull() ?: BigDecimal.ZERO
+        return if (fee.token.assetId == transferToken.assetId) {
+            if (transferToken.isNativeSolAsset()) {
+                inputAmount <= nativeSolSpendableBalance(transferBalance, feeAmount, allowZeroBalance = true)
+            } else {
+                transferBalance >= inputAmount.add(feeAmount)
+            }
+        } else {
+            val transferEnough = if (transferToken.isNativeSolAsset()) {
+                inputAmount <= nativeSolSpendableBalance(transferBalance, allowZeroBalance = true)
+            } else {
+                transferBalance >= inputAmount
+            }
+            val feeEnough = if (isNativeSolAsset(fee.token.chainId, fee.token.assetId)) {
+                hasSolBalanceAfterFeeAndRent(feeTokenBalance, feeAmount, allowZeroBalance = true)
+            } else {
+                feeTokenBalance >= feeAmount
+            }
+            transferEnough && feeEnough
+        }
+    }
+
+    private fun hasGaslessFeeSelection(): Boolean {
+        return transferType == TransferType.WEB3 &&
+            currentGaslessFee != null
+    }
+
+    private fun isLegacyWeb3FeeSelection(): Boolean {
+        return currentGaslessFee?.source == NetworkFee.Source.LEGACY_WEB3
+    }
+
+    private fun nativeWeb3FeeOption(): NetworkFee? {
+        val nativeToken = chainToken ?: return null
+        val nativeGas = gas ?: return null
+        return NetworkFee(
+            token = nativeToken.toTokenItem(),
+            fee = nativeGas.toPlainString(),
+            source = NetworkFee.Source.LEGACY_WEB3,
+        )
+    }
+
+    private fun web3FeeOptions(): List<NetworkFee> {
+        val options = mutableListOf<NetworkFee>()
+        options.addAll(gaslessFees)
+        if (shouldOfferLegacyWeb3FeeOption()) {
+            nativeWeb3FeeOption()?.let(options::add)
+        }
+        return options
+    }
+
+    private fun selectPreferredFeeOption(
+        options: List<NetworkFee>,
+        selectedKey: String? = null,
+    ): NetworkFee? {
+        if (options.isEmpty()) return null
+
+        selectedKey?.let { key ->
+            options.firstOrNull { it.selectionKey == key }?.let { return it }
+        }
+        return options.firstOrNull(NetworkFee::canCoverSelectionFee) ?: options.first()
+    }
+
+    private fun syncSelectedWeb3Fee() {
+        val options = web3FeeOptions()
+        if (options.isEmpty()) {
+            currentGaslessFee = null
+            return
+        }
+        val nextSelection = selectPreferredGaslessFeeOption(
+            options = options,
+            preferredAssetId = web3Token?.assetId,
+            selectedKey = currentGaslessFee?.selectionKey,
+        )
+        if (currentGaslessFee != nextSelection) {
+            currentGaslessFee = nextSelection
+        }
+    }
+
+    private fun shouldUseGaslessFlow(): Boolean {
+        return hasGaslessFeeSelection() &&
+            !isLegacyWeb3FeeSelection()
+    }
+
+    private fun updateWeb3AvailableBalance() {
+        val binding = bindingOrNull() ?: return
+        val transferToken = web3Token ?: return
+        val displayBalance = if (transferToken.isNativeSolAsset()) {
+            web3SpendableBalance()
+        } else {
+            when {
+                shouldUseGaslessFlow() && currentGaslessFee?.token?.assetId == transferToken.assetId -> {
+                    (tokenBalance.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+                        .subtract(currentGaslessFee?.fee?.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+                        .max(BigDecimal.ZERO)
+                }
+                transferToken.assetId == chainToken?.assetId -> {
+                    (tokenBalance.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+                        .subtract(gas ?: BigDecimal.ZERO)
+                        .max(BigDecimal.ZERO)
+                }
+                else -> tokenBalance.toBigDecimalOrNull() ?: BigDecimal.ZERO
+            }
+        }
+        val balanceText =
+            if (transferToken.chainId in Constants.Web3UtxoChainIds) {
+                displayBalance.numberFormat8()
+            } else {
+                displayBalance.numberFormat12()
+            }
+        binding.balanceTv.text = getString(R.string.available_balance, "$balanceText $tokenSymbol")
+    }
+
+    private fun updateWeb3FeeDisplay() {
+        val binding = bindingOrNull() ?: return
+        val token = web3Token ?: return
+        if (isCashAccountTransfer) {
+            applyCashAccountInfo()
+            return
+        }
+        if (binding.loadingProgressBar.isVisible) return
+        val feeOptions = web3FeeOptions()
+        if (hasGaslessFeeSelection()) {
+            val selectedGaslessFee = currentGaslessFee
+            binding.contentTextView.text = selectedGaslessFee?.let {
+                "${it.fee.numberFormat8()} ${it.token.symbol}"
+            } ?: ""
+            binding.insufficientFeeBalance.text = getString(R.string.insufficient_gas, selectedGaslessFee?.token?.symbol ?: token.getChainSymbolFromName())
+            if (feeOptions.size > 1) {
+                binding.iconImageView.isVisible = true
+                binding.iconImageView.setImageResource(R.drawable.ic_keyboard_arrow_down)
+                binding.infoLinearLayout.setOnClickListener {
+                    NetworkFeeBottomSheetDialogFragment.newInstance(
+                        ArrayList(feeOptions),
+                        currentGaslessFee?.selectionKey,
+                    ).apply {
+                        callback = { networkFee ->
+                            currentGaslessFee = networkFee
+                            binding.insufficientFeeBalance.isVisible = false
+                            dismiss()
+                        }
+                    }.show(parentFragmentManager, NetworkFeeBottomSheetDialogFragment.TAG)
+                }
+            } else {
+                binding.iconImageView.isVisible = false
+                binding.infoLinearLayout.setOnClickListener(null)
+            }
+            return
+        }
+        binding.iconImageView.isVisible = false
+        binding.infoLinearLayout.setOnClickListener { }
+        binding.insufficientFeeBalance.text = getString(R.string.insufficient_gas, chainToken?.symbol ?: token.getChainSymbolFromName())
+        binding.contentTextView.text = nativeWeb3FeeText(gas, chainToken?.symbol ?: token.getChainSymbolFromName())
+    }
+
+    private fun handleSuccessfulWeb3Transfer() {
+        if (!isAdded) return
+        AnalyticsTracker.trackAssetSendEnd()
+        val navController = findNavController()
+        val backStackEntryCount = parentFragmentManager.backStackEntryCount
+        val currentDestination = navController.currentDestination?.id
+        val startDestination = navController.graph.startDestinationId
+        val isStartDestination = currentDestination == startDestination || backStackEntryCount <= 1
+
+        if (isStartDestination) {
+            requireActivity().finish()
+            return
+        }
+        parentFragmentManager.apply {
+            var foundTransferDestFragment = false
+            val fragmentCount = backStackEntryCount
+            for (i in 0 until fragmentCount) {
+                val topFragment = fragments.lastOrNull()
+                if (topFragment is TransferDestinationInputFragment) {
+                    popBackStackImmediate()
+                    foundTransferDestFragment = true
+                    break
+                } else {
+                    popBackStackImmediate()
+                }
+            }
+
+            if (!foundTransferDestFragment) {
+                popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+            }
+        }
     }
 
     private var isFeeWaived = false
 
     private fun renderTitle(toAddress: String, tag: String? = null) {
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val (label, index, _) = web3ViewModel.checkAddressAndGetDisplayName(requireNotNull(toAddress), tag, requireNotNull(token?.chainId ?: web3Token?.chainId)) ?: Triple(null, 0, null)
             isFeeWaived = index == 1 || index == 2 || index == 4  // Privacy(1), Safe(2), Fee-free(4)
             binding.titleView.setLabel(
@@ -826,7 +1460,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                 if (isAdded) {
                     currentNote = note
                     binding.contentTextView.text =
-                        if (note.isNotEmpty()) note else getString(R.string.add_a_note)
+                        note.ifEmpty { getString(R.string.add_a_note) }
                 }
             }
         }
@@ -843,10 +1477,12 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     }
 
     private var v = "0"
+    private var pendingWeb3ShortcutPercentage: BigDecimal? = null
 
     @SuppressLint("SetTextI18n")
     private fun updateUI() {
         if (viewDestroyed()) return
+        updateSolanaMinimumAmountHint()
         binding.apply {
             val value =
                 if (v.endsWith(".")) {
@@ -880,12 +1516,28 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
             }
 
             if (value == "0") {
+                val cashPrecheckText =
+                    if (isCashAccountTransfer) {
+                        cashAccountQuotePrecheckText(value)
+                    } else {
+                        null
+                    }
+                if (isCashAccountTransfer) {
+                    resetCashAccountQuote()
+                }
                 insufficientBalance.isVisible = false
                 insufficientFeeBalance.isVisible = false
-                insufficientFunds.isVisible = false
+                insufficientFunds.isVisible = cashPrecheckText != null
+                cashPrecheckText?.let {
+                    insufficientFunds.text = it
+                }
                 continueVa.isEnabled = false
                 continueTv.textColor = requireContext().getColor(R.color.wallet_text_gray)
-                updateAddText()
+                if (cashPrecheckText == null) {
+                    updateAddText()
+                } else {
+                    addTv.text = ""
+                }
             } else {
                 val v =
                     if (isReverse) {
@@ -894,6 +1546,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                         value
                     }
                 scheduleRefreshBtcFeeIfNeeded(v)
+                scheduleCashAccountQuote(v)
                 if (isReverse && (v == "0" || BigDecimal(v) == BigDecimal.ZERO)) {
                     insufficientBalance.isVisible = false
                     insufficientFeeBalance.isVisible = false
@@ -901,7 +1554,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                     continueVa.isEnabled = false
                     continueTv.textColor = requireContext().getColor(R.color.wallet_text_gray)
                     updateAddText()
-                } else if (BigDecimal(v) <= BigDecimal.ZERO){
+                } else if (BigDecimal(v) <= BigDecimal.ZERO) {
                     insufficientBalance.isVisible = false
                     insufficientFeeBalance.isVisible = false
                     insufficientFunds.isVisible = false
@@ -915,6 +1568,14 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                     addTv.text = "${getString(R.string.Add)} ${token?.symbol ?: web3Token?.symbol ?: ""}"
                     continueVa.isEnabled = false
                     continueTv.textColor = requireContext().getColor(R.color.wallet_text_gray)
+                } else if (isCashAccountTransfer && shouldShowCurrentCashQuoteUnavailable(v)) {
+                    insufficientBalance.isVisible = false
+                    insufficientFeeBalance.isVisible = false
+                    insufficientFunds.isVisible = true
+                    insufficientFunds.text = cashQuoteUnavailableText(v)
+                    addTv.text = ""
+                    continueVa.isEnabled = false
+                    continueTv.textColor = requireContext().getColor(R.color.wallet_text_gray)
                 } else if (transferType != TransferType.WEB3 && (currentFee != null && feeTokensExtra == null ||
                     (currentFee?.token?.assetId == token?.assetId && BigDecimal(v).add(currentFee?.fee?.toBigDecimalOrNull() ?: BigDecimal.ZERO) > (feeTokensExtra?.balance?.toBigDecimalOrNull() ?: BigDecimal.ZERO)) ||
                     (currentFee?.token?.assetId != token?.assetId && (currentFee?.fee?.toBigDecimalOrNull() ?: BigDecimal.ZERO) > (feeTokensExtra?.balance?.toBigDecimalOrNull() ?: BigDecimal.ZERO)))
@@ -925,22 +1586,31 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                     continueVa.isEnabled = false
                     addTv.text = "${getString(R.string.Add)} ${currentFee?.token?.symbol ?: ""}"
                     continueTv.textColor = requireContext().getColor(R.color.wallet_text_gray)
-                } else if (
-                    web3Token != null && (chainToken == null || gas == null || (chainToken?.balance?.toBigDecimalOrNull() ?: BigDecimal.ZERO) < gas ||
-                            (web3Token?.assetId == chainToken?.assetId && (gas ?: BigDecimal.ZERO).add(BigDecimal(v)) > (web3Token?.balance?.toBigDecimalOrNull() ?: BigDecimal.ZERO)))
-                ) {
-                    insufficientFeeBalance.isVisible = gas != null
-                    addTv.text = "${getString(R.string.Add)} ${chainToken?.symbol ?: ""}"
-                    insufficientBalance.isVisible = false
-                    insufficientFunds.isVisible = false
-                    continueVa.isEnabled = false
-                    continueTv.textColor = requireContext().getColor(R.color.wallet_text_gray)
-                } else if (!isSolanaToAccountExists && BigDecimal(v) < BigDecimal("0.00203928")) { // rent
+                } else if (hasCurrentSolanaRentIssue(v)) {
                     insufficientFeeBalance.isVisible = false
                     insufficientBalance.isVisible = false
                     insufficientFunds.isVisible = true
-                    continueTv.isEnabled = false
+                    continueVa.isEnabled = false
                     addTv.text = ""
+                    continueTv.textColor = requireContext().getColor(R.color.wallet_text_gray)
+                } else if (web3Token != null && shouldUseGaslessFlow()) {
+                    val gaslessEnough = isGaslessFeeEnough(v)
+                    insufficientFeeBalance.isVisible = !gaslessEnough
+                    addTv.text = if (gaslessEnough) {
+                        ""
+                    } else {
+                        "${getString(R.string.Add)} ${currentGaslessFee?.token?.symbol.orEmpty()}"
+                    }
+                    insufficientBalance.isVisible = false
+                    insufficientFunds.isVisible = false
+                    continueVa.isEnabled = gaslessEnough
+                    continueTv.textColor = requireContext().getColor(if (gaslessEnough) R.color.white else R.color.wallet_text_gray)
+                } else if (web3Token != null && hasNativeGasIssue(v)) {
+                    insufficientFeeBalance.isVisible = true
+                    addTv.text = "${getString(R.string.Add)} ${(chainToken?.symbol ?: web3Token?.getChainSymbolFromName()).orEmpty()}"
+                    insufficientBalance.isVisible = false
+                    insufficientFunds.isVisible = false
+                    continueVa.isEnabled = false
                     continueTv.textColor = requireContext().getColor(R.color.wallet_text_gray)
                 } else {
                     insufficientBalance.isVisible = false
@@ -954,19 +1624,42 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         }
 
         updatePrimarySize()
+        if (transferType == TransferType.WEB3) {
+            updateWeb3AvailableBalance()
+            updateWeb3FeeDisplay()
+        }
         applyFeeUi()
+        applyCashAccountReviewButtonState()
+    }
+
+    private fun applyCashAccountReviewButtonState() {
+        val binding = bindingOrNull() ?: return
+        if (!isCashAccountTransfer) {
+            binding.continueVa.displayedChild = 0
+            return
+        }
+        binding.continueTv.setText(R.string.Review)
+        binding.continueVa.displayedChild = if (cashQuoteReviewing) 1 else 0
+        binding.continueVa.backgroundTintList = if (cashQuoteReviewing) {
+            ColorStateList.valueOf(requireContext().getColor(R.color.colorAccent))
+        } else {
+            null
+        }
+        if (cashQuoteReviewing) {
+            binding.continueVa.isEnabled = false
+        }
     }
 
     private fun scheduleRefreshBtcFeeIfNeeded(amount: String) {
         val token: Web3TokenItem = web3Token ?: return
-        if (token.chainId != Constants.ChainId.BITCOIN_CHAIN_ID) return
+        if (token.chainId !in Constants.Web3UtxoChainIds) return
         if (amount.toBigDecimalOrNull() == null) return
         if (amount.toBigDecimalOrNull() == BigDecimal.ZERO) return
         if (isAdjustingBtcAmount) return
         if (lastBtcFeeAmount == amount) return
         lastBtcFeeAmount = amount
         btcFeeRecalculateJob?.cancel()
-        btcFeeRecalculateJob = lifecycleScope.launch {
+        btcFeeRecalculateJob = viewLifecycleOwner.lifecycleScope.launch {
             delay(300L)
             val currentAmount: String = lastBtcFeeAmount ?: return@launch
             refreshBtcFeeForAmount(currentAmount)
@@ -977,7 +1670,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         val token: Web3TokenItem = web3Token ?: return
         val from: String = fromAddress ?: return
         val to: String = toAddress ?: return
-        val localUtxos = web3ViewModel.outputsByAddress(from, token.assetId)
+        val localUtxos = web3ViewModel.outputsByAddress(from, token.chainId)
         val currentRate: BigDecimal = rate ?: BigDecimal.ONE
         val currentMiniFee: String? = miniFee
         val tx = try {
@@ -1023,8 +1716,9 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     }
 
     private fun updateAvailableBalanceForBtcFee() {
+        val binding = bindingOrNull() ?: return
         val token: Web3TokenItem = web3Token ?: return
-        if (token.chainId != Constants.ChainId.BITCOIN_CHAIN_ID) return
+        if (token.chainId !in Constants.Web3UtxoChainIds) return
         val reservedFee: BigDecimal = gas ?: return
         val availableBalance: BigDecimal = tokenBalance.toBigDecimalOrNull() ?: return
         val availableAfterFee: BigDecimal = availableBalance.subtract(reservedFee).max(BigDecimal.ZERO)
@@ -1056,8 +1750,28 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     }
 
     private fun updateAddText() {
-        if (gas != null && chainToken != null) {
-            if ((chainToken?.balance?.toBigDecimalOrNull() ?: BigDecimal.ZERO) < gas) {
+        val binding = bindingOrNull() ?: return
+        if (hasCurrentSolanaRentIssue(currentInputAmount())) {
+            binding.addTv.text = ""
+            return
+        }
+        if (transferType == TransferType.WEB3 && shouldUseGaslessFlow()) {
+            if (!isGaslessFeeEnough(currentInputAmount())) {
+                binding.addTv.text = "${getString(R.string.Add)} ${currentGaslessFee?.token?.symbol ?: ""}"
+            } else {
+                binding.addTv.text = ""
+            }
+        } else if (gas != null && chainToken != null) {
+            val chainBalance = chainToken?.balance?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+            val insufficientGas = if (web3Token?.chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
+                val inputAmount = currentInputAmount().toBigDecimalOrNull() ?: BigDecimal.ZERO
+                !(currentSolanaTransferRange()?.canTransfer(inputAmount) ?: false)
+            } else if (chainToken?.isNativeSolAsset() == true) {
+                !hasSolBalanceAfterFeeAndRent(chainBalance, gas ?: BigDecimal.ZERO)
+            } else {
+                chainBalance < (gas ?: BigDecimal.ZERO)
+            }
+            if (insufficientGas) {
                 binding.addTv.text = "${getString(R.string.Add)} ${chainToken?.symbol ?: ""}"
             } else {
                 binding.addTv.text = ""
@@ -1098,7 +1812,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                 }
 
                 transferType == TransferType.WEB3 -> {
-                    val address = if (web3Token?.chainId == Constants.ChainId.SOLANA_CHAIN_ID) Web3Signer.solanaAddress else Web3Signer.evmAddress
+                    val address = Web3Signer.addressByChainId(web3Token?.chainId) ?: Web3Signer.evmAddress
                     view?.navigate(
                         R.id.action_input_fragment_to_web3_address_fragment,
                         Bundle().apply {
@@ -1160,18 +1874,28 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     }
 
     private fun valueClick(percentageOfBalance: BigDecimal) {
+        val isWeb3Max = transferType == TransferType.WEB3 && percentageOfBalance.compareTo(BigDecimal.ONE) == 0
+        pendingWeb3ShortcutPercentage =
+            if (isWeb3Max && binding.loadingProgressBar.isVisible) {
+                percentageOfBalance
+            } else {
+                null
+            }
         val baseValue = when {
-            web3Token != null && web3Token?.assetId == chainToken?.assetId -> {
-                if (gas == null) {
+            transferType == TransferType.WEB3 -> {
+                if (!shouldUseGaslessFlow() && web3Token?.assetId == chainToken?.assetId && gas == null) {
                     if (!dialog.isShowing) {
-                        lifecycleScope.launch {
+                        viewLifecycleOwner.lifecycleScope.launch {
                             dialog.show()
                             refreshFee()
                         }
                     }
                     return
                 }
-                BigDecimal(tokenBalance).subtract(gas)
+                web3SpendableBalance()
+            }
+            shouldUseGaslessFlow() && web3Token?.assetId == currentGaslessFee?.token?.assetId -> {
+                BigDecimal(tokenBalance).subtract(currentGaslessFee?.fee?.toBigDecimalOrNull() ?: BigDecimal.ZERO)
             }
             token != null && token?.assetId == currentFee?.token?.assetId -> {
                 BigDecimal(tokenBalance).subtract(BigDecimal(currentFee!!.fee))
@@ -1184,35 +1908,48 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         } else {
             baseValue.toPlainString()
         }
-        v = BigDecimal(v)
-            .multiply(percentageOfBalance)
-            .max(BigDecimal.ZERO)
-            .setScale(8, RoundingMode.DOWN)
-            .stripTrailingZeros()
-            .toPlainString()
+        val targetValue =
+            BigDecimal(v)
+                .multiply(percentageOfBalance)
+                .max(BigDecimal.ZERO)
+        v =
+            if (!isReverse && isWeb3Max) {
+                targetValue.stripTrailingZeros().toPlainString()
+            } else {
+                targetValue
+                    .setScale(8, RoundingMode.DOWN)
+                    .stripTrailingZeros()
+                    .toPlainString()
+            }
         updateUI()
     }
 
     private suspend fun checkSolanaToExists() {
         val token = web3Token ?: return
         val to = toAddress ?: return
-        if (token.chainId != Constants.ChainId.SOLANA_CHAIN_ID || !token.isNativeSolToken()) return
+        if (token.chainId != Constants.ChainId.SOLANA_CHAIN_ID) return
 
-        val toAccount = withContext(Dispatchers.IO) {
-            rpc.getAccountInfo(PublicKey(to))
+        solanaRecipientAccountState = withContext(Dispatchers.IO) {
+            runCatching {
+                token.solanaRecipientAccountState(rpc, to)
+            }.getOrDefault(SolanaRecipientAccountState.EXISTS)
         }
-        isSolanaToAccountExists = toAccount != null
     }
 
     private suspend fun refreshFee() {
-        when  {
-            transferType == TransferType.ADDRESS -> {
+        if (isCashAccountTransfer) return
+        when (transferType) {
+            TransferType.ADDRESS -> {
                 refreshFee(token!!)
             }
-            transferType == TransferType.WEB3 -> {
-                refreshGas(web3Token!!)
+            TransferType.WEB3 -> {
+                if (web3FeeRefreshJob?.isActive != true) {
+                    web3FeeRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+                        refreshWeb3Fees(web3Token!!)
+                    }
+                }
             }
-            transferType == TransferType.BIOMETRIC_ITEM && assetBiometricItem is WithdrawBiometricItem -> {
+            TransferType.BIOMETRIC_ITEM if assetBiometricItem is WithdrawBiometricItem -> {
                 refreshFee(token!!)
             }
             else -> {
@@ -1226,28 +1963,51 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         get() = field
         set(value) {
             field = value
+            val binding = bindingOrNull()
             if (value != null) {
-                if (value.token.assetId == token?.assetId || value.token.assetId == web3Token?.assetId) {
+                if (binding != null && (value.token.assetId == token?.assetId || value.token.assetId == web3Token?.assetId)) {
 
                     val balance = runCatching {
                         tokenBalance.toBigDecimalOrNull()?.subtract(value.fee.toBigDecimalOrNull() ?: BigDecimal.ZERO)?.max(BigDecimal.ZERO)?.let {
                             if (web3Token == null) { it.numberFormat8() } else { it.numberFormat12() } }
                     }.getOrDefault("0")
                     binding.balanceTv.text = getString(R.string.available_balance, "$balance $tokenSymbol")
-                } else {
+                } else if (binding != null) {
                     binding.balanceTv.text = getString(R.string.available_balance, "${tokenBalance.let {
                         if (web3Token == null) { it.numberFormat8() } else { it.numberFormat12() } }
                     } $tokenSymbol")
                 }
-                binding.insufficientFeeBalance.text = getString(R.string.insufficient_gas, value.token.symbol)
+                binding?.insufficientFeeBalance?.text = getString(R.string.insufficient_gas, value.token.symbol)
             }
-            refreshFeeTokenExtra(value?.token?.assetId)
+            if (binding != null) {
+                refreshFeeTokenExtra(value?.token?.assetId)
+            }
         }
     private var feeTokensExtra: TokensExtra? = null
 
-    private fun refreshFeeTokenExtra(tokenId: String?) = lifecycleScope.launch {
+    private val gaslessFees: ArrayList<NetworkFee> = arrayListOf()
+    private var currentGaslessFee: NetworkFee? = null
+        set(value) {
+            field = value
+            if (view != null) {
+                refreshGaslessFeeToken(value?.token?.assetId)
+            }
+        }
+    private var gaslessFeeToken: Web3TokenItem? = null
+
+    private fun refreshFeeTokenExtra(tokenId: String?) = viewLifecycleOwner.lifecycleScope.launch {
         feeTokensExtra = if (tokenId == null) null
         else web3ViewModel.findTokensExtra(tokenId)
+        updateUI()
+    }
+
+    private fun refreshGaslessFeeToken(tokenId: String?) = viewLifecycleOwner.lifecycleScope.launch {
+        gaslessFeeToken = if (tokenId == null || web3Token == null) {
+            null
+        } else {
+            web3ViewModel.findWeb3TokenItems(requireNotNull(web3Token).walletId).firstOrNull { it.assetId == tokenId }
+        }
+        updateWeb3FeeDisplay()
         updateUI()
     }
 
@@ -1256,13 +2016,24 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     private var miniFee: String? = null
 
     private var btcFeeRecalculateJob: Job? = null
+    private var web3FeeRefreshJob: Job? = null
     private var lastBtcFeeAmount: String? = null
     private var isAdjustingBtcAmount: Boolean = false
 
+    private fun setFeeLoading(isLoading: Boolean) {
+        val binding = bindingOrNull() ?: return
+        if (isCashAccountTransfer) {
+            applyCashAccountInfo()
+            return
+        }
+        binding.loadingProgressBar.isVisible = isLoading
+        binding.contentTextView.isVisible = !isLoading
+    }
+
     private suspend fun refreshFee(t: TokenItem) {
+        val binding = bindingOrNull() ?: return
         val toAddress = toAddress?: return
-        binding.loadingProgressBar.isVisible = true
-        binding.contentTextView.isVisible = false
+        setFeeLoading(true)
         val feeResponse = runCatching { web3ViewModel.getFees(t.assetId, toAddress) }.getOrNull()
         if (feeResponse == null) {
             delay(3000)
@@ -1301,7 +2072,10 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                     // do nothing
                 }
             }
-            fees.firstOrNull()?.let {
+            selectPreferredFeeOption(
+                options = fees,
+                selectedKey = currentFee?.selectionKey,
+            )?.let {
                 currentFee = it
                 binding.contentTextView.text = "${it.fee.numberFormat8()} ${it.token.symbol}"
                 updateUI()
@@ -1311,12 +2085,113 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                 dialog.dismiss()
             }
         }
-        binding.contentTextView.isVisible = true
-        binding.loadingProgressBar.isVisible = false
+        setFeeLoading(false)
+    }
+
+    private fun prepareCashAccountTransfer(amount: String) {
+        if (cashQuoteReviewing) return
+        cashAccountQuotePrecheckText(amount)?.let { errorText ->
+            showCashAccountQuoteError(amount, errorText)
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch(
+            CoroutineExceptionHandler { _, error ->
+                cashQuoteAmount = amount
+                cashQuote = null
+                cashQuoteError = ErrorHandler.getErrorMessage(error)
+                cashQuoteLoading = false
+                cashQuoteReviewing = false
+                updateUI()
+            },
+        ) {
+            val sourceToken = token ?: return@launch
+            cashQuoteJob?.cancel()
+            cashQuoteAmount = amount
+            cashQuote = null
+            cashQuoteError = null
+            cashQuoteLoading = false
+            cashQuoteReviewing = true
+            updateUI()
+            val result = requestCashAccountQuote(amount)
+            if (cashQuoteAmount != amount) {
+                cashQuoteReviewing = false
+                updateUI()
+                return@launch
+            }
+            cashQuoteReviewing = false
+            val quote = result.quote
+            val receiveAmount = cashQuoteReceiveAmount(quote)
+            if (quote == null || receiveAmount == null || receiveAmount < cashMinimumReceiveAmount()) {
+                cashQuoteAmount = amount
+                cashQuote = quote
+                cashQuoteError = result.errorText
+                cashQuoteLoading = false
+                if (receiveAmount != null && receiveAmount < cashMinimumReceiveAmount()) {
+                    cashQuoteError = null
+                }
+                updateUI()
+                return@launch
+            }
+            cashQuoteAmount = amount
+            cashQuote = quote
+            cashQuoteError = null
+            cashQuoteLoading = false
+            updateUI()
+            val cashBot = withContext(Dispatchers.IO) {
+                web3ViewModel.refreshUser(Constants.MIXIN_CASH_USER_ID)
+            }
+            if (cashBot == null) {
+                toast(R.string.Data_error)
+                return@launch
+            }
+            val biometricItem = buildTransferBiometricItem(
+                user = cashBot,
+                token = sourceToken,
+                amount = amount,
+                traceId = null,
+                memo = null,
+                returnTo = null,
+                cashReceiveAmount = quote.outAmount,
+                cashReceiveSymbol = CASH_ACCOUNT_RECEIVE_SYMBOL,
+                cashBalance = cashBalance,
+            )
+            prepareCashAccountCheck(biometricItem)
+        }
+    }
+
+    private fun prepareCashAccountCheck(item: TransferBiometricItem) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val rawTransaction = web3ViewModel.firstUnspentTransaction()
+            if (rawTransaction != null) {
+                WaitingBottomSheetDialogFragment.newInstance()
+                    .showNow(parentFragmentManager, WaitingBottomSheetDialogFragment.TAG)
+            } else {
+                checkUtxo(item.amount) {
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val asset = item.asset ?: return@launch
+                        val pair = web3ViewModel.findLatestTrace(item.users.first().userId, null, null, item.amount, asset.assetId)
+                        if (pair.second) {
+                            return@launch
+                        }
+                        item.trace = pair.first
+                        AnalyticsTracker.trackAssetSendPreview()
+                        CashAccountPreviewBottomSheetDialogFragment.newInstance(item).apply {
+                            setCallback(object : CashAccountPreviewBottomSheetDialogFragment.Callback() {
+                                override fun onDismiss(success: Boolean) {
+                                    if (success) {
+                                        finishTransferFlow()
+                                    }
+                                }
+                            })
+                        }.show(parentFragmentManager, CashAccountPreviewBottomSheetDialogFragment.TAG)
+                    }
+                }
+            }
+        }
     }
 
     private fun prepareCheck(item: BiometricItem) {
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val amount = item.amount
             val rawTransaction = web3ViewModel.firstUnspentTransaction()
             if (rawTransaction != null) {
@@ -1332,7 +2207,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
 
     private fun checkUtxo(amount: String, callback: () -> Unit) {
         val token = token ?: return
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val consolidationAmount = web3ViewModel.checkUtxoSufficiency(token.assetId, amount)
             if (consolidationAmount != null) {
                 UtxoConsolidationBottomSheetDialogFragment.newInstance(buildTransferBiometricItem(Session.getAccount()!!.toUser(), token, consolidationAmount, UUID.randomUUID().toString(), null, null))
@@ -1344,7 +2219,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     }
 
     private fun prepareTransferBottom(amount: String, item: BiometricItem) =
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val t = item
             if (t !is TransferBiometricItem && t !is AddressTransferBiometricItem && t !is WithdrawBiometricItem) {
                 return@launch
@@ -1388,61 +2263,90 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                 val fee = requireNotNull(currentFee) { "withdrawal currentFee can not be null" }
                 t.fee = fee
             }
+            AnalyticsTracker.trackAssetSendPreview()
             TransferBottomSheetDialogFragment.newInstance(t).apply {
                 setCallback(object : TransferBottomSheetDialogFragment.Callback() {
                     override fun onDismiss(success: Boolean) {
                         if (success) {
-                            val navController = findNavController()
-                            val backStackEntryCount = parentFragmentManager.backStackEntryCount
-
-                            val currentDestination = navController.currentDestination?.id
-                            val startDestination = navController.graph.startDestinationId
-                            val isStartDestination = currentDestination == startDestination || backStackEntryCount <= 1
-
-                            if (isStartDestination) {
-                                requireActivity().finish()
-                            } else {
-                                parentFragmentManager.apply {
-                                    var foundTransferDestFragment = false
-                                    val fragmentCount = backStackEntryCount
-                                    for (i in 0 until fragmentCount) {
-                                        val topFragment = fragments.lastOrNull()
-                                        if (topFragment is TransferDestinationInputFragment) {
-                                            // Found TransferDestinationInputFragment, pop it too
-                                            popBackStackImmediate()
-                                            foundTransferDestFragment = true
-                                            break
-                                        } else {
-                                            popBackStackImmediate()
-                                        }
-                                    }
-
-                                    if (!foundTransferDestFragment) {
-                                        popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
-                                    }
-                                }
-                            }
+                            finishTransferFlow()
                         }
                     }
                 })
             }.show(parentFragmentManager, TransferBottomSheetDialogFragment.TAG)
         }
 
-    private suspend fun refreshGas(t: Web3TokenItem) {
-        val toAddress = toAddress?: return
-        binding.loadingProgressBar.isVisible = true
-        binding.contentTextView.isVisible = false
-        val fromAddress = fromAddress ?: return
-        if (t.chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
-            jobManager.addJobInBackground(RefreshWeb3BitCoinJob(t.walletId))
+    private fun finishTransferFlow() {
+        val navController = findNavController()
+        val backStackEntryCount = parentFragmentManager.backStackEntryCount
+
+        val currentDestination = navController.currentDestination?.id
+        val startDestination = navController.graph.startDestinationId
+        val isStartDestination = currentDestination == startDestination || backStackEntryCount <= 1
+
+        if (isStartDestination) {
+            requireActivity().finish()
+        } else {
+            parentFragmentManager.apply {
+                var foundTransferDestFragment = false
+                val fragmentCount = backStackEntryCount
+                for (i in 0 until fragmentCount) {
+                    val topFragment = fragments.lastOrNull()
+                    if (topFragment is TransferDestinationInputFragment) {
+                        popBackStackImmediate()
+                        foundTransferDestFragment = true
+                        break
+                    } else {
+                        popBackStackImmediate()
+                    }
+                }
+
+                if (!foundTransferDestFragment) {
+                    popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshWeb3Fees(t: Web3TokenItem) {
+        if (!t.isTransferSupported()) return
+        setFeeLoading(true)
+        refreshWeb3TransferFees(
+            chainId = t.chainId,
+            refreshNativeFee = { refreshGas(t) },
+            refreshGaslessFee = { refreshGaslessFees(t) },
+        ) {
+            syncSelectedWeb3Fee()
+            val hasFee = gas != null || hasGaslessFeeSelection()
+            setFeeLoading(!hasFee)
+            if (hasFee) {
+                if (dialog.isShowing) dialog.dismiss()
+                pendingWeb3ShortcutPercentage?.let { pendingPercentage ->
+                    pendingWeb3ShortcutPercentage = null
+                    valueClick(pendingPercentage)
+                }
+            }
+            updateWeb3FeeDisplay()
+            applyFeeUi()
+            updateUI()
+        }
+    }
+
+    private suspend fun refreshGas(t: Web3TokenItem): Boolean {
+        val binding = bindingOrNull() ?: return false
+        val toAddress = toAddress ?: return false
+        val fromAddress = fromAddress ?: return false
+        if (t.chainId in Constants.Web3UtxoChainIds) {
+            jobManager.addJobInBackground(RefreshWeb3UtxoJob(t.walletId, t.chainId))
         }
         val transaction =
             try {
-                if (t.chainId == Constants.ChainId.BITCOIN_CHAIN_ID) {
-                    t.buildTransaction(rpc, fromAddress, toAddress, (tokenBalance.toBigDecimalOrNull()?: BigDecimal.ZERO).divide(BigDecimal.valueOf(2L)).setScale(8, RoundingMode.CEILING).toPlainString(), web3ViewModel.outputsByAddress(fromAddress, t.assetId), rate, miniFee)
+                if (t.chainId in Constants.Web3UtxoChainIds) {
+                    t.buildTransaction(rpc, fromAddress, toAddress, (tokenBalance.toBigDecimalOrNull()?: BigDecimal.ZERO).divide(BigDecimal.valueOf(2L)).setScale(8, RoundingMode.CEILING).toPlainString(), web3ViewModel.outputsByAddress(fromAddress, t.chainId), rate, miniFee)
                 } else {
                     t.buildTransaction(rpc, fromAddress, toAddress, tokenBalance)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Timber.w(e)
                 if (dialog.isShowing) {
@@ -1451,19 +2355,36 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                 null
             }
         if (transaction == null) {
-          delay(3000)
-          refreshGas(t)
+            val handledByBtcFallback = t.chainId in Constants.Web3UtxoChainIds &&
+                isAdded &&
+                applyFallbackBtcFeeWithoutRawTransaction(t)
+            if (handledByBtcFallback) {
+                binding.iconImageView.isVisible = false
+                binding.contentTextView.isVisible = true
+                binding.loadingProgressBar.isVisible = false
+                applyFeeUi()
+                return true
+            }
+            return false
         } else if (isAdded) {
             val estimate= web3ViewModel.calcFee(t, transaction, fromAddress)
             gas = estimate.fee
             rate = estimate.rate
             miniFee = estimate.minFee
             if (gas == null) {
-                delay(3000)
+                val handledByBtcFallback = t.chainId in Constants.Web3UtxoChainIds &&
+                    applyFallbackBtcFeeWithoutRawTransaction(t)
+                if (handledByBtcFallback) {
+                    binding.iconImageView.isVisible = false
+                    binding.contentTextView.isVisible = true
+                    binding.loadingProgressBar.isVisible = false
+                    applyFeeUi()
+                    return true
+                }
                 if (dialog.isShowing) {
                     dialog.dismiss()
                 }
-                refreshGas(t)
+                return false
             }
             if (chainToken?.assetId == t.assetId) {
                 val balance = runCatching {
@@ -1493,10 +2414,6 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                 )
             }
             updateUI()
-            binding.insufficientFeeBalance.text =
-                getString(R.string.insufficient_gas, chainToken?.symbol)
-
-            binding.contentTextView.text = "${gas?.numberFormat8()} ${chainToken?.symbol ?: t.getChainSymbolFromName()}"
             if (dialog.isShowing) {
                 dialog.dismiss()
                 v = if (isReverse) {
@@ -1508,10 +2425,210 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                 updateUI()
             }
         }
-        binding.iconImageView.isVisible = false
-        binding.contentTextView.isVisible = true
-        binding.loadingProgressBar.isVisible = false
-        applyFeeUi()
+        return gas != null
+    }
+
+    private fun bindingOrNull(): FragmentInputBinding? {
+        return if (view == null) {
+            null
+        } else {
+            binding
+        }
+    }
+
+    private suspend fun refreshGaslessFees(t: Web3TokenItem): Boolean {
+        val fromAddress = fromAddress ?: return false
+        val toAddress = toAddress ?: return false
+        val response = web3ViewModel.gaslessFee(
+            GaslessFeeRequest(
+                from = fromAddress,
+                to = toAddress,
+                assetId = t.assetId,
+                chainId = t.chainId,
+            ),
+        )
+        if (!response.isSuccess || response.data == null) return false
+
+        val walletTokensByAssetId = web3ViewModel.findWeb3TokenItems(t.walletId)
+            .associateBy(Web3TokenItem::assetId)
+        val feeItems = response.data!!.fees.mapNotNull { estimate ->
+            val asset = walletTokensByAssetId[estimate.assetId]?.toTokenItem() ?: return@mapNotNull null
+            NetworkFee(
+                token = asset,
+                fee = estimate.amount,
+                source = NetworkFee.Source.GASLESS,
+            )
+        }
+        gaslessFees.clear()
+        gaslessFees.addAll(feeItems)
+        return true
+    }
+
+    private suspend fun submitGaslessTransfer(pin: String) {
+        val token = requireNotNull(web3Token)
+        val fromAddress = requireNotNull(fromAddress)
+        val toAddress = requireNotNull(toAddress)
+        val fee = requireNotNull(currentGaslessFee) { "gasless fee asset is required" }
+        val amount = currentInputAmount()
+        val response = web3ViewModel.gaslessPrepare(
+            GaslessTxRequest(
+                from = fromAddress,
+                to = toAddress,
+                assetId = token.assetId,
+                amount = amount,
+                feeAssetId = fee.token.assetId,
+                feeAmount = fee.fee.stripAmountZero(),
+                chainId = token.chainId,
+            ),
+        )
+        if (!response.isSuccess || response.data == null) {
+            throw IllegalStateException(response.errorDescription)
+        }
+        val payload = response.data!!
+        val privateKey = web3ViewModel.getWeb3Priv(requireContext(), pin, token.chainId)
+        when (token.chainId) {
+            Constants.ChainId.SOLANA_CHAIN_ID -> submitSolanaGaslessTransfer(
+                token = token,
+                amount = amount,
+                fromAddress = fromAddress,
+                toAddress = toAddress,
+                payload = payload.payload,
+                feeAssetId = fee.token.assetId,
+                feeAmount = normalizeGaslessPendingFeeAmount(fee.fee),
+                privateKey = privateKey,
+            )
+            in Constants.Web3EvmChainIds -> submitEvmGaslessTransfer(
+                token = token,
+                fromAddress = fromAddress,
+                toAddress = toAddress,
+                amount = amount,
+                chainId = payload.chainId,
+                payload = payload.payload,
+                feeAssetId = fee.token.assetId,
+                feeAmount = normalizeGaslessPendingFeeAmount(fee.fee),
+                privateKey = privateKey,
+            )
+            else -> throw IllegalArgumentException("Gasless is not supported for ${token.chainId}")
+        }
+        requireContext().defaultSharedPreferences.putLong(Constants.BIOMETRIC_PIN_CHECK, System.currentTimeMillis())
+        requireContext().updatePinCheck()
+    }
+
+    private suspend fun submitSolanaGaslessTransfer(
+        token: Web3TokenItem,
+        amount: String,
+        fromAddress: String,
+        toAddress: String,
+        payload: JsonElement,
+        feeAssetId: String,
+        feeAmount: String,
+        privateKey: ByteArray,
+    ) {
+        val rawPayload = payload.takeIf { it.isJsonPrimitive }?.asString
+            ?: throw IllegalStateException("Gasless payload is not a Solana base64 transaction")
+        val tx = VersionedTransactionCompat.from(rawPayload)
+        val signedTx = Web3Signer.signSolanaTransaction(privateKey, tx) {
+            rpc.getLatestBlockhash() ?: throw IllegalArgumentException("failed to get blockhash")
+        }
+        if (!signedTx.allSignerSigned()) {
+            throw IllegalStateException("Gasless Solana transaction is not fully signed")
+        }
+        val rawTx = signedTx.serialize().base64Encode()
+        val txHash = signedTx.signatures.firstOrNull { signature ->
+            signature != Base58.encode(ByteArray(SIGNATURE_LENGTH))
+        } ?: throw IllegalStateException("Gasless Solana transaction signature is missing")
+        val now = nowInUtc()
+        web3ViewModel.insertGaslessSignedPendingTransaction(
+            hash = txHash,
+            chainId = Constants.ChainId.Solana,
+            account = fromAddress,
+            assetId = token.assetId,
+            amount = amount,
+            feeAssetId = feeAssetId,
+            feeAmount = feeAmount,
+            to = toAddress,
+            raw = rawTx,
+            createdAt = now,
+            updatedAt = now,
+        )
+        val response = web3ViewModel.postRawTx(
+            rawTx = rawTx,
+            web3ChainId = Constants.ChainId.Solana,
+            account = fromAddress,
+            to = toAddress,
+            assetId = token.assetId,
+            feeType = WEB3_FEE_TYPE_FREE.takeIf { isFeeWaived },
+        )
+        if (!response.isSuccess) {
+            throw IllegalStateException(response.errorDescription)
+        }
+    }
+
+    private suspend fun submitEvmGaslessTransfer(
+        token: Web3TokenItem,
+        fromAddress: String,
+        toAddress: String,
+        amount: String,
+        chainId: String,
+        payload: JsonElement,
+        feeAssetId: String,
+        feeAmount: String,
+        privateKey: ByteArray,
+    ) {
+        if (!payload.isJsonObject) {
+            throw IllegalStateException("Gasless payload is not an EVM object payload")
+        }
+        val ethPayload = GsonHelper.customGson.fromJson(payload, EthGaslessTxPayload::class.java)
+            ?: throw IllegalStateException("Failed to parse gasless EVM payload")
+        val (userOpSignature, eip7702AuthSignature) = Web3Signer.signEvmGaslessTransfer(
+            priv = privateKey,
+            payload = ethPayload,
+            fromAddress = fromAddress,
+            token = token,
+            amount = amount,
+            recipient = toAddress,
+            feeToken = if (feeAssetId == token.assetId) token else web3ViewModel.web3TokenItemById(token.walletId, feeAssetId),
+            feeAmount = feeAmount,
+        )
+        val response = web3ViewModel.submitGaslessTx(
+            SubmitGaslessTxRequest(
+                chainId = chainId,
+                payload = payload,
+                userOpSignature = userOpSignature,
+                eip7702AuthSignature = eip7702AuthSignature,
+            ),
+        )
+        if (!response.isSuccess) {
+            throw IllegalStateException(response.errorDescription)
+        }
+        val sponsorTxId = response.data?.sponsorTxId ?: throw IllegalStateException("Missing sponsor tx id")
+        val now = nowInUtc()
+        web3ViewModel.insertGaslessPendingTransaction(
+            sponsorTxId = sponsorTxId,
+            chainId = chainId,
+            account = fromAddress,
+            assetId = token.assetId,
+            amount = amount,
+            feeAssetId = feeAssetId,
+            feeAmount = feeAmount,
+            to = toAddress,
+            nonce = ethPayload.userOperation.nonce,
+            createdAt = now,
+            updatedAt = now,
+        )
+    }
+
+    private suspend fun applyFallbackBtcFeeWithoutRawTransaction(t: Web3TokenItem): Boolean {
+        val estimate = web3ViewModel.estimateUtxoFeeRate(t.chainId, currentRate = rate?.toPlainString()) ?: return false
+        rate = estimate.feeRate?.toBigDecimalOrNull() ?: rate
+        miniFee = estimate.minFee ?: miniFee
+        val fallbackFee: BigDecimal = estimate.minFee?.toBigDecimalOrNull()?.movePointLeft(1) ?: return false
+        gas = fallbackFee
+        binding.insufficientFeeBalance.text = getString(R.string.insufficient_gas, chainToken?.symbol)
+        binding.contentTextView.text = "${fallbackFee.numberFormat8()} ${chainToken?.symbol ?: t.getChainSymbolFromName()}"
+        updateAvailableBalanceForBtcFee()
+        updateUI()
+        return true
     }
 
     private val dialog by lazy {

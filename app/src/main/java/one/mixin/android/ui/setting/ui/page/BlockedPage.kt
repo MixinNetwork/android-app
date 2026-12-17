@@ -1,5 +1,6 @@
 package one.mixin.android.ui.setting.ui.page
 
+import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.Scaffold
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
@@ -31,7 +33,6 @@ import one.mixin.android.R
 import one.mixin.android.compose.MixinBackButton
 import one.mixin.android.compose.MixinTopAppBar
 import one.mixin.android.compose.UserAvatarImage
-import one.mixin.android.compose.rememberComposeScope
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.findFragmentActivityOrNull
 import one.mixin.android.ui.common.showUserBottom
@@ -59,7 +60,8 @@ fun BlockedPage() {
                 .fillMaxSize(),
         ) {
             val viewModel = hiltViewModel<SettingBlockedViewModel>()
-            val users by viewModel.blockingUsers(rememberComposeScope()).observeAsState()
+            LaunchedEffect(viewModel) { viewModel.refreshBlockingUsers() }
+            val users by viewModel.blockingUsers().observeAsState()
             if (users.isNullOrEmpty()) {
                 EmptyBlockedView()
             } else {
@@ -71,11 +73,12 @@ fun BlockedPage() {
 
 @Composable
 private fun BlockedList(users: List<User>) {
+    val context = LocalContext.current
     LazyColumn {
-        items(users) {
-            BlockedUserItem(user = it)
+        items(users, key = { it.userId }, contentType = { "blocked_user" }) {
+            BlockedUserItem(user = it, context = context)
         }
-        item {
+        item(key = "block_tip", contentType = "footer") {
             Text(
                 modifier = Modifier.padding(16.dp),
                 text = stringResource(id = R.string.block_tip),
@@ -114,8 +117,7 @@ private fun EmptyBlockedView() {
 }
 
 @Composable
-private fun BlockedUserItem(user: User) {
-    val context = LocalContext.current
+private fun BlockedUserItem(user: User, context: Context) {
     Row(
         modifier =
             Modifier

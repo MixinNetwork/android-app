@@ -1,3 +1,5 @@
+@file:Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+
 package one.mixin.android.ui.web
 
 import android.Manifest
@@ -9,8 +11,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.Intent.ACTION_VIEW
-import android.content.Intent.CATEGORY_BROWSABLE
-import android.content.Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -66,7 +66,8 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
-import coil3.annotation.ExperimentalCoilApi
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -90,6 +91,7 @@ import one.mixin.android.api.response.AuthorizationResponse
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.databinding.FragmentWebBinding
 import one.mixin.android.databinding.ViewWebBottomMenuBinding
+import one.mixin.android.db.property.PropertyHelper.findValueByKey
 import one.mixin.android.event.SearchEvent
 import one.mixin.android.extension.REQUEST_CAMERA
 import one.mixin.android.extension.alert
@@ -111,6 +113,7 @@ import one.mixin.android.extension.isExternalTransferUrl
 import one.mixin.android.extension.isLightningUrl
 import one.mixin.android.extension.isMixinUrl
 import one.mixin.android.extension.isNightMode
+import one.mixin.android.extension.isSupportBotPage
 import one.mixin.android.extension.isUUID
 import one.mixin.android.extension.isWebUrl
 import one.mixin.android.extension.loadImage
@@ -118,10 +121,12 @@ import one.mixin.android.extension.matchResourcePattern
 import one.mixin.android.extension.openAsUrl
 import one.mixin.android.extension.openAsUrlOrQrScan
 import one.mixin.android.extension.openCamera
+import one.mixin.android.extension.openInBrowser
 import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.putString
 import one.mixin.android.extension.showPipPermissionNotification
+import one.mixin.android.extension.toOpenInBrowserUrlOrNull
 import one.mixin.android.extension.toUri
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
@@ -133,8 +138,11 @@ import one.mixin.android.tip.privateKeyToAddress
 import one.mixin.android.tip.wc.WalletConnect
 import one.mixin.android.tip.wc.WalletConnectTIP
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
+import one.mixin.android.tip.wc.internal.evmChainList
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.BottomSheetViewModel
+import one.mixin.android.ui.common.VerifyBottomSheetDialogFragment
+import one.mixin.android.ui.common.biometric.BiometricBottomSheetDialogFragment
 import one.mixin.android.ui.common.info.createMenuLayout
 import one.mixin.android.ui.common.info.menu
 import one.mixin.android.ui.common.info.menuList
@@ -150,6 +158,7 @@ import one.mixin.android.ui.home.web3.showGasCheckAndBrowserBottomSheetDialogFra
 import one.mixin.android.ui.player.MusicActivity
 import one.mixin.android.ui.player.MusicService
 import one.mixin.android.ui.player.MusicService.Companion.MUSIC_PLAYLIST
+import one.mixin.android.ui.player.collapse as collapsePlayer
 import one.mixin.android.ui.qr.QRCodeProcessor
 import one.mixin.android.ui.setting.SettingActivity
 import one.mixin.android.ui.setting.SettingActivity.Companion.ARGS_SUCCESS
@@ -162,6 +171,7 @@ import one.mixin.android.util.getCountry
 import one.mixin.android.util.getLanguage
 import one.mixin.android.util.isFollowSystem
 import one.mixin.android.util.reportException
+import one.mixin.android.util.image.withDiskCacheFile
 import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.vo.App
 import one.mixin.android.vo.AppCap
@@ -178,6 +188,7 @@ import one.mixin.android.web3.js.JsSignMessage
 import one.mixin.android.web3.js.SolanaTxSource
 import one.mixin.android.web3.js.SwitchChain
 import one.mixin.android.web3.js.Web3Signer
+import one.mixin.android.web3.js.WalletErrorCode
 import one.mixin.android.widget.BottomSheet
 import one.mixin.android.widget.FailLoadView
 import one.mixin.android.widget.MixinWebView
@@ -207,6 +218,7 @@ class WebFragment : BaseFragment() {
         const val ARGS_SHAREABLE = "args_shareable"
         const val ARGS_SAVE_NAME = "args_save_name"
         const val ARGS_INJECTABLE = "args_injectable"
+        const val ARGS_FIXED_TITLE = "args_fixed_title"
         const val themeColorScript =
             """
             (function() {
@@ -229,21 +241,25 @@ class WebFragment : BaseFragment() {
 
     private val bottomViewModel by viewModels<BottomSheetViewModel>()
     private val url: String by lazy {
-        requireArguments().getString(URL)!!
+        arguments?.getString(URL).orEmpty()
     }
     private val conversationId: String? by lazy {
-        requireArguments().getString(CONVERSATION_ID)
+        arguments?.getString(CONVERSATION_ID)
     }
     private var app: App? = null
+    private var supportPage = false
     private val appCard: AppCardData? by lazy {
-        requireArguments().getParcelableCompat(ARGS_APP_CARD, AppCardData::class.java)
+        arguments?.getParcelableCompat(ARGS_APP_CARD, AppCardData::class.java)
     }
     private val shareable: Boolean by lazy {
-        requireArguments().getBoolean(ARGS_SHAREABLE, true)
+        arguments?.getBoolean(ARGS_SHAREABLE, true) ?: true
     }
 
     private val injectable: Boolean by lazy {
-        requireArguments().getBoolean(ARGS_INJECTABLE, true)
+        arguments?.getBoolean(ARGS_INJECTABLE, true) ?: true
+    }
+    private val fixedTitle: String? by lazy {
+        arguments?.getString(ARGS_FIXED_TITLE)
     }
 
     private var currentUrl: String? = null
@@ -253,9 +269,16 @@ class WebFragment : BaseFragment() {
     private var webAppInterface: WebAppInterface? = null
     private var index: Int = -1
 
-    fun resetIndex(index: Int) {
-        if (this.index == index) {
-            this.index = -1
+    fun resetIndex(removedIndex: Int) {
+        when {
+            this.index == removedIndex -> {
+                this.index = -1
+                arguments?.putInt(ARGS_INDEX, this.index)
+            }
+            this.index > removedIndex -> {
+                this.index -= 1
+                arguments?.putInt(ARGS_INDEX, this.index)
+            }
         }
     }
 
@@ -303,7 +326,7 @@ class WebFragment : BaseFragment() {
     }
 
     override fun onBackPressed(): Boolean {
-        if (webView.canGoBack()) {
+        if (::webView.isInitialized && webView.canGoBack()) {
             webView.goBack()
             return true
         }
@@ -364,7 +387,7 @@ class WebFragment : BaseFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        index = requireArguments().getInt(ARGS_INDEX, -1)
+        index = arguments?.getInt(ARGS_INDEX, -1) ?: -1
     }
 
     private var _binding: FragmentWebBinding? = null
@@ -386,6 +409,20 @@ class WebFragment : BaseFragment() {
         view: View,
         savedInstanceState: Bundle?,
     ) {
+        if (url.isBlank()) {
+            val webActivity = activity as? WebActivity
+            if (webActivity != null) {
+                webActivity.handleInvalidWebFragment(this)
+            } else {
+                parentFragmentManager.beginTransaction()
+                    .remove(this)
+                    .commitAllowingStateLoss()
+                if (parentFragmentManager.fragments.none { it != this }) {
+                    activity?.finish()
+                }
+            }
+            return
+        }
         if (activity is LandingActivity) {
             applySafeTopPadding(view)
         }
@@ -430,7 +467,11 @@ class WebFragment : BaseFragment() {
             ),
         )
 
-        app = requireArguments().getParcelableCompat(ARGS_APP, App::class.java)
+        app = arguments?.getParcelableCompat(ARGS_APP, App::class.java)
+        supportPage = isSupportBotPage(app?.appId, url)
+        if (supportPage) {
+            showSupportHeader()
+        }
 
         initView()
 
@@ -481,6 +522,7 @@ class WebFragment : BaseFragment() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var originalSystemUiVisibility = 0
+    private var originalOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun initView() {
@@ -546,7 +588,10 @@ class WebFragment : BaseFragment() {
             WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.settings.userAgentString =
-            webView.settings.userAgentString + " Mixin/" + BuildConfig.VERSION_NAME
+            webView.settings.userAgentString + " Mixin/" + BuildConfig.VERSION_NAME + " GOOGLE_PAY_SUPPORTED"
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.PAYMENT_REQUEST)) {
+            WebSettingsCompat.setPaymentRequestEnabled(webView.settings, true)
+        }
 
         webView.webViewClient =
             WebViewClientImpl(
@@ -578,8 +623,17 @@ class WebFragment : BaseFragment() {
                         errorCode == ERROR_TIMEOUT
                     ) {
                         _binding?.apply {
+                            val descriptionRes =
+                                if (isBot()) {
+                                    R.string.web_bot_cannot_reached_desc
+                                } else {
+                                    R.string.web_cannot_reached_desc
+                                }
                             failLoadView.webFailDescription.text =
-                                getString(R.string.web_cannot_reached_desc, failingUrl)
+                                getString(
+                                    descriptionRes,
+                                    webLoadErrorTarget(app, failingUrl),
+                                )
                             failLoadView.isVisible = true
                         }
                     }
@@ -607,6 +661,7 @@ class WebFragment : BaseFragment() {
                     customView = view
                     customViewCallback = callback
                     originalSystemUiVisibility = requireActivity().window.decorView.systemUiVisibility
+                    originalOrientation = requireActivity().requestedOrientation
 
                     binding.customViewContainer.addView(view)
                     binding.customViewContainer.isVisible = true
@@ -623,7 +678,6 @@ class WebFragment : BaseFragment() {
                     requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                 }
 
-                @SuppressLint("SourceLockedOrientationActivity")
                 override fun onHideCustomView() {
                     if (customView == null) {
                         return
@@ -631,14 +685,14 @@ class WebFragment : BaseFragment() {
                     _binding?.apply {
                         customViewContainer.isVisible = false
                         webLl.isVisible = true
-                        webControl.isVisible = true
+                        webControl.isVisible = !webClose.isVisible && !supportPage
                         customViewContainer.removeView(customView)
                     }
 
                     customView = null
 
                     requireActivity().window.decorView.systemUiVisibility = originalSystemUiVisibility
-                    requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    requireActivity().requestedOrientation = originalOrientation
 
                     customViewCallback?.onCustomViewHidden()
                     customViewCallback = null
@@ -650,10 +704,10 @@ class WebFragment : BaseFragment() {
                 ) {
                     super.onReceivedTitle(view, title)
                     if (!isBot()) {
-                        _binding?.titleTv?.text = title
+                        _binding?.titleTv?.text = fixedTitle ?: title
                         if (once) {
                             once = false
-                            val saveName = requireArguments().getBoolean(ARGS_SAVE_NAME, false)
+                            val saveName = arguments?.getBoolean(ARGS_SAVE_NAME, false) ?: false
                             if (saveName) {
                                 saveName(title, url)
                             }
@@ -667,7 +721,7 @@ class WebFragment : BaseFragment() {
                     val sp = requireContext().defaultSharedPreferences
                     val str = sp.getString(PREF_RECENT_SEARCH, null)
                     val searches = if (str.isNullOrBlank()) mutableListOf()
-                    else GsonHelper.customGson.fromJson(str, Array<RecentSearch>::class.java).toMutableList()
+                    else GsonHelper.customGson.fromJson(str, Array<RecentSearch>::class.java)?.toMutableList() ?: mutableListOf()
                     val recent = RecentSearch(RecentSearchType.LINK, title = name, subTitle = url)
                     searches.remove(recent)
                     searches.add(0, recent)
@@ -680,7 +734,7 @@ class WebFragment : BaseFragment() {
                     icon: Bitmap?,
                 ) {
                     super.onReceivedIcon(view, icon)
-                    if (!isBot()) {
+                    if (!isBot() && fixedTitle == null) {
                         icon?.let {
                             _binding?.apply {
                                 iconIv.isVisible = true
@@ -897,6 +951,16 @@ class WebFragment : BaseFragment() {
         }
     }
 
+    private fun showSupportHeader() {
+        binding.containerView.setBackgroundResource(R.drawable.bg_upper_round)
+        binding.titleVa.background = null
+        binding.titleVa.displayedChild = 2
+        binding.webControl.isVisible = false
+        binding.webClose.isVisible = false
+        binding.supportTitle.setSubTitle(getString(R.string.mixin_support), getString(R.string.real_people_real_support))
+        binding.supportTitle.rightIv.setOnClickListener { requireActivity().finish() }
+    }
+
     private fun loadWebView() {
         _binding?.let { binding ->
             binding.pb.isVisible = false
@@ -907,14 +971,19 @@ class WebFragment : BaseFragment() {
                 }
             }
             app?.name?.let { binding.titleTv.text = it }
-            app?.iconUrl?.let {
+            fixedTitle?.let {
+                binding.titleTv.text = it
+                binding.iconIv.isVisible = false
+                binding.webControl.hideMore()
+            }
+            if (fixedTitle == null) app?.iconUrl?.let {
                 binding.iconIv.isVisible = true
                 binding.iconIv.loadImage(it)
                 binding.titleTv.updateLayoutParams<ViewGroup.MarginLayoutParams> {
                     marginStart = requireContext().dpToPx(10f)
                 }
             }
-            binding.titleVa.isGone = immersive
+            binding.titleVa.isGone = immersive && !supportPage
 
             webAppInterface =
                 WebAppInterface(
@@ -939,7 +1008,13 @@ class WebFragment : BaseFragment() {
                     },
                     signBotSignature = { appId, reloadPublicKey, metho, path, body, callbackFunction ->
                         botSign(appId, reloadPublicKey, metho, path, body, callbackFunction)
-                    }
+                    },
+                    openInBrowserAction = { url ->
+                        openInBrowser(url)
+                    },
+                    verifyPinAction = { callback ->
+                        verifyPin(callback)
+                    },
                 )
             webAppInterface?.let { webView.addJavascriptInterface(it, "MixinContext") }
             webView.addJavascriptInterface(
@@ -949,9 +1024,9 @@ class WebFragment : BaseFragment() {
                             webView.evaluateJavascript(e, Timber::d)
                         }
                     },
-                    onWalletActionError = { id ->
+                    onWalletActionError = { id, code, message ->
                         lifecycleScope.launch {
-                            webView.evaluateJavascript("window.${Web3Signer.currentNetwork}.sendResponse($id, null)") {}
+                            webView.evaluateJavascript(walletErrorScript(id, code, message)) {}
                         }
                     },
                     onBrowserSign = { message ->
@@ -965,7 +1040,13 @@ class WebFragment : BaseFragment() {
                                 currentTitle = currentTitle,
                                 onReject = {
                                     lifecycleScope.launch {
-                                        webView.evaluateJavascript("window.${Web3Signer.currentNetwork}.sendResponse(${message.callbackId}, null)") {}
+                                        webView.evaluateJavascript(
+                                            walletErrorScript(
+                                                message.callbackId,
+                                                WalletErrorCode.USER_REJECTED_REQUEST,
+                                                "User rejected the request",
+                                            ),
+                                        ) {}
                                     }
                                 },
                                 onDone = { callback ->
@@ -1009,7 +1090,37 @@ class WebFragment : BaseFragment() {
                 return
             }
             webView.loadUrl(url, extraHeaders)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+                WebSettingsCompat.setWebAuthenticationSupport(
+                    webView.settings,
+                    WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP,
+                )
+                Log.e(
+                    "WebFragment",
+                    "getWebAuthenticationSupport result: " + WebSettingsCompat.getWebAuthenticationSupport(
+                        webView.settings
+                    ),
+                )
+            } else {
+                Log.e("WebFragment", "WebView does not support passkeys.")
+            }
         }
+    }
+
+    private fun openInBrowser(url: String): Boolean {
+        if (viewDestroyed()) return false
+        val browserUrl = url.toOpenInBrowserUrlOrNull() ?: return false
+        val context = context ?: return false
+        lifecycleScope.launch {
+            if (viewDestroyed()) return@launch
+            context.openInBrowser(
+                browserUrl,
+                Bundle().apply {
+                    putString("Mixin", BuildConfig.VERSION_NAME)
+                },
+            )
+        }
+        return true
     }
 
     private fun closeSelf() {
@@ -1025,7 +1136,7 @@ class WebFragment : BaseFragment() {
 
             MusicService.playUrls(requireContext(), playlist)
             if (checkFloatingPermission()) {
-                one.mixin.android.ui.player.collapse(MUSIC_PLAYLIST)
+                collapsePlayer(MUSIC_PLAYLIST)
             } else {
                 requireActivity().showPipPermissionNotification(
                     MusicActivity::class.java,
@@ -1049,6 +1160,7 @@ class WebFragment : BaseFragment() {
         chainId: String,
         callbackFunction: String,
     ) {
+        if (!isValidJavaScriptCallback(callbackFunction)) return
         if (viewDestroyed()) return
         if (!WalletConnect.isEnabled()) return
         val isValid = chainId.isUUID()
@@ -1079,7 +1191,7 @@ class WebFragment : BaseFragment() {
                             ""
                         }
                     lifecycleScope.launch {
-                        webView.evaluateJavascript("$callbackFunction('$address')") {}
+                        webView.evaluateJavascript("$callbackFunction(${JSONObject.quote(address)})") {}
                     }
                 },
             )
@@ -1090,6 +1202,7 @@ class WebFragment : BaseFragment() {
         ids: Array<String>,
         callbackFunction: String,
     ) {
+        if (!isValidJavaScriptCallback(callbackFunction)) return
         if (viewDestroyed()) return
 
         lifecycleScope.launch {
@@ -1101,7 +1214,6 @@ class WebFragment : BaseFragment() {
             val sameHost =
                 try {
                     Uri.parse(webView.url).host == Uri.parse(app?.homeUri ?: "").host
-                    true
                 } catch (e: Exception) {
                     false
                 }
@@ -1114,9 +1226,11 @@ class WebFragment : BaseFragment() {
                 webView.evaluateJavascript("$callbackFunction('[]')") {}
                 return@launch
             }
-            val auth = bottomViewModel.getAuthorizationByAppId(app!!.appId)
+            val appId = app!!.appId
+            val isVerified = isVerifiedBot(appId)
+            val auth = if (isVerified) null else bottomViewModel.getAuthorizationByAppId(appId)
             val result =
-                if (auth?.scopes?.contains("ASSETS:READ") == true) {
+                if (isVerified || auth?.scopes?.contains("ASSETS:READ") == true) {
                     val tokens =
                         if (ids.isEmpty()) {
                             bottomViewModel.tokenEntry()
@@ -1127,16 +1241,25 @@ class WebFragment : BaseFragment() {
                 } else {
                     "[]"
                 }
-            webView.evaluateJavascript("$callbackFunction('$result')") {}
+            webView.evaluateJavascript("$callbackFunction(${JSONObject.quote(result)})") {}
         }
     }
 
     private fun botSign(appId: String, reloadPublicKey: Boolean, method: String, path: String, body: String, callbackFunction: String) {
+        if (!isValidJavaScriptCallback(callbackFunction)) return
         if (viewDestroyed()) return
 
+        if (appId != app?.appId) {
+            webView.evaluateJavascript("$callbackFunction('[]')") {}
+            return
+        }
         lifecycleScope.launch {
             val app = bottomViewModel.findAndSync(appId)
             if (app == null) {
+                webView.evaluateJavascript("$callbackFunction('[]')") {}
+                return@launch
+            }
+            if (!isVerifiedBot(appId)) {
                 webView.evaluateJavascript("$callbackFunction('[]')") {}
                 return@launch
             }
@@ -1151,8 +1274,35 @@ class WebFragment : BaseFragment() {
                 return@launch
             }
             val (ts, signature) = getBotSignature(publicKey, method, path, body)
-            webView.evaluateJavascript("$callbackFunction('$ts', '$signature')") {}
+            webView.evaluateJavascript("$callbackFunction(${JSONObject.quote(ts.toString())}, ${JSONObject.quote(signature)})") {}
         }
+    }
+
+    private fun verifyPin(callbackFunction: String) {
+        if (!isValidJavaScriptCallback(callbackFunction)) return
+        if (viewDestroyed()) return
+
+        lifecycleScope.launch {
+            if (viewDestroyed()) return@launch
+            val currentAppId = app?.appId
+            if (currentAppId.isNullOrBlank() || !isVerifiedBot(currentAppId)) {
+                webView.evaluateJavascript("$callbackFunction(false)") {}
+                return@launch
+            }
+
+            VerifyBottomSheetDialogFragment.newInstance().apply {
+                setOnResult { success ->
+                    lifecycleScope.launch {
+                        webView.evaluateJavascript("$callbackFunction($success)") {}
+                    }
+                }
+            }.showNow(parentFragmentManager, VerifyBottomSheetDialogFragment.TAG)
+        }
+    }
+
+    private suspend fun isVerifiedBot(appId: String): Boolean {
+        return bottomViewModel.findUserByAppId(appId)?.isVerified == true ||
+            findValueByKey(Constants.Debug.botSignDebugAppKey(appId), false)
     }
 
     private fun tipSign(
@@ -1160,6 +1310,7 @@ class WebFragment : BaseFragment() {
         message: String,
         callbackFunction: String,
     ) {
+        if (!isValidJavaScriptCallback(callbackFunction)) return
         if (viewDestroyed()) return
         if (!WalletConnect.isEnabled()) return
 
@@ -1178,11 +1329,10 @@ class WebFragment : BaseFragment() {
                 },
                 callback = {
                     if (isAdded) {
-                        val spendKey = it
-                        val priv = requireNotNull(CryptoWalletHelper.getWeb3PrivateKey(requireContext(), spendKey, chainId))
+                        val priv = requireNotNull(CryptoWalletHelper.getWeb3PrivateKey(requireContext(), it, chainId))
                         val sig = TipSignSpec.Ecdsa.Secp256k1.sign(priv, message.toByteArray())
                         lifecycleScope.launch {
-                            webView.evaluateJavascript("$callbackFunction('$sig')") {}
+                            webView.evaluateJavascript("$callbackFunction(${JSONObject.quote(sig)})") {}
                         }
                     }
                 },
@@ -1227,6 +1377,7 @@ class WebFragment : BaseFragment() {
 
     private fun generateWebClip(): WebClip? {
         val currentUrl = webView.url ?: url
+        if (currentUrl.isBlank()) return null
         val v = webView
         if (v.height <= 0) return null
         val screenshot = createBitmap(v.width, v.height, Bitmap.Config.RGB_565)
@@ -1258,36 +1409,37 @@ class WebFragment : BaseFragment() {
 
     var titleColor: Int = Color.WHITE
 
-    @SuppressLint("SourceLockedOrientationActivity")
     override fun onDestroyView() {
-        webView.stopLoading()
-        when {
-            hold -> {
-                generateWebClip()?.let { webClip ->
-                    holdClip(webClip)
+        if (::webView.isInitialized) {
+            webView.stopLoading()
+            when {
+                hold -> {
+                    generateWebClip()?.let { webClip ->
+                        holdClip(webClip)
+                    }
+                }
+
+                index < 0 -> {
+                    webView.destroy()
+                    webView.webViewClient = object : WebViewClient() {}
+                    webView.webChromeClient = null
+                }
+
+                else -> {
+                    generateWebClip()?.let { webClip ->
+                        updateClip(index, webClip)
+                    }
                 }
             }
-
-            index < 0 -> {
-                webView.destroy()
-                webView.webViewClient = object : WebViewClient() {}
-                webView.webChromeClient = null
-            }
-
-            else -> {
-                generateWebClip()?.let { webClip ->
-                    updateClip(index, webClip)
-                }
-            }
+            unregisterForContextMenu(webView)
+            binding.webLl.removeView(webView)
         }
         progressDialog?.dismiss()
         permissionAlert?.dismiss()
-        unregisterForContextMenu(webView)
-        binding.webLl.removeView(webView)
         processor.close()
-        if (requireActivity().requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+        if (customView != null) {
             requireActivity().window.decorView.systemUiVisibility = originalSystemUiVisibility
-            requireActivity().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            requireActivity().requestedOrientation = originalOrientation
         }
         super.onDestroyView()
         _binding = null
@@ -1304,14 +1456,19 @@ class WebFragment : BaseFragment() {
             )
         val viewBinding = ViewWebBottomMenuBinding.bind(view)
         if (isBot()) {
-            app?.let {
-                viewBinding.avatar.loadImage(it.iconUrl)
-                viewBinding.nameTv.text = it.name
-                viewBinding.descTv.text = it.appNumber
+            app?.let { app ->
+                viewBinding.avatar.loadImage(app.iconUrl)
+                viewBinding.nameTv.setTextOnly(app.name)
+                viewBinding.descTv.text = app.appNumber
+                lifecycleScope.launch {
+                    bottomViewModel.findUserByAppId(app.appId)?.let { user ->
+                        viewBinding.nameTv.setVerifiedName(app.name, user.isVerified == true)
+                    }
+                }
             }
             viewBinding.avatar.isVisible = true
         } else {
-            viewBinding.nameTv.text = binding.titleTv.text
+            viewBinding.nameTv.setTextOnly(binding.titleTv.text.toString())
             viewBinding.descTv.text = webView.url
             viewBinding.avatar.isVisible = false
         }
@@ -1616,23 +1773,6 @@ class WebFragment : BaseFragment() {
         )
     }
 
-    override fun onPause() {
-        if (!requireActivity().isInMultiWindowMode) {
-            webView.onPause()
-            webView.pauseTimers()
-        }
-        super.onPause()
-    }
-
-    override fun onResume() {
-        if (!requireActivity().isInMultiWindowMode) {
-            webView.onResume()
-            webView.resumeTimers()
-        }
-        super.onResume()
-    }
-
-    @OptIn(ExperimentalCoilApi::class)
     private fun saveImageFromUrl(url: String?) {
         if (viewDestroyed()) return
 
@@ -1655,8 +1795,9 @@ class WebFragment : BaseFragment() {
                         val request = ImageRequest.Builder(requireContext()).data(url).build()
                         val result = loader.execute(request)
                         if (result !is SuccessResult) return@launch
-                        val f = loader.diskCache?.openSnapshot(url)?.data?.toFile() ?: return@launch
-                        f.copy(outFile)
+                        loader.withDiskCacheFile(result) { cachedFile ->
+                            cachedFile.copy(outFile)
+                        } ?: return@launch
                     }
                     MediaScannerConnection.scanFile(
                         requireContext(),
@@ -1716,7 +1857,7 @@ class WebFragment : BaseFragment() {
         dark: Boolean,
         color: Int,
     ) {
-        if (viewDestroyed()) return
+        if (viewDestroyed() || supportPage) return
 
         requireActivity().window?.let {
             it.decorView.findViewById<ViewGroup>(R.id.container).setBackgroundColor(color)
@@ -1724,6 +1865,7 @@ class WebFragment : BaseFragment() {
         }
         titleColor = color
         binding.titleTv.setTextColor(if (dark) Color.WHITE else Color.BLACK)
+        binding.supportTitleTv.setTextColor(if (dark) Color.WHITE else Color.BLACK)
         binding.titleVa.setBackgroundColor(color)
         binding.webControl.mode = dark
     }
@@ -1748,6 +1890,10 @@ class WebFragment : BaseFragment() {
             JsInjectorClient()
         }
 
+        private fun closeWebContainer() {
+            fragment.activity?.finish()
+        }
+
         override fun onPageStarted(
             view: WebView?,
             url: String?,
@@ -1757,7 +1903,10 @@ class WebFragment : BaseFragment() {
             view ?: return
             view.clearCache(true)
             Timber.e("onPageStarted ${Web3Signer.currentChain.name}")
-            if (!redirect && inject) {
+            // Inject on every page start, including pages reached through
+            // shouldOverrideUrlLoading (which sets `redirect`), e.g. a link
+            // tapped in the page; each navigation starts a fresh JS context.
+            if (inject) {
                 view.evaluateJavascript(jsInjectorClient.loadProviderJs(view.context), null)
                 view.evaluateJavascript(jsInjectorClient.initJs(view.context), null)
             }
@@ -1863,20 +2012,15 @@ class WebFragment : BaseFragment() {
             } else {
                 try {
                     val context = view.context
-                    // https://developer.android.com/training/package-visibility/use-cases#let-non-browser-apps-handle-urls
-                    val intent =
-                        Intent.parseUri(url, Intent.URI_INTENT_SCHEME).apply {
-                            action = ACTION_VIEW
-                            addCategory(CATEGORY_BROWSABLE)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                flags = FLAG_ACTIVITY_REQUIRE_NON_BROWSER
-                            }
-                        }
-                    if (context !is Activity) {
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
+                    val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
                     try {
+                        if (!intent.prepareForExternalWebLaunch(context)) {
+                            throw ActivityNotFoundException()
+                        }
                         context.startActivity(intent)
+                        if (request.isForMainFrame) {
+                            closeWebContainer()
+                        }
                     } catch (e: ActivityNotFoundException) {
                         val fallbackUrl = intent.extras?.getString("browser_fallback_url")
                         if (fallbackUrl != null && isFallbackUrlValid(fallbackUrl)) {
@@ -1916,31 +2060,52 @@ class WebFragment : BaseFragment() {
         }
     }
 
+    private fun walletErrorScript(
+        id: Long,
+        code: Int,
+        message: String,
+    ): String =
+        "mixinwallet.${Web3Signer.currentNetwork}.sendError($id, {code: $code, message: ${JSONObject.quote(message)}});"
+
     class Web3Interface(
         val onWalletActionSuccessful: (String) -> Unit,
-        val onWalletActionError: (Long) -> Unit,
+        val onWalletActionError: (Long, Int, String) -> Unit,
         val onBrowserSign: (JsSignMessage) -> Unit,
         val onEmptyAddress: (String) -> Unit,
     ) {
         @JavascriptInterface
         fun postMessage(json: String) {
-            Timber.e("postMessage $json")
+            if (BuildConfig.DEBUG) Timber.d("postMessage $json")
             val obj = JSONObject(json)
             val id = obj.getLong("id")
-            val method = DAppMethod.fromValue(obj.getString("name"))
-            val network = obj.getString("network")
-            if (network == Web3Signer.JsSignerNetwork.Solana.name) {
-                Web3Signer.useSolana()
-            } else {
-                Web3Signer.useEvm()
-            }
-            if (isAddressEmpty(network)) {
-                return
-            }
-            when (method) {
+            try {
+                val method = DAppMethod.fromValue(obj.getString("name"))
+                val network = obj.getString("network")
+                if (!isValidJavaScriptCallback(network)) return
+                val pageChainId = obj.optString("chainId")
+                if (network == Web3Signer.JsSignerNetwork.Solana.name) {
+                    Web3Signer.useSolana()
+                } else {
+                    val chain = evmChainList.firstOrNull { it.hexReference == pageChainId }
+                    if (chain == null) {
+                        onWalletActionError(id, WalletErrorCode.UNRECOGNIZED_CHAIN, "Unrecognized EVM chain")
+                        return
+                    }
+                    Web3Signer.useEvm(chain)
+                }
+                if (isAddressEmpty(network, id)) {
+                    return
+                }
+                when (method) {
                 DAppMethod.REQUESTACCOUNTS -> {
-                    onWalletActionSuccessful("window.$network.setAddress(\"${Web3Signer.address}\");")
-                    onWalletActionSuccessful("window.$network.sendResponse($id, [\"${Web3Signer.address}\"]);")
+                    if (network == Web3Signer.JsSignerNetwork.Ethereum.name) {
+                        onWalletActionSuccessful("mixinwallet.$network.setAddress(\"${Web3Signer.address}\");")
+                    }
+                    onWalletActionSuccessful("mixinwallet.$network.sendResponse($id, [\"${Web3Signer.address}\"]);")
+                }
+
+                DAppMethod.REQUESTPERMISSIONS -> {
+                    onWalletActionError(id, WalletErrorCode.UNSUPPORTED_METHOD, "wallet_requestPermissions is not supported")
                 }
 
                 DAppMethod.SWITCHETHEREUMCHAIN -> {
@@ -1949,13 +2114,11 @@ class WebFragment : BaseFragment() {
 
                 DAppMethod.SIGNMESSAGE -> {
                     val o = obj.getJSONObject("object")
-                    val data =
-                        if (network == Web3Signer.JsSignerNetwork.Solana.name) {
-                            o.getString("data")
-                        } else {
-                            o.toString()
-                        }
-                    signMessage(id, data)
+                    if (network == Web3Signer.JsSignerNetwork.Solana.name) {
+                        signMessage(id, o.getString("data"))
+                    } else {
+                        signEvmMessage(id, o)
+                    }
                 }
 
                 DAppMethod.SIGNPERSONALMESSAGE -> {
@@ -2001,13 +2164,18 @@ class WebFragment : BaseFragment() {
                             null
                         }
 
-                    signTransaction(id, WCEthereumTransaction(from, to, null, null, maxFeePerGas, maxPriorityFeePerGas, gas, null, value, data))
+                    if (!from.equals(Web3Signer.evmAddress, ignoreCase = true)) {
+                        onWalletActionError(id, WalletErrorCode.INVALID_PARAMS, "Transaction sender does not match the selected account")
+                        return
+                    }
+                    val tx = WCEthereumTransaction(from, to, null, null, maxFeePerGas, maxPriorityFeePerGas, gas, null, value, data)
+                    onBrowserSign(JsSignMessage(id, JsSignMessage.TYPE_TRANSACTION, wcEthereumTransaction = tx, evmChainId = pageChainId))
                 }
 
                 DAppMethod.SIGNRAWTRANSACTION -> {
                     val o = obj.getJSONObject("object")
                     val raw = o.getString("raw")
-                    signRawTransaction(id, raw)
+                    signRawTransaction(id, raw, o.optBoolean("broadcast", false))
                 }
 
                 DAppMethod.SINGIN -> {
@@ -2016,32 +2184,35 @@ class WebFragment : BaseFragment() {
                     onBrowserSign(JsSignMessage(id, JsSignMessage.TYPE_SIGN_IN, data = data.toString()))
                 }
 
-                else -> {
-                    Timber.e("json $json")
+                    else -> {
+                        Timber.e("json $json")
+                        onWalletActionError(id, WalletErrorCode.UNSUPPORTED_METHOD, "Unsupported wallet method: ${obj.getString("name")}")
+                    }
                 }
+            } catch (e: Exception) {
+                Timber.e(e, "Invalid wallet request: $json")
+                onWalletActionError(id, WalletErrorCode.INVALID_PARAMS, e.message ?: "Invalid request")
             }
         }
 
-        private fun isAddressEmpty(network: String): Boolean {
+        private fun isAddressEmpty(
+            network: String,
+            callbackId: Long,
+        ): Boolean {
             if (Web3Signer.address.isBlank()) {
                 onEmptyAddress(network)
+                onWalletActionError(callbackId, WalletErrorCode.UNAUTHORIZED, "No account is available for $network")
                 return true
             }
             return false
         }
 
-        private fun signTransaction(
-            callbackId: Long,
-            wcEthereumTransaction: WCEthereumTransaction,
-        ) {
-            onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_TRANSACTION, wcEthereumTransaction = wcEthereumTransaction))
-        }
-
         private fun signRawTransaction(
             callbackId: Long,
             raw: String,
+            broadcast: Boolean,
         ) {
-            onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_RAW_TRANSACTION, data = raw, solanaTxSource = SolanaTxSource.Web))
+            onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_RAW_TRANSACTION, data = raw, solanaTxSource = SolanaTxSource.Web, broadcast = broadcast))
         }
 
         private fun signMessage(
@@ -2049,6 +2220,21 @@ class WebFragment : BaseFragment() {
             data: String,
         ) {
             onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_MESSAGE, data = data))
+        }
+
+        private fun signEvmMessage(
+            callbackId: Long,
+            data: JSONObject,
+        ) {
+            try {
+                val address = data.optString("address")
+                if (address.isNotBlank() && !address.equals(Web3Signer.address, true)) {
+                    throw IllegalArgumentException("Address unequal")
+                }
+                signMessage(callbackId, data.getString("data"))
+            } catch (e: Exception) {
+                onWalletActionError(callbackId, WalletErrorCode.INVALID_PARAMS, "Invalid signing request")
+            }
         }
 
         private fun signPersonalMessage(
@@ -2062,7 +2248,7 @@ class WebFragment : BaseFragment() {
                 }
                 onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_PERSONAL_MESSAGE, data = data.getString("data")))
             } catch (e: Exception) {
-                onWalletActionError(callbackId)
+                onWalletActionError(callbackId, WalletErrorCode.INVALID_PARAMS, "Invalid personal signing request")
             }
         }
 
@@ -2077,7 +2263,7 @@ class WebFragment : BaseFragment() {
                 }
                 onBrowserSign(JsSignMessage(callbackId, JsSignMessage.TYPE_TYPED_MESSAGE, data = data.getString("raw")))
             } catch (e: Exception) {
-                onWalletActionError(callbackId)
+                onWalletActionError(callbackId, WalletErrorCode.INVALID_PARAMS, "Invalid typed-data signing request")
             }
         }
 
@@ -2108,16 +2294,18 @@ class WebFragment : BaseFragment() {
                     var config = {
                     ethereum: {
                         address: "${Web3Signer.address}",
-                        chainId: ${Web3Signer.currentChain.chainReference},
+                        chainId: "${Web3Signer.currentChain.hexReference}",
                         rpcUrl: "${Web3Signer.currentChain.rpcUrl}"
                     }
                 };
                 mixinwallet.${Web3Signer.currentNetwork}.setConfig(config);
                 """,
                 )
-                onWalletActionSuccessful("window.${Web3Signer.currentNetwork}.emitChainChanged('${Web3Signer.currentChain.hexReference}');")
+                onWalletActionSuccessful("mixinwallet.${Web3Signer.currentNetwork}.emitChainChanged('${Web3Signer.currentChain.hexReference}');")
+                onWalletActionSuccessful("mixinwallet.${Web3Signer.currentNetwork}.sendResponse($callbackId, null);")
+            } else {
+                onWalletActionError(callbackId, WalletErrorCode.UNRECOGNIZED_CHAIN, result.exceptionOrNull()?.message ?: "Unrecognized chain")
             }
-            onWalletActionSuccessful("window.${Web3Signer.currentNetwork}.sendResponse($callbackId, null);")
         }
     }
 
@@ -2132,6 +2320,8 @@ class WebFragment : BaseFragment() {
         var tipSignAction: ((String, String, String) -> Unit)? = null,
         var getAssetAction: ((Array<String>, String) -> Unit)? = null,
         var signBotSignature: ((String, Boolean, String, String, String, String) -> Unit)? = null,
+        var openInBrowserAction: ((String) -> Boolean)? = null,
+        var verifyPinAction: ((String) -> Unit)? = null,
     ) {
         @JavascriptInterface
         fun showToast(toast: String) {
@@ -2174,6 +2364,16 @@ class WebFragment : BaseFragment() {
         @JavascriptInterface
         fun close() {
             closeAction?.invoke()
+        }
+
+        @JavascriptInterface
+        fun openInBrowser(url: String): Boolean {
+            return openInBrowserAction?.invoke(url) ?: false
+        }
+
+        @JavascriptInterface
+        fun verifyPin(callbackFunction: String) {
+            verifyPinAction?.invoke(callbackFunction)
         }
 
         @JavascriptInterface

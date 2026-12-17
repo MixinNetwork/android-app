@@ -1,9 +1,9 @@
 package one.mixin.android.vo
 
 import androidx.recyclerview.widget.DiffUtil
-import androidx.room.ColumnInfo
-import androidx.room.Entity
-import androidx.room.PrimaryKey
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.PrimaryKey
 import com.google.gson.annotations.Expose
 import com.google.gson.annotations.SerializedName
 
@@ -29,19 +29,24 @@ data class StickerAlbum(
     @ColumnInfo(name = "user_id")
     val userId: String,
     @ColumnInfo(name = "category")
+    @SerializedName("category")
     val category: String,
     @ColumnInfo(name = "description")
+    @SerializedName("description")
     val description: String,
     @ColumnInfo(name = "banner")
+    @SerializedName("banner")
     val banner: String?,
     @SerializedName("is_verified")
     @ColumnInfo(name = "is_verified")
     val isVerified: Boolean = false,
     @Expose
     @ColumnInfo(name = "ordered_at", defaultValue = "0")
+    @SerializedName("orderedAt")
     var orderedAt: Int = 0,
     @Expose
     @ColumnInfo(name = "added", defaultValue = "0")
+    @SerializedName("added")
     var added: Boolean = false,
 ) {
     companion object {

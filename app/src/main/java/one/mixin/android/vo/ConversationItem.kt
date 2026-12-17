@@ -1,7 +1,7 @@
 package one.mixin.android.vo
 
 import androidx.recyclerview.widget.DiffUtil
-import androidx.room.Entity
+import androidx.room3.Entity
 import one.mixin.android.websocket.SystemConversationAction
 import org.threeten.bp.Instant
 
@@ -34,7 +34,8 @@ data class ConversationItem(
     val appId: String?,
     val mentions: String?,
     val mentionCount: Int?,
-    val membership: Membership?
+    val membership: Membership?,
+    val expireIn: Long? = null,
 ) : ICategory, IConversationCategory {
     companion object {
         val DIFF_CALLBACK =
@@ -86,6 +87,8 @@ data class ConversationItem(
     }
 
     fun isExpire() = actionName == SystemConversationAction.EXPIRE.name
+
+    fun isDisappearingEnabled() = (expireIn ?: 0L) > 0L
 
     fun isBot(): Boolean {
         return isContactConversation() && ownerIdentityNumber.isBotIdentityNumber()

@@ -11,6 +11,8 @@ import one.mixin.android.ui.common.MixinBottomSheetDialogFragment
 import one.mixin.android.util.viewBinding
 
 class Web3TokenFilterBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
 
     companion object {
         const val TAG = "Web3TokenFilterBottomSheetDialogFragment"
@@ -66,7 +68,6 @@ class Web3TokenFilterBottomSheetDialogFragment : MixinBottomSheetDialogFragment(
             Web3TokenFilterType.SWAP -> binding.receiveIv.visibility = View.VISIBLE
             Web3TokenFilterType.APPROVAL -> binding.receiveIv.visibility = View.VISIBLE
             Web3TokenFilterType.PENDING -> binding.receiveIv.visibility = View.VISIBLE
-            else -> {}
         }
     }
 

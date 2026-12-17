@@ -21,6 +21,8 @@ import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.recyclerview.HeaderAdapter
 import one.mixin.android.ui.wallet.adapter.AssetItemCallback
 import one.mixin.android.ui.wallet.adapter.WalletAssetAdapter
+import one.mixin.android.util.analytics.AnalyticsTracker
+import one.mixin.android.util.analytics.AnalyticsTracker.TradeWallet
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.safe.TokenItem
 import kotlin.math.abs
@@ -57,6 +59,7 @@ class HiddenAssetsFragment : BaseFragment(R.layout.fragment_hidden_assets), Head
                 getString(R.string.Privacy_Wallet),
                 R.drawable.ic_wallet_privacy
             )
+            titleView.setWalletNameSubTitleStyle()
             titleView.leftIb.setOnClickListener { activity?.onBackPressedDispatcher?.onBackPressed() }
             ItemTouchHelper(
                 AssetItemCallback(
@@ -66,6 +69,7 @@ class HiddenAssetsFragment : BaseFragment(R.layout.fragment_hidden_assets), Head
                             val asset = assetsAdapter.data!![assetsAdapter.getPosition(hiddenPos)]
                             val deleteItem = assetsAdapter.removeItem(hiddenPos)!!
                             lifecycleScope.launch {
+                                AnalyticsTracker.trackAssetVisibility(false, TradeWallet.MAIN, AnalyticsTracker.AssetSource.WALLET_HOME)
                                 walletViewModel.updateAssetHidden(asset.assetId, false)
                                 val anchorView = assetsRv
 
@@ -74,13 +78,14 @@ class HiddenAssetsFragment : BaseFragment(R.layout.fragment_hidden_assets), Head
                                         .setAction(R.string.UNDO) {
                                             assetsAdapter.restoreItem(deleteItem, hiddenPos)
                                             lifecycleScope.launch(Dispatchers.IO) {
+                                                AnalyticsTracker.trackAssetVisibility(true, TradeWallet.MAIN, AnalyticsTracker.AssetSource.WALLET_HOME)
                                                 walletViewModel.updateAssetHidden(asset.assetId, true)
                                             }
                                         }.setActionTextColor(ContextCompat.getColor(requireContext(), R.color.wallet_blue)).apply {
                                             (this.view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text))
                                                 .setTextColor(ContextCompat.getColor(requireContext(), R.color.white))
                                         }.apply {
-                                            snackbar?.config(anchorView.context)
+                                            config(anchorView.context)
                                         }
                                 snackbar?.show()
                                 distance = 0
@@ -115,6 +120,19 @@ class HiddenAssetsFragment : BaseFragment(R.layout.fragment_hidden_assets), Head
                     assetsAdapter.setAssetList(it)
                 } else {
                     assetsVa.displayedChild = POS_EMPTY
+                }
+            }
+        }
+        refreshEarnAssetIds()
+    }
+
+    private fun refreshEarnAssetIds() {
+        lifecycleScope.launch {
+            runCatching {
+                walletViewModel.earnAccounts()
+            }.onSuccess { response ->
+                if (response.isSuccess) {
+                    assetsAdapter.updateEarnAssetIds(response.data.orEmpty().map { it.assetId }.toSet())
                 }
             }
         }

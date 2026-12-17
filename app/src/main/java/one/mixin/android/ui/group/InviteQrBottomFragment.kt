@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.group
 
 import android.annotation.SuppressLint
@@ -18,6 +20,7 @@ import kotlinx.coroutines.withContext
 import one.mixin.android.R
 import one.mixin.android.databinding.FragmentInviteQrBottomBinding
 import one.mixin.android.extension.capture
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.generateQRCode
 import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.toast
@@ -108,8 +111,14 @@ class InviteQrBottomFragment : MixinBottomSheetDialogFragment() {
                     )
             }
             qr.doOnPreDraw {
-                Observable.create<Pair<Bitmap, Int>?> { e ->
-                    url?.generateQRCode(qr.width)?.let {
+                Observable.create<Pair<Bitmap, Int>> { e ->
+                    url?.generateQRCode(
+                        qrSize = qr.width,
+                        padding = 16.dp,
+                        cornerRadius = 12.dp.toFloat(),
+                        innerRatio = 0.20f,
+                        maxInnerPadding = 48.dp,
+                    )?.let {
                         e.onNext(it)
                     }
                 }.subscribeOn(Schedulers.io())
@@ -117,10 +126,11 @@ class InviteQrBottomFragment : MixinBottomSheetDialogFragment() {
                     .autoDispose(stopScope)
                     .subscribe(
                         { r ->
+                            val avatarSize = (r.second - 4.dp).coerceAtLeast(0)
                             avatar.layoutParams =
                                 avatar.layoutParams.apply {
-                                    width = r.second
-                                    height = r.second
+                                    width = avatarSize
+                                    height = avatarSize
                                 }
                             qr.setImageBitmap(r.first)
                         },

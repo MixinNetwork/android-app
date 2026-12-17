@@ -14,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.jakewharton.rxbinding3.widget.textChanges
 import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
@@ -21,21 +22,27 @@ import io.reactivex.android.schedulers.AndroidSchedulers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
+import one.mixin.android.Constants.ChainId.Arc
 import one.mixin.android.Constants.ChainId.Arbitrum
 import one.mixin.android.Constants.ChainId.Avalanche
+import one.mixin.android.Constants.ChainId.HyperEVM
+import one.mixin.android.Constants.ChainId.BITCOIN_CHAIN_ID
 import one.mixin.android.Constants.ChainId.Base
 import one.mixin.android.Constants.ChainId.BinanceSmartChain
 import one.mixin.android.Constants.ChainId.ETHEREUM_CHAIN_ID
 import one.mixin.android.Constants.ChainId.Optimism
 import one.mixin.android.Constants.ChainId.Polygon
+import one.mixin.android.Constants.ChainId.Robinhood
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.Constants.ChainId.TON_CHAIN_ID
+import one.mixin.android.Constants.ChainId.XLayer
 import one.mixin.android.Constants.ChainId.TRON_CHAIN_ID
 import one.mixin.android.R
 import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
 import one.mixin.android.databinding.FragmentAssetListBottomSheetBinding
+import one.mixin.android.db.web3.vo.isWeb3TransferSupported
 import one.mixin.android.extension.appCompatActionBarHeight
 import one.mixin.android.extension.containsIgnoreCase
 import one.mixin.android.extension.getSafeAreaInsetsTop
@@ -53,10 +60,13 @@ import java.util.concurrent.TimeUnit
 
 @AndroidEntryPoint
 class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
+    override val centerOnExpandedScreen = true
+
     companion object {
         const val ARGS_KEY = "args_key"
         const val ARGS_UNIQUE = "args_unique"
         const val ARGS_IS_FROM = "args_is_from"
+        const val ARGS_INITIAL_STOCK_MODE = "args_initial_stock_mode"
         const val TAG = "SwapTokenListBottomSheetDialogFragment"
 
         fun newInstance(
@@ -65,11 +75,13 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
             stocks: List<SwapToken>? = null,
             selectUnique: String? = null,
             isFrom: Boolean = true,
+            initialStockMode: Boolean = false,
         ) =
             SwapTokenListBottomSheetDialogFragment().withArgs {
                 putString(ARGS_KEY, key)
                 putString(ARGS_UNIQUE, selectUnique)
                 putBoolean(ARGS_IS_FROM, isFrom)
+                putBoolean(ARGS_INITIAL_STOCK_MODE, initialStockMode)
             }.also { fragment ->
                 fragment.setTokens(tokens)
                 stocks?.let { fragment.setStocks(it) }
@@ -94,8 +106,14 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         requireArguments().getBoolean(ARGS_IS_FROM, true)
     }
 
+    private val initialStockMode by lazy {
+        requireArguments().getBoolean(ARGS_INITIAL_STOCK_MODE, false)
+    }
+
     private val adapter by lazy {
-        SwapTokenAdapter(selectUnique)
+        SwapTokenAdapter(selectUnique).apply {
+            tokenType = spotTokenType()
+        }
     }
 
     private var isLoading = false
@@ -112,44 +130,66 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         if (isAdded) {
             adapter.stocks = stocks
             initRadio()
+            if (initialStockMode && stocks.isNotEmpty()) {
+                isLoading = false
+                binding.radio.isVisible = true
+                filter(binding.searchEt.et.text?.toString() ?: "")
+            }
         }
     }
 
     @SuppressLint("NotifyDataSetChanged")
     fun setLoading(loading: Boolean, list: List<SwapToken>? = null, remote: List<SwapToken>? = null) {
-        if (isLoading == loading) return
+        val loadingChanged = isLoading != loading
         isLoading = loading
-        if (list != null && isFrom) {
-            tokens = list
-            binding.radio.isVisible = !isLoading
-            initRadio()
-            filter(binding.searchEt.et.text?.toString() ?: "")
-        } else if (remote != null && !isFrom) {
-            tokens = remote
-            binding.radio.isVisible = !isLoading
-            initRadio()
-            filter(binding.searchEt.et.text?.toString() ?: "")
+        val data = if (isFrom) list else remote
+        if (data == null) {
+            return
         }
+        tokens = data
+        binding.radio.isVisible = !isLoading
+        if (loadingChanged) {
+            initRadio()
+        }
+        filter(binding.searchEt.et.text?.toString() ?: "")
     }
 
     private fun initRadio() {
         binding.apply {
             radioTron.isVisible = inMixin()
             radioToncoin.isVisible = inMixin()
+            radioBtc.isVisible = !inMixin()
+            radioArc.isVisible = true
             radioStock.isVisible = stocks.isNotEmpty()
-            radioAll.isChecked = true
-            radio.scrollToCenterCheckedRadio(radioGroup)
+            radioGroup.setOnCheckedChangeListener(null)
+            if (initialStockMode && stocks.isNotEmpty()) {
+                isStockMode = true
+                currentChain = ""
+                radioStock.isChecked = true
+            } else {
+                isStockMode = false
+                currentChain = null
+                radioAll.isChecked = true
+            }
+            adapter.chain = currentChain
+            adapter.keyword = searchEt.et.text?.toString()
+            adapter.isSearch = false
+            radio.scrollToCenterCheckedRadio(radioGroup, smooth = false)
             radioGroup.setOnCheckedChangeListener { _, id ->
                 when (id) {
                     R.id.radio_stock -> {
-                        currentChain = ""
                         isStockMode = true
+                        currentChain = ""
                     }
                     else -> {
                         isStockMode = false
                         currentChain = when (id) {
                             R.id.radio_eth -> {
                                 ETHEREUM_CHAIN_ID
+                            }
+
+                            R.id.radio_btc -> {
+                                BITCOIN_CHAIN_ID
                             }
 
                             R.id.radio_solana -> {
@@ -182,6 +222,22 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
 
                             R.id.radio_avalanche -> {
                                 Avalanche
+                            }
+
+                            R.id.radio_hyperevm -> {
+                                HyperEVM
+                            }
+
+                            R.id.radio_xlayer -> {
+                                XLayer
+                            }
+
+                            R.id.radio_robinhood -> {
+                                Robinhood
+                            }
+
+                            R.id.radio_arc -> {
+                                Arc
                             }
 
                             R.id.radio_toncoin -> {
@@ -224,9 +280,11 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         }
 
         binding.apply {
+            val visibleTokens = defaultTokens(tokens)
+            val visibleStocks = supportedTokens(stocks)
             assetRv.adapter = adapter
-            adapter.tokens = tokens.sortByKeywordAndBalance()
-            adapter.stocks = stocks.sortByKeywordAndBalance()
+            adapter.tokens = visibleTokens.sortByKeywordAndBalance()
+            adapter.stocks = visibleStocks.sortByKeywordAndBalance()
             radio.isVisible = !isLoading
             initRadio()
             searchEt.et.setHint(if (inMixin()) R.string.search_placeholder_asset else R.string.search_swap_token)
@@ -234,9 +292,14 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 searchEt.hideKeyboard()
                 dismiss()
             }
+            val hasVisibleTokens = if (initialStockMode) {
+                visibleStocks.isNotEmpty()
+            } else {
+                visibleTokens.isNotEmpty()
+            }
             if (isLoading) {
                 rvVa.displayedChild = 3
-            } else if (tokens.isEmpty()) {
+            } else if (!hasVisibleTokens) {
                 rvVa.displayedChild = 2
             } else {
                 rvVa.displayedChild = 0
@@ -271,8 +334,16 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                         id = View.generateViewId()
                         setContent {
                             RecentSwapTokens(key) {
-                                AnalyticsTracker.trackTradeTokenSelect(AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK)
-                                adapter.onClick(it)
+                                if (inMixin() || isWeb3TransferSupported(it.chain.chainId)) {
+                                    AnalyticsTracker.trackTradeTokenSelect(AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK)
+                                    AnalyticsTracker.trackSpotTokenSelect(
+                                        method = AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK,
+                                        side = spotTokenType(),
+                                        chain = it.chain.name,
+                                        assetSymbol = it.symbol,
+                                    )
+                                    adapter.onClick(it)
+                                }
                             }
                         }
                     }
@@ -308,21 +379,24 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
     private fun filter(s: String) =
         lifecycleScope.launch {
             if (s.isBlank() && currentChain == null && !isStockMode) {
-                adapter.tokens = tokens.sortByKeywordAndBalance()
+                binding.pb.isVisible = false
+                val visibleTokens = defaultTokens(tokens)
+                adapter.tokens = visibleTokens.sortByKeywordAndBalance()
                 adapter.isSearch = false
                 if (isLoading) {
                     binding.rvVa.displayedChild = 3
-                } else if (tokens.isEmpty()) {
+                } else if (visibleTokens.isEmpty()) {
                     binding.rvVa.displayedChild = 2
                 } else {
                     binding.rvVa.displayedChild = 0
                 }
+                scrollListToTop()
                 return@launch
             }
-            val assetList = if (isStockMode && s.isBlank()) {
-                stocks.toMutableList()
-            } else {
-                tokens.toMutableList()
+            val assetList = when {
+                isStockMode && s.isBlank() -> supportedTokens(stocks).toMutableList()
+                s.isBlank() -> defaultTokens(tokens).toMutableList()
+                else -> supportedTokens(tokens).toMutableList()
             }
 
             adapter.isSearch = true
@@ -345,8 +419,28 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         } else {
             binding.rvVa.displayedChild = 0
         }
-        binding.assetRv.scrollToPosition(0)
+        scrollListToTop()
         binding.pb.isVisible = false
+    }
+
+    private fun scrollListToTop() {
+        binding.assetRv.post {
+            binding.assetRv.stopScroll()
+            val layoutManager = binding.assetRv.layoutManager as? LinearLayoutManager
+            if (layoutManager != null) {
+                layoutManager.scrollToPositionWithOffset(0, 0)
+            } else {
+                binding.assetRv.scrollToPosition(0)
+            }
+        }
+    }
+
+    private fun spotTokenType(): String {
+        return if (isFrom) {
+            AnalyticsTracker.SpotTokenType.SEND
+        } else {
+            AnalyticsTracker.SpotTokenType.RECEIVE
+        }
     }
 
     private suspend fun search(
@@ -356,10 +450,11 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
     ): List<SwapToken> {
         if (s.isBlank()) return localTokens
         binding.pb.isVisible = true
-        val filterLocal = localTokens.filter {
-            it.name.containsIgnoreCase(s) ||
-                    it.symbol.containsIgnoreCase(s) ||
-                    it.chain.name.containsIgnoreCase(s)
+        val filterLocal = localTokens.filter { token ->
+            (inMixin() || isWeb3TransferSupported(token.chain.chainId)) &&
+                (token.name.containsIgnoreCase(s) ||
+                    token.symbol.containsIgnoreCase(s) ||
+                    token.chain.name.containsIgnoreCase(s))
         }
         val remoteList = handleMixinResponse(
             invokeNetwork = { swapViewModel.searchTokens(s, inMixin) },
@@ -375,15 +470,15 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                         val chainIds =
                             swapViewModel.getAddresses(Web3Signer.currentWalletId).map {
                                 it.chainId
-                            }
+                            }.toSet()
                         this.filter {
-                            it.chain.chainId in chainIds
+                            isSwapSearchChainAvailable(it.chain.chainId, chainIds)
                         }
                     } else {
                         this
                     }
                 }?.map { ra ->
-                    (localTokens.find { swapToken -> swapToken.assetId == ra.assetId } ?: (
+                    (localTokens.find { swapToken -> swapToken.assetId == ra.assetId && swapToken.chain.chainId == ra.chain.chainId } ?: (
                             if (inMixin) {
                                 swapViewModel.findToken(ra.assetId)?.run {
                                     if (hidden == false) null
@@ -397,7 +492,7 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                             }
                             )
                             )?.let {
-                            return@map ra.copy(price = it.price, balance = it.balance, collectionHash = it.collectionHash, level = it.level)
+                            return@map ra.copy(price = it.price, balance = it.balance, collectionHash = it.collectionHash, level = it.level, isWeb3 = it.isWeb3)
                         }
                     return@map ra
                 }
@@ -406,12 +501,7 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 binding.pb.isVisible = false
             }
         )
-        val result = filterLocal + (remoteList?.filterNot { r ->
-            localTokens.any { l ->
-                l.chain.chainId == r.chain.chainId && l.assetId == r.assetId
-            }
-        } ?: emptyList())
-        return result
+        return mergeSwapTokenSearchResults(filterLocal, remoteList?.let(::supportedTokens).orEmpty())
     }
 
     fun setOnClickListener(onClickListener: (SwapToken, Boolean) -> Unit) {
@@ -423,6 +513,18 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
     }
 
     private var onDepositListener: (() -> Unit)? = null
+
+    private fun supportedTokens(tokens: List<SwapToken>): List<SwapToken> =
+        if (inMixin()) tokens else tokens.filter { isWeb3TransferSupported(it.chain.chainId) }
+
+    private fun defaultTokens(tokens: List<SwapToken>): List<SwapToken> {
+        val visibleTokens = supportedTokens(tokens)
+        return if (isFrom) {
+            visibleTokens.filter { it.balanceValue.signum() > 0 }
+        } else {
+            visibleTokens
+        }
+    }
 
     private fun inMixin(): Boolean = 
         key == Constants.Account.PREF_TO_SWAP || 

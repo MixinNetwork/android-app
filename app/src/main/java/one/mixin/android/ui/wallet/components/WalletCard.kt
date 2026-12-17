@@ -51,7 +51,6 @@ import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.RxBus
 import one.mixin.android.compose.theme.MixinAppTheme
-import one.mixin.android.db.web3.vo.SafeChain
 import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.ui.wallet.alert.components.cardBackground
@@ -350,6 +349,10 @@ fun WalletCard(
                                 listOf(R.drawable.ic_chain_sol)
                             } else if (address.any { it.chainId == Constants.ChainId.BITCOIN_CHAIN_ID }) {
                                 listOf(R.drawable.ic_chain_btc)
+                            } else if (address.any { it.chainId == Constants.ChainId.Litecoin }) {
+                                listOf(R.drawable.ic_chain_lite)
+                            } else if (address.any { it.chainId == Constants.ChainId.PEARL_CHAIN_ID }) {
+                                listOf(R.drawable.ic_chain_pearl)
                             } else {
                                 evmChain
                             }
@@ -386,6 +389,7 @@ fun WalletCard(
 
 val privacyChain = listOf(
     R.drawable.ic_chain_btc,
+    R.drawable.ic_chain_pearl,
     R.drawable.ic_chain_eth,
     R.drawable.ic_chain_sol,
     R.drawable.ic_chain_polygon,
@@ -402,6 +406,7 @@ val privacyChain = listOf(
 
 val classicChain = listOf(
     R.drawable.ic_chain_btc,
+    R.drawable.ic_chain_pearl,
     R.drawable.ic_chain_eth,
     R.drawable.ic_chain_polygon,
     R.drawable.ic_chain_bsc,

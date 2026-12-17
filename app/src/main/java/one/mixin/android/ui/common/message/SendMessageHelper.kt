@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package one.mixin.android.ui.common.message
 
 import android.graphics.Bitmap
@@ -147,7 +149,7 @@ class SendMessageHelper
                     MessageCategory.SIGNAL_TRANSCRIPT,
                     MessageCategory.ENCRYPTED_TRANSCRIPT,
                 )
-            transcriptMessages.onEach { t ->
+            transcriptMessages.forEach { t ->
                 t.type =
                     when {
                         t.isText() ->
