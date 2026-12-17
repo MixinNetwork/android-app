@@ -1,5 +1,8 @@
 package one.mixin.android.ui.wallet.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -78,7 +81,11 @@ fun TodayChangeText(
 ) {
     val displayFiatChange = normalizeFiatDisplayChange(change)
     val isRising = displayFiatChange.signum() >= 0
-    val changeColor = quoteColor(isRising)
+    val changeColor by animateColorAsState(
+        targetValue = quoteColor(isRising),
+        animationSpec = tween(durationMillis = 160, easing = LinearOutSlowInEasing),
+        label = "today_change_color",
+    )
     val sign = if (isRising) "+" else "-"
     val amountText = "$sign${Fiats.getSymbol()}${displayFiatChange.abs().numberFormat2()}"
     val percentageText = "${percentage.abs().numberFormat2()}%"
