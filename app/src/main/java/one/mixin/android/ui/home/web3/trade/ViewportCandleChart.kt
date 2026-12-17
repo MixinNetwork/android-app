@@ -511,8 +511,10 @@ internal fun ViewportCandleChart(
             ?: items.maxOfOrNull { it.close.toBigDecimalOrNull()?.stripTrailingZeros()?.scale() ?: 0 }?.coerceIn(0, 10)
             ?: 2
     }
+    val locale = Locale.getDefault()
+    val formatter = remember(priceDecimals, timeFrame, locale) { ChartFormatter(priceDecimals, timeFrame, locale) }
     val latestPrice = marketPriceText?.toDoubleOrNull() ?: candles.last().close
-    val latestPriceText = formatPrice(latestPrice, priceDecimals)
+    val latestPriceText = formatter.price(latestPrice)
 
     // Scroll and zoom state is only read in the draw phase and snapshotFlow, so dragging redraws without recomposing.
     val latestPriceState = rememberUpdatedState(latestPrice)
@@ -534,10 +536,10 @@ internal fun ViewportCandleChart(
             .collectLatest { step -> axisStepAnimator.animateTo(step) }
     }
     // Size the axis from all candles so scrolling never changes the plot width (and candle width).
-    val axisTexts = remember(candles, latestPriceText, priceDecimals) {
+    val axisTexts = remember(candles, latestPriceText, formatter) {
         listOf(
-            formatPrice(candles.maxOf { it.high }, priceDecimals),
-            formatPrice(candles.minOf { it.low }, priceDecimals),
+            formatter.price(candles.maxOf { it.high }),
+            formatter.price(candles.minOf { it.low }),
             latestPriceText,
         )
     }
@@ -602,7 +604,7 @@ internal fun ViewportCandleChart(
                 state = state,
                 range = priceRange.value,
                 timeFrame = timeFrame,
-                priceDecimals = priceDecimals,
+                formatter = formatter,
                 latestPrice = latestPriceAnimator.value,
                 latestPriceText = latestPriceText,
                 colors = colors,
@@ -977,7 +979,7 @@ private fun DrawScope.drawChart(
     state: CandleChartState,
     range: PriceRange,
     timeFrame: String,
-    priceDecimals: Int,
+    formatter: ChartFormatter,
     latestPrice: Double,
     latestPriceText: String,
     colors: ChartColors,
@@ -1032,7 +1034,8 @@ private fun DrawScope.drawChart(
             pathEffect = dash,
         )
 
-        val layout = textMeasurer.measure(formatPrice(price, priceDecimals), labelStyle)
+        val priceText = formatter.price(price)
+        val layout = textMeasurer.measure(priceText, labelStyle)
         val labelHeight = layout.size.height.toFloat()
         if (y - labelHeight / 2 < 0f || y + labelHeight / 2 > size.height) return
         var textAlpha = lineAlpha
@@ -1048,7 +1051,7 @@ private fun DrawScope.drawChart(
             layout
         } else {
             textMeasurer.measure(
-                formatPrice(price, priceDecimals),
+                priceText,
                 labelStyle.copy(color = labelStyle.color.copy(alpha = labelStyle.color.alpha * textAlpha)),
             )
         }
@@ -1138,7 +1141,7 @@ private fun DrawScope.drawChart(
     val selection = state.selectedIndex?.let { index ->
         val candle = candles.getOrNull(index) ?: return@let null
         val crosshairY = (state.selectedY ?: yOf(candle.close)).coerceIn(plotTop, plotBottom)
-        val crosshairPriceText = formatPrice(priceAtY(crosshairY, plotTop, plotBottom, range.min, range.max), priceDecimals)
+        val crosshairPriceText = formatter.price(priceAtY(crosshairY, plotTop, plotBottom, range.min, range.max))
         val layout = textMeasurer.measure(crosshairPriceText, tagStyle)
         CandleSelection(
             candle = candle,
@@ -1164,8 +1167,8 @@ private fun DrawScope.drawChart(
     // First and last visible times.
     val timeY = plotBottom + 6.dp.toPx()
     val first = visible.first.coerceAtLeast(ceil(state.end - state.visibleCount).toInt()).coerceAtMost(visible.last)
-    val startLayout = textMeasurer.measure(formatCandleTime(candles[first].timestamp, timeFrame), labelStyle)
-    val endLayout = textMeasurer.measure(formatCandleTime(candles[visible.last].timestamp, timeFrame), labelStyle)
+    val startLayout = textMeasurer.measure(formatter.candleTime(candles[first].timestamp), labelStyle)
+    val endLayout = textMeasurer.measure(formatter.candleTime(candles[visible.last].timestamp), labelStyle)
     drawText(startLayout, topLeft = Offset(0f, timeY))
     drawText(endLayout, topLeft = Offset(max(startLayout.size.width + 8.dp.toPx(), plotWidth - endLayout.size.width), timeY))
 
@@ -1178,8 +1181,7 @@ private fun DrawScope.drawChart(
         dash = dash,
         tagPadH = tagPadH,
         tagPadV = tagPadV,
-        priceDecimals = priceDecimals,
-        timeFrame = timeFrame,
+        formatter = formatter,
         colors = colors,
         labels = labels,
         textMeasurer = textMeasurer,
@@ -1247,8 +1249,7 @@ private fun DrawScope.drawSelection(
     dash: PathEffect,
     tagPadH: Float,
     tagPadV: Float,
-    priceDecimals: Int,
-    timeFrame: String,
+    formatter: ChartFormatter,
     colors: ChartColors,
     labels: CandleLabels,
     textMeasurer: TextMeasurer,
@@ -1273,11 +1274,11 @@ private fun DrawScope.drawSelection(
         BigDecimal(abs(change)).setScale(2, RoundingMode.HALF_UP).toPlainString() + "%"
     fun measureValue(value: String) = textMeasurer.measure(value, valueStyle)
     val rows = listOf(
-        labels.open to measureValue(formatPrice(selected.open, priceDecimals)),
-        labels.close to measureValue(formatPrice(selected.close, priceDecimals)),
-        labels.high to measureValue(formatPrice(selected.high, priceDecimals)),
-        labels.low to measureValue(formatPrice(selected.low, priceDecimals)),
-        labels.date to measureValue(formatCardDate(selected.timestamp, timeFrame)),
+        labels.open to measureValue(formatter.price(selected.open)),
+        labels.close to measureValue(formatter.price(selected.close)),
+        labels.high to measureValue(formatter.price(selected.high)),
+        labels.low to measureValue(formatter.price(selected.low)),
+        labels.date to measureValue(formatter.cardDate(selected.timestamp)),
     ).map { (label, value) -> textMeasurer.measure(label, labelStyle) to value }
     val changeLayout = textMeasurer.measure(changeText, valueStyle.copy(color = changeColor))
 
@@ -1339,34 +1340,36 @@ private fun DrawScope.drawTag(
     drawText(layout, topLeft = Offset(topLeft.x + padH, topLeft.y + padV))
 }
 
-// Same fixed-scale, locale-grouped format as formatPerpsPrice, so the chart matches the rest of the page.
-private fun formatPrice(price: Double, decimals: Int): String =
-    runCatching {
-        val pattern = if (decimals == 0) ",##0" else ",##0.${"0".repeat(decimals)}"
-        DecimalFormat(pattern).format(BigDecimal(price).setScale(decimals, RoundingMode.HALF_UP))
-    }.getOrDefault("--")
+/**
+ * Formatters for one decimals/time frame/locale combination, built once and reused by every frame.
+ * [DecimalFormat] is not thread-safe, so an instance must stay on the composition/draw (UI) thread.
+ */
+private class ChartFormatter(private val decimals: Int, timeFrame: String, locale: Locale) {
+    // Same fixed-scale, locale-grouped format as formatPerpsPrice, so the chart matches the rest of the page.
+    private val priceFormat = DecimalFormat(if (decimals == 0) ",##0" else ",##0.${"0".repeat(decimals)}")
+    private val zone = ZoneId.systemDefault()
+    private val cardDateFormatter: DateTimeFormatter? = runCatching {
+        val skeleton = when (timeFrame.lowercase()) {
+            "1d", "1w" -> "yMMMd"
+            else -> "MMMdjmm"
+        }
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+    }.getOrNull()
+    private val candleTimeFormatter = DateTimeFormatter.ofPattern(
+        when (timeFrame.lowercase()) {
+            "1m", "5m", "15m", "1h", "4h" -> "MM-dd HH:mm"
+            else -> "yyyy-MM-dd"
+        },
+    )
 
-private fun formatCardDate(timestamp: Long, timeFrame: String): String {
-    val millis = if (timestamp < 1_000_000_000_000L) timestamp * 1000 else timestamp
-    val locale = Locale.getDefault()
-    val skeleton = when (timeFrame.lowercase()) {
-        "1d", "1w" -> "yMMMd"
-        else -> "MMMdjmm"
-    }
-    val pattern = DateFormat.getBestDateTimePattern(locale, skeleton)
-    return runCatching {
-        Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, locale))
-    }.getOrDefault("--")
-}
+    fun price(price: Double): String =
+        runCatching { priceFormat.format(BigDecimal(price).setScale(decimals, RoundingMode.HALF_UP)) }.getOrDefault("--")
 
-private fun formatCandleTime(timestamp: Long, timeFrame: String): String {
-    val millis = if (timestamp < 1_000_000_000_000L) timestamp * 1000 else timestamp
-    val zone = ZoneId.systemDefault()
-    val pattern = when (timeFrame.lowercase()) {
-        "1m", "5m", "15m", "1h", "4h" -> "MM-dd HH:mm"
-        else -> "yyyy-MM-dd"
+    fun cardDate(timestamp: Long): String {
+        val formatter = cardDateFormatter ?: return "--"
+        return runCatching { formatter.format(Instant.ofEpochMilli(candleTimestampMillis(timestamp)).atZone(zone)) }.getOrDefault("--")
     }
-    return runCatching {
-        Instant.ofEpochMilli(millis).atZone(zone).format(DateTimeFormatter.ofPattern(pattern))
-    }.getOrDefault("--")
+
+    fun candleTime(timestamp: Long): String =
+        runCatching { candleTimeFormatter.format(Instant.ofEpochMilli(candleTimestampMillis(timestamp)).atZone(zone)) }.getOrDefault("--")
 }
