@@ -111,22 +111,44 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
     }
 
     private fun scheduleWidgetWorkNow(context: Context) {
-        val constraints: Constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val oneTimeWorkRequest = OneTimeWorkRequestBuilder<MarketWatchlistWidgetWorker>()
-            .setConstraints(constraints)
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            UNIQUE_ONE_TIME_WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
-            oneTimeWorkRequest,
-        )
+        enqueueRefreshNow(context)
     }
 
     companion object {
         private const val UNIQUE_WORK_NAME: String = "MarketWatchlistWidgetWorker"
         private const val UNIQUE_ONE_TIME_WORK_NAME: String = "MarketWatchlistWidgetWorker.Once"
+
+        fun enqueueRefreshNow(context: Context) {
+            val constraints: Constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val oneTimeWorkRequest = OneTimeWorkRequestBuilder<MarketWatchlistWidgetWorker>()
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_ONE_TIME_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                oneTimeWorkRequest,
+            )
+        }
+
+        fun refreshBoundWidgets(context: Context) {
+            val appWidgetManager = AppWidgetManager.getInstance(context)
+            val watchlistIds = appWidgetManager.getAppWidgetIds(
+                ComponentName(context, MarketWatchlistAppWidgetProvider::class.java),
+            )
+            val compactIds = appWidgetManager.getAppWidgetIds(
+                ComponentName(context, MarketWatchlistCompactAppWidgetProvider::class.java),
+            )
+            if (watchlistIds.isEmpty() && compactIds.isEmpty()) return
+            if (watchlistIds.isNotEmpty()) {
+                notifyWidgetDataChanged(context)
+            }
+            if (compactIds.isNotEmpty()) {
+                MarketWatchlistCompactAppWidgetProvider.notifyWidgetDataChanged(context)
+            }
+            enqueueRefreshNow(context)
+        }
 
         fun notifyWidgetDataChanged(context: Context) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
