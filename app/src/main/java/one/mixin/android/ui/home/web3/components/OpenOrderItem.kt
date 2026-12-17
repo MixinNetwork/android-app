@@ -15,35 +15,29 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
-import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.fullDate
-import one.mixin.android.ui.home.web3.trade.SwapViewModel
 import one.mixin.android.vo.route.Order
 import one.mixin.android.vo.route.OrderState
+import one.mixin.android.vo.safe.TokenItem
 
 @Composable
-fun OpenOrderItem(order: Order, onClick: () -> Unit) {
-    val viewModel = hiltViewModel<SwapViewModel>()
-    val fromToken by viewModel.assetItemFlow(order.payAssetId).collectAsStateWithLifecycle(null)
-    val toToken by viewModel.assetItemFlow(order.receiveAssetId).collectAsStateWithLifecycle(null)
-    val context = LocalContext.current
-    val quoteColorReversed = context.defaultSharedPreferences
-        .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
+fun OpenOrderItem(
+    order: Order,
+    fromToken: TokenItem?,
+    toToken: TokenItem?,
+    quoteColorReversed: Boolean,
+    onClick: () -> Unit,
+) {
     val risingColor = if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
     val fallingColor = if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
     Row(
@@ -140,9 +134,8 @@ fun OpenOrderItem(order: Order, onClick: () -> Unit) {
                     orderState.isDone() -> risingColor
                     else -> fallingColor
                 }
-                val stateText = orderState.format(context)
                 Text(
-                    text = stateText,
+                    text = orderState.label(),
                     fontSize = 14.sp,
                     textAlign = TextAlign.End,
                     color = rightColor,
@@ -151,3 +144,17 @@ fun OpenOrderItem(order: Order, onClick: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun OrderState.label(): String = stringResource(
+    when (this) {
+        OrderState.CREATED -> R.string.State_Created
+        OrderState.PRICING, OrderState.QUOTING, OrderState.PENDING -> R.string.State_Pending
+        OrderState.SUCCESS, OrderState.SETTLED -> R.string.State_Success
+        OrderState.FAILED -> R.string.State_Failed
+        OrderState.EXPIRED -> R.string.Expired
+        OrderState.CANCELLED -> R.string.Canceled
+        OrderState.REFUNDED -> R.string.State_Refunded
+        OrderState.CANCELLING -> R.string.order_state_cancelling
+    },
+)
