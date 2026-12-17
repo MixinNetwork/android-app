@@ -12,8 +12,13 @@ import android.widget.ImageView
 import coil3.dispose
 import coil3.load
 import coil3.request.allowHardware
+import coil3.size.Precision
+import coil3.size.Size
+import coil3.size.SizeResolver
 import com.longbridge.nsh.NshComponent
 import com.longbridge.nsh.NshComponentContext
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import one.mixin.android.R
 
 internal class NshImage(private val context: NshComponentContext) : NshComponent {
@@ -89,12 +94,52 @@ internal class NshImage(private val context: NshComponentContext) : NshComponent
         handler.post(load)
     }
 
+    private val sizeResolver =
+        SizeResolver {
+            currentSize()
+                ?: suspendCancellableCoroutine { continuation ->
+                    val listener =
+                        object : View.OnLayoutChangeListener {
+                            override fun onLayoutChange(
+                                v: View,
+                                left: Int,
+                                top: Int,
+                                right: Int,
+                                bottom: Int,
+                                oldLeft: Int,
+                                oldTop: Int,
+                                oldRight: Int,
+                                oldBottom: Int,
+                            ) {
+                                val size = currentSize() ?: return
+                                image.removeOnLayoutChangeListener(this)
+                                if (continuation.isActive) {
+                                    continuation.resume(size)
+                                }
+                            }
+                        }
+                    image.addOnLayoutChangeListener(listener)
+                    continuation.invokeOnCancellation {
+                        image.removeOnLayoutChangeListener(listener)
+                    }
+                }
+        }
+
+    private fun currentSize(): Size? {
+        val width = image.width - image.paddingLeft - image.paddingRight
+        val height = image.height - image.paddingTop - image.paddingBottom
+        return if (width > 0 && height > 0) Size(width, height) else null
+    }
+
     private fun loadImage() {
         val url = src ?: return
         val uri = Uri.parse(url)
         if (uri.scheme != "https" || uri.host.isNullOrBlank()) return
         val key = cacheKey
+        val current = currentSize()
         image.load(url) {
+            if (current != null) size(current) else size(sizeResolver)
+            precision(Precision.INEXACT)
             allowHardware(false)
             if (!key.isNullOrBlank()) {
                 memoryCacheKey(key)
