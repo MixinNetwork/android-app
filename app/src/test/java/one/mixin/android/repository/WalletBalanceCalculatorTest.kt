@@ -30,6 +30,8 @@ import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
 import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
 import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
 import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
+import one.mixin.android.ui.wallet.components.WalletBalanceChartState
+import one.mixin.android.ui.wallet.components.balanceHeaderInfo
 import one.mixin.android.ui.wallet.components.formatPnlAxisLabel
 import one.mixin.android.ui.wallet.components.nicePnlAxisStep
 import one.mixin.android.ui.wallet.components.hasRenderableChart
@@ -144,6 +146,72 @@ class WalletBalanceCalculatorTest {
         assertAmount("0", pnls[0].valueUsd)
         assertAmount("20", pnls[1].valueUsd)
         assertAmount("40", pnls[2].valueUsd)
+        assertAmount("100", pnls[0].basisUsd)
+        assertAmount("220", pnls[1].basisUsd)
+        assertAmount("220", pnls[2].basisUsd)
+    }
+
+    @Test
+    fun zeroStartWalletAndInWalletSwapComputeBinancePnlBasis() {
+        val t0 = base - 2 * hour
+        val t1 = base - hour
+        val t2 = base
+        val timestamps = listOf(t0, t1, t2)
+        val prices = mapOf(
+            "usdt" to listOf(
+                AssetPriceHistory("usdt", GRANULARITY_HOURLY, t0, "1"),
+                AssetPriceHistory("usdt", GRANULARITY_HOURLY, t1, "1"),
+                AssetPriceHistory("usdt", GRANULARITY_HOURLY, t2, "1"),
+            ),
+            "eth" to listOf(
+                AssetPriceHistory("eth", GRANULARITY_HOURLY, t0, "100"),
+                AssetPriceHistory("eth", GRANULARITY_HOURLY, t1, "100"),
+                AssetPriceHistory("eth", GRANULARITY_HOURLY, t2, "110"),
+            ),
+        )
+        // Swap at t1: deposit 100 USDT at t0, swap USDT->ETH at t1 (net flow 0), ETH +10% at t2.
+        val swapAssets = listOf(
+            AssetBalanceSeries(
+                assetId = "usdt",
+                liveAmount = BigDecimal.ZERO,
+                livePriceUsd = BigDecimal.ONE,
+                sortedDeltas = listOf(
+                    BASELINE_BUCKET to BigDecimal("100"),
+                    t1 to BigDecimal("-100"),
+                ),
+            ),
+            AssetBalanceSeries(
+                assetId = "eth",
+                liveAmount = BigDecimal.ONE,
+                livePriceUsd = BigDecimal("110"),
+                sortedDeltas = listOf(
+                    t1 to BigDecimal.ONE,
+                ),
+            ),
+        )
+        val (_, swapPnls) = WalletBalanceCalculator.computeValueAndPnlSeries(swapAssets, prices, timestamps, t2)
+        assertAmount("100", swapPnls[0].basisUsd)
+        assertAmount("100", swapPnls[1].basisUsd)
+        assertAmount("100", swapPnls[2].basisUsd)
+        assertAmount("10", swapPnls[2].valueUsd)
+
+        // Zero-start wallet: 0 at t0, deposit 1 ETH @ $100 at t1, rises to $110 at t2.
+        val zeroStartAssets = listOf(
+            AssetBalanceSeries(
+                assetId = "eth",
+                liveAmount = BigDecimal.ONE,
+                livePriceUsd = BigDecimal("110"),
+                sortedDeltas = listOf(
+                    t1 to BigDecimal.ONE,
+                ),
+            ),
+        )
+        val (zeroValues, zeroPnls) = WalletBalanceCalculator.computeValueAndPnlSeries(zeroStartAssets, prices, timestamps, t2)
+        assertAmount("0", zeroValues[0].valueUsd)
+        assertAmount("0", zeroPnls[0].basisUsd)
+        assertAmount("100", zeroPnls[1].basisUsd)
+        assertAmount("100", zeroPnls[2].basisUsd)
+        assertAmount("10", zeroPnls[2].valueUsd)
     }
 
     @Test
@@ -177,6 +245,9 @@ class WalletBalanceCalculatorTest {
         assertAmount("0", pnls[0].valueUsd)
         assertAmount("20", pnls[1].valueUsd)
         assertAmount("20", pnls[2].valueUsd)
+        assertAmount("100", pnls[0].basisUsd)
+        assertAmount("100", pnls[1].basisUsd)
+        assertAmount("100", pnls[2].basisUsd)
     }
 
     @Test
@@ -976,6 +1047,41 @@ class WalletBalanceCalculatorTest {
         )
         assertFalse(zeroValueNonZeroPnl.hasRenderableChart(BalanceChartMode.VALUE))
         assertTrue(zeroValueNonZeroPnl.hasRenderableChart(BalanceChartMode.PNL))
+    }
+
+    @Test
+    fun balanceHeaderInfoUsesConsistentPnlAcrossValueAndPnlModes() {
+        val data = WalletBalanceDetailData(
+            currentTotalUsd = BigDecimal("260"),
+            todayChange = BigDecimal("5") to BigDecimal("2.00"),
+            valuePoints = listOf(
+                BalanceHistoryPoint(1L, BigDecimal("100")),
+                BalanceHistoryPoint(2L, BigDecimal("240")),
+                BalanceHistoryPoint(3L, BigDecimal("260")),
+            ),
+            pnlPoints = listOf(
+                BalanceHistoryPoint(1L, BigDecimal.ZERO, BigDecimal("100")),
+                BalanceHistoryPoint(2L, BigDecimal("20"), BigDecimal("220")),
+                BalanceHistoryPoint(3L, BigDecimal("40"), BigDecimal("220")),
+            ),
+        )
+        val valueState = WalletBalanceChartState(
+            expandable = true,
+            expanded = true,
+            chartMode = BalanceChartMode.VALUE,
+            data = data,
+        )
+        val pnlState = valueState.copy(chartMode = BalanceChartMode.PNL)
+
+        val valueHeader = balanceHeaderInfo(valueState, highlightedIndex = 2, todayLabel = "Today")
+        val pnlHeader = balanceHeaderInfo(pnlState, highlightedIndex = 2, todayLabel = "Today")
+
+        assertEquals(pnlHeader, valueHeader)
+        assertAmount("260", valueHeader.valueUsd!!)
+        assertNotNull(valueHeader.change)
+        assertAmount("40", valueHeader.change.first)
+        assertAmount("18.18", valueHeader.change.second)
+        assertNull(valueHeader.label)
     }
 
     @Test

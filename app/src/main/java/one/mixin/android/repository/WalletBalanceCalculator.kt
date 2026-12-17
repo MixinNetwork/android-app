@@ -53,6 +53,7 @@ data class AssetBalanceSeries(
 data class BalanceHistoryPoint(
     val timestamp: Long,
     val valueUsd: BigDecimal,
+    val basisUsd: BigDecimal = ZERO,
 )
 
 data class WalletBalanceDetailData(
@@ -183,9 +184,12 @@ object WalletBalanceCalculator {
     /**
      * Computes historical portfolio values and cumulative price-only PnL from hourly UTXO deltas
      * and historical asset prices:
-     *   value(t_k) = Σ_i amount_i(floorToHour(t_k)) * price_i(t_k)
-     *   pnl(t_k)   = pnl(t_{k-1}) + Σ_i amount_i(t_{k-1}) * (price_i(t_k) - price_i(t_{k-1}))
-     * Deposits and withdrawals change value(t_k) without fabricating gains or losses in pnl(t_k).
+     *   value(t_k)   = Σ_i amount_i(floorToHour(t_k)) * price_i(t_k)
+     *   pnl(t_k)     = pnl(t_{k-1}) + Σ_i amount_i(t_{k-1}) * (price_i(t_k) - price_i(t_{k-1}))
+     *   netFlow(t_k) = Σ_i (amount_i(t_k) - amount_i(t_{k-1})) * price_i(t_k)
+     *   basis(t_k)   = value(t_0) + Σ_{j=1..k} max(netFlow(t_j), 0)
+     * Deposits and withdrawals change value(t_k) without fabricating gains or losses in pnl(t_k),
+     * while basis(t_k) tracks initial capital plus cumulative positive net inflows for PnL %.
      */
     fun computeValueAndPnlSeries(
         assets: List<AssetBalanceSeries>,
@@ -198,6 +202,7 @@ object WalletBalanceCalculator {
 
         val values = Array(timestamps.size) { ZERO }
         val pnls = Array(timestamps.size) { ZERO }
+        val stepNetFlows = Array(timestamps.size) { ZERO }
 
         for (asset in assets) {
             val history = storedPricesByAsset[asset.assetId].orEmpty().mapNotNull { row ->
@@ -241,6 +246,12 @@ object WalletBalanceCalculator {
                 if (index > 0 && prevPrice != null && priceAtTime != null && prevAmount.signum() > 0) {
                     cumulativeAssetPnl += prevAmount * (priceAtTime - prevPrice)
                 }
+                if (index > 0 && priceAtTime != null) {
+                    val deltaAmount = amountAtTime - prevAmount
+                    if (deltaAmount.signum() != 0) {
+                        stepNetFlows[index] += deltaAmount * priceAtTime
+                    }
+                }
                 if (priceAtTime != null && amountAtTime.signum() > 0) {
                     values[index] += amountAtTime * priceAtTime
                 }
@@ -250,7 +261,20 @@ object WalletBalanceCalculator {
             }
         }
 
+        val basis = Array(timestamps.size) { ZERO }
+        var cumulativeBasis = values[0]
+        basis[0] = cumulativeBasis
+        for (index in 1 until timestamps.size) {
+            if (stepNetFlows[index].signum() > 0) {
+                cumulativeBasis += stepNetFlows[index]
+            }
+            if (cumulativeBasis.signum() == 0 && values[index].signum() > 0) {
+                cumulativeBasis = values[index]
+            }
+            basis[index] = cumulativeBasis
+        }
+
         return timestamps.mapIndexed { index, time -> BalanceHistoryPoint(time, values[index]) } to
-            timestamps.mapIndexed { index, time -> BalanceHistoryPoint(time, pnls[index]) }
+            timestamps.mapIndexed { index, time -> BalanceHistoryPoint(time, pnls[index], basis[index]) }
     }
 }
