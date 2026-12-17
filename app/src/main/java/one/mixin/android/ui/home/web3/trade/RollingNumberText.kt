@@ -25,12 +25,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
+import kotlin.math.roundToInt
 
 private const val ROLL_ANIMATION_DURATION_MS = 220
 private const val FLASH_HOLD_DURATION_MS = 140L
@@ -78,6 +83,9 @@ fun RollingNumberText(
     color: Color,
     fontSize: TextUnit,
     fontWeight: FontWeight? = null,
+    fontFamily: FontFamily? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    style: TextStyle = TextStyle.Default,
     flashUpColor: Color? = null,
     flashDownColor: Color? = null,
     highlightChangedSuffix: Boolean = true,
@@ -106,14 +114,30 @@ fun RollingNumberText(
         }
     }
 
-    val baseStyle = TextStyle(
-        fontSize = fontSize,
-        fontWeight = fontWeight,
-        fontFeatureSettings = "tnum",
+    val baseStyle = style.merge(
+        TextStyle(
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = fontWeight,
+            fontFamily = fontFamily,
+            fontFeatureSettings = "tnum",
+        ),
     )
+    val textMeasurer = rememberTextMeasurer()
+    val sampleLayout = remember(baseStyle, textMeasurer) {
+        textMeasurer.measure("0", style = baseStyle)
+    }
 
     Row(
-        modifier = modifier.clipToBounds(),
+        modifier = modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val baseline = (placeable.height - sampleLayout.size.height) / 2 + sampleLayout.firstBaseline.roundToInt()
+                layout(placeable.width, placeable.height, mapOf(FirstBaseline to baseline)) {
+                    placeable.placeRelative(0, 0)
+                }
+            }
+            .clipToBounds(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         text.forEachIndexed { index, ch ->

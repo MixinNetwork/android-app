@@ -60,6 +60,7 @@ import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.ui.home.market.LineChart
+import one.mixin.android.ui.home.web3.trade.RollingNumberText
 import one.mixin.android.ui.wallet.components.BalanceChangeLine
 import one.mixin.android.ui.wallet.components.BalanceChartModeToggle
 import one.mixin.android.ui.wallet.components.WalletBalanceChartController
@@ -196,6 +197,7 @@ internal fun BalanceCard(
         label = "balance_card_action_top_spacing",
     )
     val context = LocalContext.current
+    val mixinFontFamily = remember { FontFamily(Font(R.font.mixin_font)) }
     val balanceText = headerInfo?.valueUsd?.let { valueUsd ->
         valueUsd.multiply(Fiats.getRate().toBigDecimal()).numberFormat2().uppercase()
     } ?: state.fiatTotal.uppercase()
@@ -233,13 +235,14 @@ internal fun BalanceCard(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
+                            RollingNumberText(
                                 text = balanceText,
                                 color = MixinAppTheme.colors.textPrimary,
                                 fontSize = 30.sp,
                                 lineHeight = 30.sp,
-                                fontFamily = FontFamily(Font(R.font.mixin_font)),
+                                fontFamily = mixinFontFamily,
                                 style = compactTextStyle,
+                                highlightChangedSuffix = false,
                                 modifier = Modifier.alignByBaseline(),
                             )
                             Spacer(modifier = Modifier.width(2.dp))

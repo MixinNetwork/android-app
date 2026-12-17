@@ -37,6 +37,7 @@ import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.numberFormat2
+import one.mixin.android.ui.home.web3.trade.RollingNumberText
 import one.mixin.android.vo.Fiats
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -79,19 +80,51 @@ fun TodayChangeText(
     val isRising = displayFiatChange.signum() >= 0
     val changeColor = quoteColor(isRising)
     val sign = if (isRising) "+" else "-"
+    val amountText = "$sign${Fiats.getSymbol()}${displayFiatChange.abs().numberFormat2()}"
+    val percentageText = "${percentage.abs().numberFormat2()}%"
     Row(modifier = modifier.height(balanceChangeRowHeight()), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = "$sign${Fiats.getSymbol()}${displayFiatChange.abs().numberFormat2()} (${percentage.abs().numberFormat2()}%)",
-            color = changeColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Normal,
-            style = BalanceChangeTextStyle,
-            maxLines = 1,
+        Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(4.dp))
                 .background(changeColor.copy(alpha = 0.1f))
                 .padding(horizontal = 4.dp, vertical = 2.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RollingNumberText(
+                text = amountText,
+                color = changeColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Normal,
+                style = BalanceChangeTextStyle,
+                highlightChangedSuffix = false,
+            )
+            Text(
+                text = " (",
+                color = changeColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Normal,
+                style = BalanceChangeTextStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+            RollingNumberText(
+                text = percentageText,
+                color = changeColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Normal,
+                style = BalanceChangeTextStyle,
+                highlightChangedSuffix = false,
+            )
+            Text(
+                text = ")",
+                color = changeColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Normal,
+                style = BalanceChangeTextStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
         if (showToday) {
             Spacer(modifier = Modifier.width(4.dp))
             BalanceChangeLabel(stringResource(R.string.Today), underline = true, onClick = onLabelClick)
