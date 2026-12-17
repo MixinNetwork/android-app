@@ -21,6 +21,8 @@ plugins {
     id("com.bugsnag.gradle") version "1.2.1" apply false
     id("com.android.application") apply false
     id("com.android.library") apply false
+    id("com.android.test") apply false
+    id("androidx.baselineprofile") apply false
     id("org.jetbrains.kotlin.plugin.parcelize") apply false
     id("de.undercouch.download") apply false
     id("com.google.android.libraries.mapsplatform.secrets-gradle-plugin") apply false
@@ -137,6 +139,9 @@ extra.set("bugsnagVersion", "6.28.1")
 extra.set("appsFlyerVersion", "7.0.4")
 extra.set("installReferrerVersion", "2.2")
 extra.set("billingVersion", "9.2.1")
+extra.set("profileinstallerVersion", "1.4.1")
+extra.set("benchmarkMacroVersion", "1.5.0")
+extra.set("uiautomatorVersion", "2.4.1")
 
 allprojects {
     repositories {
