@@ -1,7 +1,6 @@
 package one.mixin.android.ui.nsh
 
 import android.content.Context
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -64,7 +63,6 @@ private class SecureStorage(context: Context, module: NshModule, owner: Owner, k
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
-                    .apply { if (Build.VERSION.SDK_INT >= 28) setUnlockedDeviceRequired(true) }
                     .build(),
             )
             generateKey()
