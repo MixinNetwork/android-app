@@ -102,12 +102,10 @@ internal fun balanceHeaderInfo(
             label = todayLabel,
         )
     }
+    val start = valuePoints.firstOrNull()?.valueUsd
     val valueUsd = valuePoints.getOrNull(highlightedIndex)?.valueUsd
-    val pnlPoint = pnlPoints.getOrNull(highlightedIndex)
-    val change = pnlPoint?.let {
-        val basis = it.basisUsd.takeIf { b -> b.signum() > 0 } ?: valuePoints.firstOrNull()?.valueUsd
-        balanceChangeWithPercentage(it.valueUsd, basis)
-    }
+    val pnl = pnlPoints.getOrNull(highlightedIndex)?.valueUsd
+    val change = pnl?.let { balanceChangeWithPercentage(it, start) }
     return BalanceHeaderInfo(valueUsd, change, null)
 }
 
@@ -210,17 +208,14 @@ internal fun WalletBalanceExpandedBody(
     Box(Modifier.fillMaxWidth().height(ChartAreaHeight), contentAlignment = Alignment.Center) {
         when {
             hasRenderableChart && isPnl -> {
-                val fallbackBaseUsd = remember(valuePoints) {
+                val baseUsd = remember(valuePoints) {
                     valuePoints.firstOrNull { it.valueUsd.signum() > 0 }?.valueUsd?.toDouble()
                 }
-                val series = remember(points, fallbackBaseUsd) {
-                    points.map { point ->
-                        val basis = point.basisUsd.takeIf { it.signum() > 0 }?.toDouble() ?: fallbackBaseUsd
-                        if (basis == null || basis <= 0.0) {
-                            0f
-                        } else {
-                            (point.valueUsd.toDouble() / basis).toFloat()
-                        }
+                val series = remember(points, baseUsd) {
+                    if (baseUsd == null || baseUsd <= 0.0) {
+                        List(points.size) { 0f }
+                    } else {
+                        points.map { (it.valueUsd.toDouble() / baseUsd).toFloat() }
                     }
                 }
                 WalletPnlBarChart(series, highlightedIndex, timeLabel, onHighlightChange, Modifier.fillMaxSize())
