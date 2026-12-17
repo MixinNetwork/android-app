@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.view.View
 import android.view.ViewGroup.MarginLayoutParams
+import androidx.compose.runtime.mutableStateOf
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import one.mixin.android.R
@@ -23,12 +24,51 @@ import one.mixin.android.widget.ActionButton
 
 class ActionsCardHolder(val binding: ItemChatActionsCardBinding) :
     BaseViewHolder(binding.root) {
+    private val boundCardState = mutableStateOf<BoundCard?>(null)
+
     init {
         binding.chatGroupLayout.layoutParams = binding.chatGroupLayout.layoutParams.apply {
             width = itemView.context.maxCardWidth() - 6.dp
         }
         binding.chatGroupLayout.setLineSpacing(6.dp)
+        binding.chatContentLayout.setContent {
+            val card = boundCardState.value ?: return@setContent
+            val messageItem = card.messageItem
+            val onItemListener = card.onItemListener
+            AppCard(
+                card.actionCard,
+                contentClick = {
+
+                },
+                contentLongClick = {
+                    itemView.context.heavyClickVibrate()
+                    onItemListener.onMenu(binding.chatJump, messageItem)
+                },
+                urlClick = { url ->
+                    onItemListener.onUrlClick(url)
+                },
+                urlLongClick = { url ->
+                    onItemListener.onUrlLongClick(url)
+                },
+                botClick = { str -> onItemListener.onMentionClick(str) },
+                width = null, createdAt = messageItem.createdAt, card.isLast, card.isMe,
+                MessageStatus.DELIVERED.name,
+                false,
+                isRepresentative = false,
+                isSecret = false,
+                mentionUserMap = card.mentionUserMap,
+            )
+        }
     }
+
+    private class BoundCard(
+        val messageItem: ChatHistoryMessageItem,
+        val actionCard: AppCardData,
+        val isLast: Boolean,
+        val isMe: Boolean,
+        val mentionUserMap: Map<String, String>,
+        val onItemListener: ChatHistoryAdapter.OnItemListener,
+    )
 
     fun bind(
         messageItem: ChatHistoryMessageItem,
@@ -55,31 +95,15 @@ class ActionsCardHolder(val binding: ItemChatActionsCardBinding) :
                 ?.takeIf { it.isNotBlank() }
                 ?.let { MentionRenderCache.singleton.getMentionRenderContext(it)?.userMap }
                 .orEmpty()
-        binding.chatContentLayout.setContent {
-            AppCard(
-                actionCard,
-                contentClick = {
-
-                },
-                contentLongClick = {
-                    itemView.context.heavyClickVibrate()
-                    onItemListener.onMenu(binding.chatJump, messageItem)
-                },
-                urlClick = { url ->
-                    onItemListener.onUrlClick(url)
-                },
-                urlLongClick = { url ->
-                    onItemListener.onUrlLongClick(url)
-                },
-                botClick = { str -> onItemListener.onMentionClick(str) },
-                width = null, createdAt = messageItem.createdAt, isLast, isMe,
-                MessageStatus.DELIVERED.name,
-                false,
-                isRepresentative = false,
-                isSecret = false,
+        boundCardState.value =
+            BoundCard(
+                messageItem = messageItem,
+                actionCard = actionCard,
+                isLast = isLast,
+                isMe = isMe,
                 mentionUserMap = mentionUserMap,
+                onItemListener = onItemListener,
             )
-        }
         binding.chatGroupLayout.removeAllViews()
         if (!actionCard.actions.isNullOrEmpty()) {
             binding.chatGroupLayout.isVisible = true

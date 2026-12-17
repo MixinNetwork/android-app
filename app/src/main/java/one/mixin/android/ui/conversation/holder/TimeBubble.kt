@@ -1,6 +1,5 @@
 package one.mixin.android.ui.conversation.holder
 
-import android.graphics.drawable.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -10,7 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,8 +67,9 @@ fun TimeBubble(
             )
             Spacer(modifier = Modifier.width(2.dp))
         }
+        val timeText = remember(createdAt) { createdAt.timeAgoClock() }
         Text(
-            text = createdAt.timeAgoClock(),
+            text = timeText,
             color = if (isWhite) Color.White else Color(0xFF83919EL),
             fontSize = 10.sp,
         )
@@ -83,15 +83,11 @@ fun TimeBubble(
                 else -> null
             }
             statusIcon?.let {
-                val drawable = painterResource(id = it)
                 Image(
-                    painter = drawable,
+                    painter = painterResource(id = it),
                     contentDescription = null,
                     modifier = Modifier.size(10.dp)
                 )
-                if (status == MessageStatus.SENDING.name && drawable is Animatable) {
-                    LaunchedEffect(Unit) { (drawable as Animatable).start() }
-                }
             }
         }
     }
