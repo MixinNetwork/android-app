@@ -244,7 +244,8 @@ fun SwapContent(
     val rotation = animateFloatAsState(if (isReverse) 180f else 0f, label = "rotation")
 
     fromToken?.let { from ->
-        val fromBalance = viewModel.tokenExtraFlow(from).collectAsStateWithLifecycle(from.balance).value
+        val fromBalanceFlow = remember(from.walletId, from.assetId) { viewModel.tokenExtraFlow(from) }
+        val fromBalance = fromBalanceFlow.collectAsStateWithLifecycle(from.balance).value
         val rawFromBalanceValue = fromBalance?.toBigDecimalOrNull() ?: BigDecimal.ZERO
         val availableFromBalanceValue = rawFromBalanceValue
         val isNativeSolBalanceError = isNativeSolSwapBalanceError(

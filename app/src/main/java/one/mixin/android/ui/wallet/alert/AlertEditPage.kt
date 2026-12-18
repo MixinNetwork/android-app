@@ -41,7 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -85,16 +85,15 @@ import java.util.Locale
 fun Modifier.draw9Patch(
     context: Context,
     @DrawableRes ninePatchRes: Int,
-) = this.drawBehind {
-    drawIntoCanvas {
-        ContextCompat.getDrawable(context, ninePatchRes)?.let { ninePatch ->
-            ninePatch.run {
-                bounds = Rect(0, 0, size.width.toInt(), size.height.toInt())
-                draw(it.nativeCanvas)
-            }
+) = this.drawWithCache {
+    val ninePatch = ContextCompat.getDrawable(context, ninePatchRes)?.apply {
+        bounds = Rect(0, 0, size.width.toInt(), size.height.toInt())
+    }
+    onDrawBehind {
+        if (ninePatch != null) {
+            drawIntoCanvas { ninePatch.draw(it.nativeCanvas) }
         }
     }
-
 }
 
 private fun isPriceAlertType(type: AlertType): Boolean =

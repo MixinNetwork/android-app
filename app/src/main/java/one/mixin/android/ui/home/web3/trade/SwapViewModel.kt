@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
@@ -287,6 +289,13 @@ class SwapViewModel
     }
     fun assetItemFlow(assetId: String): Flow<TokenItem?> {
         return tokenRepository.assetItemFlow(assetId)
+    }
+
+    fun assetItemsFlow(assetIds: Set<String>): Flow<Map<String, TokenItem>> {
+        if (assetIds.isEmpty()) return flowOf(emptyMap())
+        return combine(assetIds.map { tokenRepository.assetItemFlow(it) }) { items ->
+            items.filterNotNull().associateBy { it.assetId }
+        }
     }
 
     suspend fun getAddressesByChainId(walletId: String, chainId: String) = web3Repository.getAddressesByChainId(walletId, chainId)

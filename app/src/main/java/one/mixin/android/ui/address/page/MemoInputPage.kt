@@ -28,6 +28,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -79,7 +80,7 @@ fun MemoInputPage(
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
     val memoState = rememberTextFieldState(initialText = contentText)
-    LaunchedEffect(contentText) {
+    SideEffect(contentText) {
         if (memoState.text.toString() != contentText) {
             memoState.setTextAndPlaceCursorAtEnd(contentText)
         }

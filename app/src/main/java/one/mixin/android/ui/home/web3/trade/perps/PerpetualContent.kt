@@ -82,6 +82,8 @@ fun PerpetualContent(
         .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
     val risingColor = if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
     val fallingColor = if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+    val tpSlTagColor = perpsTpSlTagColor()
+    val activityDateFormatter = rememberPerpsActivityDateFormatter()
     val viewModel = hiltViewModel<PerpetualViewModel>()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -293,6 +295,8 @@ fun PerpetualContent(
                     openPositionsPreview.forEach { position ->
                         OpenPositionItem(
                             position = position,
+                            quoteColorReversed = quoteColorReversed,
+                            tpSlTagColor = tpSlTagColor,
                             onClick = {
                                 val targetMarket = markets.firstOrNull { it.marketId == position.marketId }
                                 if (targetMarket != null) {
@@ -483,7 +487,7 @@ fun PerpetualContent(
                 } else {
                     var previousDate: String? = null
                     closedPositionsPreview.forEachIndexed { index, order ->
-                        val date = order.createdAtDateLabel(context)
+                        val date = order.createdAtDateLabel(activityDateFormatter)
                         if (date != previousDate) {
                             PerpsActivityDateHeader(
                                 date = date,
@@ -494,11 +498,13 @@ fun PerpetualContent(
                         if (order.orderType == PerpsOrder.TYPE_CLOSE) {
                             ClosedActivityItem(
                                 order = order,
+                                quoteColorReversed = quoteColorReversed,
                                 onClick = { onClosedPositionClick(order) },
                             )
                         } else {
                             OpenedOrderItem(
                                 order = order,
+                                quoteColorReversed = quoteColorReversed,
                                 onClick = { onClosedPositionClick(order) },
                             )
                         }

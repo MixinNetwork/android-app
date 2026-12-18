@@ -33,7 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -200,7 +200,7 @@ internal fun LazyListScope.swapRecommendedMarketCardItems(
     if (state == null) return
     val activeSection = state.activeSection
 
-    item(key = "recommended_markets_header") {
+    item(key = "recommended_markets_header", contentType = "recommended_markets_header") {
         val backgroundColor = MixinAppTheme.colors.background
         val borderColor = MixinAppTheme.colors.borderColor
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -231,7 +231,8 @@ internal fun LazyListScope.swapRecommendedMarketCardItems(
 
     itemsIndexed(
         items = activeSection.markets,
-        key = { index, market -> "recommended_market_${activeSection.category.name}_${market.coinId}_$index" },
+        key = { _, market -> "recommended_market_${activeSection.category.name}_${market.coinId}" },
+        contentType = { _, _ -> "recommended_market" },
     ) { index, market ->
         val backgroundColor = MixinAppTheme.colors.background
         val borderColor = MixinAppTheme.colors.borderColor
@@ -254,7 +255,7 @@ internal fun LazyListScope.swapRecommendedMarketCardItems(
         }
     }
 
-    item(key = "recommended_markets_footer") {
+    item(key = "recommended_markets_footer", contentType = "recommended_markets_footer") {
         val backgroundColor = MixinAppTheme.colors.background
         val borderColor = MixinAppTheme.colors.borderColor
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -290,8 +291,11 @@ fun SwapRecommendedMarketCards(
     allMarkets: List<MarketItem> = emptyList(),
     priceChangePeriod: MarketPriceChangePeriod = MarketPriceChangePeriod.SEVEN_DAYS,
     quoteColorReversed: Boolean =
-        LocalContext.current.defaultSharedPreferences
-            .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false),
+        LocalContext.current.let { context ->
+            remember(context) {
+                context.defaultSharedPreferences.getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
+            }
+        },
 ) {
     val state =
         rememberSwapRecommendedMarketState(
@@ -352,7 +356,7 @@ private fun SwapRecommendedCategoryTabs(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(sections, key = { it.category }) { section ->
+        items(sections, key = { it.category.name }, contentType = { "recommended_category_tab" }) { section ->
             val isSelected = section.category == activeCategory
             Box(
                 modifier = Modifier
@@ -391,27 +395,23 @@ private fun Modifier.recommendedCardBorder(
     edge: RecommendedCardEdge,
     borderColor: Color,
 ): Modifier =
-    drawBehind {
+    drawWithCache {
         val strokePx = RecommendedMarketCardBorderWidth.toPx()
         val halfStroke = strokePx / 2f
         val leftX = halfStroke
         val rightX = size.width - halfStroke
         if (edge == RecommendedCardEdge.MIDDLE) {
-            drawLine(
-                color = borderColor,
-                start = Offset(leftX, 0f),
-                end = Offset(leftX, size.height),
-                strokeWidth = strokePx,
-            )
-            drawLine(
-                color = borderColor,
-                start = Offset(rightX, 0f),
-                end = Offset(rightX, size.height),
-                strokeWidth = strokePx,
-            )
-            return@drawBehind
+            val leftTop = Offset(leftX, 0f)
+            val leftBottom = Offset(leftX, size.height)
+            val rightTop = Offset(rightX, 0f)
+            val rightBottom = Offset(rightX, size.height)
+            return@drawWithCache onDrawBehind {
+                drawLine(color = borderColor, start = leftTop, end = leftBottom, strokeWidth = strokePx)
+                drawLine(color = borderColor, start = rightTop, end = rightBottom, strokeWidth = strokePx)
+            }
         }
         val cornerPx = (RecommendedMarketCardCornerRadius.toPx() - halfStroke).coerceAtLeast(0f)
+        val stroke = Stroke(width = strokePx)
         val path =
             Path().apply {
                 when (edge) {
@@ -456,7 +456,9 @@ private fun Modifier.recommendedCardBorder(
                     RecommendedCardEdge.MIDDLE -> Unit
                 }
             }
-        drawPath(path = path, color = borderColor, style = Stroke(width = strokePx))
+        onDrawBehind {
+            drawPath(path = path, color = borderColor, style = stroke)
+        }
     }
 
 @Composable

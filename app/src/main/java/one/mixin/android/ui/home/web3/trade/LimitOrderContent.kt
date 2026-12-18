@@ -61,6 +61,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import one.mixin.android.Constants.Account.PREF_QUOTE_COLOR
 import one.mixin.android.Constants.Account.PREF_SWAP_LAST_PAIR
 import one.mixin.android.Constants.Account.PREF_WEB3_SWAP_LAST_PAIR
 import one.mixin.android.R
@@ -201,6 +202,14 @@ fun LimitOrderContent(
     val displayedLimitOrders: List<Order> = remember(limitOrders) {
         limitOrders.take(MAX_DISPLAY_ORDER_COUNT)
     }
+    val orderAssetIds: Set<String> = remember(displayedLimitOrders) {
+        displayedLimitOrders.flatMapTo(HashSet()) { listOf(it.payAssetId, it.receiveAssetId) }
+    }
+    val orderAssets by remember(orderAssetIds) { viewModel.assetItemsFlow(orderAssetIds) }
+        .collectAsStateWithLifecycle(emptyMap())
+    val quoteColorReversed = remember(context) {
+        context.defaultSharedPreferences.getBoolean(PREF_QUOTE_COLOR, false)
+    }
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -236,8 +245,10 @@ fun LimitOrderContent(
     val rotation = animateFloatAsState(if (isReverse) 180f else 0f, label = "rotation")
 
     fromToken?.let {
-        val fromBalance = viewModel.tokenExtraFlow(it).collectAsStateWithLifecycle(it.balance).value
-        val toBalance = toToken?.let { viewModel.tokenExtraFlow(it).collectAsStateWithLifecycle(it.balance).value }
+        val fromBalanceFlow = remember(it.walletId, it.assetId) { viewModel.tokenExtraFlow(it) }
+        val fromBalance = fromBalanceFlow.collectAsStateWithLifecycle(it.balance).value
+        val toBalanceFlow = remember(toToken?.walletId, toToken?.assetId) { toToken?.let { t -> viewModel.tokenExtraFlow(t) } }
+        val toBalance = toToken?.let { t -> toBalanceFlow?.collectAsStateWithLifecycle(t.balance)?.value }
         val rawFromBalanceValue = fromBalance?.toBigDecimalOrNull() ?: BigDecimal.ZERO
         val availableFromBalanceValue = if (it.isNativeSolAsset()) {
             nativeSolSpendableBalance(rawFromBalanceValue)
@@ -570,11 +581,17 @@ fun LimitOrderContent(
                                 )
                             }
                             displayedLimitOrders.forEach { order ->
-                                OpenOrderItem(order = order, onClick = {
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                    onLimitOrderClick(order.orderId)
-                                })
+                                OpenOrderItem(
+                                    order = order,
+                                    fromToken = orderAssets[order.payAssetId],
+                                    toToken = orderAssets[order.receiveAssetId],
+                                    quoteColorReversed = quoteColorReversed,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus()
+                                        onLimitOrderClick(order.orderId)
+                                    },
+                                )
                             }
                             if (limitOrders.size > MAX_DISPLAY_ORDER_COUNT) {
                                 Column(

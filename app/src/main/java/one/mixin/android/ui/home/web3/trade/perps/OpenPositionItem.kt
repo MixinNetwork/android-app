@@ -35,28 +35,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.perps.PerpsPosition
 import one.mixin.android.api.response.perps.PerpsPositionItem
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.colorAttr
-import one.mixin.android.extension.defaultSharedPreferences
 import java.math.BigDecimal
 
 @Composable
 fun OpenPositionItem(
     position: PerpsPositionItem,
+    quoteColorReversed: Boolean,
+    tpSlTagColor: Color,
     onClick: () -> Unit = {},
     compact: Boolean = false,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
 ) {
-    val context = LocalContext.current
-    val quoteColorPref = context.defaultSharedPreferences
-        .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
     val margin = position.margin?.toBigDecimalOrNull() ?: BigDecimal.ZERO
 
     val displaySymbol = position.tokenSymbol ?: stringResource(R.string.Unknown)
@@ -71,9 +68,9 @@ fun OpenPositionItem(
     val isAdding = position.state.equals(PerpsPosition.STATE_ADDING, true)
     val isPending = isOpening || isAdding
     val sideColor = if (isLong) {
-        if (quoteColorPref) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
+        if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
     } else {
-        if (quoteColorPref) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+        if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
     }
     val leverageTextColor = if (isPending) MixinAppTheme.colors.textAssist else sideColor
     val leverageBackgroundColor = if (isPending) {
@@ -159,7 +156,7 @@ fun OpenPositionItem(
                     )
                     if (tpSlTagText != null) {
                         Spacer(modifier = Modifier.width(4.dp))
-                        TpSlStatusTag(text = tpSlTagText)
+                        TpSlStatusTag(text = tpSlTagText, backgroundColor = tpSlTagColor)
                     }
                 }
 
@@ -219,9 +216,9 @@ fun OpenPositionItem(
                     val roe = (position.roe?.toBigDecimalOrNull() ?: BigDecimal.ZERO).multiply(BigDecimal(100))
                     val isProfit = unrealizedPnl >= BigDecimal.ZERO
                     val pnlColor = if (isProfit) {
-                        if (quoteColorPref) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
+                        if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
                     } else {
-                        if (quoteColorPref) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+                        if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -250,11 +247,15 @@ fun OpenPositionItem(
     }
 }
 
+/** Background of the TP/SL tag on [OpenPositionItem]; resolve once in the list container, not per item. */
+@Composable
+fun perpsTpSlTagColor(): Color = Color(LocalContext.current.colorAttr(R.attr.bg_market_gradient_start))
+
 @Composable
 private fun TpSlStatusTag(
     text: String,
+    backgroundColor: Color,
 ) {
-    val backgroundColor = Color(LocalContext.current.colorAttr(R.attr.bg_market_gradient_start))
     Text(
         text = text,
         fontSize = 12.sp,

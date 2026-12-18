@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,7 +49,19 @@ class Web3TransactionHolder(
 ) : RecyclerView.ViewHolder(binding.root) {
     var onTokenClick: ((Web3TransactionItem) -> Unit)? = null
 
+    private val amountListState = mutableStateOf<AmountListContent?>(null)
+
+    private class AmountListContent(
+        val assetChanges: List<AssetChange>,
+        val senders: List<AssetChange>,
+        val status: String,
+    )
+
     init {
+        binding.doubleLineComposeView.setContent {
+            val content = amountListState.value ?: return@setContent
+            AmountList(assetChanges = content.assetChanges, senders = content.senders, status = content.status)
+        }
         if (compact) {
             binding.root.updateLayoutParams<ViewGroup.LayoutParams> {
                 height = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -90,10 +103,7 @@ class Web3TransactionHolder(
                     value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
                     if (transaction.receivers.size > 1) {
                         amountAnimator.displayedChild = 1
-                        val assetChanges = transaction.receivers.take(3)
-                        binding.doubleLineComposeView.setContent {
-                            AmountList(assetChanges = assetChanges, senders = transaction.senders, status = transaction.status)
-                        }
+                        amountListState.value = AmountListContent(transaction.receivers.take(3), transaction.senders, transaction.status)
                     } else {
                         amountAnimator.displayedChild = 0
                         value.setTextColor(root.context.web3AmountColor(transaction.status, amount, true))
@@ -106,10 +116,7 @@ class Web3TransactionHolder(
                     value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
                     if (transaction.senders.size > 1) {
                         amountAnimator.displayedChild = 1
-                        val assetChanges = (transaction.senders).take(3)
-                        binding.doubleLineComposeView.setContent {
-                            AmountList(assetChanges = assetChanges, senders = transaction.senders, status = transaction.status)
-                        }
+                        amountListState.value = AmountListContent(transaction.senders.take(3), transaction.senders, transaction.status)
                     } else {
                         amountAnimator.displayedChild = 0
                         value.setTextColor(root.context.web3AmountColor(transaction.status, amount, false))
@@ -122,10 +129,7 @@ class Web3TransactionHolder(
                     value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
                     if (transaction.senders.isNotEmpty() || transaction.receivers.size > 1 || transaction.transactionType == TransactionType.UNKNOWN.value) {
                         amountAnimator.displayedChild = 1
-                        val assetChanges = (transaction.receivers + transaction.senders).take(3)
-                        binding.doubleLineComposeView.setContent {
-                            AmountList(assetChanges = assetChanges, senders = transaction.senders, status = transaction.status)
-                        }
+                        amountListState.value = AmountListContent((transaction.receivers + transaction.senders).take(3), transaction.senders, transaction.status)
                     } else {
                         amountAnimator.displayedChild = 0
                         value.setTextColor(root.context.web3AmountColor(transaction.status, amount, true))

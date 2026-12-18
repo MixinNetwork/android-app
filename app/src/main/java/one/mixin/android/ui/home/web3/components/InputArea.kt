@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,10 +68,11 @@ fun InputArea(
     onFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     val viewModel = hiltViewModel<SwapViewModel>()
-    val balance = if (token == null) {
+    val balanceFlow = remember(token?.walletId, token?.assetId) { token?.let { viewModel.tokenExtraFlow(it) } }
+    val balance = if (token == null || balanceFlow == null) {
         null
     } else {
-        viewModel.tokenExtraFlow(token).collectAsStateWithLifecycle(token.balance).value
+        balanceFlow.collectAsStateWithLifecycle(token.balance).value
     }
     val displayedBalance = displayBalanceOverride ?: balance
     Column(

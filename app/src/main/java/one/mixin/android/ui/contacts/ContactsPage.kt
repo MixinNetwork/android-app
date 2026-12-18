@@ -7,8 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.BoxWithConstraintsScope
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
@@ -131,25 +131,29 @@ internal fun ContactsPage(
                         }
                     }
                 }
-                BoxWithConstraints(Modifier.fillMaxSize().padding(top = 8.dp)) {
-                    ContactAlphabetIndex(sectionOffsets, listState, if (newChat) 140.dp else 60.dp)
-                }
+                ContactAlphabetIndex(sectionOffsets, listState, if (newChat) 140.dp else 60.dp)
             }
         }
     }
 }
 
 @Composable
-internal fun BoxWithConstraintsScope.ContactAlphabetIndex(sectionOffsets: Map<String, Int>, listState: LazyListState, topOffset: Dp = 60.dp) {
+internal fun BoxScope.ContactAlphabetIndex(sectionOffsets: Map<String, Int>, listState: LazyListState, topOffset: Dp = 60.dp) {
     if (sectionOffsets.isEmpty()) return
     val scope = rememberCoroutineScope()
     val scrollToLetter: (String) -> Unit = { letter ->
         sectionOffsets[letter]?.let { offset -> scope.launch { listState.scrollToItem(offset) } }
     }
-    val railTop = minOf(topOffset, (maxHeight - 378.dp).coerceAtLeast(0.dp))
     Column(
-        Modifier.align(Alignment.TopEnd).padding(top = railTop, end = 8.dp)
-            .height((maxHeight - railTop).coerceAtMost(378.dp))
+        Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
+            .layout { measurable, constraints ->
+                // Rail is at most 378dp tall; its top offset shrinks first when the available height is short.
+                val available = constraints.maxHeight
+                val railHeight = minOf(available, 378.dp.roundToPx())
+                val railTop = minOf(topOffset.roundToPx(), available - railHeight)
+                val placeable = measurable.measure(constraints.copy(minHeight = railHeight, maxHeight = railHeight))
+                layout(placeable.width, railTop + railHeight) { placeable.place(0, railTop) }
+            }
             .pointerInput(sectionOffsets) {
                 awaitEachGesture {
                     val down = awaitFirstDown()

@@ -47,7 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -868,20 +868,25 @@ internal fun PerpsReductionInput(
             enabled = enabled && margin != null && margin > BigDecimal.ZERO,
             valueRange = 0f..100f,
             steps = 99,
-            modifier = Modifier.fillMaxWidth().height(32.dp).drawWithContent {
-                drawContent()
+            modifier = Modifier.fillMaxWidth().height(32.dp).drawWithCache {
                 val trackInset = 10.dp.toPx()
-                val thumbFraction = if (layoutDirection == LayoutDirection.Rtl) 1f - sliderPercentage / 100f else sliderPercentage / 100f
-                val thumbCenter = Offset(trackInset + (size.width - 2 * trackInset) * thumbFraction, size.height / 2)
-                val thumbPath = Path().apply { addOval(Rect(thumbCenter, trackInset)) }
-                clipPath(thumbPath, ClipOp.Difference) {
-                    for (value in 0..100 step 25) {
-                        val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - value / 100f else value / 100f
-                        drawCircle(
-                            color = if (value <= sliderPercentage) activeMarkerColor else inactiveMarkerColor,
-                            radius = 3.dp.toPx(),
-                            center = Offset(trackInset + (size.width - 2 * trackInset) * fraction, size.height / 2),
-                        )
+                val markerRadius = 3.dp.toPx()
+                val thumbPath = Path()
+                onDrawWithContent {
+                    drawContent()
+                    val thumbFraction = if (layoutDirection == LayoutDirection.Rtl) 1f - sliderPercentage / 100f else sliderPercentage / 100f
+                    val thumbCenter = Offset(trackInset + (size.width - 2 * trackInset) * thumbFraction, size.height / 2)
+                    thumbPath.rewind()
+                    thumbPath.addOval(Rect(thumbCenter, trackInset))
+                    clipPath(thumbPath, ClipOp.Difference) {
+                        for (value in 0..100 step 25) {
+                            val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - value / 100f else value / 100f
+                            drawCircle(
+                                color = if (value <= sliderPercentage) activeMarkerColor else inactiveMarkerColor,
+                                radius = markerRadius,
+                                center = Offset(trackInset + (size.width - 2 * trackInset) * fraction, size.height / 2),
+                            )
+                        }
                     }
                 }
             },
