@@ -788,4 +788,29 @@ class MarketPageModelsTest {
         createdAt = "",
         updatedAt = "",
     )
+
+    @Test
+    fun parseMarketSentimentCoversAllZonesAndBoundaries() {
+        assertEquals(MarketSentiment(0, MarketSentimentLevel.EXTREME_FEAR), parseMarketSentiment("0"))
+        assertEquals(MarketSentiment(15, MarketSentimentLevel.EXTREME_FEAR), parseMarketSentiment("15"))
+        assertEquals(MarketSentiment(30, MarketSentimentLevel.EXTREME_FEAR), parseMarketSentiment("30"))
+        assertEquals(MarketSentiment(31, MarketSentimentLevel.FEAR), parseMarketSentiment("31"))
+        assertEquals(MarketSentiment(45, MarketSentimentLevel.FEAR), parseMarketSentiment("45"))
+        assertEquals(MarketSentiment(46, MarketSentimentLevel.NEUTRAL), parseMarketSentiment("46"))
+        assertEquals(MarketSentiment(55, MarketSentimentLevel.NEUTRAL), parseMarketSentiment("55"))
+        assertEquals(MarketSentiment(56, MarketSentimentLevel.GREED), parseMarketSentiment("56"))
+        assertEquals(MarketSentiment(70, MarketSentimentLevel.GREED), parseMarketSentiment("70"))
+        assertEquals(MarketSentiment(71, MarketSentimentLevel.EXTREME_GREED), parseMarketSentiment("71"))
+        assertEquals(MarketSentiment(100, MarketSentimentLevel.EXTREME_GREED), parseMarketSentiment("100"))
+    }
+
+    @Test
+    fun parseMarketSentimentClampsAndRejectsInvalidInput() {
+        assertEquals(MarketSentiment(0, MarketSentimentLevel.EXTREME_FEAR), parseMarketSentiment("-5"))
+        assertEquals(MarketSentiment(100, MarketSentimentLevel.EXTREME_GREED), parseMarketSentiment("120"))
+        assertEquals(MarketSentiment(79, MarketSentimentLevel.EXTREME_GREED), parseMarketSentiment(" 79.4 "))
+        assertEquals(null, parseMarketSentiment(null))
+        assertEquals(null, parseMarketSentiment(""))
+        assertEquals(null, parseMarketSentiment("not-a-number"))
+    }
 }

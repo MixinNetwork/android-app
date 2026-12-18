@@ -1,5 +1,6 @@
 package one.mixin.android.ui.home.web3.market
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,13 +46,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +82,11 @@ import one.mixin.android.vo.market.GlobalMarket
 import one.mixin.android.vo.market.MarketItem
 import one.mixin.android.widget.HomeToolbarView
 import java.math.BigDecimal
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
 @Composable
 fun MarketPage(
@@ -714,6 +727,10 @@ private fun IndicatorPage(
         }
 
         else -> {
+            val sentiment =
+                remember(indicator.fearAndGreedIndex) {
+                    parseMarketSentiment(indicator.fearAndGreedIndex)
+                }
             Column(
                 modifier =
                     Modifier
@@ -721,6 +738,9 @@ private fun IndicatorPage(
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (sentiment != null) {
+                    MarketSentimentCard(sentiment = sentiment)
+                }
                 MarketOverviewCard(
                     indicator = indicator,
                     quoteColorReversed = quoteColorReversed,
@@ -729,6 +749,259 @@ private fun IndicatorPage(
             }
         }
     }
+}
+
+@Composable
+private fun MarketSentimentCard(sentiment: MarketSentiment) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MixinAppTheme.colors.background,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MixinAppTheme.colors.borderPrimary),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = stringResource(R.string.market_sentiment),
+                    color = MixinAppTheme.colors.textAssist,
+                    fontSize = 14.sp,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(sentiment.level.titleRes),
+                    color = Color(sentiment.level.colorHex),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.W500,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = sentiment.value.toString(),
+                    color = MixinAppTheme.colors.textAssist,
+                    fontSize = 14.sp,
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            MarketSentimentGauge(
+                value = sentiment.value,
+                modifier = Modifier.size(width = 84.dp, height = 52.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarketSentimentGauge(
+    value: Int,
+    modifier: Modifier = Modifier,
+) {
+    val backgroundColor = MixinAppTheme.colors.background
+    val isDark = backgroundColor.luminance() < 0.5f
+    val trackColor = if (isDark) Color(0xFF52575E) else Color(0xFFBCBEC3)
+    val needleColor = Color(0xFFB8BDC7)
+    val clamped = value.coerceIn(0, 100)
+
+    Canvas(modifier = modifier) {
+        val scale = min(size.width / 84f, size.height / 52f)
+        val offsetX = (size.width - 84f * scale) / 2f
+        val offsetY = (size.height - 52f * scale) / 2f
+
+        val cx = offsetX + 42f * scale
+        val cy = offsetY + 42.4f * scale
+        val outerRadius = 42f * scale
+        val innerRadius = 32.8f * scale
+        val midRadius = (outerRadius + innerRadius) / 2f
+        val cornerRadius = 1.8f * scale
+
+        val startDeg = 167.4f
+        val totalSweepDeg = 205.2f
+        val endDeg = startDeg + totalSweepDeg
+        val gapDeg = 3.0f
+        val progress = clamped / 100f
+        val splitDeg = startDeg + totalSweepDeg * progress
+        val sweepFraction = totalSweepDeg / 360f
+
+        val gradientBrush =
+            Brush.sweepGradient(
+                colorStops =
+                    arrayOf(
+                        0f to Color(0xFFDB4444),
+                        (0.30f * sweepFraction) to Color(0xFFE88D02),
+                        (0.50f * sweepFraction) to Color(0xFFEEBA00),
+                        (0.70f * sweepFraction) to Color(0xFF8ACC00),
+                        sweepFraction to Color(0xFF15C983),
+                        0.85f to Color(0xFF15C983),
+                        1f to Color(0xFFDB4444),
+                    ),
+                center = Offset(cx, cy),
+            )
+
+        when {
+            clamped <= 0 -> {
+                val trackPath =
+                    buildRoundedAnnularSectorPath(
+                        cx = cx,
+                        cy = cy,
+                        innerRadius = innerRadius,
+                        outerRadius = outerRadius,
+                        startDeg = startDeg,
+                        sweepDeg = totalSweepDeg,
+                        cornerRadius = cornerRadius,
+                    )
+                drawPath(path = trackPath, color = trackColor)
+            }
+
+            clamped >= 100 -> {
+                rotate(degrees = startDeg, pivot = Offset(cx, cy)) {
+                    val activePath =
+                        buildRoundedAnnularSectorPath(
+                            cx = cx,
+                            cy = cy,
+                            innerRadius = innerRadius,
+                            outerRadius = outerRadius,
+                            startDeg = 0f,
+                            sweepDeg = totalSweepDeg,
+                            cornerRadius = cornerRadius,
+                        )
+                    drawPath(path = activePath, brush = gradientBrush)
+                }
+            }
+
+            else -> {
+                val activeSweep = (splitDeg - gapDeg / 2f) - startDeg
+                if (activeSweep > 1f) {
+                    rotate(degrees = startDeg, pivot = Offset(cx, cy)) {
+                        val activePath =
+                            buildRoundedAnnularSectorPath(
+                                cx = cx,
+                                cy = cy,
+                                innerRadius = innerRadius,
+                                outerRadius = outerRadius,
+                                startDeg = 0f,
+                                sweepDeg = activeSweep,
+                                cornerRadius = cornerRadius,
+                            )
+                        drawPath(path = activePath, brush = gradientBrush)
+                    }
+                }
+                val trackStart = splitDeg + gapDeg / 2f
+                val trackSweep = endDeg - trackStart
+                if (trackSweep > 1f) {
+                    val trackPath =
+                        buildRoundedAnnularSectorPath(
+                            cx = cx,
+                            cy = cy,
+                            innerRadius = innerRadius,
+                            outerRadius = outerRadius,
+                            startDeg = trackStart,
+                            sweepDeg = trackSweep,
+                            cornerRadius = cornerRadius,
+                        )
+                    drawPath(path = trackPath, color = trackColor)
+                }
+            }
+        }
+
+        val pivotX = cx
+        val pivotY = offsetY + 46.5f * scale
+        val splitRad = splitDeg * (PI.toFloat() / 180f)
+        val targetX = cx + midRadius * cos(splitRad)
+        val targetY = cy + midRadius * sin(splitRad)
+        val needleAngle = atan2(targetY - pivotY, targetX - pivotX)
+        val needleLength = 26.5f * scale
+        val baseHalfWidth = 2.4f * scale
+
+        val tipX = pivotX + needleLength * cos(needleAngle)
+        val tipY = pivotY + needleLength * sin(needleAngle)
+        val perpAngle = needleAngle + (PI.toFloat() / 2f)
+        val dx = baseHalfWidth * cos(perpAngle)
+        val dy = baseHalfWidth * sin(perpAngle)
+
+        val needlePath =
+            Path().apply {
+                moveTo(pivotX - dx, pivotY - dy)
+                lineTo(tipX, tipY)
+                lineTo(pivotX + dx, pivotY + dy)
+                close()
+            }
+        drawPath(path = needlePath, color = needleColor)
+
+        val pivotCenter = Offset(pivotX, pivotY)
+        drawCircle(color = backgroundColor, radius = 5.5f * scale, center = pivotCenter)
+        drawCircle(color = needleColor, radius = 3.5f * scale, center = pivotCenter)
+    }
+}
+
+private fun buildRoundedAnnularSectorPath(
+    cx: Float,
+    cy: Float,
+    innerRadius: Float,
+    outerRadius: Float,
+    startDeg: Float,
+    sweepDeg: Float,
+    cornerRadius: Float,
+): Path {
+    val path = Path()
+    if (sweepDeg <= 0.1f) return path
+
+    val endDeg = startDeg + sweepDeg
+    var cr = min(cornerRadius, (outerRadius - innerRadius) * 0.45f)
+    val radToDeg = 180f / PI.toFloat()
+    val maxDelta = maxOf((cr / outerRadius) * radToDeg, (cr / innerRadius) * radToDeg)
+    if (sweepDeg < maxDelta * 2.5f) {
+        cr *= sweepDeg / (maxDelta * 2.5f)
+    }
+    val outerDelta = (cr / outerRadius) * radToDeg
+    val innerDelta = (cr / innerRadius) * radToDeg
+
+    fun point(
+        deg: Float,
+        radius: Float,
+    ): Offset {
+        val rad = deg * (PI.toFloat() / 180f)
+        return Offset(cx + radius * cos(rad), cy + radius * sin(rad))
+    }
+
+    val outerStartRadial = point(startDeg, outerRadius - cr)
+    val outerStartCorner = point(startDeg, outerRadius)
+    val outerStartArc = point(startDeg + outerDelta, outerRadius)
+    val outerEndCorner = point(endDeg, outerRadius)
+    val outerEndRadial = point(endDeg, outerRadius - cr)
+    val innerEndRadial = point(endDeg, innerRadius + cr)
+    val innerEndCorner = point(endDeg, innerRadius)
+    val innerEndArc = point(endDeg - innerDelta, innerRadius)
+    val innerStartCorner = point(startDeg, innerRadius)
+    val innerStartRadial = point(startDeg, innerRadius + cr)
+
+    path.moveTo(outerStartRadial.x, outerStartRadial.y)
+    path.quadraticTo(outerStartCorner.x, outerStartCorner.y, outerStartArc.x, outerStartArc.y)
+    path.arcTo(
+        rect = Rect(cx - outerRadius, cy - outerRadius, cx + outerRadius, cy + outerRadius),
+        startAngleDegrees = startDeg + outerDelta,
+        sweepAngleDegrees = sweepDeg - 2f * outerDelta,
+        forceMoveTo = false,
+    )
+    path.quadraticTo(outerEndCorner.x, outerEndCorner.y, outerEndRadial.x, outerEndRadial.y)
+    path.lineTo(innerEndRadial.x, innerEndRadial.y)
+    path.quadraticTo(innerEndCorner.x, innerEndCorner.y, innerEndArc.x, innerEndArc.y)
+    path.arcTo(
+        rect = Rect(cx - innerRadius, cy - innerRadius, cx + innerRadius, cy + innerRadius),
+        startAngleDegrees = endDeg - innerDelta,
+        sweepAngleDegrees = -(sweepDeg - 2f * innerDelta),
+        forceMoveTo = false,
+    )
+    path.quadraticTo(innerStartCorner.x, innerStartCorner.y, innerStartRadial.x, innerStartRadial.y)
+    path.close()
+    return path
 }
 
 @Composable
