@@ -36,7 +36,9 @@ import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.home.web3.market.MarketSearchFragment
 import one.mixin.android.util.analytics.AnalyticsTracker
-import one.mixin.android.vo.safe.toWeb3TokenItem
+import one.mixin.android.vo.safe.TokenItem
+import one.mixin.android.vo.safe.toWeb3PreviewToken
+import one.mixin.android.vo.safe.web3PreviewLevel
 import timber.log.Timber
 
 @AndroidEntryPoint
@@ -106,7 +108,8 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             val missingIds = stored.orEmpty().distinct().filter { it !in tokens }
             val assets = withContext(Dispatchers.IO) { walletViewModel.findAssetsByIds(missingIds) }
             assets.forEach { asset ->
-                tokens[asset.assetId] = asset.toWeb3TokenItem(walletId).copy(balance = "0", precision = asset.precision, level = asset.level ?: Constants.AssetLevel.UNKNOWN)
+                val walletToken = viewModel.web3TokenItemById(walletId, asset.assetId)
+                tokens[asset.assetId] = asset.toWeb3PreviewToken(walletId, viewModel::findTokenLevel, walletToken)
             }
             val ids = web3WalletSearchRecentIds(stored, tokens.keys)
             recentTokens = ids.mapNotNull { tokens[it] }
@@ -141,30 +144,9 @@ class WalletSearchWeb3Fragment : BaseFragment() {
                         (it.chainId in Constants.Web3EvmChainIds || it.chainId == Constants.ChainId.SOLANA_CHAIN_ID || it.chainId in Constants.Web3UtxoChainIds) &&
                             (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)
                     }
-                    val remoteWeb3Tokens = filteredTokens.map { tokenItem ->
-                        val t = viewModel.web3TokenItemById(walletId, tokenItem.assetId)
-                        val c = viewModel.web3TokenItemById(walletId, tokenItem.chainId)
-                        Web3TokenItem(
-                            walletId = walletId,
-                            assetId = tokenItem.assetId,
-                            chainId = tokenItem.chainId,
-                            name = tokenItem.name,
-                            assetKey = tokenItem.assetKey ?: t?.assetKey ?: "",
-                            symbol = tokenItem.symbol,
-                            iconUrl = tokenItem.iconUrl,
-                            precision = t?.precision ?: tokenItem.precision,
-                            kernelAssetId = "",
-                            balance = t?.balance ?: "0",
-                            priceUsd = tokenItem.priceUsd,
-                            changeUsd = tokenItem.changeUsd,
-                            chainIcon = tokenItem.chainIconUrl ?: t?.chainIcon ?: c?.iconUrl,
-                            chainName = tokenItem.chainName ?: c?.name,
-                            chainSymbol = tokenItem.chainSymbol ?: c?.chainSymbol,
-                            hidden = false,
-                            level = tokenItem.level ?: Constants.AssetLevel.UNKNOWN
-                        )
+                    filteredTokens.map { tokenItem ->
+                        tokenItem.toWeb3SearchToken(walletId, viewModel::web3TokenItemById, viewModel::findTokenLevel)
                     }
-                    remoteWeb3Tokens
                 }
                 val results = resultTokens.map { WalletSearchResult.Asset(it.toTokenItem()) }
                 state = state.copy(
@@ -195,4 +177,32 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             )
         }
     }
+}
+
+internal suspend fun TokenItem.toWeb3SearchToken(
+    walletId: String,
+    findWalletToken: suspend (String, String) -> Web3TokenItem?,
+    findTokenLevel: suspend (String, String) -> Int?,
+): Web3TokenItem {
+    val walletToken = findWalletToken(walletId, assetId)
+    val chain = findWalletToken(walletId, chainId)
+    return Web3TokenItem(
+        walletId = walletId,
+        assetId = assetId,
+        chainId = chainId,
+        name = name,
+        assetKey = assetKey ?: walletToken?.assetKey ?: "",
+        symbol = symbol,
+        iconUrl = iconUrl,
+        precision = walletToken?.precision ?: precision,
+        kernelAssetId = "",
+        balance = walletToken?.balance ?: "0",
+        priceUsd = priceUsd,
+        changeUsd = changeUsd,
+        chainIcon = chainIconUrl ?: walletToken?.chainIcon ?: chain?.iconUrl,
+        chainName = chainName ?: chain?.name,
+        chainSymbol = chainSymbol ?: chain?.chainSymbol,
+        hidden = false,
+        level = web3PreviewLevel(walletId, walletToken, findTokenLevel),
+    )
 }

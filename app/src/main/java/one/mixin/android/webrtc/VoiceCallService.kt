@@ -6,7 +6,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import one.mixin.android.Constants.ARGS_USER
 import one.mixin.android.crypto.Base64
 import one.mixin.android.db.insertAndNotifyConversation
-import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.getParcelableExtraCompat
 import one.mixin.android.extension.getSerializableExtraCompat
 import one.mixin.android.extension.nowInUtc
@@ -61,7 +61,7 @@ class VoiceCallService : CallService() {
 
     private fun handleCallIncoming(intent: Intent) {
         val blazeMessageData = intent.getSerializableExtraCompat(EXTRA_BLAZE, BlazeMessageData::class.java) ?: return
-        val sdp = getSdp(blazeMessageData.data.decodeBase64()) ?: return
+        val sdp = getSdp(blazeMessageData.data.decodeBase64UrlOrStd()) ?: return
         val user = intent.getParcelableExtraCompat(ARGS_USER, User::class.java)
 
         if (user?.userId == callState.user?.userId) {
@@ -178,7 +178,7 @@ class VoiceCallService : CallService() {
         if (callState.isOffer) {
             val bmd = intent.getSerializableExtraCompat(EXTRA_BLAZE, BlazeMessageData::class.java) ?: return
             this.blazeMessageData = bmd
-            peerConnectionClient.setAnswerSdp(getRemoteSdp(Base64.decode(bmd.data)))
+            peerConnectionClient.setAnswerSdp(getRemoteSdp(bmd.data.decodeBase64UrlOrStd()))
         } else {
             getTurnServer { turns ->
                 val bmd = this.blazeMessageData
@@ -186,7 +186,7 @@ class VoiceCallService : CallService() {
                     Timber.e("$TAG_CALL try answer a call, but blazeMessageData is null")
                     return@getTurnServer
                 }
-                val sdp = getSdp(bmd.data.decodeBase64()) ?: return@getTurnServer
+                val sdp = getSdp(bmd.data.decodeBase64UrlOrStd()) ?: return@getTurnServer
                 peerConnectionClient.createAnswer(
                     turns,
                     sdp,
@@ -200,7 +200,7 @@ class VoiceCallService : CallService() {
 
     private fun handleCandidate(intent: Intent) {
         val blazeMessageData = intent.getSerializableExtraCompat(EXTRA_BLAZE, BlazeMessageData::class.java) ?: return
-        val json = String(Base64.decode(blazeMessageData.data))
+        val json = String(blazeMessageData.data.decodeBase64UrlOrStd())
         val ices = gson.fromJson(json, Array<IceCandidate>::class.java)
         ices.forEach {
             peerConnectionClient.addRemoteIceCandidate(it)

@@ -12,9 +12,10 @@ import one.mixin.android.databinding.ItemChatUnknownBinding
 import one.mixin.android.extension.highlightStarTag
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
+import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.vo.MessageItem
 
-class UnknownHolder constructor(val binding: ItemChatUnknownBinding) : BaseViewHolder(binding.root) {
+class UnknownHolder constructor(val binding: ItemChatUnknownBinding) : BaseViewHolder(binding.root), Terminable {
     override fun chatLayout(
         isMe: Boolean,
         isLast: Boolean,
@@ -62,6 +63,8 @@ class UnknownHolder constructor(val binding: ItemChatUnknownBinding) : BaseViewH
         isSelect: Boolean,
         onItemListener: MessageAdapter.OnItemListener,
     ) {
+        super.bind(messageItem)
+        canNotReply = true
         if (hasSelect && isSelect) {
             itemView.setBackgroundColor(SELECT_COLOR)
         } else {
