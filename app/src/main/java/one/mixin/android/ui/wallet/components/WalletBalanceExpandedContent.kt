@@ -193,6 +193,7 @@ internal fun WalletBalanceExpandedBody(
     highlightedIndex: Int,
     onHighlightChange: (Int) -> Unit,
     onRangeSelected: (BalanceHistoryRange) -> Unit,
+    showCategoryBreakdown: Boolean = true,
 ) {
     val data = state.data
     val isPnl = state.chartMode == BalanceChartMode.PNL
@@ -261,9 +262,11 @@ internal fun WalletBalanceExpandedBody(
             BalanceRangeRow(state.selectedRange, onRangeSelected)
         }
     }
-    data?.categoryBreakdown?.takeIf { it.isNotEmpty() }?.let {
-        Spacer(Modifier.height(16.dp))
-        WalletBalanceBreakdown(it)
+    if (showCategoryBreakdown) {
+        data?.categoryBreakdown?.takeIf { it.isNotEmpty() }?.let {
+            Spacer(Modifier.height(16.dp))
+            WalletBalanceBreakdown(it)
+        }
     }
 }
 

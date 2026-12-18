@@ -64,6 +64,7 @@ internal fun WalletHomeCard(
     state: WalletHomeState,
     callbacks: WalletHomeCallbacks,
     balanceChart: WalletBalanceChartController? = null,
+    showCategoryBreakdown: Boolean = true,
 ) {
     state.importKeyAction?.let { importKeyAction ->
         if (card == WalletHomeCardType.BALANCE) {
@@ -108,6 +109,7 @@ internal fun WalletHomeCard(
                 callbacks,
                 contentHorizontalPadding = 16.dp,
                 balanceChart = balanceChart,
+                showCategoryBreakdown = showCategoryBreakdown,
             )
             WalletHomeCardType.BANNER -> Unit
             WalletHomeCardType.CASH -> CashAccountCard(

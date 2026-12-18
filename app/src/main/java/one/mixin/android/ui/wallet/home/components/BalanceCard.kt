@@ -164,6 +164,7 @@ internal fun BalanceCard(
     callbacks: WalletHomeCallbacks,
     contentHorizontalPadding: Dp = 0.dp,
     balanceChart: WalletBalanceChartController? = null,
+    showCategoryBreakdown: Boolean = true,
 ) {
     val compactTextStyle = TextStyle(
         platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -317,6 +318,7 @@ internal fun BalanceCard(
                             highlightedIndex = highlightedIndex,
                             onHighlightChange = { highlightedIndex = it },
                             onRangeSelected = activeChart::selectRange,
+                            showCategoryBreakdown = showCategoryBreakdown,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         WalletBalanceCollapseArrow(activeChart::toggleExpanded)
