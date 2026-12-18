@@ -30,6 +30,7 @@ import java.io.IOException
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 class WalletBalanceHistoryRepository internal constructor(
@@ -119,6 +120,7 @@ class WalletBalanceHistoryRepository internal constructor(
         )
         private val syncStateMutex = Mutex()
         private val priceFetchPermits = Semaphore(PRICE_FETCH_PARALLELISM)
+        private val priceCacheGeneration = AtomicLong(0L)
 
         private fun bucketStart(time: Long, bucketSize: Long): Long =
             Math.floorDiv(time, bucketSize) * bucketSize
@@ -184,6 +186,25 @@ class WalletBalanceHistoryRepository internal constructor(
             liveBalancesByKernel = liveBalances,
         )
         return diffs.isNotEmpty()
+    }
+
+    internal fun currentPriceCacheVersion(): Long = priceCacheGeneration.get()
+
+    /**
+     * Returns true when any cached privacy balance range has renderable historical data.
+     */
+    suspend fun hasAnyPrivacyBalanceHistory(
+        userId: String,
+        excludeRange: BalanceHistoryRange? = null,
+    ): Boolean {
+        val assets = loadPrivacyAssetSeries(userId) ?: return false
+        if (assets.isEmpty()) return false
+        return BalanceHistoryRange.entries.any { range ->
+            if (range == excludeRange) return@any false
+            val (values, pnls) = computeLocalPrivacySeries(assets, range)
+            (values.size >= 2 && values.any { it.valueUsd.signum() > 0 }) ||
+                (pnls.size >= 2 && pnls.any { it.valueUsd.signum() != 0 })
+        }
     }
 
     /**
@@ -475,6 +496,9 @@ class WalletBalanceHistoryRepository internal constructor(
         firstFailure?.let {
             if (!anyUpdated) throw it
             Timber.e(it)
+        }
+        if (anyUpdated) {
+            priceCacheGeneration.incrementAndGet()
         }
         return anyUpdated
     }

@@ -67,6 +67,7 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
 
             for (output in outputs) {
                 if (output.sequence <= lastSequence) continue
+                if (!output.inscriptionHash.isNullOrBlank()) continue
                 val amount = output.amount.toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: continue
                 val createdMs = parseValidTimestamp(output.createdAt) ?: continue
                 val createdBucket = bucketForTime(createdMs)
@@ -101,6 +102,7 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         internal fun sumOutputAmountsByKernel(outputs: List<OutputAmount>): Map<String, BigDecimal> {
             val totals = linkedMapOf<String, BigDecimal>()
             for (output in outputs) {
+                if (output.isCollectible) continue
                 val amount = output.amount.toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: continue
                 totals[output.asset] = (totals[output.asset] ?: BigDecimal.ZERO) + amount
             }
@@ -230,7 +232,7 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
             0
         }
 
-        // Subsequent runs reconcile spends of previously synced UTXOs (assets + inscriptions) against local unspent outputs.
+        // Subsequent runs reconcile spends of previously synced fungible UTXOs against local unspent outputs.
         var reconcileDiffCount = 0
         val localLatestSequence = outputDao.findLatestOutputSequence()
         if (wasAlreadyCompleted && localLatestSequence != null && localLatestSequence >= state.lastSequence) {

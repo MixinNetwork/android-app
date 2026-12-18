@@ -187,7 +187,7 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun utxoAccumulationStartsFromSequenceZeroIncludesInscriptionsAndRetainsFullHistory() {
+    fun utxoAccumulationStartsFromSequenceZeroExcludesInscriptionsAndRetainsFullHistory() {
         val twoYearsAgo = base - 730 * day
         val beforeWindow = Instant.ofEpochMilli(twoYearsAgo - 2 * hour).toString()
         val beforeWindowLater = Instant.ofEpochMilli(twoYearsAgo - hour).toString()
@@ -200,7 +200,7 @@ class WalletBalanceCalculatorTest {
             output(seq = 0L, asset = "k-btc", amount = "1.5", state = "unspent", createdAt = beforeWindow),
             // Created and spent 2 years ago in different hours -> both retained for ALL history.
             output(seq = 1L, asset = "k-btc", amount = "5", state = "spent", createdAt = beforeWindow, spentAt = beforeWindowLater),
-            // Inscription output -> included alongside fungible asset UTXOs.
+            // Inscription output -> excluded to match CheckBalanceJob / tokens_extra.
             output(seq = 2L, asset = "k-nft", amount = "1", state = "unspent", createdAt = inWindow1, inscriptionHash = "hash"),
             // Created and spent in same UTC hour -> nets to 0, skipped.
             output(seq = 3L, asset = "k-btc", amount = "2", state = "spent", createdAt = inWindow1, spentAt = inWindow1SameHour),
@@ -214,14 +214,14 @@ class WalletBalanceCalculatorTest {
             outputs = outputs,
             lastSequence = -1L,
         )
-        assertEquals(setOf("k-btc", "k-nft", "k-eth"), touched)
+        assertEquals(setOf("k-btc", "k-eth"), touched)
         assertAmount("7.0", deltas["k-btc" to (twoYearsAgo - 2 * hour)])
         assertAmount("-5", deltas["k-btc" to (twoYearsAgo - hour)])
         assertAmount("-0.5", deltas["k-btc" to (base - hour)])
-        assertAmount("1", deltas["k-nft" to (base - 3 * hour)])
+        assertNull(deltas["k-nft" to (base - 3 * hour)])
         assertAmount("3", deltas["k-eth" to (base - 3 * hour)])
         assertAmount("-3", deltas["k-eth" to (base - hour)])
-        assertEquals(6, deltas.size)
+        assertEquals(5, deltas.size)
 
         // Repeating the boundary sequence with lastSequence = 5L produces zero duplicates.
         val (dupDeltas, dupTouched) = SyncPrivacyBalanceHistoryJob.accumulateOutputDeltas(
@@ -276,17 +276,17 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun reconcileDiffsCountsAssetsAndInscriptionsAndReconcilesSpentAssetsToZero() {
+    fun reconcileDiffsExcludesInscriptionsAndReconcilesSpentAssetsToZero() {
         val deltas = listOf(
             PrivacyBalanceHourlyDelta("k-btc", BASELINE_BUCKET, "2"),
             PrivacyBalanceHourlyDelta("k-eth", BASELINE_BUCKET, "5"),
-            PrivacyBalanceHourlyDelta("k-nft", BASELINE_BUCKET, "1"),
         )
         val liveBalances = SyncPrivacyBalanceHistoryJob.sumOutputAmountsByKernel(
             listOf(
                 OutputAmount("k-btc", "1.0"),
                 OutputAmount("k-btc", "0.25"),
-                OutputAmount("k-nft", "1"),
+                OutputAmount("k-btc", "2.0", inscriptionHash = "ins-btc"),
+                OutputAmount("k-nft", "1", inscriptionHash = "ins-nft"),
                 OutputAmount("k-new", "3"),
             ),
         )
@@ -298,7 +298,7 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun inscriptionsIncludedInLiveSeriesSpotHoldingsAndReconcileCheck() = runBlocking {
+    fun inscriptionsExcludedFromLiveSeriesSpotHoldingsAndReconcileCheck() = runBlocking {
         val cache = PriceCache()
         val t0 = base - hour
         cache.put(AssetPriceHistory("xin", GRANULARITY_HOURLY, t0, "100"))
@@ -307,7 +307,7 @@ class WalletBalanceCalculatorTest {
 
         // Normal fungible balance in tokens_extra is 1 XIN, while local outputs also include a 2 XIN inscription UTXO.
         val xinMeta = PrivacyAssetMeta("xin", "k-xin", balance = "1", priceUsd = "110", changeUsd = "0.10", hidden = false)
-        val xinDeltas = listOf(PrivacyBalanceHourlyDelta("k-xin", BASELINE_BUCKET, "3"))
+        val xinDeltas = listOf(PrivacyBalanceHourlyDelta("k-xin", BASELINE_BUCKET, "1"))
         val repository = createRepository(
             cache = cache,
             privacyMetas = listOf(xinMeta),
@@ -322,17 +322,20 @@ class WalletBalanceCalculatorTest {
         )
 
         assertFalse(repository.shouldScheduleHistorySync(userId))
+        val (todayChangeUsd, todayTotalUsd) = repository.privacyTodayChange()
+        assertAmount("10", todayChangeUsd)
+        assertAmount("110", todayTotalUsd)
         val detail = repository.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
-        assertAmount("330", detail.currentTotalUsd)
-        assertAmount("30", detail.todayChange?.first)
+        assertAmount("110", detail.currentTotalUsd)
+        assertAmount("10", detail.todayChange?.first)
         assertEquals(24, detail.valuePoints.size)
-        assertAmount("300", detail.valuePoints.first { it.timestamp == t0 }.valueUsd)
-        assertAmount("330", detail.valuePoints.last().valueUsd)
+        assertAmount("100", detail.valuePoints.first { it.timestamp == t0 }.valueUsd)
+        assertAmount("110", detail.valuePoints.last().valueUsd)
         assertEquals(listOf(WalletAssetCategory.ASSETS), detail.categoryBreakdown.map { it.category })
         val assetsSummary = detail.categoryBreakdown.single()
-        assertAmount("330", assetsSummary.valueUsd)
+        assertAmount("110", assetsSummary.valueUsd)
         assertAmount("100", assetsSummary.percentage)
-        assertAmount("30", assetsSummary.todayChangeUsd)
+        assertAmount("10", assetsSummary.todayChangeUsd)
     }
 
     @Test
@@ -493,6 +496,167 @@ class WalletBalanceCalculatorTest {
 
             controller.toggleExpanded()
             assertFalse(controller.state.value.expanded)
+            assertEquals(31, controller.state.value.sparkline.size)
+        } finally {
+            controllerScope.cancel()
+        }
+    }
+
+    @Test
+    fun selectingEmptyRangeKeepsExpandableWhenAnotherRangeHasHistory() = runBlocking {
+        val now = base + 30 * MINUTE
+        val cache = PriceCache()
+        val clearedMeta = btcMeta.copy(balance = "0")
+        val repository = createRepository(
+            cache = cache,
+            privacyMetas = listOf(clearedMeta),
+            privacyAssets = emptyList(),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-btc", BASELINE_BUCKET, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", base - 2 * day, "-1"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = emptyList(),
+            tickers = { it.reply("100") },
+            clock = { now },
+        )
+        BalanceHistoryRange.entries.forEach { repository.syncMissingPrivacyPricesIfNeeded(userId, it) }
+
+        val controllerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val controller = WalletBalanceChartController(controllerScope, repository)
+            controller.bindPrivacy(userId)
+            controller.refreshSummary()
+            assertTrue(controller.state.value.expandable)
+            assertEquals(29, controller.state.value.sparkline.size)
+
+            controller.toggleExpanded()
+            assertTrue(controller.state.value.expanded)
+
+            controller.selectRange(BalanceHistoryRange.D1)
+            repeat(50) {
+                if (controller.state.value.selectedRange == BalanceHistoryRange.D1 &&
+                    controller.state.value.data != null &&
+                    !controller.state.value.isChartLoading
+                ) {
+                    return@repeat
+                }
+                delay(10)
+            }
+            assertEquals(BalanceHistoryRange.D1, controller.state.value.selectedRange)
+            assertTrue(controller.state.value.expandable)
+            assertTrue(controller.state.value.expanded)
+            assertFalse(controller.state.value.hasRenderableChart)
+            assertTrue(controller.state.value.sparkline.isEmpty())
+
+            controller.toggleExpanded()
+            assertFalse(controller.state.value.expanded)
+            assertTrue(controller.state.value.expandable)
+
+            controller.refreshSummary()
+            assertTrue(controller.state.value.expandable)
+
+            controller.toggleExpanded()
+            assertTrue(controller.state.value.expanded)
+            controller.selectRange(BalanceHistoryRange.W1)
+            repeat(50) {
+                if (controller.state.value.selectedRange == BalanceHistoryRange.W1 &&
+                    controller.state.value.sparkline.size == 29 &&
+                    !controller.state.value.isChartLoading
+                ) {
+                    return@repeat
+                }
+                delay(10)
+            }
+            assertTrue(controller.state.value.hasRenderableChart)
+            assertEquals(29, controller.state.value.sparkline.size)
+        } finally {
+            controllerScope.cancel()
+        }
+    }
+
+    @Test
+    fun concurrentControllersRefreshSparklineWhenSecondWaitsOnSyncMutex() = runBlocking {
+        val now = base + 30 * MINUTE
+        val cache = PriceCache()
+        val repository = createRepository(
+            cache = cache,
+            privacyMetas = listOf(btcMeta),
+            privacyAssets = listOf(btcBalance),
+            privacyDeltas = btcBaseline,
+            privacySyncState = completedState,
+            tickers = {
+                delay(5)
+                it.reply("100")
+            },
+            clock = { now },
+        )
+
+        val scopeA = CoroutineScope(coroutineContext + SupervisorJob())
+        val scopeB = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val homeController = WalletBalanceChartController(scopeA, repository)
+            val assetsController = WalletBalanceChartController(scopeB, repository)
+            homeController.bindPrivacy(userId)
+            assetsController.bindPrivacy(userId)
+
+            val jobs = listOf(
+                async { homeController.refreshSummary() },
+                async { assetsController.refreshSummary() },
+            )
+            jobs.awaitAll()
+
+            repeat(100) {
+                if (homeController.state.value.sparkline.size == 29 &&
+                    assetsController.state.value.sparkline.size == 29
+                ) {
+                    return@repeat
+                }
+                delay(20)
+            }
+            assertEquals(29, homeController.state.value.sparkline.size)
+            assertEquals(29, assetsController.state.value.sparkline.size)
+            assertTrue(assetsController.state.value.expandable)
+        } finally {
+            scopeA.cancel()
+            scopeB.cancel()
+        }
+    }
+
+    @Test
+    fun collapsingImmediatelyAfterRangeSwitchUpdatesSparklineToSelectedRange() = runBlocking {
+        val now = base + 30 * MINUTE
+        val cache = PriceCache()
+        val repository = createRepository(
+            cache = cache,
+            privacyMetas = listOf(btcMeta),
+            privacyAssets = listOf(btcBalance),
+            privacyDeltas = btcBaseline,
+            privacySyncState = completedState,
+            tickers = { it.reply("100") },
+            clock = { now },
+        )
+        BalanceHistoryRange.entries.forEach { repository.syncMissingPrivacyPricesIfNeeded(userId, it) }
+
+        val controllerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val controller = WalletBalanceChartController(controllerScope, repository)
+            controller.bindPrivacy(userId)
+            controller.refreshSummary()
+            assertEquals(29, controller.state.value.sparkline.size)
+
+            controller.toggleExpanded()
+            controller.selectRange(BalanceHistoryRange.M1)
+            controller.toggleExpanded()
+            assertFalse(controller.state.value.expanded)
+            assertEquals(BalanceHistoryRange.M1, controller.state.value.selectedRange)
+
+            repeat(50) {
+                if (controller.state.value.sparkline.size == 31) return@repeat
+                delay(10)
+            }
+            assertFalse(controller.state.value.expanded)
+            assertEquals(BalanceHistoryRange.M1, controller.state.value.selectedRange)
             assertEquals(31, controller.state.value.sparkline.size)
         } finally {
             controllerScope.cancel()

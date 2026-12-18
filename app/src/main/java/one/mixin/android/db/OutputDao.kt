@@ -36,7 +36,7 @@ interface OutputDao : BaseDao<Output> {
         offset: Int,
     ): List<Output>
 
-    @Query("SELECT asset, amount, inscription_hash FROM outputs WHERE state = 'unspent' OR state = 'pending'")
+    @Query("SELECT asset, amount, inscription_hash FROM outputs WHERE (state = 'unspent' OR state = 'pending') AND (inscription_hash IS NULL OR inscription_hash = '')")
     suspend fun findUnspentOutputAmounts(): List<OutputAmount>
 
     @Query("SELECT * FROM outputs WHERE (state = 'unspent' OR state = 'pending') AND asset = :asset AND inscription_hash = :inscriptionHash ORDER BY CASE WHEN state = 'pending' THEN 1 ELSE 0 END, sequence ASC LIMIT :limit")
