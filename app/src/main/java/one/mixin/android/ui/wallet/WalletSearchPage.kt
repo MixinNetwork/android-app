@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -35,6 +34,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,8 +75,15 @@ internal fun WalletSearchPage(
     onSearchMarkets: () -> Unit,
 ) {
     val hasQuery = state.query.isNotBlank()
-    val tabs = walletSearchTabs(state.results.map { it.tab })
-    val quoteColorReversed = LocalContext.current.defaultSharedPreferences.getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
+    val tabs = remember(state.results) { walletSearchTabs(state.results.map { it.tab }) }
+    val sectionTabs = remember(tabs) { tabs.filter { it != WalletSearchTab.ALL } }
+    val resultsByTab = remember(state.results) { state.results.groupBy { it.tab } }
+    val selectedResults = remember(resultsByTab, state.selectedTab) { resultsByTab[state.selectedTab].orEmpty() }
+    val selectedResultKeys = remember(selectedResults) { walletSearchResultKeys(selectedResults) }
+    val context = LocalContext.current
+    val quoteColorReversed = remember(context) {
+        context.defaultSharedPreferences.getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
+    }
     val listState = rememberLazyListState()
     LaunchedEffect(state.query, state.selectedTab) { listState.scrollToItem(0) }
     Column(Modifier.fillMaxSize().background(MixinAppTheme.colors.background)) {
@@ -105,7 +112,7 @@ internal fun WalletSearchPage(
         ) {
             if (!hasQuery) {
                 if (recentSearches.isNotEmpty()) {
-                    item {
+                    item(key = "recent_header", contentType = "recent_header") {
                         Row(
                             Modifier.fillMaxWidth().padding(start = 20.dp, top = 12.dp, end = 16.dp, bottom = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -117,22 +124,22 @@ internal fun WalletSearchPage(
                             }
                         }
                     }
-                    item {
+                    item(key = "recent_flow", contentType = "recent_flow") {
                         Column {
-                            WalletRecentSearchFlow(recentSearches, onResultClick)
+                            WalletRecentSearchFlow(recentSearches, quoteColorReversed, onResultClick)
                             Spacer(Modifier.height(16.dp))
                         }
                     }
                 }
             } else {
                 if (state.isSearching) {
-                    item {
+                    item(key = "searching", contentType = "searching") {
                         Box(Modifier.fillMaxWidth().background(MixinAppTheme.colors.background).padding(36.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(20.dp), color = MixinAppTheme.colors.accent, strokeWidth = 2.dp)
                         }
                     }
                 } else if (state.results.isEmpty()) {
-                    item {
+                    item(key = "empty", contentType = "empty") {
                         Column(
                             modifier = Modifier.fillMaxWidth().height(292.dp).background(MixinAppTheme.colors.background).padding(bottom = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -144,10 +151,10 @@ internal fun WalletSearchPage(
                         }
                     }
                 } else if (state.selectedTab == WalletSearchTab.ALL) {
-                    tabs.filter { it != WalletSearchTab.ALL }.forEachIndexed { index, tab ->
-                        if (index > 0) item { Spacer(Modifier.height(6.dp)) }
-                        item {
-                            val results = state.results.filter { it.tab == tab }
+                    sectionTabs.forEachIndexed { index, tab ->
+                        if (index > 0) item(key = "section_spacer:${tab.name}", contentType = "section_spacer") { Spacer(Modifier.height(6.dp)) }
+                        item(key = "section:${tab.name}", contentType = "section") {
+                            val results = resultsByTab[tab].orEmpty()
                             SearchResultSection(
                                 walletSearchTabLabel(tab),
                                 walletSearchHasMore(results.size),
@@ -162,12 +169,17 @@ internal fun WalletSearchPage(
                         }
                     }
                 } else {
-                    items(state.results.filter { it.tab == state.selectedTab }) { result ->
+                    items(
+                        count = selectedResults.size,
+                        key = { selectedResultKeys[it] },
+                        contentType = { "result" },
+                    ) { index ->
+                        val result = selectedResults[index]
                         WalletSearchRow(result, quoteColorReversed) { onResultClick(result) }
                     }
                 }
                 if (!state.isSearching) {
-                    item {
+                    item(key = "search_markets", contentType = "search_markets") {
                         Spacer(Modifier.fillMaxWidth().height(6.dp).background(MixinAppTheme.colors.backgroundWindow))
                         Row(
                             Modifier.fillMaxWidth().background(MixinAppTheme.colors.background).clickable(onClick = onSearchMarkets)
@@ -191,6 +203,21 @@ internal fun WalletSearchPage(
     }
 }
 
+private fun walletSearchResultKeys(results: List<WalletSearchResult>): List<String> {
+    val occurrences = HashMap<String, Int>(results.size)
+    return results.map { result ->
+        val baseKey = when (result) {
+            is WalletSearchResult.Asset -> "asset:${result.token.assetId}"
+            is WalletSearchResult.Position -> "position:${result.position.positionId}"
+            is WalletSearchResult.Earn -> "earn:${result.account.assetId}"
+            is WalletSearchResult.Collectible -> "collectible:${result.collectible.inscriptionHash}"
+        }
+        val occurrence = (occurrences[baseKey] ?: 0) + 1
+        occurrences[baseKey] = occurrence
+        if (occurrence == 1) baseKey else "$baseKey#$occurrence"
+    }
+}
+
 @Composable
 private fun walletSearchTabLabel(tab: WalletSearchTab): String = stringResource(
     when (tab) {
@@ -206,6 +233,7 @@ private fun walletSearchTabLabel(tab: WalletSearchTab): String = stringResource(
 @Composable
 private fun WalletRecentSearchFlow(
     results: List<WalletSearchResult>,
+    quoteColorReversed: Boolean,
     onResultClick: (WalletSearchResult) -> Unit,
 ) {
     SubcomposeLayout(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) { constraints ->
@@ -214,7 +242,7 @@ private fun WalletRecentSearchFlow(
         val preferred = subcompose("preferred") {
             results.forEach { result ->
                 Box(Modifier.width(IntrinsicSize.Max)) {
-                    WalletRecentSearchChip(result) { onResultClick(result) }
+                    WalletRecentSearchChip(result, quoteColorReversed) { onResultClick(result) }
                 }
             }
         }.map { it.measure(loose).width }
@@ -231,7 +259,7 @@ private fun WalletRecentSearchFlow(
                 maxLines = 3,
             ) {
                 visible.forEach { placement ->
-                    WalletRecentSearchChip(results[placement.index], maxWidthDp[placement.index]) {
+                    WalletRecentSearchChip(results[placement.index], quoteColorReversed, maxWidthDp[placement.index]) {
                         onResultClick(results[placement.index])
                     }
                 }
@@ -244,6 +272,7 @@ private fun WalletRecentSearchFlow(
 @Composable
 private fun WalletRecentSearchChip(
     result: WalletSearchResult,
+    quoteColorReversed: Boolean,
     maxWidth: Dp? = null,
     onClick: () -> Unit,
 ) {
@@ -293,12 +322,10 @@ private fun WalletRecentSearchChip(
                 )
                 if (result is WalletSearchResult.Position) {
                     Spacer(Modifier.width(3.dp))
-                    val quoteColorReversed = LocalContext.current.defaultSharedPreferences.getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
                     val color = if (result.position.side.equals("long", true) != quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
                     PerpsLeverageBadge(result.position.leverage, color = color)
                 } else if (result is WalletSearchResult.Earn) {
                     result.account.maxApyText?.let {
-                        val quoteColorReversed = LocalContext.current.defaultSharedPreferences.getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
                         Spacer(Modifier.width(4.dp))
                         AccountApy(stringResource(R.string.cash_account_apy, it), quoteColorReversed)
                     }

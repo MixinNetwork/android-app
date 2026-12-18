@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants.MIXIN_ALERT_USER_ID
 import one.mixin.android.api.MixinResponse
@@ -38,7 +41,12 @@ class AlertViewModel
 
     fun alertGroup(coinId: String) = tokenRepository.alertGroup(coinId)
 
-    fun alertsByCoinId(coinId: String) = tokenRepository.alertsByCoinId(coinId)
+    fun alertsByCoinIds(coinIds: List<String>): Flow<Map<String, List<Alert>>> =
+        if (coinIds.isEmpty()) {
+            flowOf(emptyMap())
+        } else {
+            combine(coinIds.map(tokenRepository::alertsByCoinId)) { alerts -> coinIds.zip(alerts).toMap() }
+        }
 
     suspend fun simpleCoinItem(coinId: String) = tokenRepository.simpleCoinItem(coinId)
 

@@ -4,7 +4,7 @@ import android.icu.util.ChineseCalendar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -15,6 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.cos
@@ -34,11 +37,14 @@ internal fun Modifier.holidaySurpriseEffect(
             SurpriseType.CHINESE_NEW_YEAR -> FireworksEffect()
         }
     }
-    var frameTimeMillis by remember { mutableStateOf(0L) }
+    var frameTimeMillis by remember { mutableLongStateOf(0L) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
 
-    LaunchedEffect(effect) {
-        while (true) {
-            withFrameMillis { frameTimeMillis = it }
+    LaunchedEffect(effect, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                withFrameMillis { frameTimeMillis = it }
+            }
         }
     }
 

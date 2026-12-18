@@ -360,6 +360,7 @@ fun TradePage(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
             userScrollEnabled = false,
+            key = { page -> tradeTypeForPage(page) },
         ) { page ->
             tabs[page].screen()
         }

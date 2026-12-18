@@ -5,6 +5,7 @@ pluginManagement {
     val secretsGradlePluginVersion = "2.0.1"
     val kspVersion = "2.3.15"
     val firebasePerfPluginVersion = "2.0.2"
+    val baselineProfilePluginVersion = "1.5.0"
     val foojayResolverVersion = "1.0.0"
 
     repositories {
@@ -15,6 +16,8 @@ pluginManagement {
     plugins {
         id("com.android.application") version androidGradlePluginVersion
         id("com.android.library") version androidGradlePluginVersion
+        id("com.android.test") version androidGradlePluginVersion
+        id("androidx.baselineprofile") version baselineProfilePluginVersion
         id("org.jetbrains.kotlin.plugin.parcelize") version kotlinVersion
         id("de.undercouch.download") version downloadPluginVersion
         id("com.google.android.libraries.mapsplatform.secrets-gradle-plugin") version secretsGradlePluginVersion
@@ -31,4 +34,5 @@ plugins {
 }
 
 include(":app")
+include(":baselineprofile")
 include(":query-codegen")

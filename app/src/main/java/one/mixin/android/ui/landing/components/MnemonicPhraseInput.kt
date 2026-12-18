@@ -52,7 +52,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -714,17 +714,22 @@ fun MnemonicPhraseInput(
                             .fillMaxWidth()
                             .then(
                                 Modifier
-                                    .drawBehind {
+                                    .drawWithCache {
                                         val shadowHeight = 4.dp.toPx()
-                                        drawRect(
-                                            brush = Brush.verticalGradient(
-                                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.05f)),
-                                                startY = -shadowHeight,
-                                                endY = 0f,
-                                            ),
-                                            topLeft = Offset(0f, -shadowHeight),
-                                            size = Size(size.width, shadowHeight),
+                                        val shadowBrush = Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.05f)),
+                                            startY = -shadowHeight,
+                                            endY = 0f,
                                         )
+                                        val shadowTopLeft = Offset(0f, -shadowHeight)
+                                        val shadowSize = Size(size.width, shadowHeight)
+                                        onDrawBehind {
+                                            drawRect(
+                                                brush = shadowBrush,
+                                                topLeft = shadowTopLeft,
+                                                size = shadowSize,
+                                            )
+                                        }
                                     }
                                     .background(MixinAppTheme.colors.background),
                             )

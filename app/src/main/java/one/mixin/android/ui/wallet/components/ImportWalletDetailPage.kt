@@ -32,6 +32,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,7 +94,7 @@ fun ImportWalletDetailPage(
 ) {
     val context = LocalContext.current
     val textState = remember { TextFieldState(initialText = contentText) }
-    LaunchedEffect(contentText) {
+    SideEffect(contentText) {
         if (textState.text.toString() != contentText) {
             textState.setTextAndPlaceCursorAtEnd(contentText)
         }
@@ -133,7 +134,7 @@ fun ImportWalletDetailPage(
     val walletName = walletNameState.text.toString()
     var hasInitializedWalletName by rememberSaveable(showWalletNameInput) { mutableStateOf(false) }
 
-    LaunchedEffect(defaultWalletName, showWalletNameInput) {
+    SideEffect(defaultWalletName, showWalletNameInput) {
         if (showWalletNameInput && !hasInitializedWalletName && !defaultWalletName.isNullOrBlank()) {
             walletNameState.setTextAndPlaceCursorAtEnd(defaultWalletName.take(36))
             hasInitializedWalletName = true
