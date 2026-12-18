@@ -18,13 +18,17 @@ import com.uber.autodispose.android.lifecycle.AndroidLifecycleScopeProvider
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
+import one.mixin.android.Constants.AssetId.USDC_ASSET_ARB_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_BASE_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_BEP_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_ETH_ID
+import one.mixin.android.Constants.AssetId.USDC_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_SOL_ID
+import one.mixin.android.Constants.AssetId.USDT_ASSET_ARB_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_BEP_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
+import one.mixin.android.Constants.AssetId.USDT_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_SOL_ID
 import one.mixin.android.R
@@ -161,20 +165,23 @@ class Web3AddressFragment : BaseFragment() {
                         if (Web3Signer.evmAddress.isBlank()) {
                             mapOf(
                                 USDT_ASSET_SOL_ID to "Solana",
-                                )
+                            )
                         } else if (Web3Signer.solanaAddress.isBlank()) {
                             mapOf(
                                 USDT_ASSET_ETH_ID to "Ethereum",
                                 USDT_ASSET_POL_ID to "Polygon",
                                 USDT_ASSET_BEP_ID to "BSC",
+                                USDT_ASSET_OP_ID to "Optimism",
+                                USDT_ASSET_ARB_ID to "Arbitrum",
                             )
-
                         } else {
                             mapOf(
                                 USDT_ASSET_ETH_ID to "Ethereum",
                                 USDT_ASSET_SOL_ID to "Solana",
                                 USDT_ASSET_POL_ID to "Polygon",
                                 USDT_ASSET_BEP_ID to "BSC",
+                                USDT_ASSET_OP_ID to "Optimism",
+                                USDT_ASSET_ARB_ID to "Arbitrum",
                             )
                         }
                     )
@@ -190,6 +197,8 @@ class Web3AddressFragment : BaseFragment() {
                                 USDC_ASSET_BASE_ID to "Base",
                                 USDC_ASSET_POL_ID to "Polygon",
                                 USDC_ASSET_BEP_ID to "BSC",
+                                USDC_ASSET_OP_ID to "Optimism",
+                                USDC_ASSET_ARB_ID to "Arbitrum",
                                 Constants.ChainId.Arc to "Arc"
                             )
                         } else {
