@@ -763,7 +763,7 @@ private fun MarketSentimentCard(sentiment: MarketSentiment) {
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 20.dp, top = 20.dp, bottom = 20.dp),
+                    .padding(start = 16.dp, end = 20.dp, top = 16.dp, bottom = 16.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Column(
@@ -787,7 +787,7 @@ private fun MarketSentimentCard(sentiment: MarketSentiment) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = sentiment.value.toString(),
                     color = MixinAppTheme.colors.textAssist,
