@@ -763,8 +763,8 @@ private fun MarketSentimentCard(sentiment: MarketSentiment) {
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                    .padding(start = 16.dp, end = 20.dp, top = 20.dp, bottom = 20.dp),
+            verticalAlignment = Alignment.Top,
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -773,27 +773,36 @@ private fun MarketSentimentCard(sentiment: MarketSentiment) {
                     text = stringResource(R.string.market_sentiment),
                     color = MixinAppTheme.colors.textAssist,
                     fontSize = 14.sp,
+                    lineHeight = 17.sp,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = stringResource(sentiment.level.titleRes),
                     color = Color(sentiment.level.colorHex),
                     fontSize = 22.sp,
+                    lineHeight = 26.sp,
                     fontWeight = FontWeight.W500,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = sentiment.value.toString(),
                     color = MixinAppTheme.colors.textAssist,
                     fontSize = 14.sp,
+                    lineHeight = 17.sp,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
             MarketSentimentGauge(
                 value = sentiment.value,
-                modifier = Modifier.size(width = 84.dp, height = 52.dp),
+                modifier =
+                    Modifier
+                        .padding(top = 4.dp)
+                        .size(width = 84.dp, height = 52.dp),
             )
         }
     }
@@ -816,16 +825,16 @@ private fun MarketSentimentGauge(
         val offsetY = (size.height - 52f * scale) / 2f
 
         val cx = offsetX + 42f * scale
-        val cy = offsetY + 42.4f * scale
+        val cy = offsetY + 42.42f * scale
         val outerRadius = 42f * scale
-        val innerRadius = 32.8f * scale
+        val innerRadius = 32.79f * scale
         val midRadius = (outerRadius + innerRadius) / 2f
-        val cornerRadius = 1.8f * scale
+        val cornerRadius = 2.0f * scale
 
-        val startDeg = 167.4f
-        val totalSweepDeg = 205.2f
+        val startDeg = 167.32f
+        val totalSweepDeg = 205.22f
         val endDeg = startDeg + totalSweepDeg
-        val gapDeg = 3.0f
+        val gapDeg = 2.4f
         val progress = clamped / 100f
         val splitDeg = startDeg + totalSweepDeg * progress
         val sweepFraction = totalSweepDeg / 360f
@@ -836,8 +845,8 @@ private fun MarketSentimentGauge(
                     arrayOf(
                         0f to Color(0xFFDB4444),
                         (0.30f * sweepFraction) to Color(0xFFE88D02),
-                        (0.50f * sweepFraction) to Color(0xFFEEBA00),
-                        (0.70f * sweepFraction) to Color(0xFF8ACC00),
+                        (0.55f * sweepFraction) to Color(0xFFF4D22B),
+                        (0.75f * sweepFraction) to Color(0xFF8ACC00),
                         sweepFraction to Color(0xFF15C983),
                         0.85f to Color(0xFF15C983),
                         1f to Color(0xFFDB4444),
@@ -912,13 +921,13 @@ private fun MarketSentimentGauge(
         }
 
         val pivotX = cx
-        val pivotY = offsetY + 46.5f * scale
+        val pivotY = offsetY + 48.13f * scale
         val splitRad = splitDeg * (PI.toFloat() / 180f)
         val targetX = cx + midRadius * cos(splitRad)
         val targetY = cy + midRadius * sin(splitRad)
         val needleAngle = atan2(targetY - pivotY, targetX - pivotX)
-        val needleLength = 26.5f * scale
-        val baseHalfWidth = 2.4f * scale
+        val needleLength = 27.64f * scale
+        val baseHalfWidth = 2.47f * scale
 
         val tipX = pivotX + needleLength * cos(needleAngle)
         val tipY = pivotY + needleLength * sin(needleAngle)
@@ -936,8 +945,8 @@ private fun MarketSentimentGauge(
         drawPath(path = needlePath, color = needleColor)
 
         val pivotCenter = Offset(pivotX, pivotY)
-        drawCircle(color = backgroundColor, radius = 5.5f * scale, center = pivotCenter)
-        drawCircle(color = needleColor, radius = 3.5f * scale, center = pivotCenter)
+        drawCircle(color = backgroundColor, radius = 5.0f * scale, center = pivotCenter)
+        drawCircle(color = needleColor, radius = 3.0f * scale, center = pivotCenter)
     }
 }
 
