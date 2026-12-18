@@ -21,6 +21,8 @@ import one.mixin.android.ui.conversation.chathistory.ChatHistoryAdapter
 import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageStatus
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
 
 class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) : BaseViewHolder(binding.root) {
@@ -80,6 +82,7 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) : BaseV
                 )
             }
         }
+        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe)
     }
 
     fun bind(
@@ -118,6 +121,8 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) : BaseV
             }
         }
 
+        val isMe = messageItem.userId == Session.getAccountId()
+        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
         if (messageItem.mentions?.isNotBlank() == true) {
             val mentionRenderContext =
                 MentionRenderCache.singleton.getMentionRenderContext(
@@ -128,7 +133,6 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) : BaseV
             binding.chatTv.renderMessage(messageItem.content, null)
         }
 
-        val isMe = messageItem.userId == Session.getAccountId()
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -154,9 +158,10 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) : BaseV
             false,
             isRepresentative = false,
             isSecret = false,
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
-        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent))
+        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
 
         binding.chatContentLayout.setOnClickListener {
             onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

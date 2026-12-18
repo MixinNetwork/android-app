@@ -1,6 +1,7 @@
 package one.mixin.android.widget
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Build.VERSION
@@ -12,6 +13,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.LinearLayoutCompat
@@ -684,6 +686,24 @@ class NameTextView : LinearLayoutCompat {
         context.spToPx(14f).toFloat()
     }
 
+    private var onBrandBadge = false
+
+    // Call before setName; only the single-color verified and bot badges are whitened on brand fill.
+    fun setOnBrandBadge(onBrand: Boolean) {
+        onBrandBadge = onBrand
+    }
+
+    private fun badgeDrawable(@DrawableRes res: Int): Drawable? {
+        val icon = AppCompatResources.getDrawable(context, res) ?: return null
+        val badge = if (onBrandBadge && (res == R.drawable.ic_user_verified || res == R.drawable.ic_bot)) {
+            icon.mutate().apply { setTint(Color.WHITE) }
+        } else {
+            icon
+        }
+        badge.setBounds(0, 0, badgeSize, badgeSize)
+        return badge
+    }
+
     private fun getBadge(user: User): Drawable? {
         val resources = if (user.isMembership()) {
             user.membership.membershipIcon()
@@ -694,11 +714,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(user: MaoUser): Drawable? {
@@ -711,11 +727,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(user: SearchBot): Drawable? {
@@ -728,11 +740,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(user: UserItem): Drawable? {
@@ -745,11 +753,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(account: Account): Drawable? {
@@ -758,11 +762,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(user: ParticipantItem): Drawable? {
@@ -775,11 +775,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(item: ConversationMinimal): Drawable? {
@@ -792,11 +788,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getReplyBadge(item: MessageItem): Drawable? {
@@ -805,11 +797,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(item: MessageItem): Drawable? {
@@ -822,11 +810,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(item: QuoteMessageItem): Drawable? {
@@ -835,11 +819,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getMessageBadge(item: MessageItem): Drawable? {
@@ -850,11 +830,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(user: CallUser): Drawable? {
@@ -867,11 +843,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(item: SearchMessageDetailItem): Drawable? {
@@ -884,11 +856,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(item: ChatHistoryMessageItem): Drawable? {
@@ -901,11 +869,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getMessageBadge(item: ChatHistoryMessageItem): Drawable? {
@@ -916,11 +880,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(item: ChatMinimal): Drawable? {
@@ -933,11 +893,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(item: ConversationItem): Drawable? {
@@ -952,11 +908,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(message: SearchMessageItem): Drawable? {
@@ -969,11 +921,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             null
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     private fun getBadge(app: ExploreApp): Drawable? {
@@ -984,11 +932,7 @@ class NameTextView : LinearLayoutCompat {
         } else {
             R.drawable.ic_bot
         }
-        return resources?.let { res ->
-            AppCompatResources.getDrawable(context, res).also { icon ->
-                icon?.setBounds(0, 0, badgeSize, badgeSize)
-            }
-        }
+        return resources?.let { res -> badgeDrawable(res) }
     }
 
     fun highLight(filter: String?) {
