@@ -4,14 +4,10 @@ import android.content.SharedPreferences
 import android.text.Layout
 import android.util.TypedValue
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +21,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,7 +37,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -51,17 +45,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -69,7 +57,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -101,6 +88,7 @@ import one.mixin.android.extension.putInt
 import one.mixin.android.extension.toast
 import one.mixin.android.session.Session
 import one.mixin.android.ui.home.web3.components.PageScaffold
+import one.mixin.android.ui.home.web3.components.SegmentedPillSelector
 import one.mixin.android.ui.home.web3.market.MarketFavoriteAnimationIntent
 import one.mixin.android.ui.home.web3.market.MarketFavoriteIcon
 import one.mixin.android.ui.home.web3.market.shouldClearFavoriteAnimationIntent
@@ -116,7 +104,6 @@ import one.mixin.android.widget.components.MixinButton
 import org.threeten.bp.Instant
 import java.math.BigDecimal
 import java.util.Locale
-import kotlin.math.roundToInt
 
 private const val DEFAULT_TIME_FRAME_INDEX = 2
 private const val CLOSED_POSITION_PREVIEW_LIMIT = 100
@@ -1181,112 +1168,11 @@ private fun MarketDetailCard(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        TimeFrameSelector(
+        SegmentedPillSelector(
             labels = timeFrameLabels,
             selectedIndex = selectedTimeFrame,
             onSelect = onTimeFrameChange,
         )
-    }
-}
-
-/** Segmented time-frame picker: a grey track with a pill that slides to the selected option. */
-@Composable
-private fun TimeFrameSelector(
-    labels: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-) {
-    val density = LocalDensity.current
-    val scrollState = rememberScrollState()
-    var viewportWidth by remember { mutableIntStateOf(0) }
-    // Share the track evenly when all options fit; narrower screens or large fonts fall back to horizontal scroll.
-    val itemMinWidth = if (viewportWidth > 0 && labels.isNotEmpty()) {
-        with(density) { ((viewportWidth - 6.dp.toPx() - (labels.size - 1) * 1.dp.toPx()) / labels.size).coerceAtLeast(0f).toDp() }
-    } else {
-        0.dp
-    }
-    val itemBounds = remember(labels.size) { mutableStateListOf<Rect?>().apply { repeat(labels.size) { add(null) } } }
-    val indicatorX = remember { Animatable(0f) }
-    val indicatorWidth = remember { Animatable(0f) }
-    var indicatorPlaced by remember { mutableStateOf(false) }
-    val target = itemBounds.getOrNull(selectedIndex)
-
-    LaunchedEffect(target) {
-        target ?: return@LaunchedEffect
-        if (!indicatorPlaced) {
-            indicatorX.snapTo(target.left)
-            indicatorWidth.snapTo(target.width)
-            indicatorPlaced = true
-        } else {
-            val spec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-            launch { indicatorX.animateTo(target.left, spec) }
-            indicatorWidth.animateTo(target.width, spec)
-        }
-    }
-    LaunchedEffect(selectedIndex, target, viewportWidth, scrollState.maxValue) {
-        val bounds = target ?: return@LaunchedEffect
-        if (viewportWidth <= 0) return@LaunchedEffect
-        val centeredOffset = bounds.center.x + with(density) { 3.dp.toPx() } - viewportWidth / 2f
-        scrollState.animateScrollTo(centeredOffset.roundToInt().coerceIn(0, scrollState.maxValue))
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(21.dp))
-            .background(MixinAppTheme.colors.backgroundWindow)
-            .onSizeChanged { viewportWidth = it.width },
-    ) {
-        Box(Modifier.horizontalScroll(scrollState).padding(3.dp)) {
-            if (indicatorPlaced) {
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(indicatorX.value.roundToInt(), 0) }
-                        .layout { measurable, constraints ->
-                            val width = indicatorWidth.value.roundToInt().coerceIn(constraints.minWidth, constraints.maxWidth)
-                            val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-                            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-                        }
-                        .height(36.dp)
-                        .background(MixinAppTheme.colors.background, RoundedCornerShape(18.dp))
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                labels.forEachIndexed { index, label ->
-                    if (index > 0) {
-                        // Hide the divider next to the selected pill.
-                        val showDivider = index != selectedIndex && index - 1 != selectedIndex
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(12.dp)
-                                .background(if (showDivider) MixinAppTheme.colors.borderColor else Color.Transparent)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .onPlaced { itemBounds[index] = it.boundsInParent() }
-                            .widthIn(min = itemMinWidth)
-                            .height(36.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { onSelect(index) }
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 14.sp,
-                            fontWeight = if (index == selectedIndex) FontWeight.SemiBold else FontWeight.Medium,
-                            color = MixinAppTheme.colors.textPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

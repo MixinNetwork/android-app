@@ -1249,4 +1249,11 @@
     <string name="network_fee_independent_of_amount">Сетевая комиссия не зависит от суммы перевода.</string>
     <string name="mixin_support">Поддержка Mixin</string>
     <string name="real_people_real_support">Живые люди. Настоящая поддержка.</string>
+    <string name="wallet_balance_no_data">История баланса недоступна</string>
+    <string name="Last_1W">За 1 нед.</string>
+    <string name="Last_1M">За 1 мес.</string>
+    <string name="Last_1Y">За 1 год</string>
+    <string name="Cash">Наличные</string>
+    <string name="Today_PnL">PnL за сегодня</string>
+    <string name="today_pnl_desc">Изменение стоимости ваших активов по сравнению с 00:00 сегодняшнего дня по местному часовому поясу, включая входящие и исходящие переводы.\n\nПримечание: Денежный счет, Счёт Earn, позиции и коллекционные предметы не учитываются в расчёте PnL за сегодня.</string>
 </resources>

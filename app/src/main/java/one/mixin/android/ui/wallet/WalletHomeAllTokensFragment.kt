@@ -13,11 +13,15 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.switchMap
+import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
+import io.reactivex.android.schedulers.AndroidSchedulers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.R
+import one.mixin.android.RxBus
 import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.response.perps.PerpsPositionItem
 import one.mixin.android.databinding.FragmentWalletHomeAllTokensBinding
@@ -31,11 +35,13 @@ import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.db.web3.vo.isMixinSafe
 import one.mixin.android.db.web3.vo.isWatch
 import one.mixin.android.db.web3.vo.toWeb3Wallet
+import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.extension.addFragment
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.withArgs
+import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.home.reminder.RecoveryReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.Web3ViewModel
@@ -101,6 +107,7 @@ class WalletHomeAllTokensFragment : BaseFragment() {
     private var bitcoinPriceUsd: BigDecimal? = null
     private var importKeyAction: WalletHomeImportKeyAction? = null
     private var importKeyChainId: String? = null
+    private var balanceHistoryRefreshJob: Job? = null
     private var _binding: FragmentWalletHomeAllTokensBinding? = null
     private val binding get() = requireNotNull(_binding)
 
@@ -154,6 +161,7 @@ class WalletHomeAllTokensFragment : BaseFragment() {
             WalletHomeAllTokensPage(
                 state = homeState.collectAsState().value,
                 callbacks = callbacks,
+                balanceChart = walletViewModel.balanceChart.takeIf { walletType == WalletHomeType.PRIVACY },
             )
         }
         binding.titleView.leftIb.setOnClickListener {
@@ -185,8 +193,18 @@ class WalletHomeAllTokensFragment : BaseFragment() {
             renderHome()
         }
         if (walletType == WalletHomeType.PRIVACY) {
+            walletViewModel.balanceChart.bindPrivacy(Session.getAccountId())
+            refreshPrivacyBalanceHistory()
             refreshAllPendingDeposit()
             refreshEarnAssetIds()
+            RxBus.listen(WalletRefreshedEvent::class.java)
+                .observeOn(AndroidSchedulers.mainThread())
+                .autoDispose(destroyScope)
+                .subscribe { event ->
+                    if (event.walletId.isEmpty()) {
+                        refreshPrivacyBalanceHistory()
+                    }
+                }
         }
 
         if (walletType == WalletHomeType.CLASSIC) {
@@ -210,6 +228,7 @@ class WalletHomeAllTokensFragment : BaseFragment() {
             walletViewModel.assetItemsNotHidden().observe(viewLifecycleOwner) { tokens ->
                 privacyTokens = tokens
                 renderHome()
+                refreshPrivacyBalanceHistory()
             }
             _walletId.value = walletId
             positionsLiveData.observe(viewLifecycleOwner) { positions ->
@@ -706,8 +725,25 @@ class WalletHomeAllTokensFragment : BaseFragment() {
         return RecoveryReminderBottomSheetDialogFragment.showForRiskAction(parentFragmentManager, onContinue)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (walletType == WalletHomeType.PRIVACY) {
+            refreshPrivacyBalanceHistory()
+        }
+    }
+
+    private fun refreshPrivacyBalanceHistory() {
+        if (_binding == null || walletType != WalletHomeType.PRIVACY) return
+        balanceHistoryRefreshJob?.cancel()
+        balanceHistoryRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            walletViewModel.refreshPrivacyBalanceHistory()
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
+        balanceHistoryRefreshJob?.cancel()
+        balanceHistoryRefreshJob = null
         _binding = null
     }
 }

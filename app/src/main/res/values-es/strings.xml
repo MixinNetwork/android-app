@@ -1308,4 +1308,11 @@
     <string name="network_fee_independent_of_amount">Las comisiones de red no dependen del importe de la transferencia.</string>
     <string name="mixin_support">Soporte de Mixin</string>
     <string name="real_people_real_support">Personas reales. Soporte real.</string>
+    <string name="wallet_balance_no_data">No hay historial de saldo disponible</string>
+    <string name="Last_1W">Última semana</string>
+    <string name="Last_1M">Último mes</string>
+    <string name="Last_1Y">Último año</string>
+    <string name="Cash">Efectivo</string>
+    <string name="Today_PnL">PnL de hoy</string>
+    <string name="today_pnl_desc">Cambio en el valor de tus activos en comparación con las 00:00 de hoy en tu zona horaria local, incluidas las transferencias entrantes y salientes.\n\nNota: la Cuenta de efectivo, la Cuenta Earn, las Posiciones y los Coleccionables no están incluidos en el PnL de hoy.</string>
 </resources>
