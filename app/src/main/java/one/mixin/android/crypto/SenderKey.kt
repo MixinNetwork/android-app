@@ -27,6 +27,7 @@ import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.SendPlaintextJob
 import one.mixin.android.session.Session
 import one.mixin.android.util.ErrorHandler
+import one.mixin.android.util.reportException
 import one.mixin.android.vo.LinkState
 import one.mixin.android.vo.MessageHistory
 import one.mixin.android.vo.Participant
@@ -247,6 +248,11 @@ open class SenderKey(
                     MessageResult(false, retry = true)
                 }
                 ErrorHandler.FORBIDDEN -> {
+                    MessageResult(true, retry = false)
+                }
+                ErrorHandler.BAD_DATA -> {
+                    Timber.tag(MixinJob.TAG).w("deliverNoThrow BAD_DATA: %s, %s", blazeMessage, bm)
+                    reportException(IllegalArgumentException("$blazeMessage, $bm"))
                     MessageResult(true, retry = false)
                 }
                 else -> {
