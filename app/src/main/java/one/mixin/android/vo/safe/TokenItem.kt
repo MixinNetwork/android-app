@@ -129,7 +129,7 @@ fun TokenItem.toWeb3TokenItem(walletId: String): Web3TokenItem {
         assetKey = assetKey ?: "",
         symbol = symbol,
         iconUrl = iconUrl,
-        precision = 18,
+        precision = precision,
         kernelAssetId = "",
         balance = balance,
         priceUsd = priceUsd,
@@ -154,6 +154,5 @@ internal suspend fun TokenItem.toWeb3PreviewToken(
     walletToken: Web3TokenItem? = null,
 ): Web3TokenItem = toWeb3TokenItem(walletId).copy(
     balance = "0",
-    precision = precision,
     level = web3PreviewLevel(walletId, walletToken, findTokenLevel),
 )

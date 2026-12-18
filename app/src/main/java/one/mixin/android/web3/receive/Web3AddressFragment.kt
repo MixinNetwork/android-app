@@ -103,25 +103,28 @@ class Web3AddressFragment : BaseFragment() {
             )
         }
         lifecycleScope.launch {
-            val address = this@Web3AddressFragment.address
-            if (address == null) {
+            val initialAddress = this@Web3AddressFragment.address
+            if (initialAddress == null) {
                 binding.va.displayedChild = 1
                 return@launch
             }
-            val wallet = walletViewModel.getWalletByDestination(address)
+            val wallet = walletViewModel.getWalletByDestination(initialAddress)
             if (wallet != null) {
                 binding.title.setSubTitle(getString(R.string.Receive), wallet.name)
                 binding.title.setWalletNameSubTitleStyle()
             }
             binding.copy.setOnClickListener {
+                val currentAddress = this@Web3AddressFragment.address ?: return@setOnClickListener
                 context?.heavyClickVibrate()
-                context?.getClipboardManager()?.setPrimaryClip(ClipData.newPlainText(null, address))
+                context?.getClipboardManager()?.setPrimaryClip(ClipData.newPlainText(null, currentAddress))
                 toast(R.string.copied_to_clipboard)
             }
             binding.amount.setOnClickListener {
+                val currentAddress = this@Web3AddressFragment.address ?: return@setOnClickListener
+                val currentToken = web3Token
                 InputAmountBottomSheetDialogFragment.newInstance(
-                    web3Token,
-                    address
+                    currentToken,
+                    currentAddress
                 ).apply {
                     this.onCopyClick = { depositUri ->
                         this@Web3AddressFragment.lifecycleScope.launch {
@@ -134,8 +137,8 @@ class Web3AddressFragment : BaseFragment() {
                         this@Web3AddressFragment.lifecycleScope.launch {
                             DepositShareActivity.show(
                                 requireContext(),
-                                web3Token,
-                                address,
+                                currentToken,
+                                currentAddress,
                                 depositUri,
                                 amount
                             )
@@ -145,12 +148,13 @@ class Web3AddressFragment : BaseFragment() {
             }
 
             binding.share.setOnClickListener {
+                val currentAddress = this@Web3AddressFragment.address ?: return@setOnClickListener
                 refreshScreenshot(requireContext(), 0x66FF0000)
                 DepositShareActivity.show(
                     requireContext(),
                     web3Token,
-                    address,
-                    address
+                    currentAddress,
+                    currentAddress
                 )
             }
 
