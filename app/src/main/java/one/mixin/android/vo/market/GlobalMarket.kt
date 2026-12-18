@@ -15,4 +15,6 @@ class GlobalMarket(
     val dominance: String,
     @SerializedName("dominance_percentage")
     val dominancePercentage: String,
+    @SerializedName("fear_and_greed_index")
+    val fearAndGreedIndex: String? = null,
 )

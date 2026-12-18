@@ -1308,4 +1308,10 @@
     <string name="network_fee_independent_of_amount">Las comisiones de red no dependen del importe de la transferencia.</string>
     <string name="mixin_support">Soporte de Mixin</string>
     <string name="real_people_real_support">Personas reales. Soporte real.</string>
+    <string name="market_sentiment">Sentimiento del mercado</string>
+    <string name="sentiment_extreme_fear">Miedo extremo</string>
+    <string name="sentiment_fear">Miedo</string>
+    <string name="sentiment_neutral">Neutral</string>
+    <string name="sentiment_greed">Codicia</string>
+    <string name="sentiment_extreme_greed">Codicia extrema</string>
 </resources>
