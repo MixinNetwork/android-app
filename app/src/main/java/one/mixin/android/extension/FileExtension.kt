@@ -1194,7 +1194,7 @@ fun savePngBitmapToFile(file: File, bitmap: Bitmap) {
             out.flush()
         }
     } catch (e: Exception) {
-        runCatching { file.deleteOnExists() }
+        val _ = runCatching { file.deleteOnExists() }
         throw e
     }
 }
@@ -1214,7 +1214,7 @@ fun Context.savePngBitmapToUniqueCacheFile(
         val cutoff = System.currentTimeMillis() - SHARE_CACHE_RETENTION_MILLIS
         shareDir.listFiles()?.forEach { existing ->
             if (existing.isFile && existing.lastModified() < cutoff) {
-                runCatching { existing.delete() }
+                val _ = runCatching { existing.delete() }
             }
         }
         shareDir
@@ -1345,7 +1345,7 @@ private fun Context.saveToPublicDownloads(
             writer(out)
         }
     } catch (e: Exception) {
-        runCatching { file.deleteOnExists() }
+        val _ = runCatching { file.deleteOnExists() }
         throw e
     }
     MediaScannerConnection.scanFile(this, arrayOf(file.toString()), null, null)
@@ -1389,7 +1389,7 @@ private fun Context.saveStreamToMediaStore(
         }
         return displayDirPath
     } catch (e: Exception) {
-        runCatching { resolver.delete(uri, null, null) }
+        val _ = runCatching { resolver.delete(uri, null, null) }
         throw e
     }
 }

@@ -51,7 +51,7 @@ import one.mixin.android.db.flow.MessageFlow
 import one.mixin.android.db.flow.MessageFlow.ANY_ID
 import one.mixin.android.db.pending.PendingDatabase
 import one.mixin.android.event.ExpiredEvent
-import one.mixin.android.extension.base64Encode
+import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.networkConnected
 import one.mixin.android.extension.notificationManager
@@ -490,7 +490,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
                         ackMessages = it,
                     ),
                 )
-            val encoded = plainText.toByteArray().base64Encode()
+            val encoded = plainText.toByteArray().base64RawURLEncode()
             val bm = createParamBlazeMessage(createPlainJsonParam(participantDao().joinedConversationId(accountId) ?: generateConversationId(accountId, TEAM_MIXIN_USER_ID), accountId, encoded, sessionId))
             jobManager.addJobInBackground(SendPlaintextJob(bm, PRIORITY_ACK_MESSAGE))
             jobDao().deleteList(jobs)

@@ -335,7 +335,7 @@ internal constructor(
                     .toMutableList()
                     .also {
                         if (it.size >= Constants.RECENT_SEARCH_ASSETS_MAX_COUNT) {
-                            it.dropLast(1)
+                            it.removeAt(it.lastIndex)
                         }
                         it.add(0, assetId)
                     }

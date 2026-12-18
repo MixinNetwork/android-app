@@ -15,7 +15,7 @@ class AutoLinkTextViewTest {
     @BeforeTest
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        runCatching { EmojiCompat.get() }
+        val _ = runCatching { EmojiCompat.get() }
             .getOrElse { EmojiCompat.init(BundledEmojiCompatConfig(context, Runnable::run)) }
     }
 

@@ -114,7 +114,7 @@ class JwtTest {
             phone = "",
             phoneVerifiedAt = "",
             avatarBase64 = "",
-            pinToken = "",
+            pinTokenBase64 = "",
             codeId = "",
             codeUrl = "",
             createdAt = "2018-10-01T02:17:44.806365421Z",

@@ -11,6 +11,7 @@ import one.mixin.android.crypto.Base64
 import one.mixin.android.db.insertAndNotifyConversation
 import one.mixin.android.db.insertNoReplace
 import one.mixin.android.extension.createAtToLong
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.session.Session
 import one.mixin.android.util.GsonHelper
@@ -284,7 +285,7 @@ class DecryptCallMessage(
         } else if (listPendingJobMap.containsKey(data.quoteMessageId)) {
             listPendingJobMap[data.quoteMessageId]?.let { pair ->
                 if (data.source == LIST_PENDING_MESSAGES && data.category == MessageCategory.WEBRTC_ICE_CANDIDATE.name) {
-                    val json = String(Base64.decode(data.data))
+                    val json = String(data.data.decodeBase64UrlOrStd())
                     val ices = GsonHelper.customGson.fromJson(json, Array<IceCandidate>::class.java)
                     var list = listPendingCandidateMap[data.quoteMessageId]
                     if (list == null) {

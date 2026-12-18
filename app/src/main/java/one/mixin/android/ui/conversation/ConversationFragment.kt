@@ -679,7 +679,10 @@ class ConversationFragment() :
 
             @TargetApi(Build.VERSION_CODES.O)
             override fun onFileClick(messageItem: MessageItem) {
-                showBottomSheet(messageItem)
+                val handled = MarkdownActivity.showFileIfMarkdown(requireActivity(), messageItem.mediaName, conversationId) {
+                    messageItem.absolutePath()
+                }
+                if (!handled) showBottomSheet(messageItem)
             }
 
             override fun onAudioFileClick(messageItem: MessageItem) {

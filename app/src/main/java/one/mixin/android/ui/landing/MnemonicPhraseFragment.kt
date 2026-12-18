@@ -201,7 +201,7 @@ class MnemonicPhraseFragment : BaseFragment(R.layout.fragment_compose) {
                     }
                 }
                 val mnemonic = w.joinToString(" ")
-                runCatching { toEntropy(w) }.onFailure { failWith(getString(R.string.invalid_mnemonic_phrase)) }.getOrNull() ?: return@launch
+                val _ = runCatching { toEntropy(w) }.onFailure { failWith(getString(R.string.invalid_mnemonic_phrase)) }.getOrNull() ?: return@launch
                 newKeyPairFromMnemonic(mnemonic)
             } else {
                 val entropy = runCatching {

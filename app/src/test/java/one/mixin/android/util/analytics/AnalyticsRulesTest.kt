@@ -163,4 +163,40 @@ class AnalyticsRulesTest {
         assertEquals("v1", AnalyticsRules.receiveAssetLevel("0.01".toBigDecimal()))
         assertEquals("v1", AnalyticsRules.receiveAssetLevel("99.99".toBigDecimal()))
     }
+
+    @Test
+    fun referralEventsUseExpectedNamesParamsAndDoNotSyncToAppsFlyer() {
+        val start = AnalyticsRules.referralStartEvent(AnalyticsTracker.ReferralSource.SIGNUP)
+        assertEquals("referral_start", start.name)
+        assertEquals(mapOf("source" to "signup"), start.params)
+
+        val startUrl = AnalyticsRules.referralStartEvent(AnalyticsTracker.ReferralSource.URL)
+        assertEquals("referral_start", startUrl.name)
+        assertEquals(mapOf("source" to "url"), startUrl.params)
+
+        val input = AnalyticsRules.referralInputEvent()
+        assertEquals("referral_input", input.name)
+        assertEquals(emptyMap(), input.params)
+
+        val preview = AnalyticsRules.referralPreviewEvent()
+        assertEquals("referral_preview", preview.name)
+        assertEquals(emptyMap(), preview.params)
+
+        val endSuccess = AnalyticsRules.referralEndEvent(AnalyticsTracker.ReferralEndStatus.SUCCESS)
+        assertEquals("referral_end", endSuccess.name)
+        assertEquals(mapOf("status" to "success"), endSuccess.params)
+
+        val endCancel = AnalyticsRules.referralEndEvent(AnalyticsTracker.ReferralEndStatus.CANCEL)
+        assertEquals("referral_end", endCancel.name)
+        assertEquals(mapOf("status" to "cancel"), endCancel.params)
+
+        val endError = AnalyticsRules.referralEndEvent(AnalyticsTracker.ReferralEndStatus.ERROR)
+        assertEquals("referral_end", endError.name)
+        assertEquals(mapOf("status" to "error"), endError.params)
+
+        assertNull(AnalyticsRules.appsFlyerEventName("referral_start"))
+        assertNull(AnalyticsRules.appsFlyerEventName("referral_input"))
+        assertNull(AnalyticsRules.appsFlyerEventName("referral_preview"))
+        assertNull(AnalyticsRules.appsFlyerEventName("referral_end"))
+    }
 }

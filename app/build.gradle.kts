@@ -35,9 +35,9 @@ apply(plugin = "com.google.gms.google-services")
 apply(plugin = "com.google.firebase.crashlytics")
 
 val versionMajor = 7
-val versionMinor = 2
-val versionPatch = 2
-val versionBuild = 2
+val versionMinor = 3
+val versionPatch = 0
+val versionBuild = 0
 
 val androidNdkVersion = rootProject.extra["androidNdkVersion"] as String
 val jetifierVersion = rootProject.extra["jetifierVersion"] as String
@@ -674,6 +674,7 @@ dependencies {
 
     testImplementation("junit:junit:$junitVersion")
     testImplementation("androidx.test:core:$testCoreVersion")
+    testImplementation("org.mockito:mockito-core:$mockitoVersion")
     androidTestImplementation("org.mockito:mockito-core:$mockitoVersion")
 
     testImplementation("org.robolectric:robolectric:$robolectricVersion") {
