@@ -59,6 +59,7 @@ import one.mixin.android.R
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.numberFormat2
+import one.mixin.android.repository.BalanceHistoryRange
 import one.mixin.android.ui.home.market.LineChart
 import one.mixin.android.ui.home.web3.trade.RollingNumberText
 import one.mixin.android.ui.wallet.components.BalanceChangeLine
@@ -272,10 +273,16 @@ internal fun BalanceCard(
                                         .size(width = 102.dp, height = 56.dp)
                                         .alpha(sparklineAlpha),
                                 ) {
+                                    val sparklineRising = if (chartState.selectedRange == BalanceHistoryRange.D1) {
+                                        chartState.todayChange?.first?.let { it.signum() >= 0 }
+                                            ?: (chartState.sparkline.last() >= chartState.sparkline.first())
+                                    } else {
+                                        chartState.sparkline.last() >= chartState.sparkline.first()
+                                    }
                                     LineChart(
                                         dataPointsData = chartState.sparkline,
                                         smooth = false,
-                                        isRisingOverride = chartState.todayChange?.first?.let { it.signum() >= 0 },
+                                        isRisingOverride = sparklineRising,
                                         gradientStartAlpha = 0.2f,
                                         strokeWidth = 2.dp,
                                         strokeCap = StrokeCap.Round,

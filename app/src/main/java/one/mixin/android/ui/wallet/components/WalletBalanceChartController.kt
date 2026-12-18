@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.repository.BalanceChartMode
+import one.mixin.android.repository.BalanceHistoryPoint
 import one.mixin.android.repository.BalanceHistoryRange
 import one.mixin.android.repository.WalletBalanceCalculator
 import one.mixin.android.repository.WalletBalanceDetailData
@@ -42,6 +43,11 @@ internal fun WalletBalanceDetailData.hasRenderableChart(mode: BalanceChartMode):
         BalanceChartMode.PNL -> pnlPoints.size >= 2 && (hasPositiveValue || pnlPoints.any { it.valueUsd.signum() != 0 })
     }
 }
+
+private fun List<BalanceHistoryPoint>.toSparkline(): List<Float> =
+    map { it.valueUsd.toFloat() }
+        .takeIf { it.size >= 2 && it.any { value -> value > 0f } }
+        .orEmpty()
 
 /**
  * Privacy-wallet balance chart state for the Privacy Wallet card.
@@ -102,8 +108,8 @@ class WalletBalanceChartController(
     fun retry() = loadDetail(state.value.selectedRange, forceRefresh = true)
 
     /**
-     * Reads privacy wallet today change and 1D sparkline locally, schedules SyncPrivacyBalanceHistoryJob
-     * if initialization or hourly/balance updates are needed, and syncs missing 1D prices in background.
+     * Reads privacy wallet today change and selected-range sparkline locally, schedules SyncPrivacyBalanceHistoryJob
+     * if initialization or hourly/balance updates are needed, and pre-syncs missing prices in background.
      */
     suspend fun refreshSummary(): List<Float> {
         val privacyUserId = boundUserId?.takeIf { it.isNotBlank() }
@@ -120,11 +126,12 @@ class WalletBalanceChartController(
             }
             return emptyList()
         }
+        val initialRange = state.value.selectedRange
         val (summaryPair, sparkline, needsHistorySync) = withContext(Dispatchers.IO) {
             val (change, total) = historyRepository.privacyTodayChange()
             Triple(
                 WalletBalanceCalculator.todayChangeWithPercentage(change, total) to total,
-                historyRepository.privacySparkline(privacyUserId),
+                historyRepository.privacySparkline(privacyUserId, initialRange),
                 historyRepository.shouldScheduleHistorySync(privacyUserId),
             )
         }
@@ -133,7 +140,11 @@ class WalletBalanceChartController(
         val canExpand = totalUsd.signum() > 0 || sparkline.isNotEmpty()
         mutableState.update {
             if (canExpand) {
-                it.copy(expandable = true, todayChange = todayChange, sparkline = sparkline)
+                it.copy(
+                    expandable = true,
+                    todayChange = todayChange,
+                    sparkline = if (it.selectedRange == initialRange) sparkline else it.sparkline,
+                )
             } else {
                 it.copy(
                     expandable = false,
@@ -163,14 +174,18 @@ class WalletBalanceChartController(
                     false
                 }
                 if (!updated || boundUserId != privacyUserId) continue
-                if (range == BalanceHistoryRange.W1 || range == BalanceHistoryRange.D1) {
-                    val fresh = withContext(Dispatchers.IO) { historyRepository.privacySparkline(privacyUserId) }
+                if (range == state.value.selectedRange) {
+                    val fresh = withContext(Dispatchers.IO) { historyRepository.privacySparkline(privacyUserId, range) }
                     if (boundUserId == privacyUserId) {
                         mutableState.update { current ->
-                            current.copy(
-                                expandable = current.expandable || fresh.isNotEmpty(),
-                                sparkline = fresh,
-                            )
+                            if (current.selectedRange != range) {
+                                current
+                            } else {
+                                current.copy(
+                                    expandable = current.expandable || fresh.isNotEmpty(),
+                                    sparkline = fresh,
+                                )
+                            }
                         }
                     }
                 }
@@ -199,8 +214,9 @@ class WalletBalanceChartController(
                 if (needsHistorySync) {
                     onScheduleHistorySync()
                 }
+                val localSparkline = local.valuePoints.toSparkline()
                 val hasCurve = local.hasRenderableChart(state.value.chartMode)
-                val canExpand = local.currentTotalUsd.signum() > 0 || state.value.sparkline.isNotEmpty() || hasCurve
+                val canExpand = local.currentTotalUsd.signum() > 0 || localSparkline.isNotEmpty() || hasCurve
                 if (!canExpand) {
                     mutableState.update {
                         it.copy(
@@ -208,6 +224,7 @@ class WalletBalanceChartController(
                             expanded = false,
                             isChartLoading = false,
                             todayChange = local.todayChange,
+                            sparkline = emptyList(),
                             data = null,
                         )
                     }
@@ -218,6 +235,7 @@ class WalletBalanceChartController(
                         expandable = true,
                         data = local,
                         todayChange = local.todayChange,
+                        sparkline = localSparkline,
                         errorMessage = null,
                         isChartLoading = !hasCurve,
                     )
@@ -232,20 +250,15 @@ class WalletBalanceChartController(
                 }
                 if (boundUserId != privacyUserId || state.value.selectedRange != range) return@launch
                 if (updated || (!hasCurve && local.currentTotalUsd.signum() > 0)) {
-                    val (fresh, freshSparkline) = withContext(Dispatchers.IO) {
-                        historyRepository.loadLocalPrivacyBalanceDetail(privacyUserId, range) to
-                            if (range == BalanceHistoryRange.D1 || range == BalanceHistoryRange.W1) {
-                                historyRepository.privacySparkline(privacyUserId)
-                            } else {
-                                null
-                            }
+                    val fresh = withContext(Dispatchers.IO) {
+                        historyRepository.loadLocalPrivacyBalanceDetail(privacyUserId, range)
                     }
                     if (boundUserId != privacyUserId || state.value.selectedRange != range) return@launch
                     mutableState.update {
                         it.copy(
                             data = fresh,
                             todayChange = fresh.todayChange,
-                            sparkline = freshSparkline ?: it.sparkline,
+                            sparkline = fresh.valuePoints.toSparkline(),
                         )
                     }
                 }

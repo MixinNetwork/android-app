@@ -70,8 +70,8 @@ class WalletBalanceHistoryRepository internal constructor(
         const val ALL_MAX_BUCKETS = 52
 
         val PRE_SYNC_RANGES = listOf(
-            BalanceHistoryRange.D1,
             BalanceHistoryRange.W1,
+            BalanceHistoryRange.D1,
             BalanceHistoryRange.M1,
             BalanceHistoryRange.Y1,
             BalanceHistoryRange.ALL,
@@ -187,12 +187,15 @@ class WalletBalanceHistoryRepository internal constructor(
     }
 
     /**
-     * Strictly local-first 1D privacy wallet sparkline (<= 25 points), zero remote API requests.
+     * Strictly local-first privacy wallet sparkline for [range], zero remote API requests.
      */
-    suspend fun privacySparkline(userId: String): List<Float> {
+    suspend fun privacySparkline(
+        userId: String,
+        range: BalanceHistoryRange = BalanceHistoryRange.W1,
+    ): List<Float> {
         val assets = loadPrivacyAssetSeries(userId) ?: return emptyList()
         if (assets.isEmpty()) return emptyList()
-        val (values, _) = computeLocalPrivacySeries(assets, BalanceHistoryRange.D1)
+        val (values, _) = computeLocalPrivacySeries(assets, range)
         return values.map { it.valueUsd.toFloat() }
             .takeIf { it.size >= 2 && it.any { value -> value > 0f } }
             .orEmpty()

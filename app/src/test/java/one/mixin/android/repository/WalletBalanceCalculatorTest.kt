@@ -5,8 +5,12 @@ import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -30,6 +34,7 @@ import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
 import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
 import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
 import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
+import one.mixin.android.ui.wallet.components.WalletBalanceChartController
 import one.mixin.android.ui.wallet.components.WalletBalanceChartState
 import one.mixin.android.ui.wallet.components.balanceHeaderInfo
 import one.mixin.android.ui.wallet.components.formatPnlAxisLabel
@@ -372,7 +377,16 @@ class WalletBalanceCalculatorTest {
         )
 
         val ranges = WalletBalanceHistoryRepository.PRE_SYNC_RANGES
-        assertEquals(BalanceHistoryRange.entries.toList(), ranges)
+        assertEquals(
+            listOf(
+                BalanceHistoryRange.W1,
+                BalanceHistoryRange.D1,
+                BalanceHistoryRange.M1,
+                BalanceHistoryRange.Y1,
+                BalanceHistoryRange.ALL,
+            ),
+            ranges,
+        )
         val fetched = mutableSetOf<Long>()
         for (range in ranges) {
             requests.clear()
@@ -380,7 +394,8 @@ class WalletBalanceCalculatorTest {
             val targets = cache.rows(range.granularity).map { it.bucketAt }
             assertEquals(targets - fetched, requests.sorted(), range.label)
             fetched.addAll(targets)
-            if (range == BalanceHistoryRange.D1) assertEquals(25, repository.privacySparkline(userId).size)
+            if (range == BalanceHistoryRange.W1) assertEquals(29, repository.privacySparkline(userId).size)
+            if (range == BalanceHistoryRange.D1) assertEquals(25, repository.privacySparkline(userId, BalanceHistoryRange.D1).size)
         }
         assertTrue(requests.isEmpty())
         assertEquals(24, cache.rows(GRANULARITY_HOURLY).size)
@@ -438,7 +453,50 @@ class WalletBalanceCalculatorTest {
                 detail.valuePoints.dropLast(1).forEach { assertEquals(0L, it.timestamp % week) }
             }
         }
-        assertEquals(25, repository.privacySparkline(userId).size)
+        assertEquals(29, repository.privacySparkline(userId).size)
+        assertEquals(25, repository.privacySparkline(userId, BalanceHistoryRange.D1).size)
+        assertEquals(31, repository.privacySparkline(userId, BalanceHistoryRange.M1).size)
+    }
+
+    @Test
+    fun controllerSparklineDefaultsToWeekAndFollowsSelectedRange() = runBlocking {
+        val now = base + 30 * MINUTE
+        val cache = PriceCache()
+        val repository = createRepository(
+            cache = cache,
+            privacyMetas = listOf(btcMeta),
+            privacyAssets = listOf(btcBalance),
+            privacyDeltas = btcBaseline,
+            privacySyncState = completedState,
+            tickers = { it.reply() },
+            clock = { now },
+        )
+        BalanceHistoryRange.entries.forEach { repository.syncMissingPrivacyPricesIfNeeded(userId, it) }
+
+        val controllerScope = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val controller = WalletBalanceChartController(controllerScope, repository)
+            controller.bindPrivacy(userId)
+            val initialSparkline = controller.refreshSummary()
+            assertEquals(BalanceHistoryRange.W1, controller.state.value.selectedRange)
+            assertEquals(29, initialSparkline.size)
+            assertEquals(29, controller.state.value.sparkline.size)
+
+            controller.toggleExpanded()
+            controller.selectRange(BalanceHistoryRange.M1)
+            repeat(50) {
+                if (controller.state.value.sparkline.size == 31 && !controller.state.value.isChartLoading) return@repeat
+                delay(10)
+            }
+            assertEquals(BalanceHistoryRange.M1, controller.state.value.selectedRange)
+            assertEquals(31, controller.state.value.sparkline.size)
+
+            controller.toggleExpanded()
+            assertFalse(controller.state.value.expanded)
+            assertEquals(31, controller.state.value.sparkline.size)
+        } finally {
+            controllerScope.cancel()
+        }
     }
 
     @Test
@@ -511,7 +569,8 @@ class WalletBalanceCalculatorTest {
         assertEquals(24 + 24 + 23 + 47, initialRequests)
 
         allowRequests = false
-        assertEquals(25, repository.privacySparkline(userId).size)
+        assertEquals(29, repository.privacySparkline(userId).size)
+        assertEquals(25, repository.privacySparkline(userId, BalanceHistoryRange.D1).size)
         for (range in BalanceHistoryRange.entries) {
             assertTrue(repository.loadLocalPrivacyBalanceDetail(userId, range).valuePoints.size >= 2)
             assertFalse(repository.syncMissingPrivacyPricesIfNeeded(userId, range))
