@@ -12,7 +12,7 @@ data class BlazeMessageData(
     var messageId: String,
     @SerializedName("category")
     val category: String,
-    @SerializedName("data")
+    @SerializedName(value = "data_base64", alternate = ["data"])
     val data: String,
     @SerializedName("status")
     val status: String,

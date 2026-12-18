@@ -8,15 +8,15 @@ data class BlazeSignalKeyMessage(
     val message_id: String,
     @SerializedName("recipient_id")
     val recipient_id: String,
-    @SerializedName("data")
-    val data: String,
+    @SerializedName("data_base64")
+    val data_base64: String,
     @SerializedName("session_id")
     val sessionId: String? = null,
 )
 
 fun createBlazeSignalKeyMessage(
     recipientId: String,
-    data: String,
+    dataBase64: String,
     sessionId: String? = null,
 ) =
-    BlazeSignalKeyMessage(UUID.randomUUID().toString(), recipientId, data, sessionId)
+    BlazeSignalKeyMessage(UUID.randomUUID().toString(), recipientId, dataBase64, sessionId)
