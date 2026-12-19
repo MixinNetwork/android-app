@@ -10,7 +10,7 @@ import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.MembershipOrder
@@ -35,7 +36,7 @@ fun AllInvoicesPage(
 ) {
     val context = LocalContext.current
     val viewModel = hiltViewModel<MemberViewModel>()
-    val orders = viewModel.getAllMemberOrders().collectAsState(initial = emptyList())
+    val orders = remember(viewModel) { viewModel.getAllMemberOrders() }.collectAsStateWithLifecycle(initialValue = emptyList())
     MixinAppTheme {
     PageScaffold (
         title = "All Invoices",

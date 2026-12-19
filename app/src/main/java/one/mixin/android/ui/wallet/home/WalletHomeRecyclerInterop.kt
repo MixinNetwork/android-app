@@ -65,6 +65,7 @@ import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.priceFormat
 import one.mixin.android.ui.home.web3.trade.perps.OpenPositionItem
+import one.mixin.android.ui.home.web3.trade.perps.perpsTpSlTagColor
 import one.mixin.android.ui.wallet.adapter.OnSnapshotListener
 import one.mixin.android.ui.wallet.adapter.SnapshotAdapter
 import one.mixin.android.vo.Fiats
@@ -220,6 +221,9 @@ fun PositionRecycler(
     compact: Boolean = false,
     itemSpacing: Dp = 0.dp,
 ) {
+    val quoteColorReversed = LocalContext.current.defaultSharedPreferences
+        .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
+    val tpSlTagColor = perpsTpSlTagColor()
     WalletHomeItemColumn(
         count = positions.size,
         modifier = modifier,
@@ -227,6 +231,8 @@ fun PositionRecycler(
     ) { index ->
         OpenPositionItem(
             position = positions[index],
+            quoteColorReversed = quoteColorReversed,
+            tpSlTagColor = tpSlTagColor,
             onClick = { onClick(index) },
         )
     }

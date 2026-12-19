@@ -26,32 +26,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import kotlinx.coroutines.launch
-import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
-import one.mixin.android.extension.defaultSharedPreferences
-import one.mixin.android.ui.wallet.alert.AlertViewModel
 import one.mixin.android.ui.wallet.alert.vo.Alert
 import one.mixin.android.ui.wallet.alert.vo.AlertAction
 import one.mixin.android.ui.wallet.alert.vo.AlertStatus
 
 @Composable
-fun AlertItem(alert: Alert, onEdit: (Alert) -> Unit) {
+fun AlertItem(
+    alert: Alert,
+    quoteColorPref: Boolean,
+    onEdit: (Alert) -> Unit,
+    onUpdate: suspend (String, AlertAction) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
-    val viewModel = hiltViewModel<AlertViewModel>()
     val coroutineScope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val quoteColorPref = context.defaultSharedPreferences
-        .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
@@ -128,7 +124,7 @@ fun AlertItem(alert: Alert, onEdit: (Alert) -> Unit) {
                                     AlertAction.EDIT -> onEdit(alert)
                                     else -> {
                                         loading = true
-                                        viewModel.updateAlert(alert.alertId, action)
+                                        onUpdate(alert.alertId, action)
                                         loading = false
                                     }
                                 }

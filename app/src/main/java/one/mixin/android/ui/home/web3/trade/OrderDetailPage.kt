@@ -28,7 +28,6 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.R
@@ -85,7 +85,7 @@ fun OrderDetailPage(
     val orderTypeLimit = stringResource(R.string.order_type_limit)
     val orderTypeSwap = stringResource(R.string.order_type_swap)
     val viewModel: SwapViewModel = hiltViewModel()
-    val orderItem = viewModel.getOrderById(orderId).collectAsState(null)
+    val orderItem = remember(orderId) { viewModel.getOrderById(orderId) }.collectAsStateWithLifecycle(null)
     var walletDisplayName by remember { mutableStateOf<String?>(null) }
     var toAddress by remember { mutableStateOf<String?>(null) }
     var isCancelling by remember { mutableStateOf(false) }

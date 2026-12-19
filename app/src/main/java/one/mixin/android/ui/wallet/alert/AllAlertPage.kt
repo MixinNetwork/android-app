@@ -17,42 +17,44 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.ui.home.web3.components.PageScaffold
 import one.mixin.android.ui.wallet.alert.components.AlertGroupItem
 import one.mixin.android.ui.wallet.alert.components.AssetFilter
 import one.mixin.android.ui.wallet.alert.vo.Alert
-import one.mixin.android.ui.wallet.alert.vo.AlertGroup
 import one.mixin.android.ui.wallet.alert.vo.CoinItem
 
 @Composable
 fun AllAlertPage(coins: Set<CoinItem>?, openFilter: () -> Unit, pop: () -> Unit, to: () -> Unit, onEdit: (Alert) -> Unit) {
     val viewModel = hiltViewModel<AlertViewModel>()
-    var alertGroups by remember { mutableStateOf(emptyList<AlertGroup>()) }
-
-    LaunchedEffect(coins) {
+    val alertGroupsFlow = remember(coins) {
         if (coins.isNullOrEmpty()) {
-            viewModel.alertGroups().collect { groups ->
-                alertGroups = groups
-            }
+            viewModel.alertGroups()
         } else {
-            viewModel.alertGroups(coins.map { it.coinId }).collect { groups ->
-                alertGroups = groups
-            }
+            viewModel.alertGroups(coins.map { it.coinId })
         }
+    }
+    val alertGroups by alertGroupsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val coinIds = remember(alertGroups) { alertGroups.map { it.coinId } }
+    val alertsFlow = remember(coinIds) { viewModel.alertsByCoinIds(coinIds) }
+    val alertsByCoinId by alertsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val context = LocalContext.current
+    val quoteColorPref = remember(context) {
+        context.defaultSharedPreferences.getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
     }
 
     PageScaffold(
@@ -133,7 +135,14 @@ fun AllAlertPage(coins: Set<CoinItem>?, openFilter: () -> Unit, pop: () -> Unit,
                     key = { _, group -> group.coinId },
                     contentType = { _, _ -> "alert_group" },
                 ) { index, group ->
-                    AlertGroupItem(group, index == 0, onEdit = onEdit)
+                    AlertGroupItem(
+                        alertGroup = group,
+                        alerts = alertsByCoinId[group.coinId].orEmpty(),
+                        initiallyExpanded = index == 0,
+                        quoteColorPref = quoteColorPref,
+                        onEdit = onEdit,
+                        onUpdate = { alertId, action -> viewModel.updateAlert(alertId, action) },
+                    )
                 }
             }
         }

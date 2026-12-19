@@ -51,7 +51,7 @@ import one.mixin.android.db.flow.MessageFlow
 import one.mixin.android.db.flow.MessageFlow.ANY_ID
 import one.mixin.android.db.pending.PendingDatabase
 import one.mixin.android.event.ExpiredEvent
-import one.mixin.android.extension.base64Encode
+import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.networkConnected
 import one.mixin.android.extension.notificationManager
@@ -150,6 +150,10 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
             ctx: Context,
             action: String? = null,
         ) {
+            if (MixinApplication.get().isMessagingBlocked()) {
+                Timber.i("Skip BlazeMessageService start because messaging is blocked, action=%s", action)
+                return
+            }
             if (!Session.checkToken()) {
                 Timber.i("Skip BlazeMessageService start without an active session, action=%s", action)
                 return
@@ -237,9 +241,10 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     @SuppressLint("AutoDispose")
     override fun onCreate() {
         super.onCreate()
-        MixinApplication.get().ensureUserUnlockedInitialized()
-        if (!Session.checkToken()) {
-            Timber.i("Stop BlazeMessageService onCreate without an active session")
+        val app = MixinApplication.get()
+        app.ensureUserUnlockedInitialized()
+        if (app.isMessagingBlocked() || !Session.checkToken()) {
+            Timber.i("Stop BlazeMessageService onCreate because messaging is blocked or the session is inactive")
             stopSelf()
             return
         }
@@ -286,8 +291,8 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         startId: Int,
     ): Int {
         super.onStartCommand(intent, flags, startId)
-        if (!Session.checkToken()) {
-            Timber.i("Stop BlazeMessageService onStartCommand without an active session")
+        if (MixinApplication.get().isMessagingBlocked() || !Session.checkToken()) {
+            Timber.i("Stop BlazeMessageService onStartCommand because messaging is blocked or the session is inactive")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -333,7 +338,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     }
 
     override fun onNetworkChange(networkStatus: Int) {
-        if (networkStatus != NetworkUtil.DISCONNECTED && MixinApplication.get().isOnline.get()) {
+        if (networkStatus != NetworkUtil.DISCONNECTED && MixinApplication.get().isOnline.get() && !MixinApplication.get().isOldVersion()) {
             webSocket.connect()
         }
     }
@@ -485,7 +490,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
                         ackMessages = it,
                     ),
                 )
-            val encoded = plainText.toByteArray().base64Encode()
+            val encoded = plainText.toByteArray().base64RawURLEncode()
             val bm = createParamBlazeMessage(createPlainJsonParam(participantDao().joinedConversationId(accountId) ?: generateConversationId(accountId, TEAM_MIXIN_USER_ID), accountId, encoded, sessionId))
             jobManager.addJobInBackground(SendPlaintextJob(bm, PRIORITY_ACK_MESSAGE))
             jobDao().deleteList(jobs)
