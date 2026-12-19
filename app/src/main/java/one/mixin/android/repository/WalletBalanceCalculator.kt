@@ -181,6 +181,23 @@ object WalletBalanceCalculator {
     }
 
     /**
+     * Returns the earliest positive UTC hour bucket at which the cumulative balance becomes strictly positive.
+     */
+    fun firstPositiveHour(sortedDeltas: List<Pair<Long, BigDecimal>>): Long? {
+        var running = ZERO
+        var index = 0
+        while (index < sortedDeltas.size) {
+            val hour = sortedDeltas[index].first
+            while (index < sortedDeltas.size && sortedDeltas[index].first == hour) {
+                running += sortedDeltas[index].second
+                index++
+            }
+            if (hour > 0L && running.signum() > 0) return hour
+        }
+        return null
+    }
+
+    /**
      * Computes historical portfolio values and total value change from hourly UTXO deltas
      * and historical asset prices without adjusting for deposits or withdrawals:
      *   value(t_k) = Σ_i amount_i(floorToHour(t_k)) * price_i(t_k)
@@ -191,6 +208,8 @@ object WalletBalanceCalculator {
         storedPricesByAsset: Map<String, List<AssetPriceHistory>>,
         timestamps: List<Long>,
         endTime: Long,
+        trackedAssetIds: Set<String> = emptySet(),
+        trimLeadingZeroValues: Boolean = false,
     ): Pair<List<BalanceHistoryPoint>, List<BalanceHistoryPoint>> {
         if (assets.isEmpty() || timestamps.size < 2) return emptyList<BalanceHistoryPoint>() to emptyList()
         require(timestamps.last() == endTime && (1..timestamps.lastIndex).all { timestamps[it - 1] < timestamps[it] })
@@ -225,11 +244,16 @@ object WalletBalanceCalculator {
                 val priceAtTime = when {
                     time == endTime && livePrice != null -> livePrice
                     history.isNotEmpty() -> {
-                        while (priceIdx < history.lastIndex && history[priceIdx + 1].first <= time) {
-                            priceIdx++
+                        if (trimLeadingZeroValues && time < endTime && history[0].first > time) {
+                            null
+                        } else {
+                            while (priceIdx < history.lastIndex && history[priceIdx + 1].first <= time) {
+                                priceIdx++
+                            }
+                            history[priceIdx].second
                         }
-                        history[priceIdx].second
                     }
+                    trimLeadingZeroValues && time < endTime && asset.assetId in trackedAssetIds -> null
                     else -> livePrice
                 }
 
@@ -239,8 +263,24 @@ object WalletBalanceCalculator {
             }
         }
 
-        val startValue = values[0]
-        return timestamps.mapIndexed { index, time -> BalanceHistoryPoint(time, values[index]) } to
-            timestamps.mapIndexed { index, time -> BalanceHistoryPoint(time, values[index] - startValue) }
+        val startIndex = if (trimLeadingZeroValues) {
+            values.indexOfFirst { it.signum() > 0 }
+        } else {
+            0
+        }
+        if (startIndex < 0 || timestamps.size - startIndex < 2) {
+            return emptyList<BalanceHistoryPoint>() to emptyList()
+        }
+
+        val startValue = values[startIndex]
+        val valuePoints = ArrayList<BalanceHistoryPoint>(timestamps.size - startIndex)
+        val pnlPoints = ArrayList<BalanceHistoryPoint>(timestamps.size - startIndex)
+        for (index in startIndex until timestamps.size) {
+            val time = timestamps[index]
+            val value = values[index]
+            valuePoints.add(BalanceHistoryPoint(time, value))
+            pnlPoints.add(BalanceHistoryPoint(time, value - startValue))
+        }
+        return valuePoints to pnlPoints
     }
 }

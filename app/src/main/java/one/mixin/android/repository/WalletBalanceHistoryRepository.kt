@@ -138,12 +138,19 @@ class WalletBalanceHistoryRepository internal constructor(
         fun buckets(start: Long, last: Long): List<Long> =
             List(((last - start) / bucketMillis).toInt() + 1) { start + it * bucketMillis }
 
-        fun sampleIndices(grid: List<Long>): List<Int> = if (grid.size <= maxBuckets) {
-            grid.indices.toList()
+        fun sampleIndices(size: Int): List<Int> = if (size <= maxBuckets) {
+            (0 until size).toList()
         } else {
-            List(maxBuckets) { it * grid.lastIndex / (maxBuckets - 1) }.distinct()
+            List(maxBuckets) { it * (size - 1) / (maxBuckets - 1) }.distinct()
         }
+
+        fun sampleIndices(grid: List<Long>): List<Int> = sampleIndices(grid.size)
     }
+
+    private data class AllWindowContext(
+        val windowStart: Long,
+        val cachedUntrackedPrices: List<AssetPriceHistory> = emptyList(),
+    )
 
     private fun specFor(range: BalanceHistoryRange): GranularitySpec = when (range) {
         BalanceHistoryRange.D1 -> hourlySpec
@@ -153,20 +160,49 @@ class WalletBalanceHistoryRepository internal constructor(
         BalanceHistoryRange.ALL -> allSpec
     }
 
-    private fun resolveWindowStart(
+    private suspend fun resolveAllWindowContext(
+        assets: List<AssetBalanceSeries>,
+        lastBucket: Long,
+    ): AllWindowContext {
+        val tracked = mutableListOf<AssetBalanceSeries>()
+        val untracked = mutableListOf<AssetBalanceSeries>()
+        for (asset in assets) {
+            if (trackedPeakValueUsd(asset, 0L) != null) {
+                tracked.add(asset)
+            } else {
+                untracked.add(asset)
+            }
+        }
+        val cachedUntrackedPrices = if (untracked.isEmpty()) {
+            emptyList()
+        } else {
+            val untrackedIds = untracked.map { it.assetId }.distinct()
+            assetPriceHistoryDao.ensurePriceCacheVersion()
+            loadPricesSince(untrackedIds, GRANULARITY_ALL, 0L)
+                .filter { row -> row.priceUsd.toBigDecimalOrNull()?.signum()?.let { it > 0 } == true }
+        }
+        val cachedPricedIds = cachedUntrackedPrices.mapTo(mutableSetOf()) { it.assetId }
+        val candidates = if (cachedPricedIds.isEmpty()) {
+            tracked
+        } else {
+            tracked + untracked.filter { it.assetId in cachedPricedIds }
+        }
+        val earliest = candidates
+            .asSequence()
+            .mapNotNull { WalletBalanceCalculator.firstPositiveHour(it.sortedDeltas) }
+            .minOrNull()
+        val windowStart = earliest?.let { bucketStart(it, allSpec.bucketMillis).coerceAtMost(lastBucket) }
+            ?: weeklySpec.windowStart(lastBucket)
+        return AllWindowContext(windowStart, cachedUntrackedPrices)
+    }
+
+    private suspend fun resolveWindowStart(
         spec: GranularitySpec,
         assets: List<AssetBalanceSeries>,
         lastBucket: Long,
     ): Long {
         if (spec.pruneWindow) return spec.windowStart(lastBucket)
-        val earliest = assets
-            .asSequence()
-            .flatMap { it.sortedDeltas.asSequence() }
-            .map { it.first }
-            .filter { it > 0L }
-            .minOrNull()
-            ?: return weeklySpec.windowStart(lastBucket)
-        return bucketStart(earliest, spec.bucketMillis).coerceAtMost(lastBucket)
+        return resolveAllWindowContext(assets, lastBucket).windowStart
     }
 
     /**
@@ -279,9 +315,10 @@ class WalletBalanceHistoryRepository internal constructor(
             val pending = tracked.filter { (asset, _) ->
                 val state = states[asset.assetId]
                 val syncedTo = state?.syncedTo(spec.granularity) ?: 0L
-                val needsEarlierAllBackfill = spec.granularity == GRANULARITY_ALL &&
-                    ((state?.allSyncedFrom ?: 0L) <= 0L || windowStart < (state?.allSyncedFrom ?: 0L))
-                forceRefresh || syncedTo <= 0L || syncedTo != lastBucket || needsEarlierAllBackfill
+                val allSyncedFrom = state?.allSyncedFrom ?: 0L
+                val needsAllWindowSync = spec.granularity == GRANULARITY_ALL &&
+                    (allSyncedFrom <= 0L || allSyncedFrom != windowStart)
+                forceRefresh || syncedTo <= 0L || syncedTo != lastBucket || needsAllWindowSync
             }.sortedByDescending { it.second }.map { it.first }.distinctBy { it.assetId }
             if (pending.isEmpty()) return@withLock false
 
@@ -345,22 +382,47 @@ class WalletBalanceHistoryRepository internal constructor(
         range: BalanceHistoryRange,
     ): Pair<List<BalanceHistoryPoint>, List<BalanceHistoryPoint>> {
         val spec = specFor(range)
+        val isAll = spec.granularity == GRANULARITY_ALL
         val now = clock()
         val lastBucket = spec.lastBucket(now)
-        val windowStart = resolveWindowStart(spec, assets, lastBucket)
+        val allContext = if (isAll) resolveAllWindowContext(assets, lastBucket) else null
+        val windowStart = allContext?.windowStart ?: spec.windowStart(lastBucket)
         val trackedAssetIds = assets
             .filter { trackedPeakValueUsd(it, windowStart) != null }
             .map { it.assetId }
             .distinct()
 
-        val prices = if (trackedAssetIds.isEmpty()) {
+        val trackedPrices = if (trackedAssetIds.isEmpty()) {
             emptyList()
         } else {
             assetPriceHistoryDao.ensurePriceCacheVersion()
             loadPricesSince(trackedAssetIds, spec.granularity, windowStart)
                 .filter { it.bucketAt <= lastBucket && it.bucketAt <= now }
         }
-        if (prices.isEmpty() && trackedAssetIds.isNotEmpty()) {
+        val maxBucket = minOf(lastBucket, now)
+        val cachedUntrackedPrices = allContext?.cachedUntrackedPrices
+            ?.filter { it.bucketAt in windowStart..maxBucket }
+            .orEmpty()
+        val prices = if (cachedUntrackedPrices.isEmpty()) trackedPrices else trackedPrices + cachedUntrackedPrices
+
+        val grid = spec.buckets(windowStart, lastBucket)
+        if (isAll && trackedAssetIds.isNotEmpty()) {
+            val statesByAsset = loadSyncStates(trackedAssetIds).associateBy { it.assetId }
+            val sampledBuckets = spec.sampleIndices(grid).map { grid[it] }
+            val cachedBucketsByAsset = trackedPrices
+                .groupBy({ it.assetId }, { it.bucketAt })
+                .mapValues { (_, list) -> list.toSet() }
+            val hasPendingAllSync = trackedAssetIds.any { assetId ->
+                val state = statesByAsset[assetId]
+                state == null ||
+                    state.allSyncedTo <= 0L ||
+                    state.allSyncedFrom <= 0L ||
+                    (state.allSyncedFrom != windowStart && !cachedBucketsByAsset[assetId].orEmpty().containsAll(sampledBuckets))
+            }
+            if (hasPendingAllSync) {
+                return emptyList<BalanceHistoryPoint>() to emptyList()
+            }
+        } else if (prices.isEmpty() && trackedAssetIds.isNotEmpty()) {
             val syncedIds = loadSyncStates(trackedAssetIds)
                 .filter { it.syncedTo(spec.granularity) > 0L }
                 .mapTo(mutableSetOf()) { it.assetId }
@@ -369,18 +431,22 @@ class WalletBalanceHistoryRepository internal constructor(
             }
         }
 
-        val grid = spec.buckets(windowStart, lastBucket)
         val timestamps = grid.filter { it < now } + now
         val (values, pnls) = WalletBalanceCalculator.computeValueAndPnlSeries(
             assets = assets,
             storedPricesByAsset = prices.groupBy { it.assetId },
             timestamps = timestamps,
             endTime = now,
+            trackedAssetIds = if (isAll) trackedAssetIds.toSet() else emptySet(),
+            trimLeadingZeroValues = isAll,
         )
-        if (grid.size <= spec.maxBuckets || values.isEmpty()) return values to pnls
+        if (values.isEmpty()) return values to pnls
+        val hasTrailingNow = now > lastBucket
+        val historicalCount = if (hasTrailingNow) values.size - 1 else values.size
+        if (historicalCount <= spec.maxBuckets) return values to pnls
 
-        // Calculate PnL on the full weekly grid so holdings changes between samples still count.
-        val indices = spec.sampleIndices(grid) + listOfNotNull(timestamps.lastIndex.takeIf { now > lastBucket })
+        // Calculate PnL and trim leading zeros on the full weekly grid before downsampling.
+        val indices = spec.sampleIndices(historicalCount) + listOfNotNull(values.lastIndex.takeIf { hasTrailingNow })
         return indices.map { values[it] } to indices.map { pnls[it] }
     }
 
@@ -401,11 +467,15 @@ class WalletBalanceHistoryRepository internal constructor(
             val previous = initialState?.syncedTo(spec.granularity) ?: 0L
             val allSyncedFrom = initialState?.allSyncedFrom ?: 0L
             val fullWindow = forceRefresh || previous <= 0L || previous > lastBucket || previous < windowStart
-            // A successful zero quote leaves no row. Only long ALL can shift samples inside a synced interval.
+            val previousWasDense = allSyncedFrom > 0L &&
+                previous >= allSyncedFrom &&
+                ((previous - allSyncedFrom) / spec.bucketMillis) + 1 <= spec.maxBuckets
+            // A successful zero quote leaves no row. Sparse ALL windows can shift samples on roll or anchor change.
             val neededBuckets = when {
                 fullWindow -> buckets
                 spec.pruneWindow -> buckets.filter { it > previous }
-                grid.size <= spec.maxBuckets -> buckets.filter { it > previous || (allSyncedFrom > 0L && it < allSyncedFrom) }
+                grid.size <= spec.maxBuckets && allSyncedFrom <= 0L -> buckets.filter { it > previous }
+                grid.size <= spec.maxBuckets && previousWasDense -> buckets.filter { it > previous || it < allSyncedFrom }
                 else -> buckets
             }
             for (bucket in neededBuckets) {
