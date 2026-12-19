@@ -4,6 +4,7 @@ import android.os.Parcelable
 import com.google.gson.reflect.TypeToken
 import kotlinx.parcelize.Parcelize
 import one.mixin.android.extension.hexStringToByteArray
+import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
 import one.mixin.android.util.GsonHelper
 import org.web3j.utils.Numeric
@@ -25,8 +26,14 @@ class JsSignMessage(
     val utxoChainId: String? = null,
     val broadcast: Boolean = false,
     private val evmChainId: String? = null,
+    val walletId: String? = null,
 ) : Parcelable {
     val transactionChain get() = evmChainId?.let(::findChainByHexReference)
+    internal val network get() = when (transactionChain) {
+        Chain.Solana -> Web3Signer.JsSignerNetwork.Solana.name
+        null -> Web3Signer.currentNetwork
+        else -> Web3Signer.JsSignerNetwork.Ethereum.name
+    }
 
     companion object {
         const val TYPE_TYPED_MESSAGE = 0

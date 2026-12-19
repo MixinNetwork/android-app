@@ -6,6 +6,7 @@ import one.mixin.android.Constants.ChainId.BITCOIN_CHAIN_ID
 import one.mixin.android.Constants.ChainId.ETHEREUM_CHAIN_ID
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.MixinApplication
+import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.extension.defaultSharedPreferences
 
 sealed class Chain(
@@ -93,6 +94,13 @@ data class WalletConnectAddresses(
     val solana: String,
     val bitcoin: String,
 )
+
+internal fun List<Web3Address>.toWalletConnectAddresses() =
+    WalletConnectAddresses(
+        evm = firstOrNull { it.chainId in Constants.Web3ChainIds }?.destination.orEmpty(),
+        solana = firstOrNull { it.chainId == SOLANA_CHAIN_ID }?.destination.orEmpty(),
+        bitcoin = firstOrNull { it.chainId == BITCOIN_CHAIN_ID }?.destination.orEmpty(),
+    )
 
 internal fun WalletConnectAddresses.accountFor(chain: Chain): String =
     when (chain) {

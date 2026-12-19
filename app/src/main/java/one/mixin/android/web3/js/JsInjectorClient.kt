@@ -8,13 +8,13 @@ import timber.log.Timber
 import java.io.IOException
 
 class JsInjectorClient {
-    fun initJs(context: Context): String {
+    fun initJs(context: Context, evmAddress: String): String {
         val initSrc = loadFile(context, rawRes = R.raw.init)
         return String.format(
             initSrc,
             Chain.Ethereum.hexReference,
             Chain.Ethereum.rpcUrl,
-            Web3Signer.evmAddress,
+            evmAddress,
             Chain.Solana.rpcUrl,
         )
     }

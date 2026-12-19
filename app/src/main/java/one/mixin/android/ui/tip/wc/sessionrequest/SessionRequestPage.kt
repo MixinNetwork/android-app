@@ -55,6 +55,7 @@ import one.mixin.android.extension.currencyFormat
 import one.mixin.android.extension.notNullWithElse
 import one.mixin.android.extension.numberFormat12
 import one.mixin.android.tip.wc.WalletConnect
+import one.mixin.android.tip.wc.WalletConnectTIP
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.Method
 import one.mixin.android.tip.wc.internal.TipGas
@@ -71,7 +72,6 @@ import one.mixin.android.ui.tip.wc.compose.Loading
 import one.mixin.android.ui.wallet.components.WalletLabel
 import one.mixin.android.vo.priceUSD
 import one.mixin.android.vo.safe.Token
-import one.mixin.android.web3.js.Web3Signer
 import one.mixin.android.widget.components.MixinButton
 import org.web3j.utils.Convert
 import org.web3j.utils.Numeric
@@ -86,12 +86,13 @@ fun SessionRequestPage(
     account: String,
     step: WalletConnectBottomSheetDialogFragment.Step,
     chain: Chain,
-    topic: String,
     sessionRequest: Wallet.Model.SessionRequest?,
     signData: WalletConnect.WCSignData.V2SignData<*>?,
     asset: Token?,
     tipGas: TipGas?,
     errorInfo: String?,
+    walletId: String,
+    tipRequest: WalletConnectTIP? = null,
     isFeeWaived: Boolean = false,
     onFreeClick: (() -> Unit)? = null,
     onPreviewMessage: (String) -> Unit,
@@ -109,7 +110,7 @@ fun SessionRequestPage(
         Loading()
         return
     }
-    val sessionRequestUI = viewModel.getSessionRequestUI(version, chain, signData, sessionRequest)
+    val sessionRequestUI = viewModel.getSessionRequestUI(version, chain, account, signData, sessionRequest, tipRequest)
     if (sessionRequestUI == null) {
         Loading()
         return
@@ -133,10 +134,10 @@ fun SessionRequestPage(
     }
 
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(walletId, chain) {
         launch {
             try {
-                val wallet = viewModel.findWalletById(Web3Signer.currentWalletId)
+                val wallet = viewModel.findWalletById(walletId)
                 walletName = wallet?.name?.takeIf { it.isNotEmpty() } ?: commonWallet
             } catch (e: Exception) {
                 walletName = commonWallet
@@ -144,7 +145,7 @@ fun SessionRequestPage(
         }
         launch {
             try {
-                chainToken = viewModel.web3TokenItemById(Web3Signer.currentWalletId, assetId = chain.assetId)
+                chainToken = viewModel.web3TokenItemById(walletId, assetId = chain.assetId)
             } catch (e: Exception) {
                 Timber.e(e)
             }
@@ -411,10 +412,7 @@ fun SessionRequestPage(
                             ) {
                                 ActionButton(
                                     text = stringResource(id = R.string.insufficient_balance_symbol, chain.symbol),
-                                    onClick = {
-                                        viewModel.rejectRequest(version, topic)
-                                        onDismissRequest.invoke()
-                                    },
+                                    onClick = onDismissRequest,
                                     backgroundColor = MixinAppTheme.colors.backgroundGray,
                                     contentColor = MixinAppTheme.colors.textPrimary
                                 )
@@ -422,7 +420,6 @@ fun SessionRequestPage(
                             }
                         } else {
                             ActionBottom(modifier = Modifier.align(Alignment.BottomCenter), stringResource(id = R.string.Cancel), stringResource(id = R.string.Confirm), {
-                                viewModel.rejectRequest(version, topic)
                                 onDismissRequest.invoke()
                             }, showPin)
                         }

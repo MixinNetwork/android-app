@@ -21,6 +21,7 @@ import one.mixin.android.repository.UserRepository
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.tip.Tip
 import one.mixin.android.util.ErrorHandler
+import one.mixin.android.web3.js.Web3Signer
 import org.sol4k.exception.RpcException
 import java.math.BigDecimal
 import javax.inject.Inject
@@ -38,10 +39,13 @@ class BrowserWalletBottomSheetViewModel
             context: Context,
             pin: String,
             chainId: String,
+            expectedWalletId: String,
         ): ByteArray {
             val result = tip.getOrRecoverTipPriv(context, pin)
             val spendKey = tip.getSpendPrivFromEncryptedSalt(tip.getMnemonicFromEncryptedPreferences(context), tip.getEncryptedSalt(context), pin, result.getOrThrow())
-            val privateKey = CryptoWalletHelper.getWeb3PrivateKey(context, spendKey, chainId)
+            val privateKey = Web3Signer.withSigningWallet(expectedWalletId) {
+                CryptoWalletHelper.getWeb3PrivateKey(context, spendKey, chainId)
+            }
             return requireNotNull(privateKey) { "Failed to get private key" }
         }
 
@@ -130,5 +134,9 @@ class BrowserWalletBottomSheetViewModel
 
         suspend fun findFirstAddressByWalletId(walletId: String): Web3Address? = withContext(Dispatchers.IO) {
             web3Repository.getAddresses(walletId).firstOrNull()
+        }
+
+        suspend fun findWalletById(walletId: String) = withContext(Dispatchers.IO) {
+            if (walletId.isBlank()) null else web3Repository.findWalletById(walletId)
         }
     }
