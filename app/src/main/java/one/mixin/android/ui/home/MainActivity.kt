@@ -1146,7 +1146,11 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             binding.bottomNav.selectedItemId = R.id.nav_chat
             return
         }
-        if (intent.hasExtra(SCAN)) {
+        if (intent.hasExtra(EXTRA_NAV_ITEM_ID)) {
+            val selectedItemId: Int = intent.getIntExtra(EXTRA_NAV_ITEM_ID, R.id.nav_chat)
+            binding.bottomNav.selectedItemId = selectedItemId
+            clearCodeAfterConsume(intent, EXTRA_NAV_ITEM_ID)
+        } else if (intent.hasExtra(SCAN)) {
             val scan = intent.getStringExtra(SCAN)!!
             bottomSheet?.dismiss()
             showScanBottom(scan)
@@ -1892,6 +1896,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         private const val WALLET = "wallet"
         private const val WALLET_DESTINATION = "wallet_destination"
         const val WALLET_CONNECT = "wallet_connect"
+        const val EXTRA_NAV_ITEM_ID: String = "NAV_ITEM_ID"
         private const val KEY_LAST_BOTTOM_NAV = "last_bottom_nav_item_id"
         private const val EXTRA_EMBEDDING_RELAYOUT = "embedding_relayout"
 

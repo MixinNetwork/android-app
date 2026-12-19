@@ -3,4 +3,8 @@
     <color name="bg_splash">#2c3136</color>
     <color name="border_primary">#33FFFFFF</color>
     <color name="market_badge_background">#1FFFFFFF</color>
+
+    <color name="textPrimary">#FFFFFF</color>
+    <color name="textAssist">#B3B3B3</color>
+    <color name="divider">#2E2E2E</color>
 </resources>

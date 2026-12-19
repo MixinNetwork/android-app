@@ -102,6 +102,7 @@ import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.SyncInscriptionMessageJob
 import one.mixin.android.tip.wc.SortOrder
 import one.mixin.android.ui.home.web3.widget.MarketSort
+import one.mixin.android.ui.home.web3.widget.MarketWatchlistAppWidgetProvider
 import one.mixin.android.ui.wallet.FilterParams
 import one.mixin.android.ui.wallet.adapter.SnapshotsMediator
 import one.mixin.android.ui.wallet.alert.vo.Alert
@@ -1288,6 +1289,8 @@ class TokenRepository
 
     fun getFavoredWeb3Markets(sort: MarketSort): PagingSource<Int, MarketItem> = marketDao.getFavoredWeb3Markets(sort.value)
 
+    suspend fun getFavoredWeb3MarketsList(limit: Int, sort: MarketSort): List<MarketItem> = marketDao.getFavoredWeb3MarketsList(limit, sort.value)
+
     fun observeFavoredMarkets(): Flow<List<MarketItem>> = marketDao.observeFavoredMarkets()
 
     fun observeAllMarkets(): Flow<List<MarketItem>> = marketDao.observeAllMarkets()
@@ -1476,6 +1479,7 @@ class TokenRepository
                             now
                         )
                     )
+                    MarketWatchlistAppWidgetProvider.refreshBoundWidgets(MixinApplication.appContext)
                     withContext(Dispatchers.Main) {
                         toast(MixinApplication.appContext.getString(R.string.watchlist_remove_desc, symbol))
                     }
@@ -1496,6 +1500,7 @@ class TokenRepository
                             now
                         )
                     )
+                    MarketWatchlistAppWidgetProvider.refreshBoundWidgets(MixinApplication.appContext)
                     withContext(Dispatchers.Main) {
                         toast(MixinApplication.appContext.getString(R.string.watchlist_add_desc, symbol))
                     }
@@ -1527,6 +1532,7 @@ class TokenRepository
                         )
                     },
                 )
+                MarketWatchlistAppWidgetProvider.refreshBoundWidgets(MixinApplication.appContext)
                 addedMarketIds
             },
             failureBlock = { true },
