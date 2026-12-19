@@ -19,6 +19,7 @@ internal class AppAuthManager(
     private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
     private val currentTimeMillis: () -> Long = System::currentTimeMillis,
     private val taskIdOf: (Activity) -> Int = Activity::getTaskId,
+    private val isOldVersionAlert: (Activity) -> Boolean = { false },
 ) {
     companion object {
         private const val DEFERRED_BACKGROUND_TIMEOUT_MS = 700L
@@ -218,6 +219,7 @@ internal class AppAuthManager(
         activity: Activity,
         fromResume: Boolean,
     ): Boolean {
+        if (isOldVersionAlert(activity)) return false
         if (activity is AppAuthActivity) return isLocked
         val mode = preferences.getInt(PREF_APP_AUTH, -1)
         if (mode == -1) {
