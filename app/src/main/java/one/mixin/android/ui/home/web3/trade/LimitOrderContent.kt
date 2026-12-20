@@ -58,6 +58,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,6 +92,7 @@ import one.mixin.android.vo.route.OrderState
 import one.mixin.android.web3.isNativeSolAsset
 import one.mixin.android.web3.js.Web3Signer
 import one.mixin.android.web3.nativeSolSpendableBalance
+import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
@@ -222,8 +224,14 @@ fun LimitOrderContent(
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                viewModel.getLimitOrders(state = OrderState.PENDING.value, offset = null, walletId = walletId, limit = null).data?.let {
-                    limitOrders = it
+                try {
+                    viewModel.getLimitOrders(state = OrderState.PENDING.value, offset = null, walletId = walletId, limit = null).data?.let {
+                        limitOrders = it
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "Failed to poll limit orders")
                 }
                 delay(10000)
             }

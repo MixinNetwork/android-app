@@ -15,12 +15,14 @@ fun String.base64RawURLEncode(): String = toByteArray().base64RawURLEncode()
 
 fun String.base64RawURLDecode(): ByteArray = Base64RFC4648.getUrlDecoder().decode(this)
 
-fun String.decodeBase64UrlOrStd(): ByteArray =
-    if ('+' in this || '/' in this || endsWith('=') || '\n' in this || '\r' in this) {
-        decodeBase64()
+fun String.decodeBase64UrlOrStd(): ByteArray {
+    val normalized = if ('\n' in this || '\r' in this) replace("\n", "").replace("\r", "") else this
+    return if ('+' in normalized || '/' in normalized) {
+        Base64RFC4648.getDecoder().decode(normalized)
     } else {
-        base64RawURLDecode()
+        normalized.base64RawURLDecode()
     }
+}
 
 @JvmOverloads
 fun ByteArray.toIntString(

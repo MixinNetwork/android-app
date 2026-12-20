@@ -1,9 +1,12 @@
 package one.mixin.android.extension
 
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import one.mixin.android.crypto.Base64RFC4648
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -229,5 +232,25 @@ class StringExtensionTest {
         assertEquals(null, "undefined".toOpenInBrowserUrlOrNull())
         assertEquals(null, "javascript:alert(1)".toOpenInBrowserUrlOrNull())
         assertEquals(null, "mixin://codes/test".toOpenInBrowserUrlOrNull())
+    }
+
+    @Test
+    fun decodeBase64UrlOrStdHandlesStandardAndUrlSafeAlphabets() {
+        val sample = byteArrayOf(0x1f, 0x8b.toByte(), 0xfe.toByte(), 0xff.toByte(), 0xfe.toByte(), 0xef.toByte(), 0x3e)
+        val stdPadded = Base64RFC4648.getEncoder().encodeToString(sample)
+        val stdUnpadded = Base64RFC4648.getEncoder().withoutPadding().encodeToString(sample)
+        val urlPadded = Base64RFC4648.getUrlEncoder().encodeToString(sample)
+        val urlUnpadded = Base64RFC4648.getUrlEncoder().withoutPadding().encodeToString(sample)
+
+        assertTrue('+' in stdPadded && '/' in stdPadded && stdPadded.endsWith('='))
+        assertTrue('-' in urlPadded && '_' in urlPadded && urlPadded.endsWith('='))
+
+        assertContentEquals(sample, stdPadded.decodeBase64UrlOrStd())
+        assertContentEquals(sample, stdUnpadded.decodeBase64UrlOrStd())
+        assertContentEquals(sample, "$stdPadded\r\n".decodeBase64UrlOrStd())
+        assertContentEquals(sample, urlPadded.decodeBase64UrlOrStd())
+        assertContentEquals(sample, urlUnpadded.decodeBase64UrlOrStd())
+        assertFailsWith<IllegalArgumentException> { "ab+c-d==".decodeBase64UrlOrStd() }
+        assertFailsWith<IllegalArgumentException> { "not!valid".decodeBase64UrlOrStd() }
     }
 }

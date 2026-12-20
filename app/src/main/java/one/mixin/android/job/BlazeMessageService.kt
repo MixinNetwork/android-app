@@ -63,6 +63,7 @@ import one.mixin.android.messenger.Hedwig
 import one.mixin.android.messenger.HedwigImp
 import one.mixin.android.receiver.ExitBroadcastReceiver
 import one.mixin.android.session.CurrentUserScopeManager
+import one.mixin.android.session.MissingAccountScopeException
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BatteryOptimizationDialogActivity
 import one.mixin.android.ui.home.MainActivity
@@ -428,15 +429,19 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     @Synchronized
     private fun runAckJob() {
         try {
-            if (ackJob?.isActive == true || !networkConnected()) {
+            if (ackJob?.isActive == true || !networkConnected() || !Session.checkToken()) {
                 return
             }
             ackJob =
                 lifecycleScope.launch {
                     withContext(Dispatchers.IO) {
-                        processAck()
-                        Session.getExtensionSessionId()?.let {
-                            syncMessageStatusToExtension(it)
+                        try {
+                            processAck()
+                            Session.getExtensionSessionId()?.let {
+                                syncMessageStatusToExtension(it)
+                            }
+                        } catch (e: MissingAccountScopeException) {
+                            Timber.i(e, "Skip ack job without an active account scope")
                         }
                     }
                 }
