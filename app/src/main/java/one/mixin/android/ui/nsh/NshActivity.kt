@@ -68,7 +68,7 @@ class NshActivity : AppCompatActivity() {
         val walletHost = WalletHost(this, page, wallets)
         walletHost.installSecureStorage(this, module)
         walletHost.installSigning(this)
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG && assets.list(module.bundle).orEmpty().none { it == "bundle.nshc" }) {
             page.connectDevServer("ws://127.0.0.1:8790/ws")
         } else {
             page.loadAssetBundle(module.bundle)
