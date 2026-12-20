@@ -33,9 +33,9 @@ import one.mixin.android.crypto.storeValueInEncryptedPreferences
 import one.mixin.android.crypto.toMnemonicWithChecksum
 import one.mixin.android.crypto.toMnemonic
 import one.mixin.android.event.TipEvent
-import one.mixin.android.extension.base64RawURLDecode
 import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.getStackTraceString
 import one.mixin.android.extension.hexStringToByteArray
@@ -345,7 +345,7 @@ class Tip
             val account = tipNetwork { accountService.getMeSuspend() }.getOrThrow()
             val pinTokenEncryptedSalt = account.salt
                 ?.takeIf { it.isNotBlank() }
-                ?.base64RawURLDecode()
+                ?.decodeBase64UrlOrStd()
                 ?.takeIf { it.isNotEmpty() }
                 ?: throw TipNullException("account has no salt")
             Session.storeAccount(account)
@@ -506,7 +506,7 @@ class Tip
             val pub = keyPair.publicKey
 
             val localPub = Session.getTipPub()
-            if (!localPub.isNullOrBlank() && !localPub.base64RawURLDecode().contentEquals(pub)) {
+            if (!localPub.isNullOrBlank() && !localPub.decodeBase64UrlOrStd().contentEquals(pub)) {
                 Timber.e("local pub not equals to new generated, PIN incorrect")
                 throw PinIncorrectException()
             }
@@ -735,7 +735,7 @@ class Tip
             val response = tipNetwork { tipService.readTipSecret(tipSecretReadRequest) }.getOrThrow()
             return response.seedBase64
                 ?.takeIf { it.isNotBlank() }
-                ?.base64RawURLDecode()
+                ?.decodeBase64UrlOrStd()
                 ?.takeIf { it.isNotEmpty() }
                 ?: throw TipNullException("Not get tip secret")
         }

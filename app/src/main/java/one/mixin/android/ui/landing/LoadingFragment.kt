@@ -28,8 +28,8 @@ import one.mixin.android.crypto.generateEd25519KeyPair
 import one.mixin.android.crypto.hasPendingImportMnemonic
 import one.mixin.android.databinding.FragmentLoadingBinding
 import one.mixin.android.extension.base64Encode
-import one.mixin.android.extension.base64RawURLDecode
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.getStringDeviceId
 import one.mixin.android.extension.putBoolean
@@ -288,7 +288,7 @@ class LoadingFragment : BaseFragment(R.layout.fragment_loading) {
                         val account = Session.getAccount()
                         account?.let { acc ->
                             acc.pinTokenBase64 = r.pinTokenBase64
-                            val pinToken = decryptPinToken(r.pinTokenBase64.base64RawURLDecode(), privateKey)
+                            val pinToken = decryptPinToken(r.pinTokenBase64.decodeBase64UrlOrStd(), privateKey)
                             Session.storeEd25519Seed(privateKey.base64Encode())
                             Session.storePinToken(pinToken.base64Encode())
                             Session.storeAccount(acc)
