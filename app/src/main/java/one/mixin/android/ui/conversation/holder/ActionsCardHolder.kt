@@ -9,6 +9,8 @@ import android.view.ViewGroup.MarginLayoutParams
 import android.widget.ImageView
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import one.mixin.android.Constants.Colors.SELECT_COLOR
@@ -19,6 +21,7 @@ import one.mixin.android.extension.heavyClickVibrate
 import one.mixin.android.extension.maxCardWidth
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
+import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.ui.media.pager.overlay.MediaThumbLocation
 import one.mixin.android.ui.media.pager.overlay.MediaThumbViewHolder
 import one.mixin.android.util.ColorUtil
@@ -31,15 +34,35 @@ import one.mixin.android.widget.ActionButton
 
 class ActionsCardHolder(val binding: ItemChatActionsCardBinding) :
     BaseViewHolder(binding.root),
+    Terminable,
     MediaThumbViewHolder {
     private val coverHiddenState = mutableStateOf(false)
-    private var coverScreenRect: RectF? = null
+    private var coverCoordinates: LayoutCoordinates? = null
     private var coverDrawable: Drawable? = null
+    private val boundCardState = mutableStateOf<BoundCard?>(null)
 
     override val thumbMessageId: String? get() = currentMessageId
 
+    private fun coverScreenRect(): RectF? {
+        val coordinates = coverCoordinates?.takeIf { it.isAttached } ?: return null
+        val bounds = coordinates.boundsInWindow()
+        val hostView = binding.chatContentLayout
+        val winLoc = IntArray(2)
+        val screenLoc = IntArray(2)
+        hostView.getLocationInWindow(winLoc)
+        hostView.getLocationOnScreen(screenLoc)
+        val offsetX = (screenLoc[0] - winLoc[0]).toFloat()
+        val offsetY = (screenLoc[1] - winLoc[1]).toFloat()
+        return RectF(
+            bounds.left + offsetX,
+            bounds.top + offsetY,
+            bounds.right + offsetX,
+            bounds.bottom + offsetY,
+        )
+    }
+
     override fun createThumbLocation(clipHost: View?): MediaThumbLocation? {
-        val rect = coverScreenRect ?: return null
+        val rect = coverScreenRect() ?: return null
         val drawableCopy =
             coverDrawable?.let { d ->
                 d.constantState?.newDrawable(itemView.resources)?.mutate() ?: d
@@ -65,7 +88,65 @@ class ActionsCardHolder(val binding: ItemChatActionsCardBinding) :
             width = itemView.context.maxCardWidth() - 6.dp
         }
         binding.chatGroupLayout.setLineSpacing(6.dp)
+        binding.chatContentLayout.setContent {
+            val card = boundCardState.value ?: return@setContent
+            val messageItem = card.messageItem
+            val hasSelect = card.hasSelect
+            val isSelect = card.isSelect
+            val onItemListener = card.onItemListener
+            AppCard(
+                card.actionCard,
+                contentClick = {
+                    if (hasSelect) {
+                        onItemListener.onSelect(!isSelect, messageItem, absoluteAdapterPosition)
+                    }
+                },
+                contentLongClick = {
+                    if (!hasSelect) {
+                        itemView.context.heavyClickVibrate()
+                        onItemListener.onLongClick(messageItem, absoluteAdapterPosition)
+                    } else {
+                        onItemListener.onSelect(!isSelect, messageItem, absoluteAdapterPosition)
+                    }
+                },
+                urlClick = { url ->
+                    onItemListener.onUrlClick(url)
+                },
+                urlLongClick = { url ->
+                    onItemListener.onUrlLongClick(url)
+                },
+                botClick = { str -> onItemListener.onMentionClick(str) },
+                width = null, createdAt = messageItem.createdAt, card.isLast, card.isMe,
+                messageItem.status,
+                messageItem.isPin ?: false,
+                isRepresentative = card.isRepresentative,
+                isSecret = messageItem.isSecret(),
+                coverClick = {
+                    if (hasSelect) {
+                        onItemListener.onSelect(!isSelect, messageItem, absoluteAdapterPosition)
+                    } else {
+                        onItemListener.onImageClick(messageItem, binding.chatContentLayout)
+                    }
+                },
+                mentionUserMap = card.mentionUserMap,
+                coverAlpha = { if (coverHiddenState.value) 0f else 1f },
+                onCoverPlaced = { coordinates -> coverCoordinates = coordinates },
+                onCoverDrawableReady = { drawable -> coverDrawable = drawable },
+            )
+        }
     }
+
+    private class BoundCard(
+        val messageItem: MessageItem,
+        val actionCard: AppCardData,
+        val isLast: Boolean,
+        val isMe: Boolean,
+        val hasSelect: Boolean,
+        val isSelect: Boolean,
+        val isRepresentative: Boolean,
+        val mentionUserMap: Map<String, String>,
+        val onItemListener: MessageAdapter.OnItemListener,
+    )
 
     private val radius by lazy {
         4.dp
@@ -82,7 +163,6 @@ class ActionsCardHolder(val binding: ItemChatActionsCardBinding) :
     ) {
         super.bind(messageItem)
         coverHiddenState.value = false
-        coverScreenRect = null
         coverDrawable = null
         val isMe = meId == messageItem.userId
         chatLayout(isMe, isLast)
@@ -119,48 +199,18 @@ class ActionsCardHolder(val binding: ItemChatActionsCardBinding) :
                 ?.takeIf { it.isNotBlank() }
                 ?.let { MentionRenderCache.singleton.getMentionRenderContext(it)?.userMap }
                 .orEmpty()
-        val contentClick = {
-            if (hasSelect) {
-                onItemListener.onSelect(!isSelect, messageItem, absoluteAdapterPosition)
-            }
-        }
-        binding.chatContentLayout.setContent {
-            AppCard(
-                actionCard,
-                contentClick = contentClick,
-                contentLongClick = {
-                    if (!hasSelect) {
-                        itemView.context.heavyClickVibrate()
-                        onItemListener.onLongClick(messageItem, absoluteAdapterPosition)
-                    } else {
-                        onItemListener.onSelect(!isSelect, messageItem, absoluteAdapterPosition)
-                    }
-                },
-                urlClick = { url ->
-                    onItemListener.onUrlClick(url)
-                },
-                urlLongClick = { url ->
-                    onItemListener.onUrlLongClick(url)
-                },
-                botClick = { str -> onItemListener.onMentionClick(str) },
-                width = null, createdAt = messageItem.createdAt, isLast, isMe,
-                messageItem.status,
-                messageItem.isPin ?: false,
+        boundCardState.value =
+            BoundCard(
+                messageItem = messageItem,
+                actionCard = actionCard,
+                isLast = isLast,
+                isMe = isMe,
+                hasSelect = hasSelect,
+                isSelect = isSelect,
                 isRepresentative = isRepresentative,
-                isSecret = messageItem.isSecret(),
-                coverClick = {
-                    if (hasSelect) {
-                        onItemListener.onSelect(!isSelect, messageItem, absoluteAdapterPosition)
-                    } else {
-                        onItemListener.onImageClick(messageItem, binding.chatContentLayout)
-                    }
-                },
                 mentionUserMap = mentionUserMap,
-                coverAlpha = { if (coverHiddenState.value) 0f else 1f },
-                onCoverPositioned = { rect -> coverScreenRect = rect },
-                onCoverDrawableReady = { drawable -> coverDrawable = drawable },
+                onItemListener = onItemListener,
             )
-        }
         binding.chatGroupLayout.removeAllViews()
         if (!actionCard.actions.isNullOrEmpty()) {
             binding.chatGroupLayout.isVisible = true

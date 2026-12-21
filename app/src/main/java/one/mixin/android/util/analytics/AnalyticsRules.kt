@@ -83,6 +83,18 @@ internal object AnalyticsRules {
     fun spotOrderDetailEvent(type: String) =
         AnalyticsEvent("trade_spot_order_detail", mapOf("type" to type))
 
+    fun referralStartEvent(source: String) =
+        AnalyticsEvent("referral_start", mapOf("source" to source))
+
+    fun referralInputEvent() =
+        AnalyticsEvent("referral_input")
+
+    fun referralPreviewEvent() =
+        AnalyticsEvent("referral_preview")
+
+    fun referralEndEvent(status: String) =
+        AnalyticsEvent("referral_end", mapOf("status" to status))
+
     fun perpsAdjustmentSource(source: String, defaultSource: String): String =
         when (source) {
             AnalyticsTracker.PerpsSource.APP_CARD -> AnalyticsTracker.PerpsSource.APP_CARD

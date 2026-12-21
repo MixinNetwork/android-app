@@ -19,13 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,8 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.R
@@ -53,6 +48,8 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.priceFormat
 import one.mixin.android.ui.home.web3.components.OutlinedTab
+import one.mixin.android.ui.home.web3.components.QuoteCountdownIndicator
+import one.mixin.android.ui.home.web3.components.rememberQuoteCountdown
 import one.mixin.android.ui.home.web3.trade.perps.GuideNavigationButton
 import one.mixin.android.ui.wallet.alert.components.cardBackground
 import one.mixin.android.vo.safe.TokenItem
@@ -234,8 +231,8 @@ private fun SpotTradeExampleCard(
     limitStrategy: LimitStrategy?,
 ) {
     val viewModel = hiltViewModel<SwapViewModel>()
-    val usdtToken by viewModel.assetItemFlow(Constants.AssetId.USDT_ASSET_ETH_ID).collectAsStateWithLifecycle(initialValue = null)
-    val btcToken by viewModel.assetItemFlow(Constants.ChainId.BITCOIN_CHAIN_ID).collectAsStateWithLifecycle(initialValue = null)
+    val usdtToken by remember { viewModel.assetItemFlow(Constants.AssetId.USDT_ASSET_ETH_ID) }.collectAsStateWithLifecycle(initialValue = null)
+    val btcToken by remember { viewModel.assetItemFlow(Constants.ChainId.BITCOIN_CHAIN_ID) }.collectAsStateWithLifecycle(initialValue = null)
     var priceRefreshFlag by remember { mutableStateOf(false) }
     val marketPrice = remember(usdtToken?.priceUsd, btcToken?.priceUsd, priceRefreshFlag) {
         calculateMarketPrice(usdtToken, btcToken)
@@ -600,18 +597,7 @@ private fun PriceSubtitle(
     onSwitchDirection: () -> Unit,
     onPriceExpired: () -> Unit = {},
 ) {
-    var quoteCountDown by remember(marketPrice) { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(marketPrice) {
-        while (isActive) {
-            quoteCountDown = 0f
-            while (isActive && quoteCountDown < 1f) {
-                delay(100)
-                quoteCountDown += 0.01f
-            }
-            onPriceExpired()
-        }
-    }
+    val quoteCountDown = rememberQuoteCountdown(resetKey = marketPrice, onExpired = onPriceExpired)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -628,13 +614,7 @@ private fun PriceSubtitle(
             fontSize = 14.sp,
             color = MixinAppTheme.colors.textAssist,
         )
-        CircularProgressIndicator(
-            progress = quoteCountDown,
-            modifier = Modifier.size(12.dp),
-            strokeWidth = 2.dp,
-            color = MixinAppTheme.colors.textPrimary,
-            backgroundColor = MixinAppTheme.colors.textAssist,
-        )
+        QuoteCountdownIndicator(progress = { quoteCountDown.floatValue })
         Spacer(modifier = Modifier.weight(1f))
         Icon(
             painter = painterResource(id = R.drawable.ic_price_switch),

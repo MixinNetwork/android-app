@@ -24,7 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -193,7 +193,7 @@ private fun TopMoverGridItem(
     }
 }
 
-private fun Modifier.topMoverLeverageShadow(): Modifier = drawBehind {
+private fun Modifier.topMoverLeverageShadow(): Modifier = drawWithCache {
     val blur = 2.dp.toPx()
     val offsetY = (-1).dp.toPx()
     val radius = 4.dp.toPx()
@@ -201,13 +201,15 @@ private fun Modifier.topMoverLeverageShadow(): Modifier = drawBehind {
         color = Color.Black.copy(alpha = 0.04f).toArgb()
         maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
     }
-    drawContext.canvas.nativeCanvas.drawRoundRect(
-        0f,
-        offsetY,
-        size.width,
-        size.height + offsetY,
-        radius,
-        radius,
-        paint,
-    )
+    onDrawBehind {
+        drawContext.canvas.nativeCanvas.drawRoundRect(
+            0f,
+            offsetY,
+            size.width,
+            size.height + offsetY,
+            radius,
+            radius,
+            paint,
+        )
+    }
 }

@@ -440,7 +440,8 @@ fun WalletInfoCard(
         ) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                key = { page -> pages[page] },
             ) { page ->
                 when (pages[page]) {
                     "privacy" -> PrivacyWalletInfo(

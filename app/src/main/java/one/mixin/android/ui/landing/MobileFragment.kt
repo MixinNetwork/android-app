@@ -401,7 +401,7 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
                 phoneNum,
                 when (from) {
                     FROM_DELETE_ACCOUNT -> {
-                        VerificationPurpose.DEACTIVATED.name
+                        VerificationPurpose.DEACTIVATION.name
                     }
 
                     FROM_CHANGE_PHONE_ACCOUNT -> {

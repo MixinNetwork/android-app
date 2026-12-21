@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -47,6 +48,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -158,6 +160,8 @@ internal class CandleChartState {
         private set
     var selectedIndex by mutableStateOf<Int?>(null)
         private set
+    var selectedY by mutableStateOf<Float?>(null)
+        private set
 
     /** True while a one-finger drag or its fling is moving the chart; the price axis holds still. */
     var isScrolling by mutableStateOf(false)
@@ -188,7 +192,7 @@ internal class CandleChartState {
         val anchor = pendingAnchor
         if (isTimeFrameChanged && newCandles.isNotEmpty()) {
             pendingAnchor = null
-            selectedIndex = null
+            clearSelection()
             if (anchor != null) {
                 val newPeriodMs = timeFrameMillis(newTimeFrame)
                 var mappedCount = if (newPeriodMs != null && newPeriodMs > 0L) {
@@ -232,6 +236,7 @@ internal class CandleChartState {
         selectedIndex = selectedTimestamp?.let { timestamp ->
             newCandles.indexOfFirst { it.timestamp == timestamp }.takeIf { it >= 0 }
         }
+        if (selectedIndex == null) selectedY = null
     }
 
     private fun positionForTimestamp(list: List<ChartCandle>, targetMs: Long): Float {
@@ -361,16 +366,18 @@ internal class CandleChartState {
         }
     }
 
-    /** Selects the candle under [x]; returns true when the selection changed. */
-    fun select(x: Float): Boolean {
+    /** Moves the crosshair and returns true only when the selected candle changes. */
+    fun select(x: Float, y: Float? = selectedY): Boolean {
+        val previousSelectedIndex = selectedIndex
         val index = indexAt(x)
-        if (index == selectedIndex) return false
         selectedIndex = index
-        return true
+        selectedY = if (index != null && y != null && y.isFinite()) y else null
+        return index != previousSelectedIndex
     }
 
     fun clearSelection() {
         selectedIndex = null
+        selectedY = null
     }
 
     fun startScroll() {
@@ -504,8 +511,10 @@ internal fun ViewportCandleChart(
             ?: items.maxOfOrNull { it.close.toBigDecimalOrNull()?.stripTrailingZeros()?.scale() ?: 0 }?.coerceIn(0, 10)
             ?: 2
     }
+    val locale = Locale.getDefault()
+    val formatter = remember(priceDecimals, timeFrame, locale) { ChartFormatter(priceDecimals, timeFrame, locale) }
     val latestPrice = marketPriceText?.toDoubleOrNull() ?: candles.last().close
-    val latestPriceText = formatPrice(latestPrice, priceDecimals)
+    val latestPriceText = formatter.price(latestPrice)
 
     // Scroll and zoom state is only read in the draw phase and snapshotFlow, so dragging redraws without recomposing.
     val latestPriceState = rememberUpdatedState(latestPrice)
@@ -527,10 +536,10 @@ internal fun ViewportCandleChart(
             .collectLatest { step -> axisStepAnimator.animateTo(step) }
     }
     // Size the axis from all candles so scrolling never changes the plot width (and candle width).
-    val axisTexts = remember(candles, latestPriceText, priceDecimals) {
+    val axisTexts = remember(candles, latestPriceText, formatter) {
         listOf(
-            formatPrice(candles.maxOf { it.high }, priceDecimals),
-            formatPrice(candles.minOf { it.low }, priceDecimals),
+            formatter.price(candles.maxOf { it.high }),
+            formatter.price(candles.minOf { it.low }),
             latestPriceText,
         )
     }
@@ -546,6 +555,7 @@ internal fun ViewportCandleChart(
         grid = MixinAppTheme.colors.textAssist.copy(alpha = 0.3f),
         label = MixinAppTheme.colors.textAssist,
         crosshair = MixinAppTheme.colors.textAssist.copy(alpha = 0.7f),
+        crosshairTagBackground = Color(0xFF3A3A3C),
         cardBackground = Color(0xF03A3A3C),
         cardLabel = Color(0xFFAEAEB2),
         cardValue = Color.White,
@@ -594,7 +604,7 @@ internal fun ViewportCandleChart(
                 state = state,
                 range = priceRange.value,
                 timeFrame = timeFrame,
-                priceDecimals = priceDecimals,
+                formatter = formatter,
                 latestPrice = latestPriceAnimator.value,
                 latestPriceText = latestPriceText,
                 colors = colors,
@@ -618,6 +628,7 @@ private data class ChartColors(
     val grid: Color,
     val label: Color,
     val crosshair: Color,
+    val crosshairTagBackground: Color,
     val cardBackground: Color,
     val cardLabel: Color,
     val cardValue: Color,
@@ -829,7 +840,15 @@ internal suspend fun PointerInputScope.detectChartGestures(
         var mode = initialMode
         var finishedNormally = false
         var selectX = lastPosition.x
+        var selectY = lastPosition.y
         var lastSelectionHapticMillis = down.uptimeMillis - SELECTION_HAPTIC_INTERVAL_MS
+        fun moveSelection(uptimeMillis: Long) {
+            if (state.select(selectX, selectY) && uptimeMillis - lastSelectionHapticMillis >= SELECTION_HAPTIC_INTERVAL_MS) {
+                lastSelectionHapticMillis = uptimeMillis
+                onSelectionMove()
+            }
+        }
+
         var edgeScrollJob: Job? = null
         try {
             when (mode) {
@@ -842,8 +861,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
                 GestureMode.Select -> {
                     // Long press: scrub through candles; the chart only scrolls while the finger rests near an edge.
                     state.stopFling()
-                    state.select(selectX)
-                    onLongPress()
+                    if (state.select(selectX, selectY)) onLongPress()
                     val edgePx = EDGE_SCROLL_ZONE.toPx()
                     edgeScrollJob = scope.launch {
                         var lastFrameNanos = withFrameNanos { it }
@@ -851,7 +869,7 @@ internal suspend fun PointerInputScope.detectChartGestures(
                             val frameNanos = withFrameNanos { it }
                             val frameSeconds = (frameNanos - lastFrameNanos) / 1_000_000_000f
                             lastFrameNanos = frameNanos
-                            if (state.scrollAtEdge(selectX, edgePx, frameSeconds)) state.select(selectX)
+                            if (state.scrollAtEdge(selectX, edgePx, frameSeconds)) moveSelection(frameNanos / 1_000_000L)
                         }
                     }
                 }
@@ -900,10 +918,8 @@ internal suspend fun PointerInputScope.detectChartGestures(
                     }
                     GestureMode.Select -> {
                         selectX = primary.position.x
-                        if (state.select(selectX) && primary.uptimeMillis - lastSelectionHapticMillis >= SELECTION_HAPTIC_INTERVAL_MS) {
-                            lastSelectionHapticMillis = primary.uptimeMillis
-                            onSelectionMove()
-                        }
+                        selectY = primary.position.y
+                        moveSelection(primary.uptimeMillis)
                         pressed.forEach { it.consume() }
                     }
                     GestureMode.Cancelled -> break
@@ -951,11 +967,19 @@ private fun PointerEvent.pressedZoom(): Float {
     return if (previousSpan > 0) (currentSpan / previousSpan).toFloat() else 1f
 }
 
+internal fun priceAtY(y: Float, plotTop: Float, plotBottom: Float, minPrice: Double, maxPrice: Double): Double {
+    val plotHeight = plotBottom - plotTop
+    if (plotHeight <= 0f || maxPrice <= minPrice) return minPrice
+    val clampedY = y.coerceIn(plotTop, plotBottom)
+    val fraction = (plotBottom - clampedY).toDouble() / plotHeight
+    return (minPrice + fraction * (maxPrice - minPrice)).coerceIn(minPrice, maxPrice)
+}
+
 private fun DrawScope.drawChart(
     state: CandleChartState,
     range: PriceRange,
     timeFrame: String,
-    priceDecimals: Int,
+    formatter: ChartFormatter,
     latestPrice: Double,
     latestPriceText: String,
     colors: ChartColors,
@@ -973,14 +997,15 @@ private fun DrawScope.drawChart(
     val plotHeight = plotBottom - plotTop
     val axisTextX = plotWidth + 8.dp.toPx()
     val priceSpan = range.max - range.min
-    if (priceSpan <= 0.0) return
+    if (plotHeight <= 0f || priceSpan <= 0.0) return
     fun yOf(price: Double): Float = plotBottom - ((price - range.min) / priceSpan * plotHeight).toFloat()
 
     // Current price line and pill tag, computed first so nearby axis labels fade cleanly behind it.
     val latestColor = if (latestPrice >= candles.last().open) colors.up else colors.down
     val latestY = yOf(latestPrice)
     val showLatest = latestY in plotTop..plotBottom
-    val latestLayout = textMeasurer.measure(latestPriceText, labelStyle.copy(color = Color.White))
+    val tagStyle = labelStyle.copy(color = Color.White)
+    val latestLayout = textMeasurer.measure(latestPriceText, tagStyle)
     val tagPadH = 6.dp.toPx()
     val tagPadV = 2.dp.toPx()
     val latestTagHeight = latestLayout.size.height + tagPadV * 2
@@ -1009,7 +1034,8 @@ private fun DrawScope.drawChart(
             pathEffect = dash,
         )
 
-        val layout = textMeasurer.measure(formatPrice(price, priceDecimals), labelStyle)
+        val priceText = formatter.price(price)
+        val layout = textMeasurer.measure(priceText, labelStyle)
         val labelHeight = layout.size.height.toFloat()
         if (y - labelHeight / 2 < 0f || y + labelHeight / 2 > size.height) return
         var textAlpha = lineAlpha
@@ -1025,7 +1051,7 @@ private fun DrawScope.drawChart(
             layout
         } else {
             textMeasurer.measure(
-                formatPrice(price, priceDecimals),
+                priceText,
                 labelStyle.copy(color = labelStyle.color.copy(alpha = labelStyle.color.alpha * textAlpha)),
             )
         }
@@ -1104,30 +1130,58 @@ private fun DrawScope.drawChart(
         }
     }
 
+    fun tagBounds(layout: TextLayoutResult, y: Float): Rect {
+        val width = layout.size.width + tagPadH * 2
+        val height = layout.size.height + tagPadV * 2
+        val left = (axisTextX - tagPadH).coerceIn(0f, max(0f, size.width - width))
+        val top = (y - height / 2).coerceIn(0f, max(0f, size.height - height))
+        return Rect(Offset(left, top), Size(width, height))
+    }
+
+    val selection = state.selectedIndex?.let { index ->
+        val candle = candles.getOrNull(index) ?: return@let null
+        val crosshairY = (state.selectedY ?: yOf(candle.close)).coerceIn(plotTop, plotBottom)
+        val crosshairPriceText = formatter.price(priceAtY(crosshairY, plotTop, plotBottom, range.min, range.max))
+        val layout = textMeasurer.measure(crosshairPriceText, tagStyle)
+        CandleSelection(
+            candle = candle,
+            centerX = state.xOf(index + 0.5f),
+            crosshairY = crosshairY,
+            tagLayout = layout,
+            tagBounds = tagBounds(layout, crosshairY),
+        )
+    }
+
     if (showLatest) {
+        val latestBounds = tagBounds(latestLayout, latestY)
+        val crosshairBounds = selection?.tagBounds
+        val gap = 1.dp.toPx()
+        val overlapsCrosshairTag = crosshairBounds != null &&
+            crosshairBounds.top < latestBounds.bottom + gap && latestBounds.top < crosshairBounds.bottom + gap
         drawLine(latestColor.copy(alpha = 0.6f), Offset(0f, latestY), Offset(plotWidth, latestY), strokeWidth = 1.dp.toPx(), pathEffect = dash)
-        drawTag(latestLayout, Offset(axisTextX - tagPadH, latestY - latestTagHeight / 2), tagPadH, tagPadV, latestColor)
+        if (!overlapsCrosshairTag) {
+            drawTag(latestLayout, latestBounds.topLeft, tagPadH, tagPadV, latestColor)
+        }
     }
 
     // First and last visible times.
     val timeY = plotBottom + 6.dp.toPx()
     val first = visible.first.coerceAtLeast(ceil(state.end - state.visibleCount).toInt()).coerceAtMost(visible.last)
-    val startLayout = textMeasurer.measure(formatCandleTime(candles[first].timestamp, timeFrame), labelStyle)
-    val endLayout = textMeasurer.measure(formatCandleTime(candles[visible.last].timestamp, timeFrame), labelStyle)
+    val startLayout = textMeasurer.measure(formatter.candleTime(candles[first].timestamp), labelStyle)
+    val endLayout = textMeasurer.measure(formatter.candleTime(candles[visible.last].timestamp), labelStyle)
     drawText(startLayout, topLeft = Offset(0f, timeY))
     drawText(endLayout, topLeft = Offset(max(startLayout.size.width + 8.dp.toPx(), plotWidth - endLayout.size.width), timeY))
 
-    val selectedIndex = state.selectedIndex ?: return
-    val selected = candles.getOrNull(selectedIndex) ?: return
+    if (selection == null) return
     drawSelection(
-        selected = selected,
-        centerX = state.xOf(selectedIndex + 0.5f),
-        closeY = yOf(selected.close).coerceIn(plotTop, plotBottom),
+        selection = selection,
         plotWidth = plotWidth,
         plotTop = plotTop,
         plotBottom = plotBottom,
-        priceDecimals = priceDecimals,
-        timeFrame = timeFrame,
+        dash = dash,
+        tagPadH = tagPadH,
+        tagPadV = tagPadV,
+        formatter = formatter,
         colors = colors,
         labels = labels,
         textMeasurer = textMeasurer,
@@ -1179,36 +1233,53 @@ private fun DrawScope.drawCandleSeries(
     }
 }
 
+private class CandleSelection(
+    val candle: ChartCandle,
+    val centerX: Float,
+    val crosshairY: Float,
+    val tagLayout: TextLayoutResult,
+    val tagBounds: Rect,
+)
+
 private fun DrawScope.drawSelection(
-    selected: ChartCandle,
-    centerX: Float,
-    closeY: Float,
+    selection: CandleSelection,
     plotWidth: Float,
     plotTop: Float,
     plotBottom: Float,
-    priceDecimals: Int,
-    timeFrame: String,
+    dash: PathEffect,
+    tagPadH: Float,
+    tagPadV: Float,
+    formatter: ChartFormatter,
     colors: ChartColors,
     labels: CandleLabels,
     textMeasurer: TextMeasurer,
 ) {
-    drawLine(colors.crosshair, Offset(centerX, plotTop), Offset(centerX, plotBottom), strokeWidth = 1.dp.toPx())
-    drawLine(colors.crosshair, Offset(0f, closeY), Offset(plotWidth, closeY), strokeWidth = 1.dp.toPx())
+    val centerX = selection.centerX
+    val crosshairY = selection.crosshairY
+    val strokeWidth = 1.dp.toPx()
+    if (centerX in 0f..plotWidth) {
+        drawLine(colors.crosshair, Offset(centerX, plotTop), Offset(centerX, plotBottom), strokeWidth = strokeWidth, pathEffect = dash)
+    }
+    drawLine(colors.crosshair, Offset(0f, crosshairY), Offset(plotWidth, crosshairY), strokeWidth = strokeWidth, pathEffect = dash)
+
+    drawTag(selection.tagLayout, selection.tagBounds.topLeft, tagPadH, tagPadV, colors.crosshairTagBackground)
 
     // Detail card beside the crosshair, on the side with more room.
+    val selected = selection.candle
     val labelStyle = TextStyle(fontSize = 11.sp, color = colors.cardLabel)
     val valueStyle = TextStyle(fontSize = 11.sp, color = colors.cardValue)
     val change = if (selected.open != 0.0) (selected.close - selected.open) / selected.open * 100 else 0.0
     val changeColor = if (selected.close >= selected.open) colors.upText else colors.downText
     val changeText = (if (change >= 0) "\u2191" else "\u2193") +
         BigDecimal(abs(change)).setScale(2, RoundingMode.HALF_UP).toPlainString() + "%"
+    fun measureValue(value: String) = textMeasurer.measure(value, valueStyle)
     val rows = listOf(
-        labels.open to formatPrice(selected.open, priceDecimals),
-        labels.close to formatPrice(selected.close, priceDecimals),
-        labels.high to formatPrice(selected.high, priceDecimals),
-        labels.low to formatPrice(selected.low, priceDecimals),
-        labels.date to formatCardDate(selected.timestamp, timeFrame),
-    ).map { (label, value) -> textMeasurer.measure(label, labelStyle) to textMeasurer.measure(value, valueStyle) }
+        labels.open to measureValue(formatter.price(selected.open)),
+        labels.close to measureValue(formatter.price(selected.close)),
+        labels.high to measureValue(formatter.price(selected.high)),
+        labels.low to measureValue(formatter.price(selected.low)),
+        labels.date to measureValue(formatter.cardDate(selected.timestamp)),
+    ).map { (label, value) -> textMeasurer.measure(label, labelStyle) to value }
     val changeLayout = textMeasurer.measure(changeText, valueStyle.copy(color = changeColor))
 
     val padH = 8.dp.toPx()
@@ -1227,10 +1298,12 @@ private fun DrawScope.drawSelection(
     )
     // Place the card fully left or right of the vertical crosshair, never on top of it.
     val gap = 8.dp.toPx()
-    val leftX = centerX - gap - cardSize.width
-    val rightX = centerX + gap
+    val cardMaxX = min(plotWidth, selection.tagBounds.left)
+    val cardAnchorX = centerX.coerceIn(0f, cardMaxX)
+    val leftX = cardAnchorX - gap - cardSize.width
+    val rightX = cardAnchorX + gap
     val fitsLeft = leftX >= 0f
-    val fitsRight = rightX + cardSize.width <= size.width
+    val fitsRight = rightX + cardSize.width <= cardMaxX
     val preferLeft = centerX > plotWidth / 2
     val cardX = when {
         preferLeft && fitsLeft -> leftX
@@ -1239,22 +1312,24 @@ private fun DrawScope.drawSelection(
         fitsRight -> rightX
         // Too wide for either side: pin it to the edge farther from the finger.
         preferLeft -> 0f
-        else -> max(0f, size.width - cardSize.width)
+        else -> max(0f, cardMaxX - cardSize.width)
     }
     val cardY = plotTop
-    drawRoundRect(colors.cardBackground, topLeft = Offset(cardX, cardY), size = cardSize, cornerRadius = CornerRadius(8.dp.toPx()))
+    clipRect(right = cardMaxX) {
+        drawRoundRect(colors.cardBackground, topLeft = Offset(cardX, cardY), size = cardSize, cornerRadius = CornerRadius(8.dp.toPx()))
 
-    rows.forEachIndexed { i, (label, value) ->
-        val y = cardY + padV + i * (rowHeight + rowGap)
-        drawText(label, topLeft = Offset(cardX + padH + labelWidth - label.size.width, y))
-        val valueX = cardX + padH + labelWidth + columnGap
-        drawText(value, topLeft = Offset(valueX, y))
-        if (i == 1) drawText(changeLayout, topLeft = Offset(valueX + value.size.width + changeGap, y))
+        rows.forEachIndexed { i, (label, value) ->
+            val y = cardY + padV + i * (rowHeight + rowGap)
+            drawText(label, topLeft = Offset(cardX + padH + labelWidth - label.size.width, y))
+            val valueX = cardX + padH + labelWidth + columnGap
+            drawText(value, color = colors.cardValue, topLeft = Offset(valueX, y))
+            if (i == 1) drawText(changeLayout, topLeft = Offset(valueX + value.size.width + changeGap, y))
+        }
     }
 }
 
 private fun DrawScope.drawTag(
-    layout: androidx.compose.ui.text.TextLayoutResult,
+    layout: TextLayoutResult,
     topLeft: Offset,
     padH: Float,
     padV: Float,
@@ -1265,34 +1340,36 @@ private fun DrawScope.drawTag(
     drawText(layout, topLeft = Offset(topLeft.x + padH, topLeft.y + padV))
 }
 
-// Same fixed-scale, locale-grouped format as formatPerpsPrice, so the chart matches the rest of the page.
-private fun formatPrice(price: Double, decimals: Int): String =
-    runCatching {
-        val pattern = if (decimals == 0) ",##0" else ",##0.${"0".repeat(decimals)}"
-        DecimalFormat(pattern).format(BigDecimal(price).setScale(decimals, RoundingMode.HALF_UP))
-    }.getOrDefault("--")
+/**
+ * Formatters for one decimals/time frame/locale combination, built once and reused by every frame.
+ * [DecimalFormat] is not thread-safe, so an instance must stay on the composition/draw (UI) thread.
+ */
+private class ChartFormatter(private val decimals: Int, timeFrame: String, locale: Locale) {
+    // Same fixed-scale, locale-grouped format as formatPerpsPrice, so the chart matches the rest of the page.
+    private val priceFormat = DecimalFormat(if (decimals == 0) ",##0" else ",##0.${"0".repeat(decimals)}")
+    private val zone = ZoneId.systemDefault()
+    private val cardDateFormatter: DateTimeFormatter? = runCatching {
+        val skeleton = when (timeFrame.lowercase()) {
+            "1d", "1w" -> "yMMMd"
+            else -> "MMMdjmm"
+        }
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+    }.getOrNull()
+    private val candleTimeFormatter = DateTimeFormatter.ofPattern(
+        when (timeFrame.lowercase()) {
+            "1m", "5m", "15m", "1h", "4h" -> "MM-dd HH:mm"
+            else -> "yyyy-MM-dd"
+        },
+    )
 
-private fun formatCardDate(timestamp: Long, timeFrame: String): String {
-    val millis = if (timestamp < 1_000_000_000_000L) timestamp * 1000 else timestamp
-    val locale = Locale.getDefault()
-    val skeleton = when (timeFrame.lowercase()) {
-        "1d", "1w" -> "yMMMd"
-        else -> "MMMdjmm"
-    }
-    val pattern = DateFormat.getBestDateTimePattern(locale, skeleton)
-    return runCatching {
-        Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, locale))
-    }.getOrDefault("--")
-}
+    fun price(price: Double): String =
+        runCatching { priceFormat.format(BigDecimal(price).setScale(decimals, RoundingMode.HALF_UP)) }.getOrDefault("--")
 
-private fun formatCandleTime(timestamp: Long, timeFrame: String): String {
-    val millis = if (timestamp < 1_000_000_000_000L) timestamp * 1000 else timestamp
-    val zone = ZoneId.systemDefault()
-    val pattern = when (timeFrame.lowercase()) {
-        "1m", "5m", "15m", "1h", "4h" -> "MM-dd HH:mm"
-        else -> "yyyy-MM-dd"
+    fun cardDate(timestamp: Long): String {
+        val formatter = cardDateFormatter ?: return "--"
+        return runCatching { formatter.format(Instant.ofEpochMilli(candleTimestampMillis(timestamp)).atZone(zone)) }.getOrDefault("--")
     }
-    return runCatching {
-        Instant.ofEpochMilli(millis).atZone(zone).format(DateTimeFormatter.ofPattern(pattern))
-    }.getOrDefault("--")
+
+    fun candleTime(timestamp: Long): String =
+        runCatching { candleTimeFormatter.format(Instant.ofEpochMilli(candleTimestampMillis(timestamp)).atZone(zone)) }.getOrDefault("--")
 }

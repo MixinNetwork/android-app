@@ -17,6 +17,7 @@ import androidx.core.net.ConnectivityManagerCompat
 import com.birbit.android.jobqueue.network.NetworkEventProvider
 import com.birbit.android.jobqueue.network.NetworkUtil
 import one.mixin.android.vo.LinkState
+import timber.log.Timber
 
 class JobNetworkUtil(val context: Context, private val linkState: LinkState) : NetworkUtil, NetworkEventProvider {
     private var listener: NetworkEventProvider.Listener? = null
@@ -35,14 +36,23 @@ class JobNetworkUtil(val context: Context, private val linkState: LinkState) : N
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
                 .build()
-        cm.registerNetworkCallback(
-            request,
-            object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    dispatchNetworkChange(context)
-                }
-            },
-        )
+        try {
+            cm.registerNetworkCallback(
+                request,
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        dispatchNetworkChange(context)
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            // The platform throws this exception but omits its type from the public SDK.
+            if (e.javaClass.name == "android.net.ConnectivityManager\$TooManyRequestsException") {
+                Timber.e(e, "Failed to register network callback: too many requests")
+            } else {
+                Timber.e(e, "Failed to register network callback")
+            }
+        }
     }
 
     @TargetApi(23)

@@ -18,7 +18,7 @@ import one.mixin.android.ui.wallet.TransactionFragment
 import one.mixin.android.ui.wallet.TransactionsFragment
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.vo.SnapshotItem
-import one.mixin.android.vo.safe.toWeb3TokenItem
+import one.mixin.android.vo.safe.toWeb3PreviewToken
 import one.mixin.android.web3.details.Web3TransactionFragment
 import one.mixin.android.web3.details.Web3TransactionsFragment
 
@@ -41,9 +41,7 @@ fun Fragment.openAddressTransaction(transaction: Web3TransactionItem, walletId: 
         } else {
             val assetId = transaction.getMainAssetId()
             val token = viewModel.web3TokenItemById(walletId, assetId)
-                ?: viewModel.findOrSyncAsset(assetId)?.let { asset ->
-                    asset.toWeb3TokenItem(walletId).copy(balance = "0", precision = asset.precision)
-                }
+                ?: viewModel.findOrSyncAsset(assetId)?.toWeb3PreviewToken(walletId, viewModel::findTokenLevel)
             token?.let {
                 Bundle().apply {
                     putParcelable(Web3TransactionFragment.ARGS_TRANSACTION, transaction)

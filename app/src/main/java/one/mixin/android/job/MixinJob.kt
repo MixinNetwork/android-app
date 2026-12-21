@@ -11,34 +11,32 @@ import one.mixin.android.api.WebSocketException
 import one.mixin.android.api.createPreKeyBundle
 import one.mixin.android.api.request.ConversationRequest
 import one.mixin.android.api.request.ParticipantRequest
-import one.mixin.android.extension.base64Encode
+import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.fromJson
 import one.mixin.android.extension.getDeviceId
 import one.mixin.android.util.ErrorHandler.Companion.BAD_DATA
 import one.mixin.android.util.ErrorHandler.Companion.CONVERSATION_CHECKSUM_INVALID_ERROR
 import one.mixin.android.util.ErrorHandler.Companion.FORBIDDEN
+import one.mixin.android.util.ErrorHandler.Companion.OLD_VERSION
 import one.mixin.android.util.reportException
 import one.mixin.android.vo.Conversation
 import one.mixin.android.vo.ConversationStatus
-import one.mixin.android.vo.MessageCategory
-import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.ParticipantSession
 import one.mixin.android.vo.ParticipantSessionSent
 import one.mixin.android.vo.SenderKeyStatus
 import one.mixin.android.vo.isGroupConversation
 import one.mixin.android.websocket.BlazeMessage
-import one.mixin.android.websocket.BlazeMessageParam
 import one.mixin.android.websocket.BlazeMessageParamSession
-import one.mixin.android.websocket.CREATE_MESSAGE
 import one.mixin.android.websocket.PlainDataAction
 import one.mixin.android.websocket.PlainJsonMessagePayload
 import one.mixin.android.websocket.createBlazeSignalKeyMessage
 import one.mixin.android.websocket.createConsumeSessionSignalKeys
 import one.mixin.android.websocket.createConsumeSignalKeysParam
+import one.mixin.android.websocket.createParamBlazeMessage
+import one.mixin.android.websocket.createPlainJsonParam
 import one.mixin.android.websocket.createSignalKeyMessage
 import one.mixin.android.websocket.createSignalKeyMessageParam
 import timber.log.Timber
-import java.util.UUID
 
 abstract class MixinJob(
     params: Params,
@@ -125,32 +123,12 @@ abstract class MixinJob(
             blazeMessage.params.conversation_checksum = jobSenderKey.getCheckSum(it)
         }
         val bm = chatWebSocket.sendMessage(blazeMessage)
-        if (bm == null) {
-            SystemClock.sleep(SLEEP_MILLIS)
-            throw WebSocketException()
-        } else if (bm.error != null) {
-            when (bm.error.code) {
-                CONVERSATION_CHECKSUM_INVALID_ERROR -> {
-                    blazeMessage.params?.conversation_id?.let {
-                        jobSenderKey.syncConversation(it)
-                    }
-                    throw ChecksumException()
-                }
-                FORBIDDEN -> {
-                    return true
-                }
-                BAD_DATA -> {
-                    reportException(IllegalArgumentException("$blazeMessage, $bm"))
-                    return true
-                }
-                else -> {
-                    SystemClock.sleep(SLEEP_MILLIS)
-                    Timber.e("$blazeMessage, $bm")
-                    throw NetworkException()
-                }
-            }
-        }
-        return true
+        return handleDeliverResponse(
+            blazeMessage = blazeMessage,
+            bm = bm,
+            onChecksumInvalid = { conversationId -> jobSenderKey.syncConversation(conversationId) },
+            onSleep = { SystemClock.sleep(SLEEP_MILLIS) },
+        )
     }
 
     protected fun sendNoKeyMessage(
@@ -158,17 +136,8 @@ abstract class MixinJob(
         recipientId: String,
     ) {
         val plainText = Gson().toJson(PlainJsonMessagePayload(PlainDataAction.NO_KEY.name))
-        val encoded = plainText.base64Encode()
-        val params =
-            BlazeMessageParam(
-                conversationId,
-                recipientId,
-                UUID.randomUUID().toString(),
-                MessageCategory.PLAIN_JSON.name,
-                encoded,
-                MessageStatus.SENDING.name,
-            )
-        val bm = BlazeMessage(UUID.randomUUID().toString(), CREATE_MESSAGE, params)
+        val encoded = plainText.base64RawURLEncode()
+        val bm = createParamBlazeMessage(createPlainJsonParam(conversationId, recipientId, encoded))
         jobSenderKey.deliverNoThrow(bm)
     }
 
@@ -224,4 +193,39 @@ abstract class MixinJob(
     }
 
     internal abstract fun cancel()
+}
+
+internal fun handleDeliverResponse(
+    blazeMessage: BlazeMessage,
+    bm: BlazeMessage?,
+    onChecksumInvalid: (String) -> Unit,
+    onSleep: () -> Unit,
+): Boolean {
+    if (bm == null) {
+        onSleep()
+        throw WebSocketException()
+    } else if (bm.error != null) {
+        when (bm.error.code) {
+            CONVERSATION_CHECKSUM_INVALID_ERROR -> {
+                blazeMessage.params?.conversation_id?.let(onChecksumInvalid)
+                throw ChecksumException()
+            }
+            OLD_VERSION -> {
+                throw WebSocketException()
+            }
+            FORBIDDEN -> {
+                return true
+            }
+            BAD_DATA -> {
+                reportException(IllegalArgumentException("$blazeMessage, $bm"))
+                return true
+            }
+            else -> {
+                onSleep()
+                Timber.e("$blazeMessage, $bm")
+                throw NetworkException()
+            }
+        }
+    }
+    return true
 }

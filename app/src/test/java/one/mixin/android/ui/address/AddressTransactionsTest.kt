@@ -1,10 +1,14 @@
 package one.mixin.android.ui.address
 
 import android.content.Context
+import android.os.Looper
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.paging.PagingSource
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import one.mixin.android.Constants
 import one.mixin.android.db.MixinDatabase
@@ -20,6 +24,7 @@ import one.mixin.android.ui.wallet.FilterParams
 import one.mixin.android.ui.wallet.SnapshotType
 import one.mixin.android.ui.wallet.WalletFilterQueryGenerated
 import one.mixin.android.ui.wallet.Web3FilterParams
+import one.mixin.android.ui.wallet.toWeb3SearchToken
 import one.mixin.android.vo.Address
 import one.mixin.android.vo.SnapshotItem
 import one.mixin.android.vo.toAddressItem
@@ -28,16 +33,20 @@ import one.mixin.android.vo.safe.SafeSnapshot
 import one.mixin.android.vo.safe.SafeWithdrawal
 import one.mixin.android.vo.safe.Token
 import one.mixin.android.vo.safe.toAssetItem
+import one.mixin.android.vo.safe.toWeb3PreviewToken
 import one.mixin.android.vo.safe.toWeb3TokenItem
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.threeten.bp.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -55,7 +64,7 @@ class AddressTransactionsTest {
         main = Room.inMemoryDatabaseBuilder(context, MixinDatabase::class.java)
             .setDriver(AndroidSQLiteDriver()).allowMainThreadQueries().build()
         wallet = Room.inMemoryDatabaseBuilder(context, WalletDatabase::class.java)
-            .setDriver(AndroidSQLiteDriver()).allowMainThreadQueries().build()
+            .setDriver(AndroidSQLiteDriver()).setQueryCoroutineContext(Dispatchers.Unconfined).allowMainThreadQueries().build()
         main.tokenDao().insertSuspend(token("asset"), token("other-asset"), token("wrong-chain", "other-chain"))
         addWallet("wallet-a", "OWNER-A")
     }
@@ -275,13 +284,159 @@ class AddressTransactionsTest {
     @Test
     fun addressFiltersPreserveDefaultGoodLevelAndExplicitReputationFilters() = runBlocking {
         wallet.web3TransactionDao().insertListSuspend(listOf(0, 1, 10, 11, 12).map { transaction("level-$it").copy(level = it) })
-        assertEquals(listOf(12, 11), web3().map { it.level })
+        assertEquals(listOf(12, 11, 10), web3().map { it.level })
         for ((level, expected) in listOf(
             Web3FilterParams.FILTER_GOOD_AND_UNKNOWN to listOf(12, 11, 10),
-            Web3FilterParams.FILTER_GOOD_AND_SPAM to listOf(12, 11, 1, 0),
+            Web3FilterParams.FILTER_GOOD_AND_SPAM to listOf(12, 11, 10, 1, 0),
             Web3FilterParams.FILTER_ALL to listOf(12, 11, 10, 1, 0),
         )) {
             assertEquals(expected, web3(Web3FilterParams(walletId = "wallet-a", address = address, level = level)).map { it.level })
+        }
+    }
+
+    @Test
+    fun web3TokenDetailAndHomeTransactionQueriesUseUnifiedLevelThreshold() = runBlocking {
+        addWallet("wallet-b", "OWNER-B")
+        wallet.web3TokenDao().insertListSuspend(
+            listOf(
+                web3Token("wallet-a", "asset", Constants.AssetLevel.GOOD),
+                web3Token("wallet-b", "asset", Constants.AssetLevel.SPAM),
+                web3Token("wallet-a", "spam-asset", Constants.AssetLevel.SPAM),
+            ),
+        )
+        val levels = listOf(0, 1, 10, 11, 12)
+        wallet.web3TransactionDao().insertListSuspend(
+            levels.map { transaction("good-$it").copy(address = "OWNER-A", sendAssetId = "asset", level = it) } +
+                levels.map { transaction("wallet-b-spam-$it").copy(address = "OWNER-B", sendAssetId = "asset", level = it) } +
+                levels.map { transaction("spam-$it").copy(address = "OWNER-A", sendAssetId = "spam-asset", level = it) },
+        )
+
+        val goodDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "asset", Constants.AssetLevel.GOOD).read()
+        assertEquals(listOf(12, 11, 10), goodDetail.map { it.level }.sortedDescending())
+        assertTrue(goodDetail.none { it.isSpam() })
+
+        val walletBSpamDetail = wallet.web3TransactionDao().web3Transactions("wallet-b", "asset", Constants.AssetLevel.GOOD).read()
+        assertEquals(listOf(12, 11, 10, 1, 0), walletBSpamDetail.map { it.level }.sortedDescending())
+        assertEquals(listOf(1, 0), walletBSpamDetail.filter { it.isSpam() }.map { it.level }.sortedDescending())
+
+        val spamDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "spam-asset", Constants.AssetLevel.SPAM).read()
+        assertEquals(listOf(12, 11, 10, 1, 0), spamDetail.map { it.level }.sortedDescending())
+
+        // Pure incoming transactions stay visible without a synced chain native token, while remaining wallet-isolated
+        wallet.web3TokenDao().insertListSuspend(
+            listOf(
+                web3Token("wallet-a", "incoming-only", Constants.AssetLevel.GOOD),
+                web3Token("wallet-b", "unsynced-spam", Constants.AssetLevel.SPAM),
+            ),
+        )
+        wallet.web3TransactionDao().insertListSuspend(
+            listOf(
+                transaction("incoming-only-receipt").copy(
+                    address = "OWNER-A",
+                    transactionType = "transfer_in",
+                    sendAssetId = null,
+                    receiveAssetId = "incoming-only",
+                    senders = emptyList(),
+                    receivers = listOf(AssetChange("incoming-only", "1", "other", "OWNER-A")),
+                    level = Constants.AssetLevel.GOOD,
+                ),
+                transaction("incoming-only-wallet-b").copy(
+                    address = "OWNER-B",
+                    transactionType = "transfer_in",
+                    sendAssetId = null,
+                    receiveAssetId = "incoming-only",
+                    senders = emptyList(),
+                    receivers = listOf(AssetChange("incoming-only", "1", "other", "OWNER-B")),
+                    level = Constants.AssetLevel.GOOD,
+                ),
+                transaction("unsynced-spam-receipt").copy(
+                    address = "OWNER-A",
+                    transactionType = "transfer_in",
+                    sendAssetId = null,
+                    receiveAssetId = "unsynced-spam",
+                    senders = emptyList(),
+                    receivers = listOf(AssetChange("unsynced-spam", "1", "other", "OWNER-A")),
+                    level = Constants.AssetLevel.SPAM,
+                ),
+            ),
+        )
+        val incomingOnlyDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "incoming-only", Constants.AssetLevel.GOOD).read()
+        assertEquals(listOf("incoming-only-receipt"), incomingOnlyDetail.map { it.transactionHash })
+        val unsyncedSpamDetail = wallet.web3TransactionDao().web3Transactions("wallet-a", "unsynced-spam", Constants.AssetLevel.SPAM).read()
+        assertEquals(listOf("unsynced-spam-receipt"), unsyncedSpamDetail.map { it.transactionHash })
+        assertTrue(unsyncedSpamDetail.single().isSpam())
+
+        wallet.web3TransactionDao().deleteAllTransactions()
+        wallet.web3TransactionDao().insertListSuspend(
+            listOf(
+                transaction("recent-0").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:05Z", level = Constants.AssetLevel.SCAM),
+                transaction("recent-1").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:04Z", level = Constants.AssetLevel.SPAM),
+                transaction("recent-10").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:03Z", level = Constants.AssetLevel.UNKNOWN),
+                transaction("recent-11").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:02Z", level = Constants.AssetLevel.VERIFIED),
+                transaction("recent-12").copy(address = "OWNER-A", transactionAt = "2026-10-29T00:00:01Z", level = Constants.AssetLevel.GOOD),
+            ),
+        )
+        val recent = wallet.web3TransactionDao().recentWeb3Transactions("wallet-a").read()
+        assertEquals(listOf(10, 11, 12), recent.map { it.level })
+        assertFalse(recent.any { it.isSpam() })
+    }
+
+    @Test
+    fun remoteWalletSearchKeepsIncomingReceiptForSpamTokenCachedInAnotherWallet() = runBlocking {
+        val walletId = "wallet-a"
+        val asset = token("remote-asset").toAssetItem()
+        val tokens = wallet.web3TokenDao()
+        val transactions = wallet.web3TransactionDao()
+        addWallet("other-wallet", "OWNER-B")
+        tokens.insertSuspend(web3Token("other-wallet", asset.assetId, Constants.AssetLevel.SPAM))
+        transactions.insertSuspend(incomingReceipt("flagged", asset.assetId, Constants.AssetLevel.SPAM))
+
+        assertNull(asset.level)
+        assertNull(tokens.web3TokenItemById(walletId, asset.assetId))
+        val result = asset.toWeb3SearchToken(walletId, tokens::web3TokenItemById, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.SPAM, result.level)
+        val preview = transactions.web3Transactions(result.walletId, result.assetId, result.level).read()
+        assertEquals(listOf("flagged"), preview.map { it.transactionHash })
+        assertEquals(result.level, asset.toWeb3PreviewToken(walletId, tokens::findTokenLevel).level)
+
+        tokens.insertSuspend(web3Token(walletId, asset.assetId, Constants.AssetLevel.GOOD))
+        assertEquals(Constants.AssetLevel.GOOD, tokens.findTokenLevel(walletId, asset.assetId))
+        val local = asset.copy(level = Constants.AssetLevel.SCAM)
+            .toWeb3SearchToken(walletId, tokens::web3TokenItemById, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.GOOD, local.level)
+    }
+
+    @Test
+    fun addressTransactionFallbackFiltersFlaggedReceiptsForGoodAndUnratedTokens() = runBlocking {
+        val walletId = "wallet-a"
+        val asset = requireNotNull(main.tokenDao().findAssetItemById("asset"))
+        val tokens = wallet.web3TokenDao()
+        val transactions = wallet.web3TransactionDao()
+        transactions.insertSuspend(
+            incomingReceipt("scam", asset.assetId, Constants.AssetLevel.SCAM),
+            incomingReceipt("spam", asset.assetId, Constants.AssetLevel.SPAM),
+            incomingReceipt("regular", asset.assetId, Constants.AssetLevel.GOOD),
+        )
+
+        assertNull(tokens.web3TokenItemById(walletId, asset.assetId))
+        assertNull(asset.level)
+        assertEquals(Constants.AssetLevel.UNKNOWN, asset.toWeb3TokenItem(walletId).level)
+        val unknown = asset.toWeb3PreviewToken(walletId, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.UNKNOWN, unknown.level)
+
+        addWallet("other-wallet", "OWNER-B")
+        tokens.insertSuspend(web3Token("other-wallet", asset.assetId, Constants.AssetLevel.GOOD))
+        val cached = asset.toWeb3PreviewToken(walletId, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.GOOD, cached.level)
+
+        tokens.insertSuspend(web3Token("other-wallet", asset.assetId, Constants.AssetLevel.SPAM))
+        val goodAsset = asset.copy(level = Constants.AssetLevel.GOOD)
+        assertEquals(Constants.AssetLevel.GOOD, goodAsset.toWeb3TokenItem(walletId).level)
+        val fromSource = goodAsset.toWeb3PreviewToken(walletId, tokens::findTokenLevel)
+        assertEquals(Constants.AssetLevel.GOOD, fromSource.level)
+        for (token in listOf(unknown, cached, fromSource)) {
+            val preview = transactions.web3Transactions(token.walletId, token.assetId, token.level).read()
+            assertEquals(listOf("regular"), preview.map { it.transactionHash })
         }
     }
 
@@ -300,7 +455,7 @@ class AddressTransactionsTest {
             transaction("kept"), transaction("wrong-token").copy(sendAssetId = "other-asset"),
             transaction("old").copy(transactionAt = "2026-10-28T00:00:00Z"),
             transaction("new").copy(transactionAt = "2026-10-31T00:00:00Z"),
-            transaction("receive").copy(transactionType = "transfer_in"), transaction("unknown").copy(level = 10),
+            transaction("receive").copy(transactionType = "transfer_in"), transaction("spam").copy(level = Constants.AssetLevel.SPAM),
         )
         val web3Params = Web3FilterParams(walletId = "wallet-a", address = address, tokenItems = listOf(token("asset").toAssetItem().toWeb3TokenItem("wallet-a")), startTime = day, endTime = day)
         web3Params.tokenFilterType = enumValueOf("SEND")
@@ -311,7 +466,7 @@ class AddressTransactionsTest {
     fun absentAddressAndLimitKeepOriginalQueries() {
         assertEquals(WalletFilterQueryGenerated.snapshots("", "ORDER BY s.created_at DESC").sql, FilterParams().buildQuery().sql)
         assertEquals(
-            WalletFilterQueryGenerated.web3Transactions("WHERE w.address IN (SELECT destination FROM addresses WHERE wallet_id = 'wallet-a') AND w.level >= 11", "ORDER BY w.transaction_at DESC", "wallet-a").sql,
+            WalletFilterQueryGenerated.web3Transactions("WHERE w.address IN (SELECT destination FROM addresses WHERE wallet_id = 'wallet-a') AND w.level >= 10", "ORDER BY w.transaction_at DESC", "wallet-a").sql,
             Web3FilterParams(walletId = "wallet-a").buildQuery().sql,
         )
     }
@@ -396,6 +551,32 @@ class AddressTransactionsTest {
         wallet.web3AddressDao().insertSuspend(Web3Address(id, id, chain, account, null, time))
     }
 
+    private fun <T> LiveData<T>.read(): T {
+        val observer = Observer<T> {}
+        observeForever(observer)
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            return requireNotNull(value)
+        } finally {
+            removeObserver(observer)
+        }
+    }
+
+    private fun web3Token(walletId: String, assetId: String, level: Int) = Web3Token(
+        walletId = walletId,
+        assetId = assetId,
+        chainId = chain,
+        name = assetId,
+        assetKey = "key",
+        symbol = "SYM",
+        iconUrl = "",
+        precision = 18,
+        balance = "1",
+        priceUsd = "1",
+        changeUsd = "0",
+        level = level,
+    )
+
     private fun token(id: String, chainId: String = chain) = Token(id, id, "SYM", id, "", "0", "0", chainId, "0", "0", 0, "key", "0", null, 18)
 
     private fun snapshot(id: String, receiver: String, assetId: String = "asset") = SafeSnapshot(
@@ -408,5 +589,15 @@ class AddressTransactionsTest {
         blockNumber = 1, fee = "0", senders = listOf(AssetChange("asset", "1", "other", "0xabcd")),
         receivers = emptyList(), sendAssetId = "asset", transactionAt = time, createdAt = time, updatedAt = time,
         level = Constants.AssetLevel.GOOD,
+    )
+
+    private fun incomingReceipt(hash: String, assetId: String, level: Int) = transaction(hash).copy(
+        address = "OWNER-A",
+        transactionType = "transfer_in",
+        sendAssetId = null,
+        receiveAssetId = assetId,
+        senders = emptyList(),
+        receivers = listOf(AssetChange(assetId, "1", "other", "OWNER-A")),
+        level = level,
     )
 }
