@@ -3,7 +3,6 @@
 package one.mixin.android.widget
 
 import one.mixin.android.extension.isCompactWindow
-import one.mixin.android.extension.screenHeight
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
@@ -11,10 +10,13 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Outline
+import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
@@ -39,6 +41,7 @@ import androidx.activity.ComponentDialog
 import androidx.appcompat.widget.LinearLayoutCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsCompat.Type.systemBars
 import androidx.core.view.doOnPreDraw
@@ -48,6 +51,7 @@ import com.google.android.material.internal.ViewUtils.doOnApplyWindowInsets
 import one.mixin.android.R
 import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.displayMetrics
+import one.mixin.android.extension.enableWideColorGamutIfSupported
 import one.mixin.android.extension.dp
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.getSystemWindowBottom
@@ -55,9 +59,10 @@ import one.mixin.android.extension.getSystemWindowLeft
 import one.mixin.android.extension.getSystemWindowRight
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.isNotchScreen
+import one.mixin.android.extension.isPhoneLandscape
+import one.mixin.android.extension.appCompatActionBarHeight
 import one.mixin.android.extension.isTablet
 import one.mixin.android.extension.notNullWithElse
-import one.mixin.android.extension.realSize
 import one.mixin.android.extension.windowHeight
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.util.SystemUIManager
@@ -80,7 +85,50 @@ class BottomSheet(
         get() = centerOnExpandedScreen && context.isExpandedSheetScreen()
 
     private var cancelable = true
-    private var wasCentered = false
+    private var wasHeightConstrained = false
+    private var originalCutoutMode: Int? = null
+    private var landscapeWindow = false
+    private var hasUsedLandscapeWindow = false
+    private var placeholder: View? = null
+    private var placeholderBackground: Drawable? = null
+
+    private fun updateLandscapeWindow() {
+        val landscape = context.isPhoneLandscape()
+        if (landscape == landscapeWindow) return
+        landscapeWindow = landscape
+        if (landscape) {
+            hasUsedLandscapeWindow = true
+        }
+        window?.let { window ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val params = window.attributes
+                if (originalCutoutMode == null) originalCutoutMode = params.layoutInDisplayCutoutMode
+                params.layoutInDisplayCutoutMode = if (landscape) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else originalCutoutMode!!
+                window.attributes = params
+            }
+        }
+        placeholder?.background = if (landscape) null else placeholderBackground
+    }
+
+    internal fun landscapeCustomViewHeight(): Int {
+        val height = container.height.takeIf { it > 0 } ?: context.windowHeight()
+        val insets = landscapeInsets(height)
+        return (height - insets.bottom - if (placeholder == null) insets.top else 0).coerceAtLeast(0)
+    }
+
+    private fun landscapeInsets(height: Int): Insets {
+        val insets = lastInsets?.let {
+            WindowInsetsCompat.toWindowInsetsCompat(it, container).getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
+            )
+        } ?: Insets.NONE
+        // adjustResize may already have removed the keyboard from the dialog's measured height.
+        val resizedHeight = (context.windowHeight() - height).coerceAtLeast(0)
+        return Insets.of(insets.left, insets.top, insets.right, (insets.bottom - resizedHeight).coerceAtLeast(0))
+    }
 
     override fun setCancelable(flag: Boolean) {
         cancelable = flag
@@ -88,7 +136,7 @@ class BottomSheet(
     }
 
     override fun cancel() {
-        if (isCentered && (!cancelable || !dismissClickOutside || bottomSheetListener?.canDismiss() == false)) return
+        if ((isCentered || context.isPhoneLandscape()) && (!cancelable || !dismissClickOutside || bottomSheetListener?.canDismiss() == false)) return
         super.cancel()
     }
 
@@ -117,7 +165,7 @@ class BottomSheet(
     var lastInsets: WindowInsets? = null
 
     private val container: ContainerView by lazy { ContainerView(context) }
-    private val sheetContainer: FrameLayout by lazy { FrameLayout(context) }
+    private val sheetContainer: SheetContainerView by lazy { SheetContainerView(context) }
     private var customView: View? = null
     private var customViewHeight: Int = 0
 
@@ -168,14 +216,54 @@ class BottomSheet(
         super.onDetachedFromWindow()
     }
 
+    private inner class SheetContainerView(context: Context) : FrameLayout(context) {
+        private var bottomBarFillHeight: Int = 0
+        private val bottomBarPaint by lazy {
+            Paint().apply {
+                val attrColor = context.colorFromAttribute(R.attr.bg_white)
+                color =
+                    if (attrColor != 0) {
+                        attrColor
+                    } else {
+                        ContextCompat.getColor(
+                            context,
+                            if (context.isNightMode()) R.color.bgWhiteNight else R.color.bgWhite,
+                        )
+                    }
+            }
+        }
+
+        fun setBottomBarFill(inset: Int) {
+            val target = inset.coerceAtLeast(0)
+            if (bottomBarFillHeight != target || paddingBottom != target) {
+                bottomBarFillHeight = target
+                setPadding(paddingLeft, paddingTop, paddingRight, target)
+            }
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            if (bottomBarFillHeight > 0) {
+                canvas.drawRect(
+                    0f,
+                    (height - bottomBarFillHeight).toFloat(),
+                    width.toFloat(),
+                    height.toFloat(),
+                    bottomBarPaint,
+                )
+            }
+            super.dispatchDraw(canvas)
+        }
+    }
+
     private inner class ContainerView(context: Context) : FrameLayout(context) {
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(ev: MotionEvent?): Boolean {
             if (ev != null && (ev.action == MotionEvent.ACTION_DOWN || ev.action == MotionEvent.ACTION_MOVE)) {
                 val startX = ev.x.toInt()
                 val startY = ev.y.toInt()
-                if (startY < sheetContainer.top || startX < sheetContainer.left || startX > sheetContainer.right || (isCentered && startY > sheetContainer.bottom)) {
-                    if (dismissClickOutside && (!isCentered || (cancelable && bottomSheetListener?.canDismiss() != false))) {
+                val safeBounds = isCentered || landscapeWindow
+                if (startY < sheetContainer.top || startX < sheetContainer.left || startX > sheetContainer.right || (safeBounds && startY > sheetContainer.bottom)) {
+                    if (dismissClickOutside && (!safeBounds || (cancelable && bottomSheetListener?.canDismiss() != false))) {
                         dismiss()
                     }
                     return true
@@ -190,13 +278,38 @@ class BottomSheet(
         ) {
             var width = MeasureSpec.getSize(widthMeasureSpec)
             var height = MeasureSpec.getSize(heightMeasureSpec)
+            updateLandscapeWindow()
+            if (hasUsedLandscapeWindow) {
+                placeholder?.let { view ->
+                    val insets = lastInsets?.let {
+                        WindowInsetsCompat.toWindowInsetsCompat(it, container).getInsets(systemBars() or WindowInsetsCompat.Type.displayCutout())
+                    } ?: Insets.NONE
+                    val placeholderHeight = insets.top + context.appCompatActionBarHeight()
+                    if (view.layoutParams.height != placeholderHeight) view.updateLayoutParams { this.height = placeholderHeight }
+                }
+            }
             val centered = isCentered
             sheetContainer.clipToOutline = centered
-            if (wasCentered && !centered) {
+            val constrainHeight = centered || landscapeWindow
+            if (wasHeightConstrained && !constrainHeight) {
                 customView?.layoutParams?.height = if (customViewHeight > 0) customViewHeight else WRAP_CONTENT
             }
-            wasCentered = centered
+            wasHeightConstrained = constrainHeight
+            if (landscapeWindow) {
+                sheetContainer.setBottomBarFill(0)
+                setMeasuredDimension(width, height)
+                val insets = landscapeInsets(height)
+                val availableWidth = (width - insets.left - insets.right).coerceAtLeast(0)
+                val sheetWidth = max((availableWidth * 0.6f).toInt(), min(dp(480f), availableWidth))
+                val availableHeight = (height - insets.bottom - if (placeholder == null) insets.top else 0).coerceAtLeast(0)
+                customView?.layoutParams?.let { params ->
+                    params.height = if (customViewHeight > 0) min(customViewHeight, availableHeight) else WRAP_CONTENT
+                }
+                sheetContainer.measure(MeasureSpec.makeMeasureSpec(sheetWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(availableHeight, AT_MOST))
+                return
+            }
             if (centered) {
+                sheetContainer.setBottomBarFill(0)
                 setMeasuredDimension(width, height)
                 val insets = centeredInsets()
                 val margin = resources.getDimensionPixelSize(R.dimen.centered_sheet_margin)
@@ -210,8 +323,26 @@ class BottomSheet(
                 return
             }
             val lastInsets = this@BottomSheet.lastInsets
+            val bottomNavInset =
+                if (lastInsets != null) {
+                    val compatInsets = WindowInsetsCompat.toWindowInsetsCompat(lastInsets, container)
+                    val navBottom = compatInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                    val imeBottom = compatInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                    val sysWindowBottom = lastInsets.getSystemWindowBottom()
+                    val keyboardOrLegacyBottom = max(imeBottom, sysWindowBottom)
+                    if (keyboardOrLegacyBottom > navBottom) {
+                        val resizedHeight = (context.windowHeight() - height).coerceAtLeast(0)
+                        height -= (keyboardOrLegacyBottom - resizedHeight).coerceAtLeast(0)
+                        0
+                    } else {
+                        val foldPaddingBottom = if (context.isExpandedSheetScreen()) paddingBottom else 0
+                        (navBottom - foldPaddingBottom).coerceAtLeast(0)
+                    }
+                } else {
+                    0
+                }
+            sheetContainer.setBottomBarFill(bottomNavInset)
             if (lastInsets != null) {
-                height -= lastInsets.getSystemWindowBottom()
                 width -= lastInsets.getSystemWindowLeft() + lastInsets.getSystemWindowRight()
             }
             setMeasuredDimension(width, height)
@@ -249,6 +380,13 @@ class BottomSheet(
             right: Int,
             bottom: Int,
         ) {
+            if (landscapeWindow) {
+                val insets = landscapeInsets(bottom - top)
+                val l = insets.left + (right - left - insets.left - insets.right - sheetContainer.measuredWidth) / 2
+                val t = bottom - top - insets.bottom - sheetContainer.measuredHeight
+                sheetContainer.layout(l, t, l + sheetContainer.measuredWidth, t + sheetContainer.measuredHeight)
+                return
+            }
             if (isCentered) {
                 val insets = centeredInsets()
                 val l = insets.left + (right - left - insets.left - insets.right - sheetContainer.measuredWidth) / 2
@@ -290,18 +428,25 @@ class BottomSheet(
     }
 
     init {
-        window?.addFlags(
-            WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
-                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
-        )
+        window?.let { window ->
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
+                    or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
+            )
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
+        }
         container.background = backDrawable
         container.setOnApplyWindowInsetsListener { v, insets ->
             lastInsets = insets
             v.requestLayout()
             insets.consumeSystemWindowInsets()
         }
-        container.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        container.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         backDrawable.alpha = 0
     }
 
@@ -336,6 +481,7 @@ class BottomSheet(
         }
 
         window?.let { window ->
+            window.enableWideColorGamutIfSupported()
             val params = window.attributes
             params.width = MATCH_PARENT
             params.height = MATCH_PARENT
@@ -488,7 +634,11 @@ class BottomSheet(
     }
 
     fun setCustomView(view: View) {
+        placeholder?.background = placeholderBackground
         customView = view
+        placeholder = view.findViewWithTag("landscape_sheet_placeholder")
+        placeholderBackground = placeholder?.background
+        placeholder?.background = if (context.isPhoneLandscape()) null else placeholderBackground
     }
 
     fun getCustomView() = customView
@@ -569,7 +719,7 @@ class BottomSheet(
         }
 
         fun setCustomView(view: View): Builder {
-            bottomSheet.customView = view
+            bottomSheet.setCustomView(view)
             return this
         }
 
@@ -588,12 +738,13 @@ class BottomSheet(
 }
 
 fun BottomSheet.getMaxCustomViewHeight(): Int {
+    if (context.isPhoneLandscape()) return landscapeCustomViewHeight()
     if (isCentered && availableCustomViewHeight() > 0) return availableCustomViewHeight()
     val isNotchScreen = this.window?.isNotchScreen() ?: false
     val totalHeight =
         if (isNotchScreen) {
             val bottom = this.lastInsets?.getSystemWindowBottom() ?: 0
-            (if (context.isExpandedSheetScreen()) context.windowHeight() else context.realSize().y) - bottom
+            context.windowHeight() - bottom
         } else {
             val size = Point()
             val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -650,5 +801,4 @@ internal fun Context.isExpandedSheetScreen(): Boolean {
     return !activity.isCompactWindow()
 }
 
-internal fun Context.bottomSheetHeight(): Int =
-    if (isExpandedSheetScreen()) windowHeight() else screenHeight()
+internal fun Context.bottomSheetHeight(): Int = windowHeight()

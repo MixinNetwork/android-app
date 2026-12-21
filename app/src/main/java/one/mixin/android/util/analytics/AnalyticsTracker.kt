@@ -12,7 +12,18 @@ import one.mixin.android.vo.Plan
 import java.math.BigDecimal
 
 object AnalyticsTracker {
-    private val firebaseAnalytics by lazy { FirebaseAnalytics.getInstance(MixinApplication.get()) }
+    @Volatile
+    private var cachedFirebaseAnalytics: FirebaseAnalytics? = null
+
+    private fun firebaseAnalyticsOrNull(): FirebaseAnalytics? {
+        cachedFirebaseAnalytics?.let { return it }
+        if (!MixinApplication.isFirebaseInitialized()) {
+            return null
+        }
+        return FirebaseAnalytics.getInstance(MixinApplication.get()).also {
+            cachedFirebaseAnalytics = it
+        }
+    }
 
     private fun logEvent(name: String) {
         logEvent(name, null)
@@ -34,7 +45,7 @@ object AnalyticsTracker {
     }
 
     private fun logEvent(name: String, params: Bundle?) {
-        firebaseAnalytics.logEvent(name, params)
+        firebaseAnalyticsOrNull()?.logEvent(name, params)
         if (BuildConfig.APPSFLYER_DEV_KEY.isBlank()) {
             return
         }
@@ -138,11 +149,11 @@ object AnalyticsTracker {
     }
 
     fun setHasRecoveryContact(account: Account) {
-        firebaseAnalytics.setUserProperty("has_recovery_contact", account.hasEmergencyContact.toString())
+        firebaseAnalyticsOrNull()?.setUserProperty("has_recovery_contact", account.hasEmergencyContact.toString())
     }
 
     fun setMembership(account: Account) {
-        firebaseAnalytics.setUserProperty("membership", account.membership?.toString() ?: Plan.None.value)
+        firebaseAnalyticsOrNull()?.setUserProperty("membership", account.membership?.toString() ?: Plan.None.value)
     }
 
     fun setNotificationAuthStatus(context: Context) {
@@ -151,7 +162,7 @@ object AnalyticsTracker {
         } else {
             "denied"
         }
-        firebaseAnalytics.setUserProperty("notification_auth_status", status)
+        firebaseAnalyticsOrNull()?.setUserProperty("notification_auth_status", status)
     }
 
     fun setAssetLevel(totalUsd: Int) {
@@ -165,12 +176,13 @@ object AnalyticsTracker {
             totalUsd >= 1 -> "v1"
             else -> "v0"
         }
-        firebaseAnalytics.setUserProperty("asset_level", level)
+        firebaseAnalyticsOrNull()?.setUserProperty("asset_level", level)
     }
 
     fun updateAppsFlyerConversionUserProperties(conversionData: Map<String, Any?>) {
+        val analytics = firebaseAnalyticsOrNull() ?: return
         AnalyticsRules.conversionUserProperties(conversionData).forEach { (key, value) ->
-            firebaseAnalytics.setUserProperty(key, value)
+            analytics.setUserProperty(key, value)
         }
     }
 
@@ -543,6 +555,7 @@ object AnalyticsTracker {
         const val MORE_MARKET_CAP = MarketDetailSource.MARKETS_LIST
         const val MORE_FAVORITES = MarketDetailSource.MARKETS_LIST
         const val MORE_SEARCH = MarketDetailSource.MARKETS_SEARCH
+        const val WALLET_SEARCH = MarketDetailSource.WALLET_SEARCH
         const val TOKEN_DETAIL = "token_detail"
         const val APP_CARD = "app_card"
         const val SCHEMA = "schema"
@@ -613,6 +626,7 @@ object AnalyticsTracker {
         const val TOKEN_DETAIL = "token_detail"
         const val APP_CARD = "app_card"
         const val SCHEMA = "schema"
+        const val WALLET_SEARCH = "wallet_search"
     }
 
     object MarketWatchlistSource {
@@ -630,6 +644,7 @@ object AnalyticsTracker {
         const val MARKET_BANNER = TradeSource.MARKET_BANNER
         const val WALLET_HOME = TradeSource.WALLET_HOME
         const val MORE_EXPLORE = "more_explore"
+        const val WALLET_SEARCH = MarketDetailSource.WALLET_SEARCH
         const val APP_CARD = TradeSource.APP_CARD
         const val FIRST_GUIDE = SpotGuideSource.FIRST_GUIDE
         const val PERPS_HOME_MENU = "perps_home_menu"
@@ -975,6 +990,18 @@ object AnalyticsTracker {
         }
     }
 
+    fun trackTradeMoreMenu(tab: String) {
+        logEvent("trade_more_menu") {
+            putString("tab", tab)
+        }
+    }
+
+    fun trackTradeProClick() {
+        logEvent("trade_pro_click") {
+            putString("source", "trade_more_menu")
+        }
+    }
+
     fun trackTradeTypeSelect(type: String) {
         logEvent("trade_type_select") {
             putString("type", type)
@@ -1125,6 +1152,7 @@ object AnalyticsTracker {
             MarketDetailSource.TOKEN_DETAIL,
             MarketDetailSource.APP_CARD,
             MarketDetailSource.SCHEMA,
+            MarketDetailSource.WALLET_SEARCH,
             -> source
             PerpsSource.SPOT_MARKET_DETAIL -> MarketDetailSource.TOKEN_DETAIL
             else -> MarketDetailSource.MARKETS_LIST
@@ -1167,5 +1195,32 @@ object AnalyticsTracker {
     object LoginStartSource {
         const val LOGIN_METHODS = "login_methods"
         const val SIGN_UP_INTRO_DIALOG = "sign_up_intro_dialog"
+    }
+
+    object ReferralSource {
+        const val SIGNUP = "signup"
+        const val URL = "url"
+    }
+
+    object ReferralEndStatus {
+        const val CANCEL = "cancel"
+        const val ERROR = "error"
+        const val SUCCESS = "success"
+    }
+
+    fun trackReferralStart(source: String) {
+        logEvent(AnalyticsRules.referralStartEvent(source))
+    }
+
+    fun trackReferralInput() {
+        logEvent(AnalyticsRules.referralInputEvent())
+    }
+
+    fun trackReferralPreview() {
+        logEvent(AnalyticsRules.referralPreviewEvent())
+    }
+
+    fun trackReferralEnd(status: String) {
+        logEvent(AnalyticsRules.referralEndEvent(status))
     }
 }

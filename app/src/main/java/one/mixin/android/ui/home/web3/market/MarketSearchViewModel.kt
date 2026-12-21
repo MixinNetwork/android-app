@@ -53,7 +53,7 @@ internal class MarketSearchViewModel
     private val initialPerpetualSyncJob =
         viewModelScope.launch(Dispatchers.IO) {
             if (perpsMarketRepository.getAllMarkets().isEmpty()) {
-                runCatching { perpsMarketRepository.syncAllMarkets() }
+                val _ = runCatching { perpsMarketRepository.syncAllMarkets() }
             }
         }
 

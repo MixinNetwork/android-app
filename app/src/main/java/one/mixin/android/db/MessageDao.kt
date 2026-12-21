@@ -60,8 +60,10 @@ interface MessageDao : BaseDao<Message> {
         LEFT JOIN pin_messages pm ON m.id = pm.message_id
         LEFT JOIN expired_messages em ON m.id = em.message_id
         """
-        private const val APP_CARD_COVER_MEDIA = "category = 'APP_CARD' AND content LIKE '%\"cover_url\":\"%' AND content NOT LIKE '%\"cover_url\":\"\"%'"
-        private const val APP_CARD_COVER_MEDIA_ALIAS = "m.category = 'APP_CARD' AND m.content LIKE '%\"cover_url\":\"%' AND m.content NOT LIKE '%\"cover_url\":\"\"%'"
+        private const val NORMALIZED_CONTENT = "REPLACE(REPLACE(REPLACE(REPLACE(content, ' ', ''), char(9), ''), char(10), ''), char(13), '')"
+        private const val NORMALIZED_CONTENT_ALIAS = "REPLACE(REPLACE(REPLACE(REPLACE(m.content, ' ', ''), char(9), ''), char(10), ''), char(13), '')"
+        private const val APP_CARD_COVER_MEDIA = "category = 'APP_CARD' AND $NORMALIZED_CONTENT LIKE '%\"cover_url\":\"%' AND $NORMALIZED_CONTENT NOT LIKE '%\"cover_url\":\"\"%'"
+        private const val APP_CARD_COVER_MEDIA_ALIAS = "m.category = 'APP_CARD' AND $NORMALIZED_CONTENT_ALIAS LIKE '%\"cover_url\":\"%' AND $NORMALIZED_CONTENT_ALIAS NOT LIKE '%\"cover_url\":\"\"%'"
     }
 
     // Read SQL
@@ -152,11 +154,12 @@ interface MessageDao : BaseDao<Message> {
 
     @Query(
         """
-        SELECT count(1) FROM messages 
+        SELECT count(1) FROM messages m
         INDEXED BY index_messages_conversation_id_category
-        WHERE conversation_id = :conversationId
-        AND (category IN ($IMAGES, $VIDEOS, $LIVES) OR ($APP_CARD_COVER_MEDIA))
-        AND (created_at < (SELECT created_at FROM messages WHERE id = :messageId) OR (created_at = (SELECT created_at FROM messages WHERE id = :messageId) AND rowid < (SELECT rowid FROM messages WHERE id = :messageId)))
+        INNER JOIN users u ON m.user_id = u.user_id
+        WHERE m.conversation_id = :conversationId
+        AND (m.category IN ($IMAGES, $VIDEOS, $LIVES) OR ($APP_CARD_COVER_MEDIA_ALIAS))
+        AND (m.created_at < (SELECT created_at FROM messages WHERE id = :messageId) OR (m.created_at = (SELECT created_at FROM messages WHERE id = :messageId) AND m.rowid < (SELECT rowid FROM messages WHERE id = :messageId)))
     """,
     )
     suspend fun indexMediaMessages(
@@ -192,10 +195,12 @@ interface MessageDao : BaseDao<Message> {
 
     @Query(
         """
-        SELECT count(1) FROM messages
-        WHERE conversation_id = :conversationId 
-        AND category IN ($IMAGES, $VIDEOS)
-        AND (created_at > (SELECT created_at FROM messages WHERE id = :messageId) OR (created_at = (SELECT created_at FROM messages WHERE id = :messageId) AND rowid > (SELECT rowid FROM messages WHERE id = :messageId)))
+        SELECT count(1) FROM messages m
+        INDEXED BY index_messages_conversation_id_category
+        INNER JOIN users u ON m.user_id = u.user_id
+        WHERE m.conversation_id = :conversationId
+        AND m.category IN ($IMAGES, $VIDEOS)
+        AND (m.created_at > (SELECT created_at FROM messages WHERE id = :messageId) OR (m.created_at = (SELECT created_at FROM messages WHERE id = :messageId) AND m.rowid > (SELECT rowid FROM messages WHERE id = :messageId)))
         """,
     )
     suspend fun indexMediaMessagesExcludeLive(
@@ -485,7 +490,7 @@ interface MessageDao : BaseDao<Message> {
         """
         SELECT m.category as type, m.id as messageId, m.media_url as mediaUrl FROM messages m 
         WHERE conversation_id = :conversationId AND media_status = 'DONE' 
-        AND category IN (:signalCategory, :plainCategory, :encryptedCategory) ORDER BY created_at ASC
+        AND category IN (:signalCategory, :plainCategory, :encryptedCategory)
         """,
     )
     fun getMediaByConversationIdAndCategory(
@@ -619,20 +624,10 @@ interface MessageDao : BaseDao<Message> {
     @Query("SELECT id FROM messages WHERE id = :messageId")
     suspend fun exists(messageId: String): String?
 
-    // DELETE COUNT
-    @Query(
-        """
-        SELECT count(id) FROM messages 
-        WHERE conversation_id = :conversationId AND media_status = 'DONE' AND category IN (:signalCategory, :plainCategory, :encryptedCategory)
-        """,
-    )
-    fun countDeleteMediaMessageByConversationAndCategory(
-        conversationId: String,
-        signalCategory: String,
-        plainCategory: String,
-        encryptedCategory: String,
-    ): Int
+    @Query("SELECT id FROM messages WHERE id IN (:ids)")
+    fun findExistingIds(ids: List<String>): List<String>
 
+    // DELETE COUNT
     @Query("SELECT count(id) FROM messages WHERE conversation_id = :conversationId")
     suspend fun countDeleteMessageByConversationId(conversationId: String): Int
 
@@ -742,7 +737,7 @@ interface MessageDao : BaseDao<Message> {
         content: String,
     )
 
-    @Query("UPDATE messages SET quote_content = NULL WHERE conversation_id = :conversationId AND id = :quoteMessageId")
+    @Query("UPDATE messages SET quote_content = NULL WHERE conversation_id = :conversationId AND quote_message_id = :quoteMessageId")
     fun updateQuoteContentNullByQuoteMessageId(
         conversationId: String,
         quoteMessageId: String,
@@ -762,7 +757,7 @@ interface MessageDao : BaseDao<Message> {
         UPDATE messages SET category = 'MESSAGE_RECALL', content = NULL, media_url = NULL, media_mime_type = NULL, media_size = NULL, 
         media_duration = NULL, media_width = NULL, media_height = NULL, media_hash = NULL, thumb_image = NULL, media_key = NULL, 
         media_digest = NUll, media_status = NULL, `action` = NULL, participant_id = :participantId, snapshot_id = NULL, hyperlink = NULL, name = NULL, 
-        album_id = NULL, sticker_id = NULL, shared_user_id = NULL, media_waveform = NULL, quote_message_id = NULL, quote_content = NULL WHERE id = :id
+        album_id = NULL, sticker_id = NULL, shared_user_id = NULL, media_waveform = NULL, quote_message_id = NULL, quote_content = NULL, caption = NULL WHERE id = :id
         """,
     )
     fun recallMessage(
@@ -925,7 +920,7 @@ interface MessageDao : BaseDao<Message> {
     @Query("UPDATE messages SET thumb_image = 'K0OWvn_3fQ~qj[fQfQfQfQ' WHERE LENGTH(thumb_image) > 5120")
     fun cleanupBigThumb()
 
-    @Query("SELECT category AS type, id AS messageId, media_url AS mediaUrl FROM messages WHERE id IN (:ids) AND ((media_url IS NOT NULL AND media_status = 'DONE') OR category IN ('SIGNAL_TRANSCRIPT', 'PLAIN_TRANSCRIPT'))")
+    @Query("SELECT category AS type, id AS messageId, media_url AS mediaUrl FROM messages WHERE id IN (:ids) AND ((media_url IS NOT NULL AND media_status = 'DONE') OR category IN ('SIGNAL_TRANSCRIPT', 'PLAIN_TRANSCRIPT', 'ENCRYPTED_TRANSCRIPT'))")
     fun getMessagesForDeletion(ids: List<String>): List<MediaMessageMinimal>
 
     @Query("SELECT count(1) FROM messages WHERE id IN (:ids)")
@@ -940,20 +935,6 @@ interface MessageDao : BaseDao<Message> {
 
     @Query("DELETE FROM messages WHERE id IN (:ids)")
     fun deleteMessageById(ids: List<String>)
-
-    @Query(
-        """
-        SELECT id FROM messages WHERE  conversation_id = :conversationId AND (media_status = 'DONE' OR media_status ISNULL)
-        AND category IN (:signalCategory, :plainCategory, :encryptedCategory) LIMIT :limit
-        """,
-    )
-    fun findMediaMessageByConversationAndCategory(
-        conversationId: String,
-        signalCategory: String,
-        plainCategory: String,
-        encryptedCategory: String,
-        limit: Int,
-    ): List<String>
 
     @Query("DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE conversation_id = :conversationId LIMIT :limit)")
     suspend fun deleteMessageByConversationId(

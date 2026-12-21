@@ -7,6 +7,8 @@ import one.mixin.android.crypto.db.SignalDatabase
 import one.mixin.android.crypto.storage.MixinSenderKeyStore
 import one.mixin.android.crypto.storage.SignalProtocolStoreImpl
 import one.mixin.android.extension.base64Encode
+import one.mixin.android.extension.base64RawURLEncode
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.getDeviceId
 import one.mixin.android.session.Session
 import one.mixin.android.vo.Message
@@ -51,21 +53,19 @@ class SignalProtocol(ctx: Context) {
             IdentityKeyUtil.generateIdentityKeys(context)
         }
 
-        fun encodeMessageData(data: ComposeMessageData): String {
-            return if (data.resendMessageId == null) {
-                val header = byteArrayOf(CURRENT_VERSION.toByte(), data.keyType.toByte(), 0, 0, 0, 0, 0, 0)
-                val cipherText = header + data.cipher
-                cipherText.base64Encode()
-            } else {
-                val header = byteArrayOf(CURRENT_VERSION.toByte(), data.keyType.toByte(), 1, 0, 0, 0, 0, 0)
-                val messageId = data.resendMessageId.toByteArray()
-                val cipherText = header + messageId + data.cipher
-                cipherText.base64Encode()
-            }
+        private fun composeMessageData(data: ComposeMessageData): ByteArray {
+            val header = byteArrayOf(CURRENT_VERSION.toByte(), data.keyType.toByte(), 0, 0, 0, 0, 0, 0)
+            val messageId = data.resendMessageId ?: return header + data.cipher
+            header[2] = 1
+            return header + messageId.toByteArray() + data.cipher
         }
 
+        fun encodeMessageData(data: ComposeMessageData): String = composeMessageData(data).base64Encode()
+
+        fun encodeMessageDataBase64Url(data: ComposeMessageData): String = composeMessageData(data).base64RawURLEncode()
+
         fun decodeMessageData(encoded: String): ComposeMessageData {
-            val cipherText = Base64.decode(encoded)
+            val cipherText = encoded.decodeBase64UrlOrStd()
             val header = cipherText.sliceArray(IntRange(0, 7))
             val version = header[0].toInt()
             if (version != CURRENT_VERSION) {
@@ -120,7 +120,7 @@ class SignalProtocol(ctx: Context) {
         return try {
             val cipherMessage = encryptSession(senderKeyDistributionMessage.serialize(), recipientId, deviceId)
             val compose = ComposeMessageData(cipherMessage.type, cipherMessage.serialize())
-            val cipher = encodeMessageData(compose)
+            val cipher = encodeMessageDataBase64Url(compose)
             EncryptResult(cipher, false)
         } catch (e: UntrustedIdentityException) {
             val remoteAddress = SignalProtocolAddress(recipientId, deviceId)
@@ -230,14 +230,14 @@ class SignalProtocol(ctx: Context) {
         expireIn: Long? = null,
     ): BlazeMessage {
         val cipher = encryptSession(message.content!!.toByteArray(), recipientId, sessionId.getDeviceId())
-        val data = encodeMessageData(ComposeMessageData(cipher.type, cipher.serialize(), resendMessageId))
+        val data = encodeMessageDataBase64Url(ComposeMessageData(cipher.type, cipher.serialize(), resendMessageId))
         val blazeParam =
             BlazeMessageParam(
-                message.conversationId,
-                recipientId,
-                message.messageId,
-                message.category,
-                data,
+                conversation_id = message.conversationId,
+                recipient_id = recipientId,
+                message_id = message.messageId,
+                category = message.category,
+                data_base64 = data,
                 quote_message_id = message.quoteMessageId,
                 session_id = sessionId,
                 mentions = mentionData,
@@ -262,14 +262,13 @@ class SignalProtocol(ctx: Context) {
             Timber.tag(TAG).e(e, "NoSessionException")
         }
 
-        val data = encodeMessageData(ComposeMessageData(SENDERKEY_TYPE, cipher))
+        val data = encodeMessageDataBase64Url(ComposeMessageData(SENDERKEY_TYPE, cipher))
         val blazeParam =
             BlazeMessageParam(
-                message.conversationId,
-                null,
-                message.messageId,
-                message.category,
-                data,
+                conversation_id = message.conversationId,
+                message_id = message.messageId,
+                category = message.category,
+                data_base64 = data,
                 quote_message_id = message.quoteMessageId,
                 mentions = mentionData,
                 silent = isSilent,

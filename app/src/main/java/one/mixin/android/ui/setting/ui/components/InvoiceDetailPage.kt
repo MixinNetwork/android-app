@@ -14,7 +14,7 @@ import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.MembershipOrder
@@ -41,7 +42,7 @@ import one.mixin.android.vo.MemberOrderStatus
 fun InvoiceDetailPage(orderId: String, onPop: () -> Unit, onCancel: (MembershipOrder) -> Unit) {
     val context = LocalContext.current
     val viewModel = hiltViewModel<MemberViewModel>()
-    val orderState = viewModel.getOrdersFlow(orderId).collectAsState(null)
+    val orderState = remember(viewModel, orderId) { viewModel.getOrdersFlow(orderId) }.collectAsStateWithLifecycle(null)
     MixinAppTheme {
         PageScaffold(
             title = stringResource(R.string.Invoices),
@@ -63,7 +64,7 @@ fun InvoiceDetailPage(orderId: String, onPop: () -> Unit, onCancel: (MembershipO
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 10.dp)
             ) {
                 InvoiceHeaderSection(order, onCancel)
                 Spacer(modifier = Modifier.height(10.dp))
@@ -74,7 +75,7 @@ fun InvoiceDetailPage(orderId: String, onPop: () -> Unit, onCancel: (MembershipO
                             MixinAppTheme.colors.background,
                             MixinAppTheme.colors.borderColor
                         )
-                        .padding(horizontal = 16.dp, vertical = 20.dp)
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.Transaction_Id).uppercase(),

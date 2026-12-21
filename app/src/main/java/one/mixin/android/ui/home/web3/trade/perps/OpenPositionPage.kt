@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.CircularProgressIndicator
@@ -39,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -59,7 +57,6 @@ import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.perps.PerpsMarket
-import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.MixinAlertDialog
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.defaultSharedPreferences
@@ -79,6 +76,7 @@ import one.mixin.android.ui.home.web3.trade.limitTradeInputDecimalPlaces
 import one.mixin.android.ui.wallet.AddFeeBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.wallet.alert.components.cardBackground
+import one.mixin.android.ui.wallet.components.AssetPriceHeader
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.getMixinErrorStringByCode
@@ -286,11 +284,14 @@ fun OpenPositionPage(
             .show(activity.supportFragmentManager, PerpetualGuideBottomSheetDialogFragment.TAG)
     }
 
+    val liquidationBound = resolveTpSlLiquidationBound(remoteLiquidationPrice)
+
     fun showTpSlBottomSheet(mode: PerpsTpSlBottomSheetDialogFragment.Mode) {
         if (!hasInputAmount || leverage < 1f) {
             showTpSlRequirements = true
             return
         }
+        if (isLiquidationLoading || liquidationBound == null) return
         val activity = context as? FragmentActivity ?: return
         PerpsTpSlBottomSheetDialogFragment.newInstance(
             mode = mode,
@@ -308,6 +309,8 @@ fun OpenPositionPage(
             entryPrice = null,
             marketId = currentMarket.marketId,
             priceScale = currentMarket.priceScale,
+            feeRate = currentMarket.feeRate,
+            liquidationPrice = liquidationBound,
         ).setOnApply { value ->
             if (mode == PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT) {
                 takeProfitPrice = value.orEmpty()
@@ -353,7 +356,7 @@ fun OpenPositionPage(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 10.dp)
                     ) {
                 if (isLong == null) {
                     PerpsSideSelector(
@@ -362,35 +365,11 @@ fun OpenPositionPage(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CoilImage(
-                        model = currentMarket.iconUrl,
-                        placeholder = R.drawable.ic_avatar_place_holder,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "${if (selectedIsLong) stringResource(R.string.Long) else stringResource(R.string.Short)} ${currentMarket.tokenSymbol}",
-                            fontSize = 16.sp,
-                            color = MixinAppTheme.colors.textPrimary
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.Current_price,
-                                formatPerpsPrice(currentMarket.last, currentMarket.priceScale)
-                            ),
-                            fontSize = 13.sp,
-                            color = MixinAppTheme.colors.textAssist
-                        )
-                    }
-                }
+                AssetPriceHeader(
+                    iconUrl = currentMarket.iconUrl,
+                    title = "${if (selectedIsLong) stringResource(R.string.Long) else stringResource(R.string.Short)} ${currentMarket.tokenSymbol}",
+                    price = formatPerpsPrice(currentMarket.last, currentMarket.priceScale),
+                )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -509,7 +488,7 @@ fun OpenPositionPage(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 val showLeverageInput = {
                     val activity = context as? FragmentActivity
                     if (activity != null) {
@@ -675,6 +654,7 @@ fun OpenPositionPage(
                         title = stringResource(R.string.Take_Profit),
                         value = takeProfitPrice.takeIf { it.isNotBlank() }?.let(::formatPerpsPrice),
                         valueColor = tpColor,
+                        enabled = !hasInputAmount || (!isLiquidationLoading && liquidationBound != null),
                         onClick = {
                             showTpSlBottomSheet(PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT)
                         },
@@ -687,6 +667,7 @@ fun OpenPositionPage(
                         title = stringResource(R.string.Stop_Loss),
                         value = stopLossPrice.takeIf { it.isNotBlank() }?.let(::formatPerpsPrice),
                         valueColor = slColor,
+                        enabled = !hasInputAmount || (!isLiquidationLoading && liquidationBound != null),
                         onClick = {
                             showTpSlBottomSheet(PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS)
                         },
@@ -808,6 +789,7 @@ fun OpenPositionPage(
                                         stopLossPrice = stopLossPrice.takeIf { it.isNotBlank() },
                                         liquidationPrice = displayLiquidationPrice,
                                         priceScale = m.priceScale,
+                                        feeRate = m.feeRate,
                                         payUrl = response.paymentUrl
                                     ).setOnDone {
                                             onOpenSuccess(m.marketId)
@@ -1066,13 +1048,14 @@ private fun PerpsActionRow(
     title: String,
     value: String?,
     valueColor: Color? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     onTipClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1081,7 +1064,7 @@ private fun PerpsActionRow(
             Text(
                 text = value ?: stringResource(R.string.Add),
                 fontSize = 14.sp,
-                color = if (value == null) MixinAppTheme.colors.accent else (valueColor ?: MixinAppTheme.colors.textPrimary),
+                color = if (!enabled) MixinAppTheme.colors.textAssist else if (value == null) MixinAppTheme.colors.accent else (valueColor ?: MixinAppTheme.colors.textPrimary),
             )
             Spacer(modifier = Modifier.width(4.dp))
             Icon(

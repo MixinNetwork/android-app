@@ -23,10 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.request.ImageRequest
 import coil3.request.transformations
 import one.mixin.android.R
@@ -53,18 +54,26 @@ import one.mixin.android.widget.CoilRoundedHexagonTransformation
 @Composable
 fun CollectionPage(collectionHash: String, click: (InscriptionItem) -> Unit, onDismissRequest: () -> Unit) {
     val viewModel = hiltViewModel<CollectionViewModel>()
-    val collectibles by viewModel.inscriptionItemsFlowByCollectionHash(collectionHash).collectAsState(initial = emptyList())
-    val collection by viewModel.collectionFlowByHash(collectionHash).collectAsState(initial = null)
-    val text = remember { mutableStateOf("") }
+    val collectiblesFlow = remember(viewModel, collectionHash) { viewModel.inscriptionItemsFlowByCollectionHash(collectionHash) }
+    val collectionFlow = remember(viewModel, collectionHash) { viewModel.collectionFlowByHash(collectionHash) }
+    val collectibles by collectiblesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val collection by collectionFlow.collectAsStateWithLifecycle(initialValue = null)
+    val text = rememberSaveable { mutableStateOf("") }
 
     val hint = stringResource(id = R.string.search_placeholder_inscription)
 
-    val filteredCollectibles = collectibles.filter { collectible ->
-        if (text.value.isBlank()) {
-            true
+    val query = text.value
+    val filteredCollectibles = remember(collectibles, query) {
+        if (query.isBlank()) {
+            collectibles
         } else {
-            collectible.sequence.toString().contains(text.value, true)
+            collectibles.filter { collectible -> collectible.sequence.toString().contains(query, true) }
         }
+    }
+    val context = LocalContext.current
+    val iconUrl = collection?.iconURL
+    val iconRequest = remember(context, iconUrl) {
+        ImageRequest.Builder(context).data(iconUrl).transformations(CoilRoundedHexagonTransformation()).build()
     }
 
     MixinAppTheme {
@@ -83,7 +92,7 @@ fun CollectionPage(collectionHash: String, click: (InscriptionItem) -> Unit, onD
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 CoilImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(collection?.iconURL).transformations(CoilRoundedHexagonTransformation()).build(),
+                    model = iconRequest,
                     modifier = Modifier
                         .width(36.dp)
                         .height(36.dp)
@@ -164,7 +173,7 @@ fun CollectionPage(collectionHash: String, click: (InscriptionItem) -> Unit, onD
                 }
             } else {
                 LazyColumn {
-                    items(filteredCollectibles) { collectible ->
+                    items(filteredCollectibles, key = { it.inscriptionHash }, contentType = { "collectible" }) { collectible ->
                         CollectionItem(collection?.name ?: "", collectible, click)
                     }
                 }

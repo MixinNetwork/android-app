@@ -1,5 +1,6 @@
 package one.mixin.android.ui.setting.ui.page
 
+import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -60,7 +62,7 @@ fun BlockedPage() {
         ) {
             val viewModel = hiltViewModel<SettingBlockedViewModel>()
             LaunchedEffect(viewModel) { viewModel.refreshBlockingUsers() }
-            val users by viewModel.blockingUsers().observeAsState()
+            val users by remember(viewModel) { viewModel.blockingUsers() }.observeAsState()
             if (users.isNullOrEmpty()) {
                 EmptyBlockedView()
             } else {
@@ -72,11 +74,12 @@ fun BlockedPage() {
 
 @Composable
 private fun BlockedList(users: List<User>) {
+    val context = LocalContext.current
     LazyColumn {
-        items(users) {
-            BlockedUserItem(user = it)
+        items(users, key = { it.userId }, contentType = { "blocked_user" }) {
+            BlockedUserItem(user = it, context = context)
         }
-        item {
+        item(key = "block_tip", contentType = "footer") {
             Text(
                 modifier = Modifier.padding(16.dp),
                 text = stringResource(id = R.string.block_tip),
@@ -115,8 +118,7 @@ private fun EmptyBlockedView() {
 }
 
 @Composable
-private fun BlockedUserItem(user: User) {
-    val context = LocalContext.current
+private fun BlockedUserItem(user: User, context: Context) {
     Row(
         modifier =
             Modifier

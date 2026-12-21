@@ -24,7 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -57,7 +57,7 @@ fun TopMoversCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onViewAllClick)
-            .padding(horizontal = 16.dp),
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -76,6 +76,9 @@ fun TopMoversCard(
 
     val rows = markets.chunked(TOP_MOVERS_COLUMNS)
     rows.forEachIndexed { index, rowMarkets ->
+        if (index > 0) {
+            Spacer(modifier = Modifier.height(6.dp))
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -118,7 +121,6 @@ private fun TopMoverGridItem(
 
     Column(
         modifier = Modifier
-            .offset(y = 6.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
@@ -191,7 +193,7 @@ private fun TopMoverGridItem(
     }
 }
 
-private fun Modifier.topMoverLeverageShadow(): Modifier = drawBehind {
+private fun Modifier.topMoverLeverageShadow(): Modifier = drawWithCache {
     val blur = 2.dp.toPx()
     val offsetY = (-1).dp.toPx()
     val radius = 4.dp.toPx()
@@ -199,13 +201,15 @@ private fun Modifier.topMoverLeverageShadow(): Modifier = drawBehind {
         color = Color.Black.copy(alpha = 0.04f).toArgb()
         maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
     }
-    drawContext.canvas.nativeCanvas.drawRoundRect(
-        0f,
-        offsetY,
-        size.width,
-        size.height + offsetY,
-        radius,
-        radius,
-        paint,
-    )
+    onDrawBehind {
+        drawContext.canvas.nativeCanvas.drawRoundRect(
+            0f,
+            offsetY,
+            size.width,
+            size.height + offsetY,
+            radius,
+            radius,
+            paint,
+        )
+    }
 }

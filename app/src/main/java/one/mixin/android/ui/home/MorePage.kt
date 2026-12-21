@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +30,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -73,7 +73,7 @@ internal fun MorePage(
     user: User?,
     contacts: List<User>,
     favorites: List<ExploreApp>,
-    botCount: Int,
+    apps: List<ExploreApp>,
     isDesktopLogin: Boolean,
     clickedBotIds: Set<String>,
     onProfile: () -> Unit,
@@ -82,15 +82,19 @@ internal fun MorePage(
     onContact: (User) -> Unit,
     onBots: () -> Unit,
     onBot: (BotInterface) -> Unit,
+    onBotProfile: (ExploreApp) -> Unit,
 ) {
+    val bots = remember(favorites, apps) { (favorites + apps).distinctBy { it.appId } }
+    val favoriteIds = remember(favorites) { favorites.map { it.appId }.toSet() }
+    val internalBotRows = remember { InternalBots.chunked(2) }
     MixinAppTheme {
         val profileNameColor = MixinAppTheme.colors.textMinor.toArgb()
         LazyColumn(
-            modifier = Modifier.fillMaxSize().background(MixinAppTheme.colors.background),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+            modifier = Modifier.fillMaxSize().homeNavigationScroll().background(MixinAppTheme.colors.background),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 16.dp + homeNavigationInset()),
         ) {
             user?.let {
-                item {
+                item(key = "profile", contentType = "profile_card") {
                     Row(
                         Modifier.moreCard().clickable(onClick = onProfile).padding(start = 16.dp, end = 8.dp).heightIn(min = 68.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -98,7 +102,7 @@ internal fun MorePage(
                         UserAvatarImage(it, 42.dp)
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
-                            AndroidView(factory = { context -> NameTextView(context) }, update = { view -> view.setName(it); view.setTextColor(profileNameColor) })
+                            AndroidView(factory = { context -> NameTextView(context).apply { textView.textSize = 16f } }, update = { view -> view.setName(it); view.setTextColor(profileNameColor) })
                             Spacer(Modifier.height(4.dp))
                             Text(stringResource(R.string.contact_mixin_id, it.identityNumber), color = MixinAppTheme.colors.textAssist, fontSize = 12.sp, lineHeight = 14.sp, letterSpacing = 0.sp)
                         }
@@ -109,42 +113,68 @@ internal fun MorePage(
                             Icon(painterResource(R.drawable.ic_more_arrow), null, tint = Color.Unspecified, modifier = Modifier.size(30.dp))
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                 }
             }
-            items(InternalBots.chunked(2)) { row ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(
+                items = internalBotRows,
+                key = { row -> row.joinToString(":") { it.id } },
+                contentType = { "internal_bot_row" },
+            ) { row ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { bot ->
                         MoreActionCard(bot, isDesktopLogin, bot.id !in clickedBotIds && bot.id in ExploreFragment.SHOW_DOT_BOT_IDS, Modifier.weight(1f).fillMaxHeight()) { onBot(bot) }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
             }
-            if (contacts.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(8.dp))
-                    Column(Modifier.moreCard()) {
-                        MoreSectionHeader(stringResource(R.string.contacts_title), contacts.size, onContacts)
-                        contacts.take(3).forEach { contact ->
-                            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).offset(y = (-8).dp).clickable { onContact(contact) }.padding(horizontal = 16.dp, vertical = 8.dp).height(50.dp), verticalAlignment = Alignment.CenterVertically) {
-                                UserAvatarImage(contact, 42.dp)
-                                Spacer(Modifier.width(14.dp))
-                                Column(Modifier.weight(1f)) {
-                                    AndroidView(factory = { NameTextView(it).apply { textView.textSize = 16f } }, update = { it.setName(contact) })
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(contact.identityNumber, color = MixinAppTheme.colors.textAssist, fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = 0.sp)
-                                }
+            item(key = "contacts_card", contentType = "contacts_card") {
+                Column(Modifier.moreCard()) {
+                    MoreSectionHeader(stringResource(R.string.contacts_title), contacts.size, onContacts)
+                    contacts.take(3).forEach { contact ->
+                        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).clickable { onContact(contact) }.padding(horizontal = 16.dp, vertical = 8.dp).height(50.dp), verticalAlignment = Alignment.CenterVertically) {
+                            UserAvatarImage(contact, 42.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                AndroidView(factory = { NameTextView(it).apply { textView.textSize = 16f } }, update = { it.setName(contact) })
+                                Spacer(Modifier.height(4.dp))
+                                Text(contact.identityNumber, color = MixinAppTheme.colors.textAssist, fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = 0.sp)
                             }
                         }
                     }
+                    if (contacts.size > 3) {
+                        Text(
+                            stringResource(R.string.view_all),
+                            color = MixinAppTheme.colors.accent,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(onClick = onContacts)
+                                .padding(top = 18.dp, bottom = 16.dp),
+                        )
+                    }
                 }
             }
-            if (botCount > 0) {
-                item {
-                    Spacer(Modifier.height(12.dp))
-                    Column(Modifier.moreCard()) {
-                        MoreSectionHeader(stringResource(R.string.bots_title), botCount, onBots)
-                        favorites.forEach { app -> BotRow(app, true, 42.dp) { onBot(app) } }
+            item(key = "bots_card", contentType = "bots_card") {
+                Spacer(Modifier.height(10.dp))
+                Column(Modifier.moreCard()) {
+                    MoreSectionHeader(stringResource(R.string.bots_title), bots.size, onBots)
+                    bots.take(5).forEach { app ->
+                        val isFavorite = app.appId in favoriteIds
+                        BotRow(app, external = true, avatarSize = 42.dp, showLink = isFavorite) {
+                            if (isFavorite) onBot(app) else onBotProfile(app)
+                        }
+                    }
+                    if (bots.size > 5) {
+                        Text(
+                            stringResource(R.string.view_all),
+                            color = MixinAppTheme.colors.accent,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(onClick = onBots)
+                                .padding(top = 18.dp, bottom = 16.dp),
+                        )
                     }
                 }
             }
@@ -160,7 +190,7 @@ private fun Modifier.moreCard() = fillMaxWidth().clip(RoundedCornerShape(8.dp))
 private fun MoreActionCard(bot: Bot, loggedIn: Boolean, showDot: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val desktop = bot.id == INTERNAL_LINK_DESKTOP_ID
     val icon = if (desktop && loggedIn) R.drawable.ic_more_desktop_logged else bot.icon
-    Row(modifier.moreCard().clickable(onClick = onClick).heightIn(min = 77.dp).padding(horizontal = 10.dp, vertical = 12.dp)) {
+    Row(modifier.moreCard().clickable(onClick = onClick).heightIn(min = 77.dp).padding(horizontal = 16.dp, vertical = 12.dp)) {
         if (bot.id == INTERNAL_REFERRAL_ID) {
             AndroidView(
                 factory = { context ->
@@ -221,39 +251,58 @@ private fun MoreArrow() {
 }
 
 @Composable
-private fun BotRow(app: ExploreApp, external: Boolean = false, avatarSize: Dp = 50.dp, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).offset(y = (-8).dp).clickable(onClick = onClick).padding(vertical = 8.dp).height(50.dp).padding(start = if (external) 16.dp else 20.dp, end = if (external) 8.dp else 40.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun BotRow(app: ExploreApp, external: Boolean = false, avatarSize: Dp = 50.dp, showLink: Boolean = external, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).clickable(onClick = onClick).padding(vertical = 8.dp).height(50.dp).padding(start = if (external) 16.dp else 20.dp, end = if (external) 8.dp else 40.dp), verticalAlignment = Alignment.CenterVertically) {
         CoilImage(app.iconUrl, R.drawable.ic_avatar_place_holder, Modifier.size(avatarSize).clip(CircleShape))
         Spacer(Modifier.width(if (external) 14.dp else 16.dp))
         Column(Modifier.weight(1f)) {
-            AndroidView(factory = { NameTextView(it).apply { textView.textSize = 16f } }, update = { it.setName(app) })
+            AndroidView(
+                factory = { NameTextView(it).apply { textView.textSize = 16f } },
+                onReset = {},
+                update = { it.setName(app) },
+            )
             Spacer(Modifier.height(4.dp))
             Text(app.appNumber, color = MixinAppTheme.colors.textAssist, fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (external) Icon(painterResource(R.drawable.ic_more_link), null, tint = Color.Unspecified, modifier = Modifier.size(24.dp))
+        if (showLink) Icon(painterResource(R.drawable.ic_more_link), null, tint = Color.Unspecified, modifier = Modifier.size(24.dp))
     }
 }
 
 @Composable
 internal fun BotsPage(favorites: List<ExploreApp>, apps: List<ExploreApp>, onBack: () -> Unit, onEdit: () -> Unit, onFavoriteClick: (ExploreApp) -> Unit, onBotClick: (ExploreApp) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    val matches: (ExploreApp) -> Boolean = { it.name.contains(query.trim(), true) || it.appNumber.contains(query.trim(), true) }
-    val favoriteIds = favorites.map { it.appId }.toSet()
-    val groups = apps.filter { it.appId !in favoriteIds && matches(it) }.groupBy { contactInitial(it.name) }.toSortedMap(compareBy { if (it == "#") "[" else it })
-    val filteredFavorites = favorites.filter(matches)
+    val favoriteIds = remember(favorites) { favorites.map { it.appId }.toSet() }
+    val filteredFavorites = remember(favorites, query) {
+        val keyword = query.trim()
+        favorites.distinctBy { it.appId }
+            .filter { it.name.contains(keyword, true) || it.appNumber.contains(keyword, true) }
+    }
+    val groups = remember(apps, favoriteIds, query) {
+        val keyword = query.trim()
+        apps.distinctBy { it.appId }
+            .filter { it.appId !in favoriteIds && (it.name.contains(keyword, true) || it.appNumber.contains(keyword, true)) }
+            .groupBy { contactInitial(it.name) }
+            .toSortedMap(compareBy { if (it == "#") "[" else it })
+    }
     val listState = rememberLazyListState()
-    var offset = filteredFavorites.size + 2
-    val sectionOffsets = groups.mapValues { (_, group) -> offset.also { offset += group.size + 1 } }
+    val sectionOffsets = remember(groups, filteredFavorites.size) {
+        var offset = filteredFavorites.size + 2
+        groups.mapValues { (_, group) -> offset.also { offset += group.size + 1 } }
+    }
     MixinAppTheme {
         Column(Modifier.fillMaxSize().background(MixinAppTheme.colors.background)) {
             ContactPageHeader(stringResource(R.string.bots_title), onBack)
             ContactsSearchField(query, { query = it }, stringResource(R.string.setting_auth_search_hint))
-            BoxWithConstraints(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f)) {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp)) {
-                    item { ContactSectionHeader(stringResource(R.string.Favorite)) }
-                    items(filteredFavorites, key = { "favorite:${it.appId}" }) { app -> BotRow(app) { onFavoriteClick(app) } }
-                    item {
-                        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).offset(y = (-8).dp).clickable(onClick = onEdit).padding(vertical = 8.dp).height(50.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    item(key = "header:favorite", contentType = "section_header") { ContactSectionHeader(stringResource(R.string.Favorite)) }
+                    items(
+                        items = filteredFavorites,
+                        key = { "favorite:${it.appId}" },
+                        contentType = { "bot_row" },
+                    ) { app -> BotRow(app) { onFavoriteClick(app) } }
+                    item(key = "action:favorite_edit", contentType = "favorite_edit") {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).clickable(onClick = onEdit).padding(vertical = 8.dp).height(50.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(painterResource(R.drawable.ic_favorite_edit), null, tint = Color.Unspecified, modifier = Modifier.size(50.dp))
                             Spacer(Modifier.width(16.dp))
                             Column {
@@ -264,13 +313,15 @@ internal fun BotsPage(favorites: List<ExploreApp>, apps: List<ExploreApp>, onBac
                         }
                     }
                     groups.forEach { (initial, group) ->
-                        item(key = "header:$initial") { ContactSectionHeader(initial) }
-                        items(group, key = { it.appId }) { app -> BotRow(app) { onBotClick(app) } }
+                        item(key = "header:$initial", contentType = "section_header") { ContactSectionHeader(initial) }
+                        items(
+                            items = group,
+                            key = { it.appId },
+                            contentType = { "bot_row" },
+                        ) { app -> BotRow(app) { onBotClick(app) } }
                     }
                 }
-                BoxWithConstraints(Modifier.fillMaxSize().padding(top = 8.dp)) {
-                    ContactAlphabetIndex(sectionOffsets, listState)
-                }
+                ContactAlphabetIndex(sectionOffsets, listState)
             }
         }
     }

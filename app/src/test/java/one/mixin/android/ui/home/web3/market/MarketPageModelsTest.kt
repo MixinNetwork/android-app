@@ -34,6 +34,11 @@ class MarketPageModelsTest {
                 ),
                 Triple(
                     MarketTopTab.CRYPTO,
+                    MarketSubTab.STOCKS,
+                    setOf(MarketPageDataSource.SPOT_STOCK),
+                ),
+                Triple(
+                    MarketTopTab.CRYPTO,
                     MarketSubTab.TOP_GAINERS,
                     setOf(MarketPageDataSource.SPOT_TOP_GAINER),
                 ),
@@ -51,6 +56,11 @@ class MarketPageModelsTest {
                     MarketTopTab.PERPETUAL,
                     MarketSubTab.FAVORITE,
                     setOf(MarketPageDataSource.PERPETUAL_FAVORITE, MarketPageDataSource.PERPETUAL_FEATURED),
+                ),
+                Triple(
+                    MarketTopTab.PERPETUAL,
+                    MarketSubTab.STOCKS,
+                    setOf(MarketPageDataSource.PERPETUAL_ALL),
                 ),
                 Triple(
                     MarketTopTab.PERPETUAL,
@@ -108,11 +118,20 @@ class MarketPageModelsTest {
     }
 
     @Test
+    fun spotAndPerpetualStocksFollowTrending() {
+        listOf(MarketTopTab.CRYPTO, MarketTopTab.PERPETUAL).forEach { topTab ->
+            val tabs = marketSubTabs(topTab)
+            assertEquals(MarketSubTab.STOCKS, tabs[tabs.indexOf(MarketSubTab.TRENDING) + 1])
+        }
+    }
+
+    @Test
     fun perpetualSubTabsDoNotIncludeAll() {
         assertEquals(
             listOf(
                 MarketSubTab.FAVORITE,
                 MarketSubTab.TRENDING,
+                MarketSubTab.STOCKS,
                 MarketSubTab.TOP_GAINERS,
                 MarketSubTab.TOP_LOSERS,
                 MarketSubTab.MEME,
@@ -316,6 +335,10 @@ class MarketPageModelsTest {
             listOf("stocks", "stock"),
             MarketPageMapper.perpetualStockMarkets(markets).map { it.marketId },
         )
+        assertEquals(
+            listOf("stocks", "stock"),
+            MarketPageMapper.perpetualMarkets(markets, MarketSubTab.STOCKS).map { it.marketId },
+        )
     }
 
     @Test
@@ -351,6 +374,38 @@ class MarketPageModelsTest {
             )
 
         assertEquals(listOf("btc", "eth"), result.map { it.coinId })
+    }
+
+    @Test
+    fun cryptoTabsKeepStockMarketsReturnedByTheirDataSource() {
+        val stock = market("hood")
+        fun entries(subTab: MarketSubTab, favorites: List<MarketItem> = listOf(stock)) =
+            MarketPageMapper.cryptoMarkets(
+                subTab = subTab,
+                favorites = favorites,
+                featured = listOf(stock, market("featured")),
+                trending = listOf(stock, market("trending")),
+                gainers = listOf(stock, market("gainer")),
+                losers = listOf(stock, market("loser")),
+                stocks = listOf(stock),
+                all = listOf(stock, market("all")),
+            )
+
+        val cases = mapOf(
+            MarketSubTab.TRENDING to "trending",
+            MarketSubTab.TOP_GAINERS to "gainer",
+            MarketSubTab.TOP_LOSERS to "loser",
+            MarketSubTab.ALL to "all",
+        )
+        cases.forEach { (tab, otherCoinId) ->
+            assertEquals(tab.name, listOf("hood", otherCoinId), entries(tab).map { it.market.coinId })
+        }
+        val favorite = entries(MarketSubTab.FAVORITE).single()
+        assertEquals("hood", favorite.market.coinId)
+        assertTrue(favorite.isFavored)
+        val recommendations = entries(MarketSubTab.FAVORITE, favorites = emptyList())
+        assertEquals(listOf("hood", "featured"), recommendations.map { it.market.coinId })
+        assertTrue(recommendations.none { it.isFavored })
     }
 
     @Test
@@ -490,6 +545,7 @@ class MarketPageModelsTest {
             defaultMarketSortState(MarketTopTab.PERPETUAL, MarketSubTab.MEME),
         )
         listOf(
+            MarketSubTab.STOCKS,
             MarketSubTab.INDICES,
             MarketSubTab.COMMODITIES,
             MarketSubTab.FOREX,
@@ -732,4 +788,29 @@ class MarketPageModelsTest {
         createdAt = "",
         updatedAt = "",
     )
+
+    @Test
+    fun parseMarketSentimentCoversAllZonesAndBoundaries() {
+        assertEquals(MarketSentiment(0, MarketSentimentLevel.EXTREME_FEAR), parseMarketSentiment("0"))
+        assertEquals(MarketSentiment(15, MarketSentimentLevel.EXTREME_FEAR), parseMarketSentiment("15"))
+        assertEquals(MarketSentiment(30, MarketSentimentLevel.EXTREME_FEAR), parseMarketSentiment("30"))
+        assertEquals(MarketSentiment(31, MarketSentimentLevel.FEAR), parseMarketSentiment("31"))
+        assertEquals(MarketSentiment(45, MarketSentimentLevel.FEAR), parseMarketSentiment("45"))
+        assertEquals(MarketSentiment(46, MarketSentimentLevel.NEUTRAL), parseMarketSentiment("46"))
+        assertEquals(MarketSentiment(55, MarketSentimentLevel.NEUTRAL), parseMarketSentiment("55"))
+        assertEquals(MarketSentiment(56, MarketSentimentLevel.GREED), parseMarketSentiment("56"))
+        assertEquals(MarketSentiment(70, MarketSentimentLevel.GREED), parseMarketSentiment("70"))
+        assertEquals(MarketSentiment(71, MarketSentimentLevel.EXTREME_GREED), parseMarketSentiment("71"))
+        assertEquals(MarketSentiment(100, MarketSentimentLevel.EXTREME_GREED), parseMarketSentiment("100"))
+    }
+
+    @Test
+    fun parseMarketSentimentClampsAndRejectsInvalidInput() {
+        assertEquals(MarketSentiment(0, MarketSentimentLevel.EXTREME_FEAR), parseMarketSentiment("-5"))
+        assertEquals(MarketSentiment(100, MarketSentimentLevel.EXTREME_GREED), parseMarketSentiment("120"))
+        assertEquals(MarketSentiment(79, MarketSentimentLevel.EXTREME_GREED), parseMarketSentiment(" 79.4 "))
+        assertEquals(null, parseMarketSentiment(null))
+        assertEquals(null, parseMarketSentiment(""))
+        assertEquals(null, parseMarketSentiment("not-a-number"))
+    }
 }

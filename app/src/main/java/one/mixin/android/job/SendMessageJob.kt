@@ -1,8 +1,10 @@
 package one.mixin.android.job
 
 import com.birbit.android.jobqueue.Params
+import com.google.gson.JsonParseException
 import one.mixin.android.Constants.DEFAULT_THUMB_IMAGE
 import one.mixin.android.Constants.MAX_THUMB_IMAGE_LENGTH
+import one.mixin.android.MixinApplication
 import one.mixin.android.RxBus
 import one.mixin.android.db.flow.MessageFlow
 import one.mixin.android.db.insertMessage
@@ -10,8 +12,10 @@ import one.mixin.android.event.ExpiredEvent
 import one.mixin.android.event.RecallEvent
 import one.mixin.android.extension.base64Encode
 import one.mixin.android.extension.base64RawURLDecode
+import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.findLastUrl
 import one.mixin.android.extension.getFilePath
 import one.mixin.android.extension.notNullWithElse
@@ -23,6 +27,7 @@ import one.mixin.android.util.hyperlink.parseHyperlink
 import one.mixin.android.util.mention.parseMentionData
 import one.mixin.android.util.mention.resolveMentionUsers
 import one.mixin.android.util.reportException
+import one.mixin.android.vo.AttachmentExtra
 import one.mixin.android.vo.Conversation
 import one.mixin.android.vo.ExpiredMessage
 import one.mixin.android.vo.ICategory
@@ -44,6 +49,7 @@ import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isText
 import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.toAppCardDataOrNull
+import one.mixin.android.websocket.AttachmentMessagePayload
 import one.mixin.android.websocket.BlazeMessage
 import one.mixin.android.websocket.BlazeMessageParam
 import one.mixin.android.websocket.KrakenParam
@@ -75,7 +81,7 @@ open class SendMessageJob(
 
     override fun onAdded() {
         super.onAdded()
-        if (chatWebSocket.connected) {
+        if (chatWebSocket.connected && !MixinApplication.get().isOldVersion()) {
             jobManager.start()
         }
         if (message.isCall()) {
@@ -215,45 +221,16 @@ open class SendMessageJob(
     ) {
         conversation ?: return
         val expireIn = checkConversationExist(conversation)
-        var content = message.content
-        if (message.category == MessageCategory.PLAIN_TEXT.name ||
-            message.category == MessageCategory.PLAIN_POST.name ||
-            message.category == MessageCategory.PLAIN_TRANSCRIPT.name ||
-            message.category == MessageCategory.PLAIN_LIVE.name ||
-            message.category == MessageCategory.PLAIN_LOCATION.name ||
-            message.isCall() ||
-            message.category == MessageCategory.APP_CARD.name
-        ) {
-            if (message.content != null) {
-                content = message.content!!.base64Encode()
-            }
-        }
-        val blazeParam =
-            BlazeMessageParam(
-                message.conversationId,
-                recipientId,
-                message.messageId,
-                message.category,
-                content,
-                quote_message_id = message.quoteMessageId,
-                mentions = getMentionData(message.messageId),
-                recipient_ids = recipientIds,
-                silent = isSilent,
-                expire_in = expireIn,
-            )
         val blazeMessage =
-            if (message.isCall()) {
-                if (message.isKraken()) {
-                    blazeParam.jsep = krakenParam?.jsep?.base64Encode()
-                    blazeParam.candidate = krakenParam?.candidate?.base64Encode()
-                    blazeParam.track_id = krakenParam?.track_id
-                    createKrakenMessage(blazeParam)
-                } else {
-                    createCallMessage(blazeParam)
-                }
-            } else {
-                createParamBlazeMessage(blazeParam)
-            }
+            createPlainBlazeMessage(
+                message = message,
+                recipientId = recipientId,
+                recipientIds = recipientIds,
+                mentions = getMentionData(message.messageId),
+                isSilent = isSilent,
+                expireIn = expireIn,
+                krakenParam = krakenParam,
+            )
         deliver(blazeMessage)
         callback(expireIn)
     }
@@ -300,11 +277,11 @@ open class SendMessageJob(
 
         val blazeParam =
             BlazeMessageParam(
-                message.conversationId,
-                recipientId,
-                message.messageId,
-                message.category,
-                encryptContent.base64Encode(),
+                conversation_id = message.conversationId,
+                recipient_id = recipientId,
+                message_id = message.messageId,
+                category = message.category,
+                data_base64 = encryptContent.base64RawURLEncode(),
                 quote_message_id = message.quoteMessageId,
                 mentions = getMentionData(message.messageId),
                 recipient_ids = recipientIds,
@@ -353,6 +330,9 @@ open class SendMessageJob(
         if (message.isLive()) {
             message.content = message.content?.base64Encode()
         }
+        if (resendData != null && message.isAttachment()) {
+            message.content = resendAttachmentContent(message)
+        }
         return if (resendData != null) {
             signalProtocol.encryptSessionMessage(
                 message,
@@ -378,6 +358,49 @@ open class SendMessageJob(
     }
 }
 
+internal fun createPlainBlazeMessage(
+    message: Message,
+    recipientId: String? = null,
+    recipientIds: List<String>? = null,
+    mentions: List<String>? = null,
+    isSilent: Boolean? = null,
+    expireIn: Long? = null,
+    krakenParam: KrakenParam? = null,
+): BlazeMessage {
+    val isCall = message.isCall()
+    val params =
+        BlazeMessageParam(
+            conversation_id = message.conversationId,
+            recipient_id = recipientId,
+            message_id = message.messageId,
+            category = message.category,
+            data_base64 = if (isCall) message.content?.base64RawURLEncode() else message.plainMessageData(),
+            quote_message_id = message.quoteMessageId,
+            mentions = mentions,
+            recipient_ids = recipientIds,
+            silent = isSilent,
+            expire_in = expireIn,
+        )
+    if (!isCall) return createParamBlazeMessage(params)
+    if (!message.isKraken()) return createCallMessage(params)
+    params.jsep = krakenParam?.jsep?.base64Encode()
+    params.candidate = krakenParam?.candidate?.base64Encode()
+    params.track_id = krakenParam?.track_id
+    return createKrakenMessage(params)
+}
+
+private fun Message.plainMessageData(): String? =
+    when (category) {
+        MessageCategory.PLAIN_TEXT.name,
+        MessageCategory.PLAIN_POST.name,
+        MessageCategory.PLAIN_TRANSCRIPT.name,
+        MessageCategory.PLAIN_LIVE.name,
+        MessageCategory.PLAIN_LOCATION.name,
+        MessageCategory.APP_CARD.name,
+        -> content?.base64RawURLEncode()
+        else -> content?.decodeBase64UrlOrStd()?.base64RawURLEncode()
+    }
+
 internal fun outgoingMentionContent(
     category: ICategory,
     content: String?,
@@ -387,3 +410,34 @@ internal fun outgoingMentionContent(
         category.type == MessageCategory.APP_CARD.name -> content?.toAppCardDataOrNull()?.description
         else -> null
     }
+
+// A sent attachment keeps only its AttachmentExtra as content, so rebuild the
+// payload the receiver expects from the media columns.
+internal fun resendAttachmentContent(message: Message): String {
+    val extra =
+        try {
+            // Content that is not an AttachmentExtra is already the payload.
+            GsonHelper.customGson.fromJson(message.content, AttachmentExtra::class.java)
+        } catch (e: JsonParseException) {
+            null
+        } ?: return message.content!!
+    val payload =
+        AttachmentMessagePayload(
+            message.mediaKey,
+            message.mediaDigest,
+            extra.attachmentId,
+            message.mediaMimeType!!,
+            message.mediaSize!!,
+            message.name,
+            message.mediaWidth,
+            message.mediaHeight,
+            message.thumbImage,
+            // Some paths store the string "null" for a missing duration.
+            message.mediaDuration?.toLongOrNull(),
+            message.mediaWaveform,
+            createdAt = extra.createdAt,
+            caption = message.caption,
+            shareable = extra.shareable,
+        )
+    return GsonHelper.customGson.toJson(payload).base64Encode()
+}

@@ -7,8 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.BoxWithConstraintsScope
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,11 +16,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
@@ -58,6 +59,7 @@ import kotlinx.coroutines.launch
 import one.mixin.android.R
 import one.mixin.android.compose.UserAvatarImage
 import one.mixin.android.compose.theme.MixinAppTheme
+import one.mixin.android.ui.common.compose.rememberSyncedTextFieldState
 import one.mixin.android.vo.User
 import one.mixin.android.widget.NameTextView
 
@@ -95,25 +97,33 @@ internal fun ContactsPage(
         Column(Modifier.fillMaxSize().background(MixinAppTheme.colors.background)) {
             ContactPageHeader(stringResource(if (newChat) R.string.new_chat else R.string.contacts_title), onBack, newChat, onAddContact)
             ContactsSearchField(query, { query = it }, stringResource(R.string.contacts_search_hint), newChat)
-            BoxWithConstraints(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f)) {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp)) {
                     if (onNewGroup != null && onAddContact != null) {
-                        item { ContactAction(R.drawable.ic_contacts_new_group, R.string.New_Group, onNewGroup) }
-                        item { ContactAction(R.drawable.ic_contacts_add_contact, R.string.Add_Contact, onAddContact) }
+                        item(key = "action:new_group", contentType = "action") { ContactAction(R.drawable.ic_contacts_new_group, R.string.New_Group, onNewGroup) }
+                        item(key = "action:add_contact", contentType = "action") { ContactAction(R.drawable.ic_contacts_add_contact, R.string.Add_Contact, onAddContact) }
                     }
                     if (groups.isEmpty()) {
-                        item { Text(stringResource(R.string.NO_RESULTS), color = MixinAppTheme.colors.textAssist, modifier = Modifier.padding(24.dp)) }
+                        item(key = "empty", contentType = "empty") { Text(stringResource(R.string.NO_RESULTS), color = MixinAppTheme.colors.textAssist, modifier = Modifier.padding(24.dp)) }
                     }
                     groups.forEach { (initial, users) ->
-                        item(key = "header:$initial") {
+                        item(key = "header:$initial", contentType = "section_header") {
                             ContactSectionHeader(initial)
                         }
-                        items(users, key = { it.userId }) { user ->
-                            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).offset(y = (-8).dp).clickable { onContact(user) }.padding(vertical = 8.dp).height(50.dp).padding(start = 20.dp, end = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                        items(
+                            items = users,
+                            key = { it.userId },
+                            contentType = { "contact_row" },
+                        ) { user ->
+                            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).clickable { onContact(user) }.padding(vertical = 8.dp).height(50.dp).padding(start = 20.dp, end = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                                 UserAvatarImage(user, 50.dp)
                                 Spacer(Modifier.width(16.dp))
                                 Column(Modifier.weight(1f)) {
-                                    AndroidView(factory = { NameTextView(it).apply { textView.textSize = 16f } }, update = { it.setName(user); it.setTextColor(nameColor) })
+                                    AndroidView(
+                                        factory = { NameTextView(it).apply { textView.textSize = 16f } },
+                                        onReset = {},
+                                        update = { it.setName(user); it.setTextColor(nameColor) },
+                                    )
                                     Spacer(Modifier.height(4.dp))
                                     Text(user.identityNumber, color = MixinAppTheme.colors.textAssist, fontSize = 14.sp, lineHeight = 17.sp, letterSpacing = 0.sp)
                                 }
@@ -121,25 +131,29 @@ internal fun ContactsPage(
                         }
                     }
                 }
-                BoxWithConstraints(Modifier.fillMaxSize().padding(top = 8.dp)) {
-                    ContactAlphabetIndex(sectionOffsets, listState, if (newChat) 140.dp else 60.dp)
-                }
+                ContactAlphabetIndex(sectionOffsets, listState, if (newChat) 140.dp else 60.dp)
             }
         }
     }
 }
 
 @Composable
-internal fun BoxWithConstraintsScope.ContactAlphabetIndex(sectionOffsets: Map<String, Int>, listState: LazyListState, topOffset: Dp = 60.dp) {
+internal fun BoxScope.ContactAlphabetIndex(sectionOffsets: Map<String, Int>, listState: LazyListState, topOffset: Dp = 60.dp) {
     if (sectionOffsets.isEmpty()) return
     val scope = rememberCoroutineScope()
     val scrollToLetter: (String) -> Unit = { letter ->
         sectionOffsets[letter]?.let { offset -> scope.launch { listState.scrollToItem(offset) } }
     }
-    val railTop = minOf(topOffset, (maxHeight - 378.dp).coerceAtLeast(0.dp))
     Column(
-        Modifier.align(Alignment.TopEnd).padding(top = railTop, end = 8.dp)
-            .height((maxHeight - railTop).coerceAtMost(378.dp))
+        Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
+            .layout { measurable, constraints ->
+                // Rail is at most 378dp tall; its top offset shrinks first when the available height is short.
+                val available = constraints.maxHeight
+                val railHeight = minOf(available, 378.dp.roundToPx())
+                val railTop = minOf(topOffset.roundToPx(), available - railHeight)
+                val placeable = measurable.measure(constraints.copy(minHeight = railHeight, maxHeight = railHeight))
+                layout(placeable.width, railTop + railHeight) { placeable.place(0, railTop) }
+            }
             .pointerInput(sectionOffsets) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -189,7 +203,7 @@ internal fun ContactPageHeader(title: String, onBack: () -> Unit, close: Boolean
 
 @Composable
 private fun ContactAction(icon: Int, title: Int, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).offset(y = (-8).dp).clickable(onClick = onClick).padding(vertical = 8.dp).height(50.dp).padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp).clickable(onClick = onClick).padding(vertical = 8.dp).height(50.dp).padding(start = 20.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(icon), null, tint = Color.Unspecified, modifier = Modifier.size(50.dp))
         Spacer(Modifier.width(16.dp))
         Text(stringResource(title), color = MixinAppTheme.colors.accent, fontSize = 16.sp, lineHeight = 20.sp, letterSpacing = 0.sp, modifier = Modifier.weight(1f))
@@ -205,26 +219,26 @@ internal fun ContactSectionHeader(title: String) {
 
 @Composable
 internal fun ContactsSearchField(value: String, onValueChange: (String) -> Unit, hint: String, newChat: Boolean = false) {
+    val textFieldState = rememberSyncedTextFieldState(value, onValueChange)
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
+        state = textFieldState,
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (newChat) 0.dp else 10.dp, bottom = 12.dp)
             .background(MixinAppTheme.colors.backgroundGrayLight, RoundedCornerShape(20.dp)),
         textStyle = TextStyle(color = MixinAppTheme.colors.textPrimary, fontSize = 16.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
-        singleLine = true,
+        lineLimits = TextFieldLineLimits.SingleLine,
         cursorBrush = SolidColor(MixinAppTheme.colors.accent),
-        decorationBox = { innerTextField ->
+        decorator = { innerTextField ->
             Row(Modifier.height(40.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.ic_contacts_search), null, tint = Color.Unspecified, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(14.dp))
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) {
+                    if (textFieldState.text.isEmpty()) {
                         Text(hint, color = Color(0xFFBCBEC3), fontSize = 16.sp, lineHeight = 20.sp, letterSpacing = 0.sp, maxLines = 1)
                     }
                     innerTextField()
                 }
-                if (value.isNotEmpty()) {
-                    IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(40.dp)) {
+                if (textFieldState.text.isNotEmpty()) {
+                    IconButton(onClick = { textFieldState.clearText() }, modifier = Modifier.size(40.dp)) {
                         Icon(painterResource(R.drawable.ic_float_close), stringResource(R.string.Clear), tint = Color.Unspecified, modifier = Modifier.size(16.dp))
                     }
                 } else {

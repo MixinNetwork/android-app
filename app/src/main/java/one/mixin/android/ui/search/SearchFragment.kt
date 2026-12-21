@@ -115,15 +115,49 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
     private var searchUrlJob: Job? = null
     private var messageSearchJob: Job? = null
     private var refreshAssetsJob: Job? = null
+    private var chatSearchJob: Job? = null
+    private var searchTipJob: Job? = null
     private lateinit var searchChatPopupMenu: SearchChatPopupMenu
 
-    @Suppress("UNCHECKED_CAST")
-    private fun bindData(keyword: String? = this@SearchFragment.keyword) {
+    private fun cancelSearchJobs() {
         searchUrlJob?.cancel()
         searchMaoJob?.cancel()
         refreshAssetsJob?.cancel()
         messageSearchJob?.cancel()
+        chatSearchJob?.cancel()
+        searchTipJob?.cancel()
         searchJob?.cancel()
+        searchAdapter.searchingId = false
+    }
+
+    fun cancelSearch() {
+        cancelSearchJobs()
+        (activity as? MainActivity)?.hideSearchLoading()
+    }
+
+    fun resetSearch(reloadRecentApps: Boolean = true) {
+        searchAdapter.query = ""
+        if (keyword != null) {
+            keyword = null
+        } else {
+            bindData(null)
+        }
+        if (!viewDestroyed()) {
+            showBots()
+            if (reloadRecentApps) {
+                loadRecentUsedApps()
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun bindData(keyword: String? = this@SearchFragment.keyword) {
+        cancelSearchJobs()
+        if (keyword.isNullOrBlank()) {
+            searchAdapter.clear()
+            (activity as? MainActivity)?.hideSearchLoading()
+            return
+        }
         searchJob = fuzzySearch(keyword)
     }
 
@@ -138,7 +172,8 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
         super.onViewCreated(view, savedInstanceState)
         searchChatPopupMenu =
             SearchChatPopupMenu(requireActivity(), lifecycleScope, searchViewModel) {
-                fuzzySearchChat(keyword)
+                chatSearchJob?.cancel()
+                chatSearchJob = fuzzySearchChat(keyword)
             }
         view.setOnClickListener {
             if (keyword.isNullOrBlank()) {
@@ -179,15 +214,21 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
             }
         binding.appRv.adapter = appAdapter
 
-        showBots()
+        if (keyword.isNullOrBlank()) {
+            showBots()
+        } else {
+            showSearch()
+        }
 
         searchAdapter.onItemClickListener =
             object : OnSearchClickListener {
                 override fun onTipClick() {
                     binding.searchRv.hideKeyboard()
+                    searchTipJob?.cancel()
                     searchAdapter.searchingId = true
                     val query = searchAdapter.query
-                    viewLifecycleOwner.launchUntilStop {
+                    searchTipJob =
+                        viewLifecycleOwner.launchUntilStop {
                         try {
                             handleMixinResponse(
                                 invokeNetwork = { searchViewModel.search(query) },
@@ -341,21 +382,15 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
     }
 
     private fun showSearch() {
-        binding.searchRv.post {
-            if (viewDestroyed()) return@post
-
-            binding.searchRv.isVisible = true
-            binding.appRv.isGone = true
-        }
+        if (viewDestroyed()) return
+        binding.searchRv.isVisible = true
+        binding.appRv.isGone = true
     }
 
     private fun showBots() {
-        binding.searchRv.post {
-            if (viewDestroyed()) return@post
-
-            binding.searchRv.isGone = true
-            binding.appRv.isVisible = true
-        }
+        if (viewDestroyed()) return
+        binding.searchRv.isGone = true
+        binding.appRv.isVisible = true
     }
 
     private suspend fun refreshAssetItems(tokenItems: List<TokenItem>?) {
@@ -436,7 +471,7 @@ class SearchFragment : BaseFragment(R.layout.fragment_search) {
     @Suppress("UNCHECKED_CAST")
     private fun fuzzySearchChat(keyword: String?) =
         lifecycleScope.launch {
-            if (viewDestroyed()) return@launch
+            if (viewDestroyed() || keyword.isNullOrBlank()) return@launch
 
             (requireActivity() as MainActivity).showSearchLoading()
 

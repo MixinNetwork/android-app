@@ -20,31 +20,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.perps.PerpsOrder
 import one.mixin.android.api.response.perps.PerpsOrderItem
 import one.mixin.android.compose.CoilImage
 import one.mixin.android.compose.theme.MixinAppTheme
-import one.mixin.android.extension.defaultSharedPreferences
 import java.math.BigDecimal
 
 @Composable
 fun OpenedOrderItem(
     order: PerpsOrderItem,
+    quoteColorReversed: Boolean,
     onClick: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val quoteColorPref = context.defaultSharedPreferences
-        .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
-
     val quantity = order.quantity
         .toBigDecimalOrNull()
         ?.abs()
@@ -54,9 +48,9 @@ fun OpenedOrderItem(
 
     val isLong = order.side.equals("long", ignoreCase = true)
     val sideColor = if (isLong) {
-        if (quoteColorPref) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
+        if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
     } else {
-        if (quoteColorPref) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
+        if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
     }
     val isIncrease = order.orderType == PerpsOrder.TYPE_INCREASE
     val isMargin = order.orderType == PerpsOrder.TYPE_INCREASE_MARGIN || order.orderType == PerpsOrder.TYPE_DECREASE_MARGIN
@@ -98,7 +92,7 @@ fun OpenedOrderItem(
                 .clip(CircleShape),
         )
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Row(

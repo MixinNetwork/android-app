@@ -1,11 +1,14 @@
 package one.mixin.android.ui.home.web3.market
 
+import androidx.annotation.StringRes
+import one.mixin.android.R
 import one.mixin.android.api.response.WalletHomeBanner
 import one.mixin.android.api.response.perps.PerpsMarket
 import one.mixin.android.event.MarketPageDataSource
 import one.mixin.android.vo.market.GlobalMarket
 import one.mixin.android.vo.market.MarketItem
 import java.math.BigDecimal
+import java.math.RoundingMode
 
 enum class MarketTopTab {
     WATCHLIST,
@@ -26,6 +29,7 @@ internal val MarketTopTab.bannerPlacement: String?
 enum class MarketSubTab {
     FAVORITE,
     TRENDING,
+    STOCKS,
     TOP_GAINERS,
     TOP_LOSERS,
     ALL,
@@ -118,6 +122,7 @@ fun defaultMarketSortState(
         topTab == MarketTopTab.PERPETUAL &&
             subTab in
                 setOf(
+                    MarketSubTab.STOCKS,
                     MarketSubTab.MEME,
                     MarketSubTab.INDICES,
                     MarketSubTab.COMMODITIES,
@@ -227,6 +232,7 @@ fun marketSubTabs(topTab: MarketTopTab): List<MarketSubTab> =
             listOf(
                 MarketSubTab.FAVORITE,
                 MarketSubTab.TRENDING,
+                MarketSubTab.STOCKS,
                 MarketSubTab.TOP_GAINERS,
                 MarketSubTab.TOP_LOSERS,
                 MarketSubTab.ALL,
@@ -235,6 +241,7 @@ fun marketSubTabs(topTab: MarketTopTab): List<MarketSubTab> =
             listOf(
                 MarketSubTab.FAVORITE,
                 MarketSubTab.TRENDING,
+                MarketSubTab.STOCKS,
                 MarketSubTab.TOP_GAINERS,
                 MarketSubTab.TOP_LOSERS,
                 MarketSubTab.MEME,
@@ -273,6 +280,7 @@ internal fun marketPageRefreshSources(
                     )
                 MarketSubTab.TOP_GAINERS -> setOf(MarketPageDataSource.SPOT_TOP_GAINER)
                 MarketSubTab.TOP_LOSERS -> setOf(MarketPageDataSource.SPOT_TOP_LOSER)
+                MarketSubTab.STOCKS -> setOf(MarketPageDataSource.SPOT_STOCK)
                 MarketSubTab.ALL ->
                     setOf(
                         MarketPageDataSource.SPOT_ALL,
@@ -307,12 +315,40 @@ object MarketPageMapper {
         fallbackMarkets: List<MarketItem> = emptyList(),
     ): List<MarketItem> = markets.ifEmpty { fallbackMarkets }
 
+    fun cryptoMarkets(
+        subTab: MarketSubTab,
+        favorites: List<MarketItem>,
+        featured: List<MarketItem>,
+        trending: List<MarketItem>,
+        gainers: List<MarketItem>,
+        losers: List<MarketItem>,
+        stocks: List<MarketItem>,
+        all: List<MarketItem>,
+    ): List<MarketListEntry.Spot> {
+        val markets =
+            when (subTab) {
+                MarketSubTab.FAVORITE -> favorites.ifEmpty { featured }
+                MarketSubTab.TRENDING -> spotMarkets(trending, all)
+                MarketSubTab.TOP_GAINERS -> spotMarkets(gainers, all)
+                MarketSubTab.TOP_LOSERS -> spotMarkets(losers, all)
+                MarketSubTab.STOCKS -> stocks
+                MarketSubTab.ALL -> all
+                else -> trending
+            }
+        val type = if (subTab == MarketSubTab.STOCKS) SpotMarketType.STOCK else SpotMarketType.CRYPTO
+        val favoriteIds = favorites.mapTo(mutableSetOf()) { it.coinId }
+        return markets.map { market ->
+            MarketListEntry.Spot(market.copy(isFavored = market.coinId in favoriteIds), type)
+        }
+    }
+
     fun perpetualMarkets(
         markets: List<PerpsMarket>,
         subTab: MarketSubTab,
     ): List<PerpsMarket> =
         when (subTab) {
             MarketSubTab.TRENDING -> markets.sortedByScoreAndVolumeDescending()
+            MarketSubTab.STOCKS -> perpetualStockMarkets(markets)
             MarketSubTab.TOP_GAINERS -> markets.sortedByDescending { it.changePercentValue() ?: BigDecimal.ZERO }
             MarketSubTab.TOP_LOSERS -> markets.sortedBy { it.changePercentValue() ?: BigDecimal.ZERO }
             MarketSubTab.INDICES -> markets.filterByCategory(PerpsMarketCategoryKey.INDICES).sortedByVolumeDescending()
@@ -455,3 +491,37 @@ fun MarketListEntry.score(): BigDecimal? =
         is MarketListEntry.Spot -> null
         is MarketListEntry.Perpetual -> market.tradeVolumeScore1D.toBigDecimal()
     }
+
+enum class MarketSentimentLevel(
+    @param:StringRes val titleRes: Int,
+    val colorHex: Long,
+) {
+    EXTREME_FEAR(R.string.sentiment_extreme_fear, 0xFFDB4444),
+    FEAR(R.string.sentiment_fear, 0xFFE88D02),
+    NEUTRAL(R.string.sentiment_neutral, 0xFFEEBA00),
+    GREED(R.string.sentiment_greed, 0xFF8ACC00),
+    EXTREME_GREED(R.string.sentiment_extreme_greed, 0xFF15C983),
+}
+
+data class MarketSentiment(
+    val value: Int,
+    val level: MarketSentimentLevel,
+)
+
+fun parseMarketSentiment(rawValue: String?): MarketSentiment? {
+    val trimmed = rawValue?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
+    val parsed =
+        trimmed.toIntOrNull()
+            ?: trimmed.toBigDecimalOrNull()?.setScale(0, RoundingMode.HALF_UP)?.toInt()
+            ?: return null
+    val value = parsed.coerceIn(0, 100)
+    val level =
+        when (value) {
+            in 0..30 -> MarketSentimentLevel.EXTREME_FEAR
+            in 31..45 -> MarketSentimentLevel.FEAR
+            in 46..55 -> MarketSentimentLevel.NEUTRAL
+            in 56..70 -> MarketSentimentLevel.GREED
+            else -> MarketSentimentLevel.EXTREME_GREED
+        }
+    return MarketSentiment(value = value, level = level)
+}

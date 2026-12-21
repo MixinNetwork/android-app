@@ -18,10 +18,12 @@ import android.view.ViewGroup
 import android.view.animation.BounceInterpolator
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.compose.runtime.snapshotFlow
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import androidx.core.view.updatePadding
 import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
@@ -219,6 +221,23 @@ class ConversationListFragment : LinkFragment() {
     ) {
         super.onViewCreated(view, savedInstanceState)
         navigationController = NavigationController()
+        (activity as? MainActivity)?.let { mainActivity ->
+            binding.messageRv.clipToPadding = false
+            viewLifecycleOwner.lifecycleScope.launch {
+                snapshotFlow { mainActivity.homeContentInset }.collect { inset ->
+                    binding.messageRv.updatePadding(bottom = inset)
+                }
+            }
+            binding.messageRv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    if (!recyclerView.canScrollVertically(-1)) {
+                        mainActivity.setBottomNavigationCollapsed(false)
+                    } else {
+                        mainActivity.onHomeContentScrolled(dy)
+                    }
+                }
+            })
+        }
         binding.messageRv.adapter = messageAdapter
         observeMessageAdapterLoadState()
         binding.messageRv.itemAnimator = null
@@ -383,9 +402,13 @@ class ConversationListFragment : LinkFragment() {
         }
     }
 
-    private fun openSearch() {
+    fun openSearch() {
         if (isAdded) {
-            binding.searchBar.openSearch()
+            if (binding.searchBar.isOpen) {
+                binding.searchBar.focusSearch()
+            } else {
+                binding.searchBar.openSearch()
+            }
         }
     }
 
@@ -797,6 +820,7 @@ class ConversationListFragment : LinkFragment() {
         lifecycleScope.launch {
             if (!isAdded || parentFragmentManager.isStateSaved) return@launch
             if (TaskDialogActivity.consumeReturn()) return@launch
+            if (!Session.isHomeReminderDelayPassed()) return@launch
             val blockedByPhoneFlow = parentFragmentManager.fragments.any {
                 it.tag in listOf(AddPhoneBeforeFragment.TAG, VerifyFragment.TAG, VerificationFragment.TAG, MobileFragment.TAG)
             }
@@ -994,7 +1018,7 @@ class ConversationListFragment : LinkFragment() {
                                 null
                             }
                         var content = ""
-                        buttons?.map { content += "[" + it.label + "]" }
+                        buttons?.forEach { content += "[" + it.label + "]" }
                         binding.msgTv.text = content
                         AppCompatResources.getDrawable(itemView.context, R.drawable.ic_type_touch_app)
                     }

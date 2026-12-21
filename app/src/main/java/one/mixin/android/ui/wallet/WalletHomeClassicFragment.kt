@@ -1009,7 +1009,7 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     ) {
         var totalBTC = BigDecimal.ZERO
         var totalFiat = BigDecimal.ZERO
-        assets.map {
+        assets.forEach {
             totalFiat = totalFiat.add(it.fiat())
             if (bitcoin == null) {
                 totalBTC = totalBTC.add(it.btcValue(bitcoin?.priceUsd?.toBigDecimalOrNull() ?: BigDecimal.ZERO))

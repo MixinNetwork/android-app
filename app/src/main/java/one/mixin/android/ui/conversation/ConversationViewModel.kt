@@ -387,6 +387,9 @@ class ConversationViewModel
             jobManager.addJobInBackground(UpdateRelationshipJob(request))
         }
 
+        fun observeParticipantRole(conversationId: String, userId: String) =
+            conversationRepository.observeParticipantRole(conversationId, userId)
+
         fun observeParticipantsCount(conversationId: String) =
             conversationRepository.observeParticipantsCount(conversationId)
 
@@ -705,7 +708,7 @@ class ConversationViewModel
                         .toMutableList()
                         .also {
                             if (it.size >= Constants.RECENT_USED_BOTS_MAX_COUNT) {
-                                it.dropLast(1)
+                                it.removeAt(it.lastIndex)
                             }
                             it.add(0, userId)
                         }

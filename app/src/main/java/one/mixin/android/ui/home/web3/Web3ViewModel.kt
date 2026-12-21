@@ -132,6 +132,8 @@ class Web3ViewModel @Inject constructor(
         web3Repository.web3TokenItemById(walletId, assetId)
     }
 
+    suspend fun findTokenLevel(walletId: String, assetId: String) = web3Repository.findTokenLevel(walletId, assetId)
+
     fun observeWeb3Token(walletId: String, assetId: String): Flow<Web3TokenItem?> =
         web3Repository.observeWeb3TokenItemById(walletId, assetId)
 
@@ -142,7 +144,8 @@ class Web3ViewModel @Inject constructor(
         emit(null)
     }.flowOn(Dispatchers.IO)
 
-    fun web3Transactions(walletId: String, assetId: String) = web3Repository.web3Transactions(walletId, assetId)
+    fun web3Transactions(walletId: String, assetId: String, fallbackLevel: Int = Constants.AssetLevel.UNKNOWN) =
+        web3Repository.web3Transactions(walletId, assetId, fallbackLevel)
 
     fun recentWeb3Transactions(walletId: String) = web3Repository.recentWeb3Transactions(walletId)
 
@@ -654,6 +657,9 @@ class Web3ViewModel @Inject constructor(
     fun getPendingTransactionCount(walletId: String): LiveData<Int> = tokenRepository.getPendingTransactionCount(walletId)
 
     suspend fun transaction(hash: String, chainId: String) = tokenRepository.transaction(hash, chainId)
+
+    suspend fun refreshWeb3Transaction(address: String, hash: String, chainId: String) =
+        tokenRepository.refreshWeb3Transaction(address, hash, chainId)
 
     suspend fun replaceGaslessPendingTransactionHash(
         walletId: String,

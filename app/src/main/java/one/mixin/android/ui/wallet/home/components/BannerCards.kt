@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,8 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -91,7 +90,7 @@ internal fun BannerPager(
     onAddWalletClick: () -> Unit = {},
     onAddWalletClose: () -> Unit = {},
     bordered: Boolean = true,
-    horizontalPadding: Dp = 20.dp,
+    horizontalPadding: Dp = 10.dp,
 ) {
     val pages = remember(showAddWalletBanner, banners) {
         buildList {
@@ -100,8 +99,20 @@ internal fun BannerPager(
         }
     }
     if (pages.isEmpty()) return
+    val pageKeys = remember(pages) {
+        val occurrences = HashMap<String, Int>(pages.size)
+        pages.map { page ->
+            val baseKey = when (page) {
+                WalletHomeBannerPage.AddWallet -> "add_wallet"
+                is WalletHomeBannerPage.Dynamic -> "banner:${page.banner.key}"
+            }
+            val occurrence = (occurrences[baseKey] ?: 0) + 1
+            occurrences[baseKey] = occurrence
+            if (occurrence == 1) baseKey else "$baseKey#$occurrence"
+        }
+    }
     val pagerState = rememberPagerState(initialPage = 0) { pages.size }
-    val density = LocalDensity.current
+    // Written after measurement and read only in the layout phase, so uniform heights never recompose.
     var bannerHeightPx by remember(pages) { mutableIntStateOf(0) }
     LaunchedEffect(pages) {
         if (pages.size <= 1) return@LaunchedEffect
@@ -125,6 +136,7 @@ internal fun BannerPager(
         pageSpacing = 8.dp,
         beyondViewportPageCount = minOf(2, pages.lastIndex),
         verticalAlignment = Alignment.Top,
+        key = { page -> pageKeys[page] },
     ) { page ->
         val bannerPage = pages[page]
         val clickModifier = when (bannerPage) {
@@ -138,7 +150,11 @@ internal fun BannerPager(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = with(density) { bannerHeightPx.toDp() })
+                .layout { measurable, constraints ->
+                    val minHeight = bannerHeightPx.coerceIn(constraints.minHeight, constraints.maxHeight)
+                    val placeable = measurable.measure(constraints.copy(minHeight = minHeight))
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
                 .graphicsLayer {
                     val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
                     scaleY = 1f - 0.06f * pageOffset
@@ -344,7 +360,7 @@ internal fun ReferralBannerCard(callbacks: WalletHomeCallbacks) {
                 .align(Alignment.TopCenter)
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
+                .padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Bottom,
         ) {

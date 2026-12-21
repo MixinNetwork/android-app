@@ -67,7 +67,7 @@ class NavigationController() {
     }
 
     fun showSearch(fm: FragmentManager) {
-        var searchFragment = fm.findFragmentByTag(SearchFragment.TAG)
+        var searchFragment = fm.findFragmentByTag(SearchFragment.TAG) as? SearchFragment
         if (searchFragment == null) {
             searchFragment = SearchFragment()
             fm.beginTransaction()
@@ -75,23 +75,35 @@ class NavigationController() {
                 .add(R.id.container_search, searchFragment, SearchFragment.TAG)
                 .commitAllowingStateLoss()
         } else {
-            searchFragment.view?.isVisible = true
-            searchFragment.view?.animate()?.alpha(1f)?.start()
+            searchFragment.resetSearch()
+            searchFragment.view?.let { view ->
+                view.animate().setListener(null).cancel()
+                view.isVisible = true
+                view.animate().alpha(1f).start()
+            }
         }
     }
 
     fun hideSearch(fragmentManager: FragmentManager) {
-        val f = fragmentManager.findFragmentByTag(SearchFragment.TAG)
-        f?.view?.animate()?.apply {
+        val f = fragmentManager.findFragmentByTag(SearchFragment.TAG) as? SearchFragment ?: return
+        f.cancelSearch()
+        val view = f.view
+        if (view == null) {
+            fragmentManager.beginTransaction().remove(f).commitAllowingStateLoss()
+            return
+        }
+        view.animate().setListener(null).cancel()
+        view.animate().apply {
             setListener(
                 object : AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: Animator) {
                         setListener(null)
-                        f.view?.isVisible = false
+                        view.isVisible = false
+                        f.resetSearch(reloadRecentApps = false)
                     }
                 },
             )
-        }?.alpha(0f)?.start()
+        }.alpha(0f).start()
     }
 
     fun removeSearch(fragmentManager: FragmentManager) {

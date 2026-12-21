@@ -417,7 +417,7 @@ internal constructor(
 
     suspend fun getRecentSwapTokens(sp: SharedPreferences, key: String) {
         val list = sp.getList(key, SwapToken::class.java)
-        list.map {
+        list.forEach {
             if (it.assetId.isNullOrBlank().not()) {
                 it.changeUsd = tokenRepository.findChangeUsdByAssetId(it.assetId)
             }
@@ -466,7 +466,7 @@ internal constructor(
                     .toMutableList()
                     .also {
                         if (it.size >= Constants.RECENT_USED_BOTS_MAX_COUNT) {
-                            it.dropLast(1)
+                            it.removeAt(it.lastIndex)
                         }
                         it.add(0, userId)
                     }

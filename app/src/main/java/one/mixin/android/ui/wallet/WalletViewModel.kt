@@ -12,6 +12,7 @@ import androidx.paging.cachedIn
 import androidx.paging.map
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,7 +65,6 @@ import one.mixin.android.vo.market.MarketItem
 import one.mixin.android.vo.safe.Output
 import one.mixin.android.vo.safe.SafeSnapshot
 import one.mixin.android.vo.safe.TokenItem
-import one.mixin.android.vo.sumsub.ProfileResponse
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -89,8 +89,19 @@ internal constructor(
     private val _allWalletsFlow = MutableStateFlow<List<WalletItem>>(emptyList())
     val allWalletsFlow: StateFlow<List<WalletItem>> = _allWalletsFlow
 
+    private var loadAllWalletsJob: Job? = null
+    private var searchWalletsJob: Job? = null
+
+    fun loadAllWallets(excludeWalletId: String, chainId: String) {
+        loadAllWalletsJob?.cancel()
+        loadAllWalletsJob = viewModelScope.launch {
+            _allWalletsFlow.value = getWalletsExcluding(excludeWalletId, chainId, "")
+        }
+    }
+
     fun searchWallets(excludeWalletId: String, chainId: String, query: String) {
-        viewModelScope.launch {
+        searchWalletsJob?.cancel()
+        searchWalletsJob = viewModelScope.launch {
             val wallets = getWalletsExcluding(excludeWalletId, chainId, query)
             _walletsFlow.value = wallets
             // Update allWallets only when query is empty (no search)
@@ -324,7 +335,7 @@ internal constructor(
                     .toMutableList()
                     .also {
                         if (it.size >= Constants.RECENT_SEARCH_ASSETS_MAX_COUNT) {
-                            it.dropLast(1)
+                            it.removeAt(it.lastIndex)
                         }
                         it.add(0, assetId)
                     }
@@ -354,8 +365,6 @@ internal constructor(
     suspend fun findSnapshot(snapshotId: String): SnapshotItem? =
         tokenRepository.findSnapshotById(snapshotId)
 
-    suspend fun profile(): MixinResponse<ProfileResponse> = tokenRepository.profile()
-
     suspend fun walletHomeBanners() = referralRepository.fetchWalletHomeBanners()
 
     suspend fun fetchSessionsSuspend(ids: List<String>) = userRepository.fetchSessionsSuspend(ids)
@@ -370,7 +379,10 @@ internal constructor(
 
     suspend fun removeUtxo(outputId: String) = tokenRepository.removeUtxo(outputId)
 
-    suspend fun refreshUser(userId: String) = userRepository.refreshUser(userId)
+    suspend fun refreshUser(
+        userId: String,
+        quiet: Boolean = false,
+    ) = userRepository.refreshUser(userId, quiet)
 
     suspend fun findLatestOutputSequenceByAsset(asset: String) = tokenRepository.findLatestOutputSequenceByAsset(asset)
 

@@ -11,6 +11,7 @@ import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadRoundImage
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
+import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.util.mention.rendMentionContent
@@ -19,7 +20,8 @@ import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
 
 class ActionCardHolder(val binding: ItemChatActionCardBinding) :
-    BaseViewHolder(binding.root) {
+    BaseViewHolder(binding.root),
+    Terminable {
         private val radius by lazy {
             4.dp
         }

@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -155,7 +156,7 @@ private fun LeverageContent(
     onApply: (Float) -> Unit,
 ) {
     val boundedMaxLeverage = maxLeverage.coerceAtLeast(1)
-    var tempLeverage by remember(currentLeverage, boundedMaxLeverage) {
+    var tempLeverage by rememberSaveable(currentLeverage, boundedMaxLeverage) {
         mutableIntStateOf(currentLeverage.roundToInt().coerceIn(1, boundedMaxLeverage))
     }
     val stepperEdgePadding = (LocalConfiguration.current.screenWidthDp.dp * 0.16f).coerceAtMost(60.dp)
@@ -164,10 +165,11 @@ private fun LeverageContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(20.dp)
+            .padding(vertical = 16.dp)
     ) {
         Text(
             text = stringResource(R.string.Leverage),
+            modifier = Modifier.padding(horizontal = 16.dp),
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
             color = MixinAppTheme.colors.textPrimary
@@ -178,6 +180,7 @@ private fun LeverageContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 10.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
                 .padding(16.dp)
@@ -276,7 +279,9 @@ private fun LeverageContent(
         Spacer(modifier = Modifier.height(48.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
@@ -357,7 +362,7 @@ private fun ProfitLossInfo(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp)
+                .padding(horizontal = 16.dp)
         ) {
             Text(
                 text = context.formatPerpsProfitPreview(
@@ -389,7 +394,7 @@ private fun ProfitLossInfo(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp)
+            .padding(horizontal = 16.dp)
     ) {
         Text(
             text = context.formatPerpsProfitPreview(

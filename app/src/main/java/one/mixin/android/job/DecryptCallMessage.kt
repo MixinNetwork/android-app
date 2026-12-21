@@ -11,6 +11,7 @@ import one.mixin.android.crypto.Base64
 import one.mixin.android.db.insertAndNotifyConversation
 import one.mixin.android.db.insertNoReplace
 import one.mixin.android.extension.createAtToLong
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.session.Session
 import one.mixin.android.util.GsonHelper
@@ -96,17 +97,7 @@ class DecryptCallMessage(
             val isExpired = isExpired(data)
             if (isExpired) {
                 if (data.category == MessageCategory.KRAKEN_INVITE.name) {
-                    val message =
-                        createCallMessage(
-                            data.messageId,
-                            data.conversationId,
-                            data.userId,
-                            MessageCategory.KRAKEN_INVITE.name,
-                            null,
-                            data.createdAt,
-                            data.status,
-                        )
-                    insertCallMessage(message)
+                    insertGroupCallInvite(data)
                 } else if (data.category == MessageCategory.KRAKEN_PUBLISH.name || data.category == MessageCategory.KRAKEN_END.name) {
                     // ignore KRAKEN_PUBLISH, KRAKEN_END from listPending 1 hour away
                     if (!isIgnored(data)) {
@@ -160,7 +151,9 @@ class DecryptCallMessage(
                 receivePublish(ctx, data)
             }
             MessageCategory.KRAKEN_INVITE.name -> {
-                receiveInvite(ctx, data.conversationId, userId = data.userId, playRing = true)
+                if (!receiveInvite(ctx, data.conversationId, userId = data.userId, playRing = true)) {
+                    insertGroupCallInvite(data)
+                }
             }
             MessageCategory.KRAKEN_END.name -> {
                 receiveEnd(ctx, data.conversationId, data.userId)
@@ -176,6 +169,20 @@ class DecryptCallMessage(
                 receiveDecline(ctx, data.conversationId, data.userId)
             }
         }
+    }
+
+    private fun insertGroupCallInvite(data: BlazeMessageData) {
+        val message =
+            createCallMessage(
+                data.messageId,
+                data.conversationId,
+                data.userId,
+                MessageCategory.KRAKEN_INVITE.name,
+                null,
+                data.createdAt,
+                data.status,
+            )
+        insertCallMessage(message)
     }
 
     private fun processWebRTC(data: BlazeMessageData) {
@@ -278,7 +285,7 @@ class DecryptCallMessage(
         } else if (listPendingJobMap.containsKey(data.quoteMessageId)) {
             listPendingJobMap[data.quoteMessageId]?.let { pair ->
                 if (data.source == LIST_PENDING_MESSAGES && data.category == MessageCategory.WEBRTC_ICE_CANDIDATE.name) {
-                    val json = String(Base64.decode(data.data))
+                    val json = String(data.data.decodeBase64UrlOrStd())
                     val ices = GsonHelper.customGson.fromJson(json, Array<IceCandidate>::class.java)
                     var list = listPendingCandidateMap[data.quoteMessageId]
                     if (list == null) {

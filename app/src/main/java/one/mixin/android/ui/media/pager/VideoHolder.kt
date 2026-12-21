@@ -10,9 +10,7 @@ import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemPagerVideoLayoutBinding
-import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadImage
-import one.mixin.android.extension.navigationBarHeight
 import one.mixin.android.extension.windowHeight
 import one.mixin.android.extension.windowWidth
 import one.mixin.android.extension.toBitmap
@@ -32,12 +30,6 @@ class VideoHolder(
     private val mediaPagerAdapterListener: MediaPagerAdapterListener,
 ) : MediaPagerHolder(itemView) {
     val binding = ItemPagerVideoLayoutBinding.bind(itemView)
-
-    init {
-        itemView.post {
-            binding.playerView.playerControlView.bottomLayout.setPadding(12.dp, 24.dp, 12.dp, 12.dp + itemView.context.navigationBarHeight())
-        }
-    }
 
     fun bind(
         messageItem: MessageItem,
@@ -65,11 +57,20 @@ class VideoHolder(
         binding.playerView.playerControlView.pipView.alpha = 0.5f
 
         binding.playerView.apply {
+            if (currentMessageId != messageItem.messageId) {
+                playerControlView.visibilityListener = null
+                playerControlView.onVideoStateChanged = null
+                player = null
+                hideController()
+                binding.previewIv.isVisible = true
+            }
             currentMessageId = messageItem.messageId
+            playerControlView.liveSource = messageItem.isLive()
+            playerControlView.videoPath = if (messageItem.isLive()) null else messageItem.absolutePath()
             setPlaybackPrepare {
                 messageItem.loadVideoOrLive { showPb() }
             }
-            if (needPostTransition) {
+            if (needPostTransition && playerControlView.useBuiltInTopBar) {
                 player = VideoPlayer.player().player
             }
             refreshAction = {
@@ -90,6 +91,7 @@ class VideoHolder(
                             binding.previewIv.isVisible = false
                             binding.playerView.playerControlView.pipView.isEnabled = true
                             binding.playerView.playerControlView.pipView.alpha = 1f
+                            playerControlView.onVideoStateChanged?.invoke()
                         } else {
                             binding.previewIv.isVisible = true
                             binding.playerView.playerControlView.pipView.isEnabled = false

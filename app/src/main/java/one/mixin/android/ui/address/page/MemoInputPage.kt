@@ -15,27 +15,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
-import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
-import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -65,6 +67,8 @@ fun MemoInputPage(
     token: TokenItem?,
     web3Token: Web3TokenItem?,
     address: String,
+    networkName: String? = null,
+    networkIconUrl: String? = null,
     contentText: String = "",
     errorInfo: String? = null,
     isLoading: Boolean = false,
@@ -75,7 +79,13 @@ fun MemoInputPage(
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
-    var memo by remember(contentText) { mutableStateOf(contentText) }
+    val memoState = rememberTextFieldState(initialText = contentText)
+    SideEffect(contentText) {
+        if (memoState.text.toString() != contentText) {
+            memoState.setTextAndPlaceCursorAtEnd(contentText)
+        }
+    }
+    val memo = memoState.text.toString()
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         awaitFrame()
@@ -116,10 +126,14 @@ fun MemoInputPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Column(modifier = Modifier.imePadding()) {
-                TokenInfoHeader(token = token, web3Token = web3Token)
+                if (networkName == null) {
+                    TokenInfoHeader(token = token, web3Token = web3Token)
+                } else {
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -129,27 +143,13 @@ fun MemoInputPage(
                             cornerRadius = 8.dp
                         ),
                 ) {
-                    OutlinedTextField(
-                        value = memo,
-                        onValueChange = { memo = it },
+                    BasicTextField(
+                        state = memoState,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .height(120.dp)
                             .focusRequester(focusRequester),
-                        colors = TextFieldDefaults.outlinedTextFieldColors(
-                            backgroundColor = Color.Transparent,
-                            textColor = MixinAppTheme.colors.textPrimary,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedBorderColor = Color.Transparent,
-                            cursorColor = MixinAppTheme.colors.textBlue
-                        ),
-                        placeholder = {
-                            Text(
-                                text = stringResource(if (isRippleChainId) R.string.tag_placeholder else R.string.memo_placeholder),
-                                color = MixinAppTheme.colors.textAssist,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp
-                            )
-                        },
+                        cursorBrush = SolidColor(MixinAppTheme.colors.textBlue),
                         textStyle = TextStyle(
                             fontSize = 14.sp,
                             lineHeight = 20.sp,
@@ -159,14 +159,30 @@ fun MemoInputPage(
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Text, imeAction = ImeAction.Done
                         ),
-                        minLines = 3,
-                        maxLines = 3
+                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 3, maxHeightInLines = 3),
+                        decorator = { innerTextField ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                            ) {
+                                if (memo.isEmpty()) {
+                                    Text(
+                                        text = stringResource(if (isRippleChainId) R.string.tag_placeholder else R.string.memo_placeholder),
+                                        color = MixinAppTheme.colors.textAssist,
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
                     )
 
                     if (memo.isNotBlank()) {
                         IconButton(
                             onClick = {
-                                memo = ""
+                                memoState.clearText()
                             }, modifier = Modifier.align(Alignment.BottomEnd)
                         ) {
                             Icon(
@@ -181,7 +197,7 @@ fun MemoInputPage(
                                 onClick = {
                                     coroutineScope.launch {
                                         clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString()?.let {
-                                            memo = it
+                                            memoState.setTextAndPlaceCursorAtEnd(it)
                                         }
                                     }
                                 }
@@ -207,15 +223,25 @@ fun MemoInputPage(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Text(stringResource(R.string.Address), color = MixinAppTheme.colors.textAssist, fontSize = 14.sp, lineHeight = 17.sp)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(address, color = MixinAppTheme.colors.textAssist, textAlign = TextAlign.End, fontSize = 14.sp, lineHeight = 17.sp)
+                if (networkName == null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(stringResource(R.string.Address), color = MixinAppTheme.colors.textAssist, fontSize = 14.sp, lineHeight = 17.sp)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(address, color = MixinAppTheme.colors.textAssist, textAlign = TextAlign.End, fontSize = 14.sp, lineHeight = 17.sp)
+                    }
+                } else {
+                    AddressInfoRows(
+                        networkName = networkName,
+                        networkIconUrl = networkIconUrl,
+                        address = address,
+                        memoTitle = R.string.Memo,
+                        memo = null,
+                    )
                 }
                 Spacer(modifier = Modifier.weight(1f))
 
@@ -261,7 +287,7 @@ fun MemoInputPage(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
@@ -160,20 +161,6 @@ class DepositFragment : BaseFragment() {
                         isClickable = true
                         c.tag = entry.key
                         val same = entry.key == asset.assetId
-                        if (same) {
-                            isChecked = true
-                            val accentColor = requireContext().colorFromAttribute(R.attr.color_accent)
-                            setTextColor(accentColor)
-                            chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                            chipStrokeColor = ColorStateList.valueOf(accentColor)
-                            chipStrokeWidth = 1.dp.toFloat()
-                        } else {
-                            isChecked = false
-                            setTextColor(requireContext().colorFromAttribute(R.attr.text_assist))
-                            chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                            chipStrokeColor = ColorStateList.valueOf(requireContext().colorFromAttribute(R.attr.bg_gray))
-                            chipStrokeWidth = 1.dp.toFloat()
-                        }
                         setOnClickListener {
                             if (same) return@setOnClickListener
                             AnalyticsTracker.trackAssetReceiveTokenSelect(AnalyticsTracker.TradeTokenSelectMethod.CHAIN_ITEM_CLICK)
@@ -182,6 +169,7 @@ class DepositFragment : BaseFragment() {
                                 lifecycleScope.launch {
                                     showLoading()
                                     val newAsset = walletViewModel.findOrSyncAsset(entry.key)
+                                    if (viewDestroyed()) return@launch
                                     if (newAsset == null) {
                                         toast(R.string.Not_found)
                                     } else {
@@ -198,6 +186,24 @@ class DepositFragment : BaseFragment() {
                         }
                     }
                 networkChipGroup.addView(chip)
+            }
+        }
+        updateChips(asset.assetId)
+    }
+
+    private fun updateChips(assetId: String) {
+        val accentColor = requireContext().colorFromAttribute(R.attr.color_accent)
+        val primaryTextColor = requireContext().colorFromAttribute(R.attr.text_primary)
+        val selectedBackgroundColor = requireContext().colorFromAttribute(R.attr.bg_clip)
+        val unselectedStrokeColor = ContextCompat.getColor(requireContext(), R.color.color_gray)
+        binding.networkChipGroup.children.forEach { clip ->
+            (clip as? Chip)?.apply {
+                val same = clip.tag == assetId
+                isChecked = same
+                setTextColor(if (same) accentColor else primaryTextColor)
+                chipBackgroundColor = ColorStateList.valueOf(if (same) selectedBackgroundColor else Color.TRANSPARENT)
+                chipStrokeColor = ColorStateList.valueOf(if (same) accentColor else unselectedStrokeColor)
+                chipStrokeWidth = 1.dp.toFloat()
             }
         }
     }
@@ -246,9 +252,11 @@ class DepositFragment : BaseFragment() {
     }
 
     private fun refreshDeposit(asset: TokenItem) {
+        if (viewDestroyed()) return
         showLoading()
         lifecycleScope.launch {
             val (depositEntry, different, code) = walletViewModel.findAndCheckDepositEntry(asset.chainId, asset.assetId)
+            if (viewDestroyed()) return@launch
             if (depositEntry == null) {
                 if (code == ADDRESS_GENERATING) {
                     binding.apply {
@@ -264,6 +272,7 @@ class DepositFragment : BaseFragment() {
                     }
                 } else {
                     delay(500)
+                    if (viewDestroyed()) return@launch
                     refreshDeposit(asset)
                 }
             } else {
@@ -279,6 +288,7 @@ class DepositFragment : BaseFragment() {
     }
 
     private fun showLoading() {
+        if (viewDestroyed()) return
         binding.apply {
             loading.isVisible = true
             bottom.isVisible = false
@@ -292,6 +302,7 @@ class DepositFragment : BaseFragment() {
     }
 
     private fun hideLoading() {
+        if (viewDestroyed()) return
         binding.apply {
             loading.isVisible = false
             addressView.isVisible = true
@@ -475,25 +486,7 @@ class DepositFragment : BaseFragment() {
             }
 
         }
-        binding.networkChipGroup.children.forEach { clip ->
-            (clip as? Chip)?.apply {
-                val same = clip.tag == asset.assetId
-                if (same) {
-                    isChecked = true
-                    val accentColor = requireContext().colorFromAttribute(R.attr.color_accent)
-                    setTextColor(accentColor)
-                    chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                    chipStrokeColor = ColorStateList.valueOf(accentColor)
-                    chipStrokeWidth = 1.dp.toFloat()
-                } else {
-                    isChecked = false
-                    setTextColor(requireContext().colorFromAttribute(R.attr.text_assist))
-                    chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                    chipStrokeColor = ColorStateList.valueOf(requireContext().colorFromAttribute(R.attr.bg_gray))
-                    chipStrokeWidth = 1.dp.toFloat()
-                }
-            }
-        }
+        updateChips(asset.assetId)
         binding.assetName.text = "${asset.name} (${asset.symbol})"
         binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey)
         binding.minimumDepositValue.text = "${asset.dust} ${asset.symbol}"

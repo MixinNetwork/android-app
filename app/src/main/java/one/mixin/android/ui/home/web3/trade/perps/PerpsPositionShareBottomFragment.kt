@@ -1,10 +1,11 @@
 package one.mixin.android.ui.home.web3.trade.perps
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.graphics.Bitmap
 import android.graphics.Typeface
-import android.media.MediaScannerConnection
+import android.os.Build
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -15,16 +16,21 @@ import android.view.ViewGroup
 import androidx.compose.runtime.Composable
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import com.uber.autodispose.android.lifecycle.scope
+import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.BuildConfig
@@ -45,32 +51,34 @@ import one.mixin.android.extension.dp
 import one.mixin.android.extension.generateQRCode
 import one.mixin.android.extension.getClipboardManager
 import one.mixin.android.extension.getParcelableCompat
-import one.mixin.android.extension.getPublicDownloadPath
 import one.mixin.android.extension.getSafeAreaInsetsTop
+import one.mixin.android.extension.hasWritePermission
 import one.mixin.android.extension.loadImage
+import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.priceFormat
 import one.mixin.android.extension.roundTopOrBottom
+import one.mixin.android.extension.savePngBitmapToUniqueCacheFile
+import one.mixin.android.extension.savePngToPublicDownloads
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.withArgs
 import one.mixin.android.repository.ShareCoverRepository
 import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
-import one.mixin.android.ui.common.drawShareCover
 import one.mixin.android.ui.common.drawShareBitmap
 import one.mixin.android.ui.common.applyReferralTitleTypeface
 import one.mixin.android.ui.common.isZeroPercent
-import one.mixin.android.ui.common.roundQrBackground
 import one.mixin.android.ui.common.share.ShareMessageBottomSheetDialogFragment
 import one.mixin.android.util.GsonHelper
+import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.ActionButtonData
 import one.mixin.android.vo.AppCardData
 import one.mixin.android.vo.ForwardMessage
 import one.mixin.android.vo.ShareCategory
 import one.mixin.android.widget.bottomSheetHeight
+import timber.log.Timber
 import java.io.File
-import java.io.FileOutputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 import javax.inject.Inject
@@ -86,6 +94,8 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
         private const val ARGS_CLOSE_ORDER = "args_close_order"
         private const val ARGS_CLOSE_LEVERAGE = "args_close_leverage"
         private const val SHARE_QR_URL = "https://mixin.one/mm"
+        private const val POSTER_SIDE = 335
+        private const val POSTER_MIN_SLOT = 200
 
         fun newInstance(position: PerpsPositionItem) = PerpsPositionShareBottomFragment().withArgs {
             putParcelable(ARGS_POSITION, position)
@@ -123,6 +133,7 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
     private var isLoading = false
     private var currentDisplayMetric = ShareDisplayMetric.PNL
     private var currentPosterStyle = SharePosterStyle.CLASSIC
+    private var posterSlot = 0
     private lateinit var shareData: ShareCardData
     private lateinit var posterAdapter: PosterAdapter
 
@@ -303,9 +314,7 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
         SharePosterStyle.values().forEachIndexed { index, style ->
             (recyclerView.findViewHolderForAdapterPosition(index) as? PosterViewHolder)?.bind(style)
         }
-        binding.posterPager.post {
-            updatePosterPagerHeight()
-        }
+        binding.posterPager.post { updatePosterSlot() }
     }
 
     private fun bindMixinContact() {
@@ -383,8 +392,11 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
             offscreenPageLimit = 1
             clipToPadding = false
             clipChildren = false
-            setPadding(28.dp, 0, 28.dp, 0)
-            (getChildAt(0) as? RecyclerView)?.clipToPadding = false
+            // Padding lives on the inner RecyclerView so touches on the peeking pages still reach it.
+            (getChildAt(0) as? RecyclerView)?.apply {
+                clipToPadding = false
+                setPadding(28.dp, 0, 28.dp, 0)
+            }
             setPageTransformer { page, position ->
                 val factor = (1f - position.absoluteValue).coerceIn(0f, 1f)
                 page.alpha = 0.6f + factor * 0.4f
@@ -396,60 +408,81 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
                 object : ViewPager2.OnPageChangeCallback() {
                     override fun onPageSelected(position: Int) {
                         updatePosterStyle(SharePosterStyle.values()[position])
-                        binding.posterPager.post { updatePosterPagerHeight(force = true) }
                     }
                 },
             )
-            doOnPreDraw {
-                updatePosterPagerHeight(force = true)
-            }
+            doOnPreDraw { updatePosterSlot() }
+        }
+        binding.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            binding.posterPager.post { updatePosterSlot() }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        binding.posterPager.post { updatePosterPagerHeight(force = true) }
+        binding.posterPager.post { updatePosterSlot() }
     }
 
-    private fun updatePosterPagerHeight(force: Boolean = false) {
-        val recyclerView = binding.posterPager.getChildAt(0) as? RecyclerView ?: return
-        val itemView = recyclerView.findViewHolderForAdapterPosition(binding.posterPager.currentItem)?.itemView ?: return
-        val width = itemView.width.takeIf { it > 0 }
-            ?: (binding.posterPager.width - binding.posterPager.paddingStart - binding.posterPager.paddingEnd).takeIf { it > 0 }
-            ?: return
-        itemView.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        val measuredHeight = itemView.measuredHeight.takeIf { it > 0 } ?: return
-        if (!force && binding.posterPager.layoutParams.height == measuredHeight && binding.posterContainer.layoutParams.height == measuredHeight) return
-        binding.posterPager.updateLayoutParams<ViewGroup.LayoutParams> {
-            height = measuredHeight
+    // The poster keeps its 1:1 design size and is scaled into a square slot that fits the sheet.
+    private fun updatePosterSlot() {
+        if (view == null) return
+        val pager = binding.posterPager
+        val recyclerView = pager.getChildAt(0) as? RecyclerView ?: return
+        if (pager.width == 0) return
+        val sheet = binding.root.parent as? View ?: return
+        val coordinator = sheet.parent as? View ?: return
+        val pageMax = pager.width - 2 * 28.dp
+        val maxHeight = behavior?.maxHeight?.takeIf { it > 0 } ?: Int.MAX_VALUE
+        val cap = minOf(coordinator.height, maxHeight) - sheet.paddingTop - sheet.paddingBottom
+        // The action row stays below the scroll view, so count it with the header.
+        val other = binding.scroll.top + binding.scrollContent.height - binding.posterContainer.height +
+            binding.root.height - binding.scroll.bottom
+        val slot = (cap - other).coerceIn(minOf(POSTER_MIN_SLOT.dp, pageMax), pageMax)
+        val padding = (pager.width - slot) / 2
+        if (slot != posterSlot || padding != recyclerView.paddingLeft) {
+            posterSlot = slot
+            pager.updateLayoutParams<ViewGroup.LayoutParams> { height = slot }
+            binding.posterContainer.updateLayoutParams<ViewGroup.LayoutParams> { height = slot }
+            recyclerView.setPadding(padding, 0, padding, 0)
+            recyclerView.scrollToPosition(pager.currentItem)
         }
-        binding.posterContainer.updateLayoutParams<ViewGroup.LayoutParams> {
-            height = measuredHeight
+        // Re-centering does not scroll, so rerun the page transformer once the pages are laid out.
+        recyclerView.doOnLayout { pager.requestTransform() }
+        for (i in 0 until recyclerView.childCount) {
+            (recyclerView.getChildViewHolder(recyclerView.getChildAt(i)) as? PosterViewHolder)?.applySlotScale()
         }
     }
 
     private fun shareToSystem() {
-        lifecycleScope.launch {
-            val file = createShareFile()
-            val uri = FileProvider.getUriForFile(requireContext(), BuildConfig.APPLICATION_ID + ".provider", file)
-            val share = android.content.Intent().apply {
-                action = android.content.Intent.ACTION_SEND
-                type = "image/png"
-                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        if (shareJob?.isActive == true) return
+        shareJob = lifecycleScope.launch {
+            try {
+                if (!isAdded) return@launch
+                val file = createShareFile()
+                if (!isAdded) return@launch
+                val uri = FileProvider.getUriForFile(requireContext(), BuildConfig.APPLICATION_ID + ".provider", file)
+                val share = android.content.Intent().apply {
+                    action = android.content.Intent.ACTION_SEND
+                    type = "image/png"
+                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                dismiss()
+                startActivity(android.content.Intent.createChooser(share, getString(R.string.Share)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to share perps position image")
+                toast(R.string.Save_failure)
             }
-            dismiss()
-            startActivity(android.content.Intent.createChooser(share, getString(R.string.Share)))
         }
     }
 
     private fun shareToMixinContact() {
         viewLifecycleOwner.lifecycleScope.launch {
-            val poster = currentPosterView() ?: return@launch
+            val poster = currentPosterHolder()?.itemBinding?.topCard ?: return@launch
             if (poster.width == 0 || poster.height == 0) return@launch
-            val bitmap = poster.drawShareCover()
+            val bitmap = poster.drawShareBitmap()
             showLoading(true)
             try {
                 val coverUrl = shareCoverRepository.upload(bitmap)
@@ -512,39 +545,70 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
         toast(R.string.copied_to_clipboard)
     }
 
+    private var saveJob: Job? = null
+    private var shareJob: Job? = null
+
     private fun saveToAlbum() {
-        lifecycleScope.launch {
-            val bitmap = createShareBitmap()
-            val dir = requireContext().getPublicDownloadPath()
-            dir.mkdirs()
-            val file = File(dir, "${buildFileName()}_position.png")
-            saveBitmapToFile(file, bitmap)
-            MediaScannerConnection.scanFile(requireContext(), arrayOf(file.toString()), null, null)
-            dismiss()
-            toast(getString(R.string.Save_to, dir.path))
+        if (saveJob?.isActive == true) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !hasWritePermission()) {
+            RxPermissions(requireActivity())
+                .request(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                .autoDispose(scope(Lifecycle.Event.ON_STOP))
+                .subscribe(
+                    { granted ->
+                        if (granted) {
+                            performSaveToAlbum()
+                        } else if (isAdded) {
+                            requireContext().openPermissionSetting()
+                        }
+                    },
+                    {
+                        toast(R.string.Save_failure)
+                    },
+                )
+        } else {
+            performSaveToAlbum()
+        }
+    }
+
+    private fun performSaveToAlbum() {
+        if (saveJob?.isActive == true) return
+        saveJob = lifecycleScope.launch {
+            try {
+                if (!isAdded) return@launch
+                val context = requireContext()
+                val bitmap = createShareBitmap()
+                val fileName = "${buildFileName()}_position.png"
+                val savedPath =
+                    withContext(Dispatchers.IO) {
+                        context.savePngToPublicDownloads(bitmap, fileName)
+                    }
+                if (isAdded) {
+                    dismiss()
+                }
+                toast(getString(R.string.Save_to, savedPath))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to save perps position image")
+                toast(R.string.Save_failure)
+            }
         }
     }
 
     private suspend fun createShareFile(): File {
+        val context = requireContext()
         val bitmap = createShareBitmap()
-        val file = File(requireContext().cacheDir, "${buildFileName()}_position.png")
-        withContext(Dispatchers.IO) {
-            saveBitmapToFile(file, bitmap)
+        return withContext(Dispatchers.IO) {
+            context.savePngBitmapToUniqueCacheFile("${buildFileName()}_position", bitmap)
         }
-        return file
     }
 
-    private fun createShareBitmap(): Bitmap = currentPosterView()?.drawShareBitmap() ?: binding.posterPager.drawShareBitmap()
+    private fun createShareBitmap(): Bitmap = currentPosterHolder()?.itemBinding?.topCard?.drawShareBitmap() ?: binding.posterPager.drawShareBitmap()
 
-    private fun currentPosterView(): View? {
+    private fun currentPosterHolder(): PosterViewHolder? {
         val recyclerView = binding.posterPager.getChildAt(0) as? RecyclerView ?: return null
-        return recyclerView.findViewHolderForAdapterPosition(binding.posterPager.currentItem)?.itemView
-    }
-
-    private fun saveBitmapToFile(file: File, bitmap: Bitmap) {
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        }
+        return recyclerView.findViewHolderForAdapterPosition(binding.posterPager.currentItem) as? PosterViewHolder
     }
 
     private fun currentQrUrl(): String = referralCode?.let(::buildReferralShareUrl) ?: SHARE_QR_URL
@@ -633,7 +697,7 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
     }
 
     private inner class PosterViewHolder(
-        private val itemBinding: ItemPerpsPositionSharePosterBinding,
+        val itemBinding: ItemPerpsPositionSharePosterBinding,
     ) : RecyclerView.ViewHolder(itemBinding.root) {
         fun bind(style: SharePosterStyle) {
             val data = shareData
@@ -656,6 +720,50 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
             itemBinding.latestLabelTv.text = data.latestLabel
             itemBinding.latestValueTv.text = formatFiat(data.latestPrice)
             bindPosterFooter(itemBinding)
+            fitPosterSide()
+            applySlotScale()
+        }
+
+        // Grow the square until the price section fits; large font scales need more room.
+        private fun fitPosterSide() {
+            val topCard = itemBinding.topCard
+            val priceSection = itemBinding.priceSection
+            val bottomMargin = (priceSection.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin
+            fun overflow(side: Int): Int {
+                topCard.measure(
+                    View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY),
+                )
+                topCard.layout(0, 0, side, side)
+                return priceSection.bottom + bottomMargin - itemBinding.cardContent.height
+            }
+            val base = POSTER_SIDE.dp
+            var low = base
+            var high = base
+            for (i in 0 until 3) {
+                val overflow = overflow(high)
+                if (overflow <= 0) break
+                low = high
+                high += overflow
+            }
+            // Tags may stop wrapping once the card grows, so search back for the smallest side that fits.
+            if (high > base && overflow(high) <= 0) {
+                while (high - low > 2.dp) {
+                    val mid = (low + high) / 2
+                    if (overflow(mid) <= 0) high = mid else low = mid
+                }
+            }
+            topCard.updateLayoutParams<ViewGroup.LayoutParams> {
+                width = high
+                height = high
+            }
+        }
+
+        fun applySlotScale() {
+            if (posterSlot <= 0) return
+            val scale = posterSlot.toFloat() / itemBinding.topCard.layoutParams.width
+            itemBinding.topCard.scaleX = scale
+            itemBinding.topCard.scaleY = scale
         }
 
         private fun bindPosterFooter(itemBinding: ItemPerpsPositionSharePosterBinding) {
@@ -674,10 +782,16 @@ class PerpsPositionShareBottomFragment : MixinComposeBottomSheetDialogFragment()
             } else {
                 bindDefaultPosterFooter(itemBinding)
             }
-            val qrPadding = 8.dp
+            val qrPadding = 5.dp
             val qrSize = 72.dp
-            val qrCode = currentQrUrl().generateQRCode(qrSize, qrPadding, outputSize = qrSize).first
-                .roundQrBackground(qrPadding, 6.dp.toFloat())
+            val qrCode = currentQrUrl().generateQRCode(
+                qrSize = qrSize,
+                padding = qrPadding,
+                innerPadding = 16.dp,
+                outputSize = qrSize,
+                cornerRadius = 6.dp.toFloat(),
+                minModulePx = 10,
+            ).first
             itemBinding.qr.setImageBitmap(qrCode)
         }
     }

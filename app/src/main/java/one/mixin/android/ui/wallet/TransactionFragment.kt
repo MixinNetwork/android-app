@@ -68,7 +68,7 @@ class TransactionFragment : BaseFragment(R.layout.fragment_transaction), Transac
             openCustomerService()
         }
         binding.root.isClickable = true
-        initView(this, binding, lifecycleScope, walletViewModel, assetId, snapshotId, asset, snapshot)
+        initView(this, binding, viewLifecycleOwner.lifecycleScope, walletViewModel, assetId, snapshotId, asset, snapshot)
     }
 
     @SuppressLint("InflateParams")

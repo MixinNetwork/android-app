@@ -18,11 +18,13 @@ import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +33,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import one.mixin.android.Constants
@@ -49,27 +54,15 @@ fun PriceInfo(
     exchangeRate: BigDecimal,
     onPriceExpired: () -> Unit
 ) {
-    var isPriceReverse by remember {
+    var isPriceReverse by remember(fromToken.assetId, toToken?.assetId) {
         mutableStateOf(
-            false
+            fromToken.assetId in Constants.AssetId.usdcAssets || fromToken.assetId in Constants.AssetId.usdtAssets
         )
     }
-    var quoteCountDown by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect("${fromToken.assetId}-${toToken?.assetId}") {
-        isPriceReverse = fromToken.assetId in Constants.AssetId.usdcAssets || fromToken.assetId in Constants.AssetId.usdtAssets
-    }
-
-    LaunchedEffect("${fromToken.assetId}-${toToken?.assetId}-${exchangeRate}") {
-        while (isActive) {
-            quoteCountDown = 0f
-            while (isActive && quoteCountDown < 1f) { // 10s
-                delay(100)
-                quoteCountDown += 0.01f
-            }
-            onPriceExpired()
-        }
-    }
+    val quoteCountDown = rememberQuoteCountdown(
+        resetKey = "${fromToken.assetId}-${toToken?.assetId}-${exchangeRate}",
+        onExpired = onPriceExpired,
+    )
 
     Row(
         modifier = Modifier
@@ -96,13 +89,7 @@ fun PriceInfo(
             )
             Spacer(modifier = Modifier.width(4.dp))
             if (!isLoading)
-                CircularProgressIndicator(
-                    progress = quoteCountDown,
-                    modifier = Modifier.size(12.dp),
-                    strokeWidth = 2.dp,
-                    color = MixinAppTheme.colors.textPrimary,
-                    backgroundColor = MixinAppTheme.colors.textAssist,
-                )
+                QuoteCountdownIndicator(progress = { quoteCountDown.floatValue })
         }
         if (isLoading) {
             Box(
@@ -137,4 +124,40 @@ fun PriceInfo(
             )
         }
     }
+}
+
+/**
+ * Runs the 10s quote countdown only while the lifecycle is resumed and calls [onExpired] each time it completes.
+ * Callers read the returned state only inside [QuoteCountdownIndicator] so ticks stay out of their own scope.
+ */
+@Composable
+internal fun rememberQuoteCountdown(resetKey: Any?, onExpired: () -> Unit): FloatState {
+    val countdown = remember { mutableFloatStateOf(0f) }
+    val currentOnExpired by rememberUpdatedState(onExpired)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(resetKey, lifecycleOwner) {
+        countdown.floatValue = 0f
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                while (isActive && countdown.floatValue < 1f) { // 10s
+                    delay(100)
+                    countdown.floatValue += 0.01f
+                }
+                currentOnExpired()
+                countdown.floatValue = 0f
+            }
+        }
+    }
+    return countdown
+}
+
+@Composable
+internal fun QuoteCountdownIndicator(progress: () -> Float) {
+    CircularProgressIndicator(
+        progress = progress(),
+        modifier = Modifier.size(12.dp),
+        strokeWidth = 2.dp,
+        color = MixinAppTheme.colors.textPrimary,
+        backgroundColor = MixinAppTheme.colors.textAssist,
+    )
 }

@@ -45,11 +45,12 @@ fun PlanSelector(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         itemsIndexed(
             items = plans,
-            key = { _: Int, plan: Plan -> plan.name }
+            key = { _: Int, plan: Plan -> plan.name },
+            contentType = { _, _ -> "plan_chip" },
         ) { _: Int, plan: Plan ->
             Box(
                 modifier = Modifier

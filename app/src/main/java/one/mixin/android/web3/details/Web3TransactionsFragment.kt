@@ -45,7 +45,7 @@ import one.mixin.android.extension.numberFormat
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.priceFormat
-import one.mixin.android.extension.screenHeight
+import one.mixin.android.extension.windowHeight
 import one.mixin.android.extension.setQuoteText
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.extension.toast
@@ -214,7 +214,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                 bottomCard.post {
                     bottomCard.isVisible = true
                     val remainingHeight =
-                        requireContext().screenHeight() - requireContext().statusBarHeight() - requireContext().navigationBarHeight() - titleView.height - topLl.height - marketRl.height - 70.dp
+                        requireContext().windowHeight() - requireContext().statusBarHeight() - requireContext().navigationBarHeight() - titleView.height - topLl.height - marketRl.height - 70.dp
                     bottomRl.updateLayoutParams {
                         height = remainingHeight
                     }
@@ -392,7 +392,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
         binding.scrollView.viewTreeObserver.addOnScrollChangedListener(this@Web3TransactionsFragment)
         updateHeader(token)
         lifecycleScope.launch {
-            web3ViewModel.web3Transactions(token.walletId, token.assetId)
+            web3ViewModel.web3Transactions(token.walletId, token.assetId, token.level)
                 .observe(viewLifecycleOwner) { list ->
                 binding.transactionsRv.isVisible = list.isNotEmpty()
                 binding.bottomRl.isVisible = list.isEmpty()
@@ -613,7 +613,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                 putParcelable(ARGS_TOKEN, token)
                 putParcelable(Web3TransactionFragment.ARGS_WALLET, wallet?.toWeb3Wallet())
             }
-            findNavController().navigate(
+            findNavController().navigateToWeb3Transaction(
                 R.id.action_web3_transactions_to_web3_transaction,
                 bundle
             )

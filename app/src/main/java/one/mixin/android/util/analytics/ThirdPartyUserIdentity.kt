@@ -18,14 +18,20 @@ object ThirdPartyUserIdentity {
     fun setUser(account: Account) {
         val userId = hashedUserId(account.userId)
         Bugsnag.setUser(userId, account.identityNumber, account.fullName)
-        FirebaseCrashlytics.getInstance().setUserId(userId)
-        FirebaseAnalytics.getInstance(MixinApplication.get()).setUserId(userId)
+        val app = MixinApplication.get()
+        if (MixinApplication.ensureFirebaseInitialized(app)) {
+            FirebaseCrashlytics.getInstance().setUserId(userId)
+            FirebaseAnalytics.getInstance(app).setUserId(userId)
+        }
     }
 
     fun clearUser() {
         Bugsnag.setUser(null, null, null)
-        FirebaseCrashlytics.getInstance().setUserId("")
-        FirebaseAnalytics.getInstance(MixinApplication.get()).setUserId(null)
+        val app = MixinApplication.get()
+        if (MixinApplication.ensureFirebaseInitialized(app)) {
+            FirebaseCrashlytics.getInstance().setUserId("")
+            FirebaseAnalytics.getInstance(app).setUserId(null)
+        }
         if (BuildConfig.APPSFLYER_DEV_KEY.isNotBlank()) {
             AppsFlyerLib.getInstance().setCustomerUserId("")
         }

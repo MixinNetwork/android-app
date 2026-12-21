@@ -35,8 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.CircularProgressIndicator
@@ -51,23 +49,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.toSize
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.booleanValueAsState
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.defaultSharedPreferences
-import one.mixin.android.extension.dpToPx
-import one.mixin.android.extension.pxToDp
 import one.mixin.android.extension.tickVibrate
 import one.mixin.android.session.Session
 import one.mixin.android.util.BiometricUtil
@@ -113,7 +106,6 @@ fun PinKeyBoard(
                 "<<",
             )
         }
-    var size by remember { mutableStateOf(IntSize.Zero) }
     var pinCode by remember { mutableStateOf("") }
 
     AnimatedContent(targetState = step, transitionSpec = {
@@ -229,7 +221,7 @@ fun PinKeyBoard(
                                         verticalAlignment = Alignment.Bottom,
                                         horizontalArrangement = Arrangement.spacedBy(24.dp),
                                     ) {
-                                        items(6) { index ->
+                                        items(count = 6, key = { it }, contentType = { "pin_dot" }) { index ->
                                             val hasContent = index < pinCode.length
                                             AnimatedContent(
                                                 targetState = hasContent,
@@ -322,39 +314,32 @@ fun PinKeyBoard(
                                     )
                                 }
                             }
-                            Box(
+                            Column(
                                 modifier =
                                     Modifier
+                                        .fillMaxWidth()
                                         .wrapContentHeight()
                                         .heightIn(120.dp, 240.dp)
-                                        .onSizeChanged {
-                                            size = it
-                                        },
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                LazyVerticalGrid(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    columns = GridCells.Fixed(3),
-                                    content = {
-                                        items(list.size) { index ->
+                                repeat(4) { row ->
+                                    Row(
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        repeat(3) { column ->
+                                            val index = row * 3 + column
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier =
                                                     Modifier
-                                                        .height(
-                                                            context.pxToDp(
-                                                                (
-                                                                    size.toSize().height -
-                                                                        context.dpToPx(
-                                                                            40f,
-                                                                        )
-                                                                ) / 4,
-                                                            ).dp,
-                                                        )
+                                                        .weight(1f)
+                                                        .fillMaxHeight()
                                                         .clip(shape = RoundedCornerShape(8.dp))
                                                         .background(
                                                             when (index) {
@@ -403,8 +388,8 @@ fun PinKeyBoard(
                                                 }
                                             }
                                         }
-                                    },
-                                )
+                                    }
+                                }
                             }
                         }
                     }

@@ -8,6 +8,10 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.content.pm.ShortcutManagerCompat.FLAG_MATCH_CACHED
 import androidx.core.graphics.drawable.IconCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import one.mixin.android.MixinApplication
 import kotlin.math.min
 
@@ -18,6 +22,8 @@ private const val categoryAudioShareTarget = "one.mixin.android.directshare.cate
 private const val categoryApplicationShareTarget = "one.mixin.android.directshare.category.APPLICATION_SHARE_TARGET"
 private const val dynamicShortcutCount = 2
 private const val staticShortcutCount = 2 // wallet and scan
+
+private val shortcutPublishMutex = Mutex()
 
 val shareCategories =
     setOf(
@@ -71,7 +77,15 @@ fun generateDynamicShortcut(
         .build()
 }
 
-fun updateShortcuts(shortcuts: MutableList<ShortcutInfoCompat>) {
+suspend fun <T> withShortcutPublishLock(block: () -> T): T =
+    shortcutPublishMutex.withLock { block() }
+
+suspend fun updateShortcuts(shortcuts: MutableList<ShortcutInfoCompat>) =
+    withContext(Dispatchers.IO) {
+        shortcutPublishMutex.withLock { updateShortcutsLocked(shortcuts) }
+    }
+
+internal fun updateShortcutsLocked(shortcuts: MutableList<ShortcutInfoCompat>) {
     val exists = ShortcutManagerCompat.getDynamicShortcuts(MixinApplication.appContext)
     val keepSize = maxDynamicShortcutCount - shortcuts.size
     if (keepSize <= 0) {

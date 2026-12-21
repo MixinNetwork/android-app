@@ -49,9 +49,11 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.toast
+import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.home.web3.components.PageScaffold
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.landing.components.HighlightedTextWithClick
 import one.mixin.android.ui.wallet.alert.components.cardBackground
 import one.mixin.android.util.analytics.AnalyticsTracker
@@ -64,6 +66,13 @@ class ViewWalletAddressFragment : BaseFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
+        if (Session.getAccount() == null) {
+            activity?.let {
+                LandingActivity.show(it)
+                it.finish()
+            }
+            return View(requireContext())
+        }
         val walletId = arguments?.getString(WalletSecurityActivity.EXTRA_WALLET_ID) ?: throw IllegalArgumentException("Wallet ID is required")
         return ComposeView(requireContext()).apply {
             setContent {
@@ -121,7 +130,7 @@ fun ViewAddressScreen(walletId: String, learnMoreAction: () -> Unit, pop: () -> 
             Spacer(modifier = Modifier.height(10.dp))
             Column(
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 10.dp)
                     .fillMaxWidth()
                     .cardBackground(
                         Color.Transparent, MixinAppTheme.colors.borderColor, cornerRadius = 8.dp
@@ -148,12 +157,12 @@ fun ViewAddressScreen(walletId: String, learnMoreAction: () -> Unit, pop: () -> 
             // Address list section
             Column(
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 10.dp)
                     .fillMaxWidth()
                     .cardBackground(
                         Color.Transparent, MixinAppTheme.colors.borderColor, cornerRadius = 8.dp
                     )
-                    .padding(vertical = 20.dp)
+                    .padding(vertical = 16.dp)
             ) {
                 Text(
                     text = stringResource(R.string.Address), fontSize = 16.sp, color = MixinAppTheme.colors.textAssist, modifier = Modifier

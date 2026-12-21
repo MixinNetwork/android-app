@@ -9,7 +9,6 @@ import androidx.paging.PagingSource
 import io.reactivex.Observable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import one.mixin.android.Constants.DB_DELETE_LIMIT
 import one.mixin.android.MixinApplication
 import one.mixin.android.RxBus
 import one.mixin.android.api.MixinResponse
@@ -177,6 +176,8 @@ class ConversationRepository
             conversationDao.getConversationDraftById(conversationId)
 
         fun findMessageById(messageId: String) = messageDao.findMessageById(messageId)
+
+        fun findMessageItemByMessageId(messageId: String) = messageDao.findMessageItemByMessageId(messageId)
 
         suspend fun suspendFindMessageById(messageId: String) = messageDao.suspendFindMessageById(messageId)
 
@@ -347,6 +348,9 @@ class ConversationRepository
             userId: String,
         ) =
             participantDao.findParticipantById(conversationId, userId)
+
+        fun observeParticipantRole(conversationId: String, userId: String) =
+            participantDao.observeParticipantRole(conversationId, userId)
 
         suspend fun getParticipantsCount(conversationId: String) =
             participantDao.getParticipantsCount(conversationId)
@@ -549,20 +553,6 @@ class ConversationRepository
         suspend fun getConversationNameById(cid: String) = conversationDao.getConversationNameById(cid)
 
         // DELETE
-        fun deleteMediaMessageByConversationAndCategory(
-            conversationId: String,
-            signalCategory: String,
-            plainCategory: String,
-            encryptedCategory: String,
-        ) {
-            val count = messageDao.countDeleteMediaMessageByConversationAndCategory(conversationId, signalCategory, plainCategory, encryptedCategory)
-            repeat((count / DB_DELETE_LIMIT) + 1) {
-                val ids = messageDao.findMediaMessageByConversationAndCategory(conversationId, signalCategory, plainCategory, encryptedCategory, DB_DELETE_LIMIT)
-                appDatabase.deleteMessageByIds(ids)
-                MessageFlow.delete(conversationId, ids)
-            }
-        }
-
         suspend fun findTranscriptIdByConversationId(conversationId: String) = messageDao.findTranscriptIdByConversationId(conversationId)
 
         suspend fun createSuspend(request: ConversationRequest) = conversationService.createSuspend(request)

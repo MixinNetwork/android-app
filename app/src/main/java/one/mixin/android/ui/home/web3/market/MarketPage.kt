@@ -1,5 +1,6 @@
 package one.mixin.android.ui.home.web3.market
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -44,13 +46,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -62,7 +72,8 @@ import one.mixin.android.api.response.WalletHomeBannerAction
 import one.mixin.android.ui.wallet.home.components.BannerPager
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.numberFormat2
-import one.mixin.android.extension.numberFormatCompact
+import one.mixin.android.ui.home.homeNavigationInset
+import one.mixin.android.ui.home.homeNavigationScroll
 import one.mixin.android.ui.wallet.components.AssetDistribution
 import one.mixin.android.ui.wallet.components.MultiColorProgressBar
 import one.mixin.android.widget.components.MixinButton
@@ -71,6 +82,11 @@ import one.mixin.android.vo.market.GlobalMarket
 import one.mixin.android.vo.market.MarketItem
 import one.mixin.android.widget.HomeToolbarView
 import java.math.BigDecimal
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
 @Composable
 fun MarketPage(
@@ -114,7 +130,7 @@ fun MarketPage(
             onEntryClick = onEntryClick,
             header = {
                 if (state.banners.isNotEmpty() || state.selectedTopTab == MarketTopTab.INDICATOR) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
                 if (state.banners.isNotEmpty()) {
                     key(state.selectedTopTab) {
@@ -124,11 +140,11 @@ fun MarketPage(
                             onActionClick = onBannerActionClick,
                             onBannerClose = onBannerClose,
                             bordered = true,
-                            horizontalPadding = 12.dp,
+                            horizontalPadding = 10.dp,
                         )
                     }
                     if (state.selectedTopTab == MarketTopTab.INDICATOR) {
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             },
@@ -206,12 +222,13 @@ private fun TopTabs(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(
             items = tabs,
             key = { it.name },
+            contentType = { "top_tab" },
         ) { tab ->
             MarketChip(
                 text = topTabLabel(tab),
@@ -236,13 +253,14 @@ private fun SubTabs(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = if (topTab == MarketTopTab.STOCK) 12.dp else 6.dp, end = 20.dp),
+        contentPadding = PaddingValues(start = if (topTab == MarketTopTab.STOCK) 10.dp else 6.dp, end = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items(
             items = tabs,
             key = { it.name },
+            contentType = { if (it == MarketSubTab.FAVORITE) "favorite_tab" else "text_tab" },
         ) { tab ->
             if (tab == MarketSubTab.FAVORITE) {
                 Box(
@@ -294,7 +312,7 @@ private fun SubTabs(
     }
 }
 
-private suspend fun LazyListState.animateScrollToCenteredItem(index: Int) {
+internal suspend fun LazyListState.animateScrollToCenteredItem(index: Int) {
     if (index < 0) return
     var itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
     if (itemInfo == null) {
@@ -312,6 +330,7 @@ internal fun MarketChip(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
+    height: Dp? = null,
 ) {
     Surface(
         color =
@@ -335,7 +354,9 @@ internal fun MarketChip(
         Text(
             text = text,
             fontSize = 14.sp,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            modifier = Modifier
+                .then(if (height != null) Modifier.height(height).wrapContentHeight() else Modifier.padding(vertical = 7.dp))
+                .padding(horizontal = 14.dp),
         )
     }
 }
@@ -396,13 +417,14 @@ private fun MarketContent(
     }
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().homeNavigationScroll(),
+        contentPadding = PaddingValues(bottom = homeNavigationInset()),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             Column { header() }
         }
         if (state.selectedTopTab != MarketTopTab.INDICATOR) {
-            stickyHeader(key = "filters") {
+            stickyHeader(key = "filters", contentType = "filters") {
                 Column(modifier = Modifier.fillMaxWidth().background(MixinAppTheme.colors.background).padding(top = 16.dp)) {
                     filters()
                 }
@@ -410,7 +432,7 @@ private fun MarketContent(
         }
         when {
             state.selectedTopTab == MarketTopTab.INDICATOR -> {
-                item(key = "indicator") {
+                item(key = "indicator", contentType = "indicator") {
                     IndicatorPage(
                         indicator = state.indicator,
                         quoteColorReversed = state.displaySettings.quoteColorReversed,
@@ -421,7 +443,7 @@ private fun MarketContent(
             }
 
             state.showsMarketLoading -> {
-                item(key = "loading") {
+                item(key = "loading", contentType = "loading") {
                     Box(
                         modifier = Modifier.fillMaxWidth().fillParentMaxHeight(),
                         contentAlignment = Alignment.Center,
@@ -432,7 +454,7 @@ private fun MarketContent(
             }
 
             state.isShowingRecommendations -> {
-                item(key = "recommendations") {
+                item(key = "recommendations", contentType = "recommendations") {
                     MarketRecommendations(
                         entries = state.entries,
                         isAdding = state.isAddingRecommendations,
@@ -443,7 +465,7 @@ private fun MarketContent(
             }
 
             state.entries.isEmpty() && state.hasLoadedLocalData -> {
-                item(key = "empty") {
+                item(key = "empty", contentType = "empty") {
                     Box(
                         modifier = Modifier.fillMaxWidth().fillParentMaxHeight(),
                         contentAlignment = Alignment.Center,
@@ -468,6 +490,7 @@ private fun MarketContent(
                 items(
                     items = state.entries,
                     key = MarketListEntry::stableId,
+                    contentType = { if (it is MarketListEntry.Spot) "spot_market_row" else "perps_market_row" },
                 ) { entry ->
                     MarketRow(
                         entry = entry,
@@ -493,7 +516,7 @@ private fun MarketRecommendations(
     val recommendationIds = recommendations.map(MarketListEntry::stableId)
     var selectedIds by remember(recommendationIds) { mutableStateOf(recommendationIds.toSet()) }
     Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         recommendations.chunked(2).forEach { row ->
@@ -529,7 +552,7 @@ private fun MarketRecommendations(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 20.dp),
+                    .padding(top = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             MixinButton(
@@ -665,15 +688,13 @@ private fun RowScope.SpotMarketRowContent(
     }
     MarketPriceText(text = priceText)
     Spacer(modifier = Modifier.width(MarketPriceChangeGap))
-    key(market.coinId, settings.priceChangePeriod) {
-        MarketChangeColumn(
-            change = change,
-            sparkline = market.sparkline(settings.priceChangePeriod),
-            quoteColorReversed = settings.quoteColorReversed,
-            sparklineCacheKey = marketSparklineCacheKey(market.coinId, settings.priceChangePeriod, market.updatedAt),
-            modifier = Modifier.width(MarketChangeColumnWidth),
-        )
-    }
+    MarketChangeColumn(
+        change = change,
+        sparkline = market.sparkline(settings.priceChangePeriod),
+        quoteColorReversed = settings.quoteColorReversed,
+        sparklineCacheKey = marketSparklineCacheKey(market.coinId, settings.priceChangePeriod, market.updatedAt),
+        modifier = Modifier.width(MarketChangeColumnWidth),
+    )
 }
 
 @Composable
@@ -706,13 +727,20 @@ private fun IndicatorPage(
         }
 
         else -> {
+            val sentiment =
+                remember(indicator.fearAndGreedIndex) {
+                    parseMarketSentiment(indicator.fearAndGreedIndex)
+                }
             Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (sentiment != null) {
+                    MarketSentimentCard(sentiment = sentiment)
+                }
                 MarketOverviewCard(
                     indicator = indicator,
                     quoteColorReversed = quoteColorReversed,
@@ -721,6 +749,268 @@ private fun IndicatorPage(
             }
         }
     }
+}
+
+@Composable
+private fun MarketSentimentCard(sentiment: MarketSentiment) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MixinAppTheme.colors.background,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MixinAppTheme.colors.borderPrimary),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 20.dp, top = 16.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = stringResource(R.string.market_sentiment),
+                    color = MixinAppTheme.colors.textAssist,
+                    fontSize = 14.sp,
+                    lineHeight = 17.sp,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(sentiment.level.titleRes),
+                    color = Color(sentiment.level.colorHex),
+                    fontSize = 22.sp,
+                    lineHeight = 26.sp,
+                    fontWeight = FontWeight.W500,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = sentiment.value.toString(),
+                    color = MixinAppTheme.colors.textAssist,
+                    fontSize = 14.sp,
+                    lineHeight = 17.sp,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            MarketSentimentGauge(
+                value = sentiment.value,
+                modifier =
+                    Modifier
+                        .padding(top = 4.dp)
+                        .size(width = 84.dp, height = 52.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarketSentimentGauge(
+    value: Int,
+    modifier: Modifier = Modifier,
+) {
+    val backgroundColor = MixinAppTheme.colors.background
+    val isDark = backgroundColor.luminance() < 0.5f
+    val trackColor = if (isDark) Color(0xFF52575E) else Color(0xFFBCBEC3)
+    val needleColor = Color(0xFFB8BDC7)
+    val clamped = value.coerceIn(0, 100)
+
+    Canvas(modifier = modifier) {
+        val scale = min(size.width / 84f, size.height / 52f)
+        val offsetX = (size.width - 84f * scale) / 2f
+        val offsetY = (size.height - 52f * scale) / 2f
+
+        val cx = offsetX + 42f * scale
+        val cy = offsetY + 42.42f * scale
+        val outerRadius = 42f * scale
+        val innerRadius = 32.79f * scale
+        val midRadius = (outerRadius + innerRadius) / 2f
+        val cornerRadius = 2.0f * scale
+
+        val startDeg = 167.32f
+        val totalSweepDeg = 205.22f
+        val endDeg = startDeg + totalSweepDeg
+        val gapDeg = 2.4f
+        val progress = clamped / 100f
+        val splitDeg = startDeg + totalSweepDeg * progress
+        val sweepFraction = totalSweepDeg / 360f
+
+        val gradientBrush =
+            Brush.sweepGradient(
+                colorStops =
+                    arrayOf(
+                        0f to Color(0xFFDB4444),
+                        (0.30f * sweepFraction) to Color(0xFFE88D02),
+                        (0.55f * sweepFraction) to Color(0xFFF4D22B),
+                        (0.75f * sweepFraction) to Color(0xFF8ACC00),
+                        sweepFraction to Color(0xFF15C983),
+                        0.85f to Color(0xFF15C983),
+                        1f to Color(0xFFDB4444),
+                    ),
+                center = Offset(cx, cy),
+            )
+
+        when {
+            clamped <= 0 -> {
+                val trackPath =
+                    buildRoundedAnnularSectorPath(
+                        cx = cx,
+                        cy = cy,
+                        innerRadius = innerRadius,
+                        outerRadius = outerRadius,
+                        startDeg = startDeg,
+                        sweepDeg = totalSweepDeg,
+                        cornerRadius = cornerRadius,
+                    )
+                drawPath(path = trackPath, color = trackColor)
+            }
+
+            clamped >= 100 -> {
+                rotate(degrees = startDeg, pivot = Offset(cx, cy)) {
+                    val activePath =
+                        buildRoundedAnnularSectorPath(
+                            cx = cx,
+                            cy = cy,
+                            innerRadius = innerRadius,
+                            outerRadius = outerRadius,
+                            startDeg = 0f,
+                            sweepDeg = totalSweepDeg,
+                            cornerRadius = cornerRadius,
+                        )
+                    drawPath(path = activePath, brush = gradientBrush)
+                }
+            }
+
+            else -> {
+                val activeSweep = (splitDeg - gapDeg / 2f) - startDeg
+                if (activeSweep > 1f) {
+                    rotate(degrees = startDeg, pivot = Offset(cx, cy)) {
+                        val activePath =
+                            buildRoundedAnnularSectorPath(
+                                cx = cx,
+                                cy = cy,
+                                innerRadius = innerRadius,
+                                outerRadius = outerRadius,
+                                startDeg = 0f,
+                                sweepDeg = activeSweep,
+                                cornerRadius = cornerRadius,
+                            )
+                        drawPath(path = activePath, brush = gradientBrush)
+                    }
+                }
+                val trackStart = splitDeg + gapDeg / 2f
+                val trackSweep = endDeg - trackStart
+                if (trackSweep > 1f) {
+                    val trackPath =
+                        buildRoundedAnnularSectorPath(
+                            cx = cx,
+                            cy = cy,
+                            innerRadius = innerRadius,
+                            outerRadius = outerRadius,
+                            startDeg = trackStart,
+                            sweepDeg = trackSweep,
+                            cornerRadius = cornerRadius,
+                        )
+                    drawPath(path = trackPath, color = trackColor)
+                }
+            }
+        }
+
+        val pivotX = cx
+        val pivotY = offsetY + 48.13f * scale
+        val splitRad = splitDeg * (PI.toFloat() / 180f)
+        val targetX = cx + midRadius * cos(splitRad)
+        val targetY = cy + midRadius * sin(splitRad)
+        val needleAngle = atan2(targetY - pivotY, targetX - pivotX)
+        val needleLength = 27.64f * scale
+        val baseHalfWidth = 2.47f * scale
+
+        val tipX = pivotX + needleLength * cos(needleAngle)
+        val tipY = pivotY + needleLength * sin(needleAngle)
+        val perpAngle = needleAngle + (PI.toFloat() / 2f)
+        val dx = baseHalfWidth * cos(perpAngle)
+        val dy = baseHalfWidth * sin(perpAngle)
+
+        val needlePath =
+            Path().apply {
+                moveTo(pivotX - dx, pivotY - dy)
+                lineTo(tipX, tipY)
+                lineTo(pivotX + dx, pivotY + dy)
+                close()
+            }
+        drawPath(path = needlePath, color = needleColor)
+
+        val pivotCenter = Offset(pivotX, pivotY)
+        drawCircle(color = backgroundColor, radius = 5.0f * scale, center = pivotCenter)
+        drawCircle(color = needleColor, radius = 3.0f * scale, center = pivotCenter)
+    }
+}
+
+private fun buildRoundedAnnularSectorPath(
+    cx: Float,
+    cy: Float,
+    innerRadius: Float,
+    outerRadius: Float,
+    startDeg: Float,
+    sweepDeg: Float,
+    cornerRadius: Float,
+): Path {
+    val path = Path()
+    if (sweepDeg <= 0.1f) return path
+
+    val endDeg = startDeg + sweepDeg
+    var cr = min(cornerRadius, (outerRadius - innerRadius) * 0.45f)
+    val radToDeg = 180f / PI.toFloat()
+    val maxDelta = maxOf((cr / outerRadius) * radToDeg, (cr / innerRadius) * radToDeg)
+    if (sweepDeg < maxDelta * 2.5f) {
+        cr *= sweepDeg / (maxDelta * 2.5f)
+    }
+    val outerDelta = (cr / outerRadius) * radToDeg
+    val innerDelta = (cr / innerRadius) * radToDeg
+
+    fun point(
+        deg: Float,
+        radius: Float,
+    ): Offset {
+        val rad = deg * (PI.toFloat() / 180f)
+        return Offset(cx + radius * cos(rad), cy + radius * sin(rad))
+    }
+
+    val outerStartRadial = point(startDeg, outerRadius - cr)
+    val outerStartCorner = point(startDeg, outerRadius)
+    val outerStartArc = point(startDeg + outerDelta, outerRadius)
+    val outerEndCorner = point(endDeg, outerRadius)
+    val outerEndRadial = point(endDeg, outerRadius - cr)
+    val innerEndRadial = point(endDeg, innerRadius + cr)
+    val innerEndCorner = point(endDeg, innerRadius)
+    val innerEndArc = point(endDeg - innerDelta, innerRadius)
+    val innerStartCorner = point(startDeg, innerRadius)
+    val innerStartRadial = point(startDeg, innerRadius + cr)
+
+    path.moveTo(outerStartRadial.x, outerStartRadial.y)
+    path.quadraticTo(outerStartCorner.x, outerStartCorner.y, outerStartArc.x, outerStartArc.y)
+    path.arcTo(
+        rect = Rect(cx - outerRadius, cy - outerRadius, cx + outerRadius, cy + outerRadius),
+        startAngleDegrees = startDeg + outerDelta,
+        sweepAngleDegrees = sweepDeg - 2f * outerDelta,
+        forceMoveTo = false,
+    )
+    path.quadraticTo(outerEndCorner.x, outerEndCorner.y, outerEndRadial.x, outerEndRadial.y)
+    path.lineTo(innerEndRadial.x, innerEndRadial.y)
+    path.quadraticTo(innerEndCorner.x, innerEndCorner.y, innerEndArc.x, innerEndArc.y)
+    path.arcTo(
+        rect = Rect(cx - innerRadius, cy - innerRadius, cx + innerRadius, cy + innerRadius),
+        startAngleDegrees = endDeg - innerDelta,
+        sweepAngleDegrees = -(sweepDeg - 2f * innerDelta),
+        forceMoveTo = false,
+    )
+    path.quadraticTo(innerStartCorner.x, innerStartCorner.y, innerStartRadial.x, innerStartRadial.y)
+    path.close()
+    return path
 }
 
 @Composable
@@ -738,7 +1028,7 @@ private fun MarketOverviewCard(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
             IndicatorMetric(
                 title = stringResource(R.string.Global_Market_Cap),
@@ -820,7 +1110,7 @@ private fun BitcoinDominanceCard(indicator: GlobalMarket) {
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
             Text(
                 text = stringResource(R.string.Bitcoin_Dominance),
@@ -1116,6 +1406,7 @@ private fun subTabLabel(tab: MarketSubTab): String =
         when (tab) {
             MarketSubTab.FAVORITE -> R.string.Watchlist
             MarketSubTab.TRENDING -> R.string.Trending
+            MarketSubTab.STOCKS -> R.string.Stocks
             MarketSubTab.TOP_GAINERS -> R.string.top_gainers
             MarketSubTab.TOP_LOSERS -> R.string.top_losers
             MarketSubTab.ALL -> R.string.All
@@ -1146,12 +1437,3 @@ private fun formatPercent(change: BigDecimal): String {
     val prefix = if (change > BigDecimal.ZERO) "+" else ""
     return "$prefix${change.numberFormat2()}%"
 }
-
-private fun formatSpotVolume(
-    value: String,
-    fiatSymbol: String = Fiats.getSymbol(),
-    fiatRate: Double = Fiats.getRate(),
-): String =
-    runCatching {
-        "$fiatSymbol${BigDecimal(value).multiply(BigDecimal(fiatRate)).numberFormatCompact()}"
-    }.getOrDefault(value)

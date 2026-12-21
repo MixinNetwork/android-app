@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -41,10 +42,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -211,24 +214,26 @@ internal fun MarketListRowFrame(
     var completedFavoriteAnimationIntentId by remember(stableId) { mutableStateOf<Int?>(null) }
     var favoriteRequestPending by remember(stableId) { mutableStateOf(false) }
     var favoriteRequestResult by remember(stableId) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(
-        isFavored,
-        favoriteAnimationIntent,
-        favoriteRequestResult,
-        completedFavoriteAnimationIntentId,
-    ) {
-        val intent = favoriteAnimationIntent ?: return@LaunchedEffect
-        if (
-            shouldClearFavoriteAnimationIntent(
-                intent = intent,
-                requestResult = favoriteRequestResult,
-                isFavored = isFavored,
-                completedIntentId = completedFavoriteAnimationIntentId,
-            )
+    if (favoriteAnimationIntent != null) {
+        LaunchedEffect(
+            isFavored,
+            favoriteAnimationIntent,
+            favoriteRequestResult,
+            completedFavoriteAnimationIntentId,
         ) {
-            favoriteAnimationIntent = null
-            favoriteRequestPending = false
-            favoriteRequestResult = null
+            val intent = favoriteAnimationIntent ?: return@LaunchedEffect
+            if (
+                shouldClearFavoriteAnimationIntent(
+                    intent = intent,
+                    requestResult = favoriteRequestResult,
+                    isFavored = isFavored,
+                    completedIntentId = completedFavoriteAnimationIntentId,
+                )
+            ) {
+                favoriteAnimationIntent = null
+                favoriteRequestPending = false
+                favoriteRequestResult = null
+            }
         }
     }
     Row(
@@ -290,6 +295,35 @@ internal fun MarketListRowFrame(
     }
 }
 
+private val MarketPriceAutoSize = MarketTextAutoSize(maxFontSize = 14.sp)
+
+private val MarketChangeAutoSize12 = MarketTextAutoSize(maxFontSize = 12.sp)
+
+// Most list values fit at the max size; check that with one layout before StepBased binary-searches with several layouts per row.
+private class MarketTextAutoSize(
+    private val maxFontSize: TextUnit,
+) : TextAutoSize {
+    private val stepBased =
+        TextAutoSize.StepBased(
+            minFontSize = 8.sp,
+            maxFontSize = maxFontSize,
+            stepSize = 0.5.sp,
+        )
+
+    override fun TextAutoSizeLayoutScope.getFontSize(
+        constraints: Constraints,
+        text: AnnotatedString,
+    ): TextUnit {
+        val layoutResult = performLayout(constraints, text, maxFontSize)
+        if (!layoutResult.didOverflowWidth && !layoutResult.didOverflowHeight) return maxFontSize
+        return with(stepBased) { getFontSize(constraints, text) }
+    }
+
+    override fun equals(other: Any?): Boolean = other is MarketTextAutoSize && other.maxFontSize == maxFontSize
+
+    override fun hashCode(): Int = maxFontSize.hashCode()
+}
+
 @Composable
 internal fun RowScope.MarketPriceText(text: String) {
     BasicText(
@@ -303,12 +337,7 @@ internal fun RowScope.MarketPriceText(text: String) {
             ),
         maxLines = 1,
         softWrap = false,
-        autoSize =
-            TextAutoSize.StepBased(
-                minFontSize = 8.sp,
-                maxFontSize = 14.sp,
-                stepSize = 0.5.sp,
-            ),
+        autoSize = MarketPriceAutoSize,
         modifier = Modifier.weight(1f),
     )
 }
@@ -559,6 +588,14 @@ internal fun MarketChangeColumn(
         } else {
             if (quoteColorReversed) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         }
+    val changeAutoSize =
+        if (fontSize == 12.sp) {
+            MarketChangeAutoSize12
+        } else if (fontSize == 14.sp) {
+            MarketPriceAutoSize
+        } else {
+            remember(fontSize) { MarketTextAutoSize(maxFontSize = fontSize) }
+        }
     if (sparkline.isNullOrBlank()) {
         Box(
             modifier = modifier.height(36.dp),
@@ -574,12 +611,7 @@ internal fun MarketChangeColumn(
                     ),
                 maxLines = 1,
                 softWrap = false,
-                autoSize =
-                    TextAutoSize.StepBased(
-                        minFontSize = 8.sp,
-                        maxFontSize = fontSize,
-                        stepSize = 0.5.sp,
-                    ),
+                autoSize = changeAutoSize,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -589,7 +621,7 @@ internal fun MarketChangeColumn(
             horizontalAlignment = Alignment.End,
         ) {
             val context = LocalContext.current
-            var previousPainter by remember { mutableStateOf<Painter?>(null) }
+            var previousPainter by remember(sparklineCacheKey) { mutableStateOf<Painter?>(null) }
             val sparklineRequest =
                 remember(context, sparkline, sparklineCacheKey) {
                     marketSparklineRequest(context, sparkline, sparklineCacheKey)
@@ -617,12 +649,7 @@ internal fun MarketChangeColumn(
                     ),
                 maxLines = 1,
                 softWrap = false,
-                autoSize =
-                    TextAutoSize.StepBased(
-                        minFontSize = 8.sp,
-                        maxFontSize = fontSize,
-                        stepSize = 0.5.sp,
-                    ),
+                autoSize = changeAutoSize,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -643,14 +670,18 @@ private fun priceChangePeriodLabel(period: MarketPriceChangePeriod): String =
         MarketPriceChangePeriod.SEVEN_DAYS -> stringResource(R.string.days_count_short, 7)
     }
 
-private fun formatMarketPercent(change: BigDecimal): String {
+internal fun formatMarketPercent(change: BigDecimal): String {
     val prefix = if (change > BigDecimal.ZERO) "+" else ""
     return "$prefix${change.numberFormat2()}%"
 }
 
-private fun formatSpotVolume(value: String): String =
+internal fun formatSpotVolume(
+    value: String,
+    fiatSymbol: String = Fiats.getSymbol(),
+    fiatRate: Double = Fiats.getRate(),
+): String =
     runCatching {
-        "${Fiats.getSymbol()}${BigDecimal(value).multiply(BigDecimal(Fiats.getRate())).numberFormatCompact()}"
+        "$fiatSymbol${BigDecimal(value).multiply(BigDecimal(fiatRate)).numberFormatCompact()}"
     }.getOrDefault(value)
 
 internal fun formatMarketListPrice(

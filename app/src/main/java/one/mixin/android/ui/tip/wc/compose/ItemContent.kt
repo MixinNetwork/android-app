@@ -1,5 +1,6 @@
 package one.mixin.android.ui.tip.wc.compose
 
+import android.graphics.Paint
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -192,24 +194,22 @@ fun TextWithRoundedLabelInline(
 ) {
     val accentColor = if (!isAddress) Color(0xB34B7CDD) else Color(0xFF8DCC99)
     val density = LocalDensity.current
-
-    Text(
-        text = buildAnnotatedString {
+    val labelWidth = measureTextWidth(label, (16 * 0.8).sp)
+    val text = remember(content) {
+        buildAnnotatedString {
             append(content)
             append(" ")
             appendInlineContent("label", "[label]")
-        },
-        color = MixinAppTheme.colors.textPrimary,
-        fontSize = 16.sp,
-        inlineContent = mapOf(
+        }
+    }
+    val inlineContent = remember(label, accentColor, labelWidth, density) {
+        mapOf(
             "label" to InlineTextContent(
                 placeholder = Placeholder(
                     width = with(density) {
-                        (measureTextWidth(label, (16 * 0.8).sp) + 12.dp).toSp()
+                        (labelWidth + 12.dp).toSp()
                     },
-                    height = with(density) {
-                        16.5.sp
-                    },
+                    height = 16.5.sp,
                     placeholderVerticalAlign = PlaceholderVerticalAlign.Center
                 )
             ) {
@@ -235,7 +235,14 @@ fun TextWithRoundedLabelInline(
                     )
                 }
             }
-        ),
+        )
+    }
+
+    Text(
+        text = text,
+        color = MixinAppTheme.colors.textPrimary,
+        fontSize = 16.sp,
+        inlineContent = inlineContent,
         modifier = modifier
     )
 }
@@ -243,11 +250,11 @@ fun TextWithRoundedLabelInline(
 @Composable
 private fun measureTextWidth(text: String, fontSize: TextUnit): Dp {
     val density = LocalDensity.current
-    val fontSizePx = with(density) { fontSize.toPx() }
-    val paint = android.graphics.Paint().apply {
-        textSize = fontSizePx
-        isAntiAlias = true
+    return remember(text, fontSize, density) {
+        val paint = Paint().apply {
+            textSize = with(density) { fontSize.toPx() }
+            isAntiAlias = true
+        }
+        with(density) { paint.measureText(text).toDp() }
     }
-    val textWidth = paint.measureText(text)
-    return with(density) { textWidth.toDp() }
 }
