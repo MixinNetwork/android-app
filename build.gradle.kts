@@ -18,7 +18,7 @@ buildscript {
 }
 
 plugins {
-    id("com.bugsnag.gradle") version "1.2.1" apply false
+    id("com.bugsnag.gradle") version "1.2.2" apply false
     id("com.android.application") apply false
     id("com.android.library") apply false
     id("com.android.test") apply false
