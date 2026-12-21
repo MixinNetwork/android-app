@@ -125,11 +125,12 @@ class WalletBalanceHistoryRepository internal constructor(
         private fun bucketStart(time: Long, bucketSize: Long): Long =
             Math.floorDiv(time, bucketSize) * bucketSize
 
-        private fun List<BalanceHistoryPoint>.latest24hChange(): Pair<BigDecimal, BigDecimal>? {
+        private fun List<BalanceHistoryPoint>.utcTodayChange(): Pair<BigDecimal, BigDecimal>? {
             if (size < 2) return null
-            val start = first().valueUsd
-            val end = last().valueUsd
-            return balanceChangeWithPercentage(end - start, start)
+            val end = last()
+            val utcDayStart = bucketStart(end.timestamp, DAY_MILLIS)
+            val start = firstOrNull { it.timestamp == utcDayStart }?.valueUsd ?: return null
+            return balanceChangeWithPercentage(end.valueUsd - start, start)
         }
     }
 
@@ -295,7 +296,7 @@ class WalletBalanceHistoryRepository internal constructor(
             computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).first
         }
         return header.copy(
-            todayChange = d1Values.latest24hChange(),
+            todayChange = d1Values.utcTodayChange(),
             valuePoints = values,
             pnlPoints = pnls,
         )
@@ -342,7 +343,7 @@ class WalletBalanceHistoryRepository internal constructor(
     }
 
     /**
-     * Returns the 24h value change and percentage matching the last point of the 1D Value chart,
+     * Returns today's value change and percentage since UTC 00:00 from the 1D value series,
      * paired with the current total in USD for the privacy wallet.
      */
     suspend fun privacyTodaySummary(userId: String): Pair<Pair<BigDecimal, BigDecimal>?, BigDecimal> {
@@ -351,7 +352,7 @@ class WalletBalanceHistoryRepository internal constructor(
         val todayChange = if (assets.isNullOrEmpty()) {
             null
         } else {
-            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).first.latest24hChange()
+            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).first.utcTodayChange()
         }
         return todayChange to total
     }

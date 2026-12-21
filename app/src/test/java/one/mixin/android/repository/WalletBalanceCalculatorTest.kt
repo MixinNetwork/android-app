@@ -327,7 +327,7 @@ class WalletBalanceCalculatorTest {
         assertAmount("110", todayTotalUsd)
         val detail = repository.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
         assertAmount("110", detail.currentTotalUsd)
-        assertAmount("10", detail.todayChange?.first)
+        assertAmount("0", detail.todayChange?.first)
         assertEquals(24, detail.valuePoints.size)
         assertAmount("100", detail.valuePoints.first { it.timestamp == t0 }.valueUsd)
         assertAmount("110", detail.valuePoints.last().valueUsd)
@@ -1266,21 +1266,25 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun privacyTodayChangeMatchesLastPointOf1DValueChart() = runBlocking {
-        val now = base + 30 * MINUTE
-        val start24h = base - 23 * hour
-        val depositHour = base - 10 * hour
+    fun privacyTodayChangeUsesUtcMidnightBaselineWhile1DChartUsesLast24Hours() = runBlocking {
+        // base is UTC 00:00; simulate 10:30 UTC so 1D starts at yesterday 11:00 UTC while Today starts at base (00:00 UTC).
+        val utcMidnight = base
+        val now = utcMidnight + 10 * hour + 30 * MINUTE
+        val yesterdayHour = utcMidnight - 13 * hour
+        val depositBeforeMidnight = utcMidnight - 2 * hour
+        val depositAfterMidnight = utcMidnight + 4 * hour
         val cache = PriceCache()
         val repo = createRepository(
             cache = cache,
-            privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", balance = "2", priceUsd = "100", changeUsd = "0.05", hidden = false)),
-            privacyAssets = listOf(AssetBalance("btc", "2", "100", "0.05")),
+            privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", balance = "3", priceUsd = "100", changeUsd = "0.05", hidden = false)),
+            privacyAssets = listOf(AssetBalance("btc", "3", "100", "0.05")),
             privacyDeltas = listOf(
-                PrivacyBalanceHourlyDelta("k-btc", start24h - hour, "1"),
-                PrivacyBalanceHourlyDelta("k-btc", depositHour, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", yesterdayHour - hour, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", depositBeforeMidnight, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", depositAfterMidnight, "1"),
             ),
             privacySyncState = completedState,
-            unspentOutputs = listOf(OutputAmount("k-btc", "2")),
+            unspentOutputs = listOf(OutputAmount("k-btc", "3")),
             tickers = { it.reply("100") },
             clock = { now },
         )
@@ -1290,6 +1294,7 @@ class WalletBalanceCalculatorTest {
         val w1Detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.W1)
         val (summaryChange, summaryTotal) = repo.privacyTodaySummary(userId)
 
+        // 1D chart spans 24h: $100 (yesterday 11:00 UTC) -> $300 (now), change = +$200 (+200.00%).
         val d1State = WalletBalanceChartState(
             expandable = true,
             expanded = true,
@@ -1298,28 +1303,30 @@ class WalletBalanceCalculatorTest {
             data = d1Detail,
         )
         val lastPointHeader = balanceHeaderInfo(d1State, highlightedIndex = d1Detail.valuePoints.lastIndex, todayLabel = "Today")
-
-        // Holdings doubled from 1 BTC ($100) to 2 BTC ($200) at flat $100 price -> +$100 (+100.00%),
-        // matching the last point of the 1D Value chart rather than spot changeUsd (5%).
-        assertAmount("200", summaryTotal)
         assertNotNull(lastPointHeader.change)
-        assertAmount("100", lastPointHeader.change.first)
-        assertAmount("100.00", lastPointHeader.change.second)
-        assertEquals(lastPointHeader.change, d1Detail.todayChange)
-        assertEquals(lastPointHeader.change, w1Detail.todayChange)
-        assertEquals(lastPointHeader.change, summaryChange)
+        assertAmount("200", lastPointHeader.change.first)
+        assertAmount("200.00", lastPointHeader.change.second)
+
+        // Today subtitle compares now ($300) against UTC 00:00 ($200): +$100 (+50.00%).
+        assertAmount("300", summaryTotal)
+        assertNotNull(summaryChange)
+        assertAmount("100", summaryChange.first)
+        assertAmount("50.00", summaryChange.second)
+        assertEquals(summaryChange, d1Detail.todayChange)
+        assertEquals(summaryChange, w1Detail.todayChange)
     }
 
     @Test
-    fun privacyTodayChangeIsNullWhen24hStartValueIsZero() = runBlocking {
-        val now = base + 30 * MINUTE
-        val depositHour = base - 5 * hour
+    fun privacyTodayChangeIsNullWhenUtcMidnightValueIsZero() = runBlocking {
+        val utcMidnight = base
+        val now = utcMidnight + 6 * hour + 30 * MINUTE
+        val depositAfterMidnight = utcMidnight + 2 * hour
         val cache = PriceCache()
         val repo = createRepository(
             cache = cache,
             privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", balance = "1", priceUsd = "100", changeUsd = "0.10", hidden = false)),
             privacyAssets = listOf(AssetBalance("btc", "1", "100", "0.10")),
-            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", depositHour, "1")),
+            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", depositAfterMidnight, "1")),
             privacySyncState = completedState,
             unspentOutputs = listOf(OutputAmount("k-btc", "1")),
             tickers = { it.reply("100") },
