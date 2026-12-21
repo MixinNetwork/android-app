@@ -1,9 +1,12 @@
 package one.mixin.android.ui.home.web3.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import kotlinx.coroutines.runBlocking
@@ -25,13 +28,22 @@ class MarketWatchlistRemoteViewsFactory(
 ) : RemoteViewsService.RemoteViewsFactory {
 
     private var marketItems: List<MarketItem> = emptyList()
-    private val isCompact: Boolean = intent.getBooleanExtra(MarketWatchlistCompactAppWidgetProvider.EXTRA_IS_COMPACT, false)
+    private val appWidgetId: Int = intent.getIntExtra(
+        AppWidgetManager.EXTRA_APPWIDGET_ID,
+        AppWidgetManager.INVALID_APPWIDGET_ID,
+    )
+    private val initialLayoutMode: WatchlistWidgetLayoutMode = parseWatchlistLayoutMode(
+        intent.getStringExtra(MarketWatchlistAppWidgetProvider.EXTRA_LAYOUT_MODE),
+    )
+    @Volatile
+    private var layoutMode: WatchlistWidgetLayoutMode = initialLayoutMode
 
     override fun onCreate() {
         marketItems = emptyList()
     }
 
     override fun onDataSetChanged() {
+        layoutMode = resolveCurrentLayoutMode()
         val sharedPreferences: android.content.SharedPreferences = context.defaultSharedPreferences
         val sortValue: Int = sharedPreferences.getInt(Constants.Account.PREF_MARKET_ORDER, 0)
         val sort: MarketSort = MarketSort.fromValue(sortValue)
@@ -58,6 +70,8 @@ class MarketWatchlistRemoteViewsFactory(
     }
 
     override fun getViewAt(position: Int): RemoteViews {
+        val currentLayoutMode: WatchlistWidgetLayoutMode = layoutMode
+        val isCompact: Boolean = currentLayoutMode == WatchlistWidgetLayoutMode.COMPACT
         val itemLayout: Int = if (isCompact) {
             R.layout.item_market_watchlist_widget_compact
         } else {
@@ -85,11 +99,16 @@ class MarketWatchlistRemoteViewsFactory(
             } else {
                 views.setImageViewResource(R.id.market_watchlist_icon, R.drawable.ic_avatar_place_holder)
             }
-            val sparklineBitmap: Bitmap? = loadCachedBitmap(item.coinId, CACHE_SUFFIX_SPARKLINE)
-            if (sparklineBitmap != null) {
-                views.setImageViewBitmap(R.id.market_watchlist_sparkline, sparklineBitmap)
+            if (currentLayoutMode == WatchlistWidgetLayoutMode.FULL) {
+                views.setViewVisibility(R.id.market_watchlist_sparkline, View.VISIBLE)
+                val sparklineBitmap: Bitmap? = loadCachedBitmap(item.coinId, CACHE_SUFFIX_SPARKLINE)
+                if (sparklineBitmap != null) {
+                    views.setImageViewBitmap(R.id.market_watchlist_sparkline, sparklineBitmap)
+                } else {
+                    views.setImageViewResource(R.id.market_watchlist_sparkline, R.drawable.ic_market_sparkline_placeholder)
+                }
             } else {
-                views.setImageViewResource(R.id.market_watchlist_sparkline, R.drawable.ic_market_sparkline_placeholder)
+                views.setViewVisibility(R.id.market_watchlist_sparkline, View.GONE)
             }
             views.setTextViewText(R.id.market_watchlist_symbol, item.symbol)
             views.setTextViewText(R.id.market_watchlist_name, item.name)
@@ -117,7 +136,7 @@ class MarketWatchlistRemoteViewsFactory(
     }
 
     override fun getViewTypeCount(): Int {
-        return 1
+        return 2
     }
 
     override fun getItemId(position: Int): Long {
@@ -127,6 +146,14 @@ class MarketWatchlistRemoteViewsFactory(
 
     override fun hasStableIds(): Boolean {
         return true
+    }
+
+    private fun resolveCurrentLayoutMode(): WatchlistWidgetLayoutMode {
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return initialLayoutMode
+        val options = AppWidgetManager.getInstance(context)?.getAppWidgetOptions(appWidgetId) ?: return initialLayoutMode
+        val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val widthDp = resolveWatchlistWidgetWidthDp(options, isLandscape)
+        return if (widthDp > 0) resolveWatchlistLayoutMode(widthDp) else initialLayoutMode
     }
 
     private fun buildPriceText(item: MarketItem, symbol: String, rate: BigDecimal): String {

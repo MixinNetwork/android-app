@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -43,20 +44,46 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
         scheduleWidgetWork(context)
         enqueueRefreshNow(context)
         appWidgetIds.forEach { appWidgetId ->
-            val views = buildRemoteViews(context, appWidgetId)
-            appWidgetManager.updateAppWidget(appWidgetId, views)
-            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.market_watchlist_list)
+            val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+            updateWidget(context, appWidgetManager, appWidgetId, options)
         }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateWidget(context, appWidgetManager, appWidgetId, newOptions)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
     }
 
-    private fun buildRemoteViews(context: Context, appWidgetId: Int): RemoteViews {
+    private fun updateWidget(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        options: Bundle?,
+    ) {
+        val layoutMode = resolveWatchlistLayoutMode(context, options)
+        val views = buildRemoteViews(context, appWidgetId, layoutMode)
+        appWidgetManager.updateAppWidget(appWidgetId, views)
+        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.market_watchlist_list)
+    }
+
+    private fun buildRemoteViews(
+        context: Context,
+        appWidgetId: Int,
+        layoutMode: WatchlistWidgetLayoutMode,
+    ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_market_watchlist)
         val serviceIntent = Intent(context, MarketWatchlistRemoteViewsService::class.java).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(EXTRA_LAYOUT_MODE, layoutMode.name)
             data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
         }
         views.setRemoteAdapter(R.id.market_watchlist_list, serviceIntent)
@@ -94,6 +121,7 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        internal const val EXTRA_LAYOUT_MODE: String = "extra_layout_mode"
         private const val REQUEST_CODE_HEADER_BASE: Int = 10_000
         private const val REQUEST_CODE_ITEM_BASE: Int = 20_000
         internal const val UNIQUE_WORK_NAME: String = "MarketWatchlistWidgetWorker"
@@ -136,10 +164,7 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
             val watchlistIds = appWidgetManager.getAppWidgetIds(
                 ComponentName(context, MarketWatchlistAppWidgetProvider::class.java),
             )
-            val compactIds = appWidgetManager.getAppWidgetIds(
-                ComponentName(context, MarketWatchlistCompactAppWidgetProvider::class.java),
-            )
-            if (shouldCancelSharedWatchlistWork(watchlistIds, compactIds)) {
+            if (watchlistIds.isEmpty()) {
                 val workManager = WorkManager.getInstance(context)
                 workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
                 workManager.cancelUniqueWork(UNIQUE_ONE_TIME_WORK_NAME)
@@ -151,16 +176,8 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
             val watchlistIds = appWidgetManager.getAppWidgetIds(
                 ComponentName(context, MarketWatchlistAppWidgetProvider::class.java),
             )
-            val compactIds = appWidgetManager.getAppWidgetIds(
-                ComponentName(context, MarketWatchlistCompactAppWidgetProvider::class.java),
-            )
-            if (watchlistIds.isEmpty() && compactIds.isEmpty()) return
-            if (watchlistIds.isNotEmpty()) {
-                notifyWidgetDataChanged(context)
-            }
-            if (compactIds.isNotEmpty()) {
-                MarketWatchlistCompactAppWidgetProvider.notifyWidgetDataChanged(context)
-            }
+            if (watchlistIds.isEmpty()) return
+            notifyWidgetDataChanged(context)
             scheduleWidgetWork(context)
             enqueueRefreshNow(context)
         }

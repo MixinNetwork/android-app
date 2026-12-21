@@ -95,7 +95,6 @@ class MarketWatchlistWidgetWorker @AssistedInject constructor(
                 }
                 cacheWidgetImages(orderedItems)
                 MarketWatchlistAppWidgetProvider.notifyWidgetDataChanged(applicationContext)
-                MarketWatchlistCompactAppWidgetProvider.notifyWidgetDataChanged(applicationContext)
                 Result.success()
             },
             requestSession = {
@@ -140,6 +139,7 @@ class MarketWatchlistWidgetWorker @AssistedInject constructor(
                     url = market.iconUrl,
                     widthPx = iconSizePx,
                     heightPx = iconSizePx,
+                    circleCrop = true,
                 )
             ) {
                 iconSuccessCount++

@@ -1,7 +1,10 @@
 package one.mixin.android.ui.home.web3.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.Bundle
 import androidx.annotation.ColorRes
 import androidx.core.content.ContextCompat
 import one.mixin.android.Constants
@@ -11,6 +14,48 @@ import one.mixin.android.repository.MarketFavoriteSyncGuard
 import one.mixin.android.ui.home.MainActivity
 import one.mixin.android.vo.market.MarketItem
 import java.math.BigDecimal
+
+internal enum class WatchlistWidgetLayoutMode {
+    COMPACT,
+    MEDIUM,
+    FULL,
+}
+
+private const val WATCHLIST_MEDIUM_MIN_WIDTH_DP: Int = 210
+private const val WATCHLIST_FULL_MIN_WIDTH_DP: Int = 280
+
+internal fun resolveWatchlistLayoutMode(widthDp: Int): WatchlistWidgetLayoutMode =
+    when {
+        widthDp <= 0 -> WatchlistWidgetLayoutMode.FULL
+        widthDp < WATCHLIST_MEDIUM_MIN_WIDTH_DP -> WatchlistWidgetLayoutMode.COMPACT
+        widthDp < WATCHLIST_FULL_MIN_WIDTH_DP -> WatchlistWidgetLayoutMode.MEDIUM
+        else -> WatchlistWidgetLayoutMode.FULL
+    }
+
+internal fun resolveWatchlistWidgetWidthDp(
+    options: Bundle?,
+    isLandscape: Boolean,
+): Int {
+    if (options == null) return 0
+    val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+    val maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
+    return if (isLandscape) {
+        if (maxWidth > 0) maxWidth else minWidth
+    } else {
+        if (minWidth > 0) minWidth else maxWidth
+    }
+}
+
+internal fun resolveWatchlistLayoutMode(
+    context: Context,
+    options: Bundle?,
+): WatchlistWidgetLayoutMode {
+    val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    return resolveWatchlistLayoutMode(resolveWatchlistWidgetWidthDp(options, isLandscape))
+}
+
+internal fun parseWatchlistLayoutMode(value: String?): WatchlistWidgetLayoutMode =
+    WatchlistWidgetLayoutMode.entries.firstOrNull { it.name == value } ?: WatchlistWidgetLayoutMode.FULL
 
 internal object MarketWidgetIntents {
     const val ACTION_OPEN_MARKET_TAB: String = "one.mixin.android.action.WIDGET_OPEN_MARKET_TAB"
@@ -76,11 +121,6 @@ internal fun buildSinglePriceWidgetTitle(
     symbol: String,
 ): String = formatSinglePriceWidgetTitle(symbol, context.getString(R.string.Price))
 
-internal fun shouldCancelSharedWatchlistWork(
-    watchlistIds: IntArray,
-    compactIds: IntArray,
-): Boolean = watchlistIds.isEmpty() && compactIds.isEmpty()
-
 internal suspend fun resolveMarketItemForWidgetClick(
     coinId: String,
     findLocalByCoinId: suspend (String) -> MarketItem?,
@@ -101,7 +141,6 @@ object MarketWidgetUpdater {
         MarketSinglePriceEthAppWidgetProvider.cancelOneTimeWork(appContext)
         MarketSinglePriceSolAppWidgetProvider.cancelOneTimeWork(appContext)
         MarketWatchlistAppWidgetProvider.notifyWidgetDataChanged(appContext)
-        MarketWatchlistCompactAppWidgetProvider.notifyWidgetDataChanged(appContext)
         MarketSinglePriceBtcAppWidgetProvider.notifyWidgetDataChanged(appContext)
         MarketSinglePriceEthAppWidgetProvider.notifyWidgetDataChanged(appContext)
         MarketSinglePriceSolAppWidgetProvider.notifyWidgetDataChanged(appContext)

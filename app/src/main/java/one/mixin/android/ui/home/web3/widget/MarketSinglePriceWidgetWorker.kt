@@ -47,6 +47,7 @@ class MarketSinglePriceWidgetWorker @AssistedInject constructor(
                         url = market.iconUrl,
                         widthPx = iconSizePx,
                         heightPx = iconSizePx,
+                        circleCrop = true,
                     )
                 }
                 notifyWidgets(coinId)

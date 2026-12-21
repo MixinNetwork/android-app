@@ -4,9 +4,7 @@ import kotlinx.coroutines.runBlocking
 import one.mixin.android.R
 import one.mixin.android.vo.market.MarketItem
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigDecimal
 
@@ -23,11 +21,24 @@ class MarketWidgetHelperTest {
     }
 
     @Test
-    fun shouldCancelSharedWatchlistWork_cancelsOnlyWhenBothVariantsAreEmpty() {
-        assertTrue(shouldCancelSharedWatchlistWork(intArrayOf(), intArrayOf()))
-        assertFalse(shouldCancelSharedWatchlistWork(intArrayOf(1), intArrayOf()))
-        assertFalse(shouldCancelSharedWatchlistWork(intArrayOf(), intArrayOf(2)))
-        assertFalse(shouldCancelSharedWatchlistWork(intArrayOf(1), intArrayOf(2)))
+    fun resolveWatchlistLayoutMode_mapsWidgetWidthBreakpoints() {
+        assertEquals(WatchlistWidgetLayoutMode.FULL, resolveWatchlistLayoutMode(0))
+        assertEquals(WatchlistWidgetLayoutMode.FULL, resolveWatchlistLayoutMode(-10))
+        assertEquals(WatchlistWidgetLayoutMode.COMPACT, resolveWatchlistLayoutMode(110))
+        assertEquals(WatchlistWidgetLayoutMode.COMPACT, resolveWatchlistLayoutMode(209))
+        assertEquals(WatchlistWidgetLayoutMode.MEDIUM, resolveWatchlistLayoutMode(210))
+        assertEquals(WatchlistWidgetLayoutMode.MEDIUM, resolveWatchlistLayoutMode(279))
+        assertEquals(WatchlistWidgetLayoutMode.FULL, resolveWatchlistLayoutMode(280))
+        assertEquals(WatchlistWidgetLayoutMode.FULL, resolveWatchlistLayoutMode(360))
+    }
+
+    @Test
+    fun parseWatchlistLayoutMode_defaultsToFullForUnknownValues() {
+        assertEquals(WatchlistWidgetLayoutMode.COMPACT, parseWatchlistLayoutMode("COMPACT"))
+        assertEquals(WatchlistWidgetLayoutMode.MEDIUM, parseWatchlistLayoutMode("MEDIUM"))
+        assertEquals(WatchlistWidgetLayoutMode.FULL, parseWatchlistLayoutMode("FULL"))
+        assertEquals(WatchlistWidgetLayoutMode.FULL, parseWatchlistLayoutMode(null))
+        assertEquals(WatchlistWidgetLayoutMode.FULL, parseWatchlistLayoutMode("INVALID"))
     }
 
     @Test

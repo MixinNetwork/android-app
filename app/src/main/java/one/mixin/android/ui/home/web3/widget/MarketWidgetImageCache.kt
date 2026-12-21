@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
@@ -40,6 +41,7 @@ internal object MarketWidgetImageCache {
         widthPx: Int,
         heightPx: Int,
         tintColor: Int? = null,
+        circleCrop: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
         if (url.isBlank()) {
             Timber.w("MarketWidgetImageCache: blank url for coinId=%s suffix=%s", coinId, suffix)
@@ -50,7 +52,7 @@ internal object MarketWidgetImageCache {
         val request = ImageRequest.Builder(context)
             .data(url)
             .size(safeWidth, safeHeight)
-            .scale(Scale.FIT)
+            .scale(if (circleCrop) Scale.FILL else Scale.FIT)
             .precision(Precision.EXACT)
             .allowHardware(false)
             .memoryCachePolicy(CachePolicy.DISABLED)
@@ -107,6 +109,7 @@ internal object MarketWidgetImageCache {
                     targetWidth = safeWidth,
                     targetHeight = safeHeight,
                     tintColor = tintColor,
+                    circleCrop = circleCrop,
                 )
                 val targetFile = File(dir, "${coinId}_$suffix.png")
                 writeBitmapAtomically(targetFile, rendered)
@@ -119,23 +122,38 @@ internal object MarketWidgetImageCache {
         targetWidth: Int,
         targetHeight: Int,
         tintColor: Int? = null,
+        circleCrop: Boolean = false,
     ): Bitmap {
         val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-        val scale = minOf(
-            targetWidth.toFloat() / source.width.toFloat(),
-            targetHeight.toFloat() / source.height.toFloat(),
-        )
+        val scale = if (circleCrop) {
+            maxOf(
+                targetWidth.toFloat() / source.width.toFloat(),
+                targetHeight.toFloat() / source.height.toFloat(),
+            )
+        } else {
+            minOf(
+                targetWidth.toFloat() / source.width.toFloat(),
+                targetHeight.toFloat() / source.height.toFloat(),
+            )
+        }
         val drawWidth = (source.width * scale).coerceAtLeast(1f)
         val drawHeight = (source.height * scale).coerceAtLeast(1f)
         val left = (targetWidth - drawWidth) / 2f
         val top = (targetHeight - drawHeight) / 2f
         val dstRect = RectF(left, top, left + drawWidth, top + drawHeight)
+        val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             if (tintColor != null) {
                 colorFilter = PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
             }
         }
-        Canvas(output).drawBitmap(source, null, dstRect, paint)
+        if (circleCrop) {
+            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val radius = minOf(targetWidth, targetHeight) / 2f
+            canvas.drawCircle(targetWidth / 2f, targetHeight / 2f, radius, maskPaint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        }
+        canvas.drawBitmap(source, null, dstRect, paint)
         return output
     }
 
