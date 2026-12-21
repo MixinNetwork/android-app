@@ -865,6 +865,12 @@
     <string name="network_fee_independent_of_amount">Biaya jaringan tidak bergantung pada jumlah transfer.</string>
     <string name="mixin_support">Dukungan Mixin</string>
     <string name="real_people_real_support">Orang Sungguhan. Dukungan Nyata.</string>
+    <string name="market_sentiment">Sentimen Pasar</string>
+    <string name="sentiment_extreme_fear">Sangat Takut</string>
+    <string name="sentiment_fear">Takut</string>
+    <string name="sentiment_neutral">Netral</string>
+    <string name="sentiment_greed">Serakah</string>
+    <string name="sentiment_extreme_greed">Sangat Serakah</string>
     <string name="wallet_balance_no_data">Riwayat saldo tidak tersedia</string>
     <string name="Last_1W">1 Minggu Terakhir</string>
     <string name="Last_1M">1 Bulan Terakhir</string>

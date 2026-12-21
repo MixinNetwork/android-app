@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -420,7 +421,7 @@ fun PerpsMarketDetailPage(
                         )
                     }
 
-                    LaunchedEffect(hasTakeProfit, hasStopLoss, guideType) {
+                    SideEffect(hasTakeProfit, hasStopLoss, guideType) {
                         if ((guideType == TpSlGuideType.TAKE_PROFIT && hasTakeProfit) ||
                             (guideType == TpSlGuideType.STOP_LOSS && hasStopLoss)
                         ) {
@@ -547,6 +548,7 @@ fun PerpsMarketDetailPage(
                     Spacer(modifier = Modifier.height(10.dp))
                     ClosedPositionsSection(
                         positions = closedPositions,
+                        quoteColorReversed = quoteColorReversed,
                         onViewAll = {
                             val activity = context as? FragmentActivity ?: return@ClosedPositionsSection
                             activity.supportFragmentManager.navigateToPerpsRoute(
@@ -1689,10 +1691,11 @@ private fun formatMarketTpSlDisplayValue(rawValue: String?, priceScale: Int): St
 @Composable
 private fun ClosedPositionsSection(
     positions: List<PerpsOrderItem>,
+    quoteColorReversed: Boolean,
     onViewAll: () -> Unit,
     onPositionClick: (PerpsOrderItem) -> Unit,
 ) {
-    val context = LocalContext.current
+    val dateFormatter = rememberPerpsActivityDateFormatter()
     val displayPositions = positions.take(3)
 
     Column(
@@ -1727,7 +1730,7 @@ private fun ClosedPositionsSection(
 
         var previousDate: String? = null
         displayPositions.forEach { order ->
-            val date = order.createdAtDateLabel(context)
+            val date = order.createdAtDateLabel(dateFormatter)
             if (date != previousDate) {
                 PerpsActivityDateHeader(
                     date = date,
@@ -1738,11 +1741,13 @@ private fun ClosedPositionsSection(
             if (order.orderType == PerpsOrder.TYPE_CLOSE) {
                 ClosedActivityItem(
                     order = order,
+                    quoteColorReversed = quoteColorReversed,
                     onClick = { onPositionClick(order) },
                 )
             } else {
                 OpenedOrderItem(
                     order = order,
+                    quoteColorReversed = quoteColorReversed,
                     onClick = { onPositionClick(order) },
                 )
             }

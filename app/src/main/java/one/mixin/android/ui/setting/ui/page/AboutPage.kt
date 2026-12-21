@@ -2,7 +2,6 @@ package one.mixin.android.ui.setting.ui.page
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,13 +16,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.res.use
 import one.mixin.android.BuildConfig
 import one.mixin.android.Constants
 import one.mixin.android.R
@@ -38,30 +37,12 @@ import one.mixin.android.ui.setting.LocalSettingNav
 import one.mixin.android.ui.setting.SettingDestination
 import one.mixin.android.widget.DebugClickHandler
 
-private fun Modifier.debugClickable(
-    onClick: (() -> Unit)? = null,
-    onDebugClick: (() -> Unit)? = null,
-) = composed(
-    factory = {
-        val clickListener =
-            remember {
-                object : DebugClickHandler() {
-                    override fun onDebugClick() {
-                        onDebugClick?.invoke()
-                    }
-
-                    override fun onSingleClick() {
-                        onClick?.invoke()
-                    }
-                }
-            }
-        clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = clickListener::onClick,
-        )
-    },
-)
+private fun Modifier.debugClickable(handler: DebugClickHandler) =
+    clickable(
+        interactionSource = null,
+        indication = null,
+        onClick = handler::onClick,
+    )
 
 @Composable
 fun AboutPage() {
@@ -69,6 +50,22 @@ fun AboutPage() {
     val preferences = LocalContext.current.defaultSharedPreferences
     val showLogDebug =
         remember { mutableStateOf(preferences.getBoolean(Constants.Debug.LOG_AND_DEBUG, false)) }
+    val logoClickHandler =
+        remember(preferences) {
+            object : DebugClickHandler() {
+                override fun onDebugClick() {
+                    if (preferences.getBoolean(Constants.Debug.LOG_AND_DEBUG, false)) {
+                        preferences.putBoolean(Constants.Debug.LOG_AND_DEBUG, false)
+                        showLogDebug.value = false
+                    } else {
+                        preferences.putBoolean(Constants.Debug.LOG_AND_DEBUG, true)
+                        showLogDebug.value = true
+                    }
+                }
+
+                override fun onSingleClick() = Unit
+            }
+        }
 
     Scaffold(
         backgroundColor = MixinAppTheme.colors.background,
@@ -97,21 +94,16 @@ fun AboutPage() {
                     .verticalScroll(rememberScrollState()),
         ) {
             val context = LocalContext.current
-            val attrs = context.obtainStyledAttributes(intArrayOf(R.attr.ic_logo))
-            val logoResId = attrs.getResourceId(0, R.drawable.ic_logo_mixin)
-            attrs.recycle()
+            val logoResId =
+                remember(context) {
+                    context.obtainStyledAttributes(intArrayOf(R.attr.ic_logo)).use {
+                        it.getResourceId(0, R.drawable.ic_logo_mixin)
+                    }
+                }
             Image(
                 modifier =
                     Modifier
-                        .debugClickable {
-                            if (preferences.getBoolean(Constants.Debug.LOG_AND_DEBUG, false)) {
-                                preferences.putBoolean(Constants.Debug.LOG_AND_DEBUG, false)
-                                showLogDebug.value = false
-                            } else {
-                                preferences.putBoolean(Constants.Debug.LOG_AND_DEBUG, true)
-                                showLogDebug.value = true
-                            }
-                        }
+                        .debugClickable(logoClickHandler)
                         .align(Alignment.CenterHorizontally),
                 painter = painterResource(id = logoResId),
                 contentDescription = null,

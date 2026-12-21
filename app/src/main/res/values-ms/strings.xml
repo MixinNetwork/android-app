@@ -930,6 +930,12 @@
     <string name="network_fee_independent_of_amount">Yuran rangkaian tidak bergantung pada jumlah pemindahan.</string>
     <string name="mixin_support">Sokongan Mixin</string>
     <string name="real_people_real_support">Orang Sebenar. Sokongan Sebenar.</string>
+    <string name="market_sentiment">Sentimen Pasaran</string>
+    <string name="sentiment_extreme_fear">Sangat Takut</string>
+    <string name="sentiment_fear">Takut</string>
+    <string name="sentiment_neutral">Neutral</string>
+    <string name="sentiment_greed">Tamak</string>
+    <string name="sentiment_extreme_greed">Sangat Tamak</string>
     <string name="wallet_balance_no_data">Tiada sejarah baki tersedia</string>
     <string name="Last_1W">1 Minggu Lalu</string>
     <string name="Last_1M">1 Bulan Lalu</string>

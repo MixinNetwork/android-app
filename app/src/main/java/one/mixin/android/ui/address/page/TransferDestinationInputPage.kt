@@ -29,6 +29,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,7 +105,7 @@ fun TransferDestinationInputPage(
     var showCashAccount by remember { mutableStateOf(false) }
     var cashRewardApy by remember { mutableStateOf<String?>(null) }
     val textState = rememberTextFieldState(initialText = contentText)
-    LaunchedEffect(contentText) {
+    SideEffect(contentText) {
         if (textState.text.toString() != contentText) {
             textState.setTextAndPlaceCursorAtEnd(contentText)
         }
@@ -154,7 +155,7 @@ fun TransferDestinationInputPage(
         }
     }
 
-    LaunchedEffect(addressShown) {
+    SideEffect(addressShown) {
         if (addressShown) {
             onShowAddressBook()
         }

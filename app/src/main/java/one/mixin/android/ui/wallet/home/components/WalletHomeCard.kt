@@ -76,7 +76,6 @@ internal fun WalletHomeCard(
 
     val contentPadding = when {
         card.hasSelfPaddedItems() -> Modifier
-        card == WalletHomeCardType.BALANCE -> Modifier.padding(top = 16.dp, bottom = 12.dp)
         card == WalletHomeCardType.CASH -> Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
         else -> Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
     }
@@ -105,9 +104,11 @@ internal fun WalletHomeCard(
         when (card) {
             WalletHomeCardType.EMPTY_GUIDE -> EmptyGuideCard(callbacks)
             WalletHomeCardType.BALANCE -> BalanceCard(
-                state,
-                callbacks,
+                state = state,
+                callbacks = callbacks,
                 contentHorizontalPadding = 16.dp,
+                contentTopPadding = 16.dp,
+                contentBottomPadding = 12.dp,
                 balanceChart = balanceChart,
                 showCategoryBreakdown = showCategoryBreakdown,
             )
@@ -364,10 +365,15 @@ private fun BalanceCardGroup(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor),
         ) {
-            BalanceCard(state, callbacks)
+            BalanceCard(
+                state = state,
+                callbacks = callbacks,
+                contentHorizontalPadding = 16.dp,
+                contentTopPadding = 16.dp,
+                contentBottomPadding = 16.dp,
+            )
         }
         Spacer(modifier = Modifier.height(10.dp))
         HighlightedTextWithClick(
@@ -391,7 +397,8 @@ private fun BalanceCardGroup(
 }
 
 private fun WalletHomeCardType.hasSelfPaddedItems(): Boolean =
-    this == WalletHomeCardType.POSITIONS ||
+    this == WalletHomeCardType.BALANCE ||
+        this == WalletHomeCardType.POSITIONS ||
         this == WalletHomeCardType.TOP_MOVERS ||
         this == WalletHomeCardType.TOKENS ||
         this == WalletHomeCardType.COLLECTIBLES ||

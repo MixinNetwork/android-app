@@ -51,6 +51,18 @@ import org.threeten.bp.format.DateTimeFormatter
 import java.math.BigDecimal
 import java.math.RoundingMode
 
+// DateTimeFormatter is immutable and thread-safe, so one instance serves every detail page.
+private val DetailDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+private fun formatDate(dateStr: String?): String {
+    if (dateStr == null) return ""
+    return try {
+        Instant.parse(dateStr).atZone(ZoneId.systemDefault()).format(DetailDateFormatter)
+    } catch (e: Exception) {
+        dateStr
+    }
+}
+
 @Composable
 fun PositionDetailPage(
     position: PerpsPositionItem,
@@ -60,18 +72,6 @@ fun PositionDetailPage(
     onShare: (() -> Unit)? = null,
     onSupport: (() -> Unit)? = null,
 ) {
-    val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
-    
-    fun formatDate(dateStr: String?): String {
-        if (dateStr == null) return ""
-        return try {
-            val instant = Instant.parse(dateStr)
-            instant.atZone(ZoneId.systemDefault()).format(dateFormat)
-        } catch (e: Exception) {
-            dateStr
-        }
-    }
-
     val risingColor = if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
     val fallingColor = if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
     val isLong = position.side.equals("long", ignoreCase = true)
@@ -376,18 +376,6 @@ fun PositionDetailPage(
     onFeeTipClick: (() -> Unit)? = null,
     onSupport: (() -> Unit)? = null,
 ) {
-    val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
-
-    fun formatDate(dateStr: String?): String {
-        if (dateStr == null) return ""
-        return try {
-            val instant = Instant.parse(dateStr)
-            instant.atZone(ZoneId.systemDefault()).format(dateFormat)
-        } catch (e: Exception) {
-            dateStr
-        }
-    }
-
     val pnl = closeOrder.realizedPnlForDisplay()
 
     val isProfit = pnl >= BigDecimal.ZERO
@@ -646,18 +634,6 @@ fun OpenedOrderDetailPage(
     onMarginTipClick: (() -> Unit)? = null,
     onSupport: (() -> Unit)? = null,
 ) {
-    val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
-
-    fun formatDate(dateStr: String?): String {
-        if (dateStr == null) return ""
-        return try {
-            val instant = Instant.parse(dateStr)
-            instant.atZone(ZoneId.systemDefault()).format(dateFormat)
-        } catch (e: Exception) {
-            dateStr
-        }
-    }
-
     val risingColor = if (quoteColorReversed) MixinAppTheme.colors.walletRed else MixinAppTheme.colors.walletGreen
     val fallingColor = if (quoteColorReversed) MixinAppTheme.colors.walletGreen else MixinAppTheme.colors.walletRed
     val isLong = openedOrder.side.equals("long", ignoreCase = true)

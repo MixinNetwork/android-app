@@ -169,6 +169,7 @@ class DepositFragment : BaseFragment() {
                                 lifecycleScope.launch {
                                     showLoading()
                                     val newAsset = walletViewModel.findOrSyncAsset(entry.key)
+                                    if (viewDestroyed()) return@launch
                                     if (newAsset == null) {
                                         toast(R.string.Not_found)
                                     } else {
@@ -251,9 +252,11 @@ class DepositFragment : BaseFragment() {
     }
 
     private fun refreshDeposit(asset: TokenItem) {
+        if (viewDestroyed()) return
         showLoading()
         lifecycleScope.launch {
             val (depositEntry, different, code) = walletViewModel.findAndCheckDepositEntry(asset.chainId, asset.assetId)
+            if (viewDestroyed()) return@launch
             if (depositEntry == null) {
                 if (code == ADDRESS_GENERATING) {
                     binding.apply {
@@ -269,6 +272,7 @@ class DepositFragment : BaseFragment() {
                     }
                 } else {
                     delay(500)
+                    if (viewDestroyed()) return@launch
                     refreshDeposit(asset)
                 }
             } else {
@@ -284,6 +288,7 @@ class DepositFragment : BaseFragment() {
     }
 
     private fun showLoading() {
+        if (viewDestroyed()) return
         binding.apply {
             loading.isVisible = true
             bottom.isVisible = false
@@ -297,6 +302,7 @@ class DepositFragment : BaseFragment() {
     }
 
     private fun hideLoading() {
+        if (viewDestroyed()) return
         binding.apply {
             loading.isVisible = false
             addressView.isVisible = true

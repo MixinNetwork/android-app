@@ -1249,6 +1249,12 @@
     <string name="network_fee_independent_of_amount">Сетевая комиссия не зависит от суммы перевода.</string>
     <string name="mixin_support">Поддержка Mixin</string>
     <string name="real_people_real_support">Живые люди. Настоящая поддержка.</string>
+    <string name="market_sentiment">Настроения рынка</string>
+    <string name="sentiment_extreme_fear">Крайний страх</string>
+    <string name="sentiment_fear">Страх</string>
+    <string name="sentiment_neutral">Нейтрально</string>
+    <string name="sentiment_greed">Жадность</string>
+    <string name="sentiment_extreme_greed">Крайняя жадность</string>
     <string name="wallet_balance_no_data">История баланса недоступна</string>
     <string name="Last_1W">За 1 нед.</string>
     <string name="Last_1M">За 1 мес.</string>

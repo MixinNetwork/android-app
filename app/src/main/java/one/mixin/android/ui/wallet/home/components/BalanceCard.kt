@@ -164,6 +164,8 @@ internal fun BalanceCard(
     state: WalletHomeState,
     callbacks: WalletHomeCallbacks,
     contentHorizontalPadding: Dp = 0.dp,
+    contentTopPadding: Dp = 0.dp,
+    contentBottomPadding: Dp = 0.dp,
     balanceChart: WalletBalanceChartController? = null,
     showCategoryBreakdown: Boolean = true,
 ) {
@@ -206,7 +208,8 @@ internal fun BalanceCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .holidaySurpriseEffect(),
+            .holidaySurpriseEffect()
+            .padding(top = contentTopPadding, bottom = contentBottomPadding),
         horizontalAlignment = Alignment.Start,
     ) {
         Column(

@@ -70,6 +70,7 @@ object Constants {
         const val PREF_BIOMETRICS = "pref_biometrics"
         const val PREF_RANDOM = "pref_random"
         const val PREF_WRONG_TIME = "pref_wrong_time"
+        const val PREF_OLD_VERSION_CODE = "pref_old_version_code"
         const val PREF_RESTORE = "pref_restore"
         const val PREF_RECALL_SHOW = "pref_recall_show"
         const val PREF_HAS_WITHDRAWAL_ADDRESS_SET = "pref_has_withdrawal_address_set"
@@ -333,12 +334,16 @@ object Constants {
         const val USDT_ASSET_POL_ID = "218bc6f4-7927-3f8e-8568-3a3725b74361"
         const val USDT_ASSET_BEP_ID = "94213408-4ee7-3150-a9c4-9c5cce421c78"
         const val USDT_ASSET_TON_ID = "7369eea0-0c69-3906-b419-e960e3595a4f"
+        const val USDT_ASSET_OP_ID = "65f137d4-50ba-3090-920b-b360f7da8eee"
+        const val USDT_ASSET_ARB_ID = "66e12fe3-50fe-3308-9426-7b2f47f6a66f"
 
         const val USDC_ASSET_ETH_ID = "9b180ab6-6abe-3dc0-a13f-04169eb34bfa"
         const val USDC_ASSET_SOL_ID = "de6fa523-c596-398e-b12f-6d6980544b59"
         const val USDC_ASSET_BASE_ID = "2f845564-3898-3d17-8c24-3275e96235b5"
         const val USDC_ASSET_POL_ID = "5fec1691-561d-339f-8819-63d54bf50b52"
         const val USDC_ASSET_BEP_ID = "3d3d69f1-6742-34cf-95fe-3f8964e6d307"
+        const val USDC_ASSET_OP_ID = "2adae45c-5077-3b96-b810-0da15bcc3097"
+        const val USDC_ASSET_ARB_ID = "d2d80f2c-0ac5-3d8c-82c2-e0a1aa25f928"
 
         val usdcAssets =
             mapOf(
@@ -346,7 +351,9 @@ object Constants {
                 USDC_ASSET_SOL_ID to "Solana",
                 USDC_ASSET_BASE_ID to "Base",
                 USDC_ASSET_POL_ID to "Polygon",
-                USDC_ASSET_BEP_ID to "BSC"
+                USDC_ASSET_BEP_ID to "BSC",
+                USDC_ASSET_OP_ID to "Optimism",
+                USDC_ASSET_ARB_ID to "Arbitrum",
             )
 
         val usdtAssets =
@@ -357,6 +364,8 @@ object Constants {
                 USDT_ASSET_POL_ID to "Polygon",
                 USDT_ASSET_BEP_ID to "BSC",
                 USDT_ASSET_TON_ID to "TON",
+                USDT_ASSET_OP_ID to "Optimism",
+                USDT_ASSET_ARB_ID to "Arbitrum",
             )
 
         val ethAssets = mapOf(

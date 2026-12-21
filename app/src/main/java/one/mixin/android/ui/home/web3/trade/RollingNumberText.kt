@@ -296,15 +296,17 @@ fun RollingNumberText(
         }
     }
 
-    val baseStyle = style.merge(
-        TextStyle(
-            fontSize = fontSize,
-            lineHeight = lineHeight,
-            fontWeight = fontWeight,
-            fontFamily = fontFamily,
-            fontFeatureSettings = "tnum",
-        ),
-    )
+    val baseStyle = remember(style, fontSize, lineHeight, fontWeight, fontFamily) {
+        style.merge(
+            TextStyle(
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                fontWeight = fontWeight,
+                fontFamily = fontFamily,
+                fontFeatureSettings = "tnum",
+            ),
+        )
+    }
     val textMeasurer = rememberTextMeasurer()
     val glyphCache = remember(baseStyle, textMeasurer) { HashMap<Char, TextLayoutResult>(16) }
     fun measureChar(ch: Char): TextLayoutResult = glyphCache.getOrPut(ch) {

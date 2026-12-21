@@ -1257,6 +1257,12 @@
     <string name="network_fee_independent_of_amount">ネットワーク手数料は送金額に関係ありません。</string>
     <string name="mixin_support">Mixin サポート</string>
     <string name="real_people_real_support">本物の人による、本物のサポート。</string>
+    <string name="market_sentiment">市場センチメント</string>
+    <string name="sentiment_extreme_fear">極度の恐怖</string>
+    <string name="sentiment_fear">恐怖</string>
+    <string name="sentiment_neutral">中立</string>
+    <string name="sentiment_greed">強欲</string>
+    <string name="sentiment_extreme_greed">極度の強欲</string>
     <string name="wallet_balance_no_data">残高履歴がありません</string>
     <string name="Last_1W">過去 1 週間</string>
     <string name="Last_1M">過去 1 か月</string>

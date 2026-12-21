@@ -26,7 +26,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -39,9 +39,10 @@ import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.heavyClickVibrate
 import one.mixin.android.extension.marketPriceFormat
 import one.mixin.android.vo.Fiats
+import org.threeten.bp.Instant
+import org.threeten.bp.ZoneId
+import org.threeten.bp.format.DateTimeFormatter
 import java.math.BigDecimal
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 internal fun lineChartGradientColors(color: Color, startAlpha: Float = 0.7f): List<Color> =
@@ -108,6 +109,7 @@ fun LineChart(
         val color = if (isRising != quoteColorPref) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         val textColor = if (isRising != quoteColorPref) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         val circleColor = MixinAppTheme.colors.background
+        val timeFormatter = remember(type) { timestampFormatter(type) }
 
         Box(modifier = Modifier.fillMaxSize()) {
             val pointCount by rememberUpdatedState(dataPoints.size)
@@ -265,9 +267,41 @@ fun LineChart(
                     }
                 })
 
-            if (showMinMaxMarkers && minIndex != -1 && maxIndex != -1) {
-                SubcomposeLayout { constraints ->
-                    if (dataPoints.size < 2) return@SubcomposeLayout layout(constraints.maxWidth, constraints.maxHeight) {}
+            if (showMinMaxMarkers && minIndex != -1 && maxIndex != -1 && dataPoints.size >= 2) {
+                val rate = Fiats.getRate()
+                val symbol = Fiats.getSymbol()
+                val minText = remember(dataPointsData, minIndex, rate, symbol, valueFormatter) {
+                    valueFormatter?.invoke(dataPointsData[minIndex])
+                        ?: (symbol + BigDecimal(dataPointsData[minIndex].toDouble()).multiply(BigDecimal(rate)).marketPriceFormat())
+                }
+                val maxText = remember(dataPointsData, maxIndex, rate, symbol, valueFormatter) {
+                    valueFormatter?.invoke(dataPointsData[maxIndex])
+                        ?: (symbol + BigDecimal(dataPointsData[maxIndex].toDouble()).multiply(BigDecimal(rate)).marketPriceFormat())
+                }
+                Layout(
+                    content = {
+                        Text(
+                            modifier = Modifier.padding(top = 2.dp),
+                            text = minText,
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                lineHeight = 12.sp,
+                            ),
+                            color = textColor,
+                        )
+                        Text(
+                            modifier = Modifier.padding(bottom = 2.dp),
+                            text = maxText,
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                lineHeight = 12.sp,
+                            ),
+                            color = textColor,
+                        )
+                    },
+                ) { measurables, constraints ->
+                    val minTextPlaceable = measurables[0].measure(constraints)
+                    val maxTextPlaceable = measurables[1].measure(constraints)
                     val chartWidth = constraints.maxWidth.toFloat()
                     val chartHeight = constraints.maxHeight.toFloat()
                     val spacing = chartWidth / (dataPoints.size - 1)
@@ -275,39 +309,11 @@ fun LineChart(
                     val minYPosition = chartHeight * dataPoints[minIndex]
                     val maxXPosition = maxIndex * spacing
                     val maxYPosition = chartHeight * dataPoints[maxIndex]
-                    fun formatValue(value: Float) = valueFormatter?.invoke(value)
-                        ?: "${Fiats.getSymbol()}${BigDecimal(value.toDouble()).multiply(BigDecimal(Fiats.getRate())).marketPriceFormat()}"
-                    // Measure min text
-                    val minTextPlaceable = subcompose("min-text") {
-                        Text(
-                            modifier = Modifier.padding(top = 2.dp),
-                            text = formatValue(dataPointsData[minIndex]),
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                lineHeight = 12.sp,
-                            ),
-                            color = textColor,
-                        )
-                    }.map { it.measure(constraints) }
+                    val minTextWidth = minTextPlaceable.width.toFloat()
+                    val minTextHeight = minTextPlaceable.height.toFloat()
 
-                    // Measure max text
-                    val maxTextPlaceable = subcompose("max-text") {
-                        Text(
-                            modifier = Modifier.padding(bottom = 2.dp),
-                            text = formatValue(dataPointsData[maxIndex]),
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                lineHeight = 12.sp,
-                            ),
-                            color = textColor,
-                        )
-                    }.map { it.measure(constraints) }
-
-                    val minTextWidth = minTextPlaceable.maxByOrNull { it.width }?.width?.toFloat() ?: 0f
-                    val minTextHeight = minTextPlaceable.maxByOrNull { it.height }?.height?.toFloat() ?: 0f
-
-                    val maxTextWidth = maxTextPlaceable.maxByOrNull { it.width }?.width?.toFloat() ?: 0f
-                    val maxTextHeight = maxTextPlaceable.maxByOrNull { it.height }?.height?.toFloat() ?: 0f
+                    val maxTextWidth = maxTextPlaceable.width.toFloat()
+                    val maxTextHeight = maxTextPlaceable.height.toFloat()
 
                     // Adjust positions
                     val minXPositionAdjusted = if (chartWidth > minTextWidth) {
@@ -341,34 +347,21 @@ fun LineChart(
                     }
 
                     layout(constraints.maxWidth, constraints.maxHeight) {
-                        // Place min text
-                        minTextPlaceable.forEach { placeable ->
-                            placeable.place(
-                                x = minXPositionAdjusted.toInt(), y = minYPositionAdjusted.toInt()
-                            )
-                        }
-
-                        // Place max text
-                        maxTextPlaceable.forEach { placeable ->
-                            placeable.place(
-                                x = maxXPositionAdjusted.toInt(), y = maxYPositionAdjusted.toInt()
-                            )
-                        }
+                        minTextPlaceable.place(
+                            x = minXPositionAdjusted.toInt(), y = minYPositionAdjusted.toInt()
+                        )
+                        maxTextPlaceable.place(
+                            x = maxXPositionAdjusted.toInt(), y = maxYPositionAdjusted.toInt()
+                        )
                     }
                 }
             }
 
             val index = highlightPointIndex
-            if (index in dataPoints.indices && timePointsData != null && index in timePointsData.indices) {
-                SubcomposeLayout { constraints ->
-                    if (dataPoints.size < 2) return@SubcomposeLayout layout(constraints.maxWidth, constraints.maxHeight) {}
-                    val chartWidth = constraints.maxWidth.toFloat()
-                    val spacing = chartWidth / (dataPoints.size - 1)
-                    val xPosition = index * spacing
-                    val text = formatTimestamp(timePointsData[index], type)
-                    val horizontalPadding = with(density) { 2.dp.toPx() }
-
-                    val textPlaceable = subcompose("time-text") {
+            if (dataPoints.size >= 2 && index in dataPoints.indices && timePointsData != null && index in timePointsData.indices) {
+                val text = formatTimestamp(timePointsData[index], timeFormatter)
+                Layout(
+                    content = {
                         Box(
                             modifier = Modifier.background(color = background)
                         ) {
@@ -379,9 +372,15 @@ fun LineChart(
                                 ), color = textPrimary, modifier = Modifier.padding(horizontal = 2.dp)
                             )
                         }
-                    }.map { it.measure(constraints) }
+                    },
+                ) { measurables, constraints ->
+                    val textPlaceable = measurables[0].measure(constraints)
+                    val chartWidth = constraints.maxWidth.toFloat()
+                    val spacing = chartWidth / (dataPoints.size - 1)
+                    val xPosition = index * spacing
+                    val horizontalPadding = 2.dp.toPx()
 
-                    val textWidth = textPlaceable.maxByOrNull { it.width }?.width?.toFloat() ?: 0f
+                    val textWidth = textPlaceable.width.toFloat()
 
                     // Adjust x position to ensure the Text is within bounds
                     val xPositionAdjusted = if (chartWidth > textWidth + horizontalPadding * 2) {
@@ -393,11 +392,9 @@ fun LineChart(
                     }
 
                     layout(constraints.maxWidth, constraints.maxHeight) {
-                        textPlaceable.forEach { placeable ->
-                            placeable.place(
-                                x = xPositionAdjusted.toInt(), y = 0
-                            )
-                        }
+                        textPlaceable.place(
+                            x = xPositionAdjusted.toInt(), y = 0
+                        )
                     }
                 }
             }
@@ -405,12 +402,15 @@ fun LineChart(
     }
 }
 
-private fun formatTimestamp(unix: Long, type: String?): String {
-    val date = Date(unix)
-    return when (type) {
-        "1H", "1D" -> SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
-        "1W", "1M" -> SimpleDateFormat("M/d, HH:mm", Locale.getDefault()).format(date)
-        "1Y", "ALL", "All" -> SimpleDateFormat("M/d, yyyy", Locale.getDefault()).format(date)
-        else -> SimpleDateFormat("M/d, HH:mm", Locale.getDefault()).format(date)
+private fun timestampFormatter(type: String?): DateTimeFormatter {
+    val pattern = when (type) {
+        "1H", "1D" -> "HH:mm"
+        "1W", "1M" -> "M/d, HH:mm"
+        "1Y", "ALL", "All" -> "M/d, yyyy"
+        else -> "M/d, HH:mm"
     }
+    return DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
 }
+
+private fun formatTimestamp(unix: Long, formatter: DateTimeFormatter): String =
+    formatter.format(Instant.ofEpochMilli(unix).atZone(ZoneId.systemDefault()))
