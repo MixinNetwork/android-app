@@ -766,7 +766,7 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
         if (data == null) return
 
         data.getStringExtra(CaptureActivity.ARGS_FOR_SCAN_RESULT)?.let { result ->
-            if (result.isLightningUrl() || result.isExternalTransferUrl()) {
+            if ((currentScanType == ScanType.TRANSFER_DEST || currentScanType == null) && (result.isLightningUrl() || result.isExternalTransferUrl())) {
                 LinkBottomSheetDialogFragment.newInstance(result).show(
                     parentFragmentManager,
                     LinkBottomSheetDialogFragment.TAG
