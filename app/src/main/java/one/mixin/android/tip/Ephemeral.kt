@@ -7,9 +7,9 @@ import one.mixin.android.api.service.TipService
 import one.mixin.android.crypto.aesDecrypt
 import one.mixin.android.crypto.aesEncrypt
 import one.mixin.android.crypto.generateEphemeralSeed
-import one.mixin.android.extension.base64RawURLDecode
 import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.remove
@@ -64,7 +64,7 @@ class Ephemeral
         ): ByteArray {
             val _ = tipNetworkNullable { tipService.tipEphemeral(TipRequest(deviceId, seedBase64)) }.getOrThrow()
             val pinToken = Session.getPinToken()?.decodeBase64() ?: throw TipNullException("No pin token")
-            val cipherText = seedBase64.base64RawURLDecode()
+            val cipherText = seedBase64.decodeBase64UrlOrStd()
             val plain = aesDecrypt(pinToken, cipherText)
             try {
                 if (!storeEphemeralSeed(context, plain)) {
