@@ -72,11 +72,133 @@ import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+internal data class WalletConnectInitResult(
+    val isInitialized: Boolean,
+    val error: Throwable? = null,
+)
+
+internal fun notInitializedException(
+    action: String,
+    initError: Throwable?,
+): WalletConnectException {
+    val detail = initError?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "not initialized"
+    return WalletConnectException(0, "WalletConnect $action unavailable ($detail)")
+}
+
+internal fun initWalletConnectSdk(
+    initCore: (onError: (Throwable) -> Unit) -> Unit,
+    initWalletKit: (onSuccess: () -> Unit, onError: (Throwable) -> Unit) -> Unit,
+    setDelegates: () -> Unit,
+    onReportError: (String, Throwable) -> Unit,
+    onWalletKitError: (Throwable) -> Unit,
+    onAsyncWalletKitError: (Throwable) -> Unit = {},
+    isIgnoredCoreError: (Throwable) -> Boolean = { it is GenericException },
+): WalletConnectInitResult {
+    val initThread = Thread.currentThread()
+    var coreInitializing = true
+    var coreInitError: Throwable? = null
+    try {
+        initCore { err ->
+            if (isIgnoredCoreError(err)) return@initCore
+            if (coreInitializing && Thread.currentThread() === initThread) {
+                coreInitError = err
+            }
+            onReportError("${WalletConnectV2.TAG} CoreClient init error", err)
+        }
+    } catch (t: Throwable) {
+        coreInitError = t
+        onReportError("${WalletConnectV2.TAG} CoreClient init error", t)
+    } finally {
+        coreInitializing = false
+    }
+
+    if (coreInitError != null) {
+        return WalletConnectInitResult(isInitialized = false, error = coreInitError)
+    }
+
+    var walletKitInitializing = true
+    var walletKitReady = false
+    var walletKitError: Throwable? = null
+    try {
+        initWalletKit(
+            {
+                walletKitReady = true
+            },
+            { err ->
+                walletKitReady = false
+                walletKitError = err
+                onReportError("${WalletConnectV2.TAG} WalletKit init error", err)
+                if (!walletKitInitializing) {
+                    onAsyncWalletKitError(err)
+                }
+                onWalletKitError(err)
+            },
+        )
+    } catch (t: Throwable) {
+        walletKitReady = false
+        walletKitError = t
+        onReportError("${WalletConnectV2.TAG} WalletKit init error", t)
+    } finally {
+        walletKitInitializing = false
+    }
+
+    if (!walletKitReady) {
+        return WalletConnectInitResult(
+            isInitialized = false,
+            error = walletKitError ?: IllegalStateException("${WalletConnectV2.TAG} WalletKit initialization failed"),
+        )
+    }
+
+    return try {
+        setDelegates()
+        WalletConnectInitResult(isInitialized = true)
+    } catch (t: Throwable) {
+        onReportError("${WalletConnectV2.TAG} setDelegate error", t)
+        WalletConnectInitResult(isInitialized = false, error = t)
+    }
+}
+
+internal fun pairWithGuard(
+    uri: String,
+    isInitialized: Boolean,
+    initError: Throwable?,
+    onConnectEvent: () -> Unit,
+    doPair: (onSuccess: () -> Unit, onError: (Throwable) -> Unit) -> Unit,
+    onReportError: (String, Throwable) -> Unit,
+    onPairError: (WalletConnectException) -> Unit,
+) {
+    if (!isInitialized) {
+        val error = notInitializedException("pair", initError)
+        onReportError("${WalletConnectV2.TAG} pair skipped", error)
+        onPairError(error)
+        return
+    }
+    onConnectEvent()
+    try {
+        doPair(
+            {
+                Timber.d("${WalletConnectV2.TAG} pair success")
+            },
+            { err ->
+                Timber.d("${WalletConnectV2.TAG} pair $uri, error: $err")
+                onPairError(WalletConnectException(0, "$err\nurl: $uri"))
+            },
+        )
+    } catch (e: Exception) {
+        onReportError("${WalletConnectV2.TAG} pair error", e)
+        onPairError(WalletConnectException(0, "$e\nurl: $uri"))
+    }
+}
+
 object WalletConnectV2 : WalletConnect() {
     const val TAG = "WalletConnectV2"
 
     @Volatile
-    private var coreInitialized = false
+    var isInitialized: Boolean = false
+        private set
+
+    @Volatile
+    private var initError: Throwable? = null
 
     private const val CHAIN_TYPE_ETH: String = "eth"
     private const val CHAIN_TYPE_POLYGON: String = "polygon"
@@ -100,40 +222,6 @@ object WalletConnectV2 : WalletConnect() {
                 icons = listOf("https://messenger.mixin.one/img/favicon.svg"),
                 redirect = null,
             )
-        var coreInitFailed = false
-        try {
-            CoreClient.initialize(
-                application = MixinApplication.get(),
-                projectId = BuildConfig.WC_PROJECT_ID,
-                metaData = appMetaData,
-                connectionType = ConnectionType.AUTOMATIC,
-                onError = { error ->
-                    Timber.d("$TAG CoreClient init error: $error")
-                    val err = error.throwable
-
-                    // ignore network exceptions
-                    if (err is GenericException) return@initialize
-
-                    coreInitFailed = true
-                    Timber.e(err, "$TAG CoreClient init error")
-                    reportException("$TAG CoreClient init error", err)
-                    reportException(err)
-                },
-            )
-            coreInitialized = !coreInitFailed
-        } catch (t: Throwable) {
-            Timber.e(t, "$TAG CoreClient init error")
-            reportException("$TAG CoreClient init error", t)
-            reportException(t)
-        }
-        if (coreInitialized) {
-            val initParams = Wallet.Params.Init(core = CoreClient)
-            WalletKit.initialize(initParams) { error ->
-                Timber.d("$TAG Web3Wallet init error: $error")
-                RxBus.publish(WCErrorEvent(WCError(error.throwable)))
-            }
-        }
-
         val coreDelegate =
             object : CoreClient.CoreDelegate {
                 override fun onPairingState(pairingState: Core.Model.PairingState) {
@@ -259,39 +347,89 @@ object WalletConnectV2 : WalletConnect() {
                 }
             }
 
-        if (coreInitialized) {
-            try {
-                CoreClient.setDelegate(coreDelegate)
-                WalletKit.setWalletDelegate(walletDelegate)
-            } catch (e: Exception) {
-                reportException(e)
-                Timber.e(e)
-            }
+        val initResult =
+            initWalletConnectSdk(
+                initCore = { onError ->
+                    CoreClient.initialize(
+                        application = MixinApplication.get(),
+                        projectId = BuildConfig.WC_PROJECT_ID,
+                        metaData = appMetaData,
+                        connectionType = ConnectionType.AUTOMATIC,
+                        onError = { error ->
+                            Timber.d("$TAG CoreClient init error: $error")
+                            onError(error.throwable)
+                        },
+                    )
+                },
+                initWalletKit = { onSuccess, onError ->
+                    val initParams = Wallet.Params.Init(core = CoreClient)
+                    WalletKit.initialize(
+                        params = initParams,
+                        onSuccess = onSuccess,
+                        onError = { error ->
+                            Timber.d("$TAG Web3Wallet init error: $error")
+                            onError(error.throwable)
+                        },
+                    )
+                },
+                setDelegates = {
+                    CoreClient.setDelegate(coreDelegate)
+                    WalletKit.setWalletDelegate(walletDelegate)
+                },
+                onReportError = ::reportError,
+                onWalletKitError = { err ->
+                    RxBus.publish(WCErrorEvent(WCError(err)))
+                },
+                onAsyncWalletKitError = { err ->
+                    isInitialized = false
+                    initError = err
+                },
+            )
+        if (initError == null) {
+            isInitialized = initResult.isInitialized
+            initError = initResult.error
         }
     }
 
-    fun pair(uri: String) {
-        if (!coreInitialized) {
-            val e = IllegalStateException("$TAG CoreClient not initialized")
-            Timber.e(e, "$TAG pair skipped")
-            reportException("$TAG pair skipped", e)
-            reportException(e)
-            return
-        }
-        RxBus.publish(WCEvent.V2(Version.V2, RequestType.Connect, ""))
+    private fun reportError(
+        msg: String,
+        t: Throwable,
+    ) {
+        Timber.e(t, msg)
+        reportException(msg, t)
+        reportException(t)
+    }
 
-        val pairParams = Wallet.Params.Pair(uri)
-        WalletKit.pair(pairParams, {
-            Timber.d("$TAG pair success")
-        }) { error ->
-            Timber.d("$TAG pair $uri, error: $error")
-            RxBus.publish(WCErrorEvent(WCError(WalletConnectException(0, error.throwable.toString() + "\nurl: $uri"))))
-        }
+    fun pair(uri: String) {
+        pairWithGuard(
+            uri = uri,
+            isInitialized = isInitialized,
+            initError = initError,
+            onConnectEvent = {
+                RxBus.publish(WCEvent.V2(Version.V2, RequestType.Connect, ""))
+            },
+            doPair = { onSuccess, onError ->
+                val pairParams = Wallet.Params.Pair(uri)
+                WalletKit.pair(
+                    pairParams,
+                    onSuccess = { onSuccess() },
+                    onError = { error -> onError(error.throwable) },
+                )
+            },
+            onReportError = ::reportError,
+            onPairError = { error ->
+                RxBus.publish(WCErrorEvent(WCError(error)))
+            },
+        )
     }
 
     fun approveSession(
         topic: String,
     ) {
+        if (!isInitialized) {
+            Timber.e(initError, "$TAG approveSession skipped")
+            throw notInitializedException("approveSession", initError)
+        }
         val sessionProposal = getSessionProposal(topic)
         if (sessionProposal == null) {
             Timber.e("$TAG approveSession sessionProposal is null")
@@ -325,6 +463,7 @@ object WalletConnectV2 : WalletConnect() {
     }
 
     fun rejectSession(topic: String) {
+        if (!isInitialized) return
         val sessionProposal = getSessionProposal(topic)
         if (sessionProposal == null) {
             Timber.e("$TAG rejectSession sessionProposal is null")
@@ -334,14 +473,23 @@ object WalletConnectV2 : WalletConnect() {
     }
 
     fun rejectSession(sessionProposal: Wallet.Model.SessionProposal) {
+        if (!isInitialized) {
+            Timber.e(initError, "$TAG rejectSession skipped")
+            return
+        }
         val rejectParams: Wallet.Params.SessionReject =
             Wallet.Params.SessionReject(
                 sessionProposal.proposerPublicKey,
                 "Reject session",
             )
-        WalletKit.rejectSession(rejectParams) { error ->
-            Timber.d("$TAG rejectSession error: $error")
-            RxBus.publish(WCErrorEvent(WCError(error.throwable)))
+        try {
+            WalletKit.rejectSession(rejectParams) { error ->
+                Timber.d("$TAG rejectSession error: $error")
+                RxBus.publish(WCErrorEvent(WCError(error.throwable)))
+            }
+        } catch (e: IllegalStateException) {
+            Timber.e(e, "$TAG rejectSession error")
+            RxBus.publish(WCErrorEvent(WCError(WalletConnectException(0, e.toString()))))
         }
     }
 
@@ -511,6 +659,7 @@ object WalletConnectV2 : WalletConnect() {
         message: String? = null,
         topic: String,
     ) {
+        if (!isInitialized) return
         val request = getSessionRequest(topic)
         if (request == null) {
             Timber.e("$TAG rejectRequest sessionRequest is null")
@@ -523,6 +672,10 @@ object WalletConnectV2 : WalletConnect() {
         message: String? = null,
         request: Wallet.Model.SessionRequest,
     ) {
+        if (!isInitialized) {
+            Timber.e(initError, "$TAG rejectRequest skipped")
+            return
+        }
         val result =
             Wallet.Params.SessionRequestResponse(
                 sessionTopic = request.topic,
@@ -533,15 +686,21 @@ object WalletConnectV2 : WalletConnect() {
                         message = message ?: "Mixin Wallet Error",
                     ),
             )
-        WalletKit.respondSessionRequest(result) { error ->
-            Timber.d("$TAG rejectSessionRequest error: $error")
-            if (error.throwable !is CannotFindSequenceForTopic) {
-                RxBus.publish(WCErrorEvent(WCError(error.throwable)))
+        try {
+            WalletKit.respondSessionRequest(result) { error ->
+                Timber.d("$TAG rejectSessionRequest error: $error")
+                if (error.throwable !is CannotFindSequenceForTopic) {
+                    RxBus.publish(WCErrorEvent(WCError(error.throwable)))
+                }
             }
+        } catch (e: IllegalStateException) {
+            Timber.e(e, "$TAG rejectRequest error")
+            RxBus.publish(WCErrorEvent(WCError(WalletConnectException(0, e.toString()))))
         }
     }
 
     fun getListOfActiveSessions(): List<Wallet.Model.Session> {
+        if (!isInitialized) return emptyList()
         return try {
             WalletKit.getListOfActiveSessions()
         } catch (e: IllegalStateException) {
@@ -552,6 +711,7 @@ object WalletConnectV2 : WalletConnect() {
 
     fun getSessionProposal(topic: String): Wallet.Model.SessionProposal? {
         Timber.d("$TAG getSessionProposal topic: $topic")
+        if (!isInitialized) return null
         return try {
             WalletKit.getSessionProposals().find { sp ->
                 sp.pairingTopic == topic
@@ -563,6 +723,7 @@ object WalletConnectV2 : WalletConnect() {
     }
 
     fun getSessionRequest(topic: String): Wallet.Model.SessionRequest? {
+        if (!isInitialized) return null
         return try {
             val requests = WalletKit.getPendingListOfSessionRequests(topic)
             val request = requests.firstOrNull()
@@ -575,20 +736,30 @@ object WalletConnectV2 : WalletConnect() {
     }
 
     fun disconnect(topic: String) {
-        WalletKit.disconnectSession(
-            Wallet.Params.SessionDisconnect(topic),
-            onSuccess = {
-                Timber.d("$TAG disconnect success")
-            },
-        ) { error ->
-            Timber.d("$TAG disconnect error $error")
-            if (error.throwable !is CannotFindSequenceForTopic) {
-                RxBus.publish(WCErrorEvent(WCError(error.throwable)))
+        if (!isInitialized) {
+            Timber.e(initError, "$TAG disconnect skipped")
+            return
+        }
+        try {
+            WalletKit.disconnectSession(
+                Wallet.Params.SessionDisconnect(topic),
+                onSuccess = {
+                    Timber.d("$TAG disconnect success")
+                },
+            ) { error ->
+                Timber.d("$TAG disconnect error $error")
+                if (error.throwable !is CannotFindSequenceForTopic) {
+                    RxBus.publish(WCErrorEvent(WCError(error.throwable)))
+                }
             }
+        } catch (e: IllegalStateException) {
+            Timber.e(e, "$TAG disconnect error")
+            RxBus.publish(WCErrorEvent(WCError(WalletConnectException(0, e.toString()))))
         }
     }
 
     fun switchAccount(addresses: WalletConnectAddresses = currentWalletConnectAddresses()) {
+        if (!isInitialized) return
         val sessions = getListOfActiveSessions()
         if (sessions.isEmpty()) {
             Timber.e("$TAG switchAccount session not found for topic")
@@ -607,17 +778,21 @@ object WalletConnectV2 : WalletConnect() {
                 namespaces = newNamespaces,
             )
 
-            waitActionCheckError { latch ->
-                var errMsg: String? = null
-                WalletKit.updateSession(updateParams, onSuccess = {
-                    Timber.d("$TAG session updated successfully")
-                    latch.countDown()
-                }, onError = { error ->
-                    errMsg = "$TAG session update error: $error"
-                    Timber.e(errMsg)
-                    latch.countDown()
-                })
-                errMsg
+            try {
+                waitActionCheckError { latch ->
+                    var errMsg: String? = null
+                    WalletKit.updateSession(updateParams, onSuccess = {
+                        Timber.d("$TAG session updated successfully")
+                        latch.countDown()
+                    }, onError = { error ->
+                        errMsg = "$TAG session update error: $error"
+                        Timber.e(errMsg)
+                        latch.countDown()
+                    })
+                    errMsg
+                }
+            } catch (e: IllegalStateException) {
+                Timber.e(e, "$TAG switchAccount error")
             }
         }
     }
@@ -626,6 +801,10 @@ object WalletConnectV2 : WalletConnect() {
         result: String,
         sessionRequest: Wallet.Model.SessionRequest,
     ) {
+        if (!isInitialized) {
+            Timber.e(initError, "$TAG approveRequestInternal skipped")
+            throw notInitializedException("approveRequest", initError)
+        }
         Timber.d("$TAG approveRequest start topic=${sessionRequest.topic} requestId=${sessionRequest.request.id} method=${sessionRequest.request.method} chainId=${sessionRequest.chainId} resultLength=${result.length}")
         Timber.d("$TAG approve request $result")
         val response =
@@ -851,12 +1030,18 @@ object WalletConnectV2 : WalletConnect() {
     }
 
     suspend fun getPaymentOptions(paymentLink: String): Wallet.Model.PaymentOptionsResponse {
+        if (!isInitialized) {
+            throw notInitializedException("getPaymentOptions", initError)
+        }
         val evmAddress = Web3Signer.evmAddress
         val accounts = evmChainList.map { chain -> "${chain.chainId}:$evmAddress" }
         return WalletKit.Pay.getPaymentOptions(paymentLink = paymentLink, accounts = accounts).getOrThrow()
     }
 
     suspend fun getRequiredPaymentActions(paymentId: String, optionId: String): List<Wallet.Model.WalletRpcAction> {
+        if (!isInitialized) {
+            throw notInitializedException("getRequiredPaymentActions", initError)
+        }
         val actions = WalletKit.Pay.getRequiredPaymentActions(
             Wallet.Params.RequiredPaymentActions(paymentId = paymentId, optionId = optionId)
         ).getOrThrow()
@@ -883,6 +1068,9 @@ object WalletConnectV2 : WalletConnect() {
     }
 
     suspend fun confirmPayment(paymentId: String, optionId: String, signatures: List<String>) {
+        if (!isInitialized) {
+            throw notInitializedException("confirmPayment", initError)
+        }
         val _ = WalletKit.Pay.confirmPayment(
             Wallet.Params.ConfirmPayment(
                 paymentId = paymentId,
