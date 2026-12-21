@@ -165,6 +165,8 @@
 # WalletConnect relay (foundation jar has no consumer rules) and Scarlet use reflection.
 -keep class com.reown.** { *; }
 -keep class com.tinder.** { *; }
+# Keep generic signature of Flow for Scarlet/Reown RelayService reflection in R8 full mode.
+-keep,allowobfuscation,allowshrinking class kotlinx.coroutines.flow.Flow
 
 -dontwarn com.sun.jna.**
 -keep class com.sun.jna.** { *; }
