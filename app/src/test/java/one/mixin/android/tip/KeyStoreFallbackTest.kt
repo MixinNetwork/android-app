@@ -124,4 +124,51 @@ class KeyStoreFallbackTest {
             assertArrayEquals(expectedSeed, seed)
             assertNull(context.defaultSharedPreferences.getString(Constants.Tip.EPHEMERAL_SEED, null))
         }
+
+    @Test
+    fun ephemeralGetSeedDecodesStandardBase64Seed() =
+        runBlocking {
+            val pinToken = ByteArray(32) { (it + 1).toByte() }
+            val expectedSeed = ByteArray(32) { (it + 10).toByte() }
+            Session.storePinToken(pinToken.base64Encode())
+
+            // Re-encrypt until standard Base64 contains '+' or '/' (random AES IV)
+            var encryptedSeedStd: String
+            do {
+                encryptedSeedStd = aesEncrypt(pinToken, expectedSeed).base64Encode()
+            } while ('+' !in encryptedSeedStd && '/' !in encryptedSeedStd)
+
+            val fakeService =
+                object : TipService {
+                    override suspend fun tipIdentity(): MixinResponse<TipIdentity> =
+                        error("unused")
+
+                    override suspend fun tipEphemerals(): MixinResponse<List<TipEphemeral>> =
+                        MixinResponse<List<TipEphemeral>>().apply {
+                            data =
+                                listOf(
+                                    TipEphemeral(
+                                        type = "ephemeral",
+                                        deviceId = "device-1",
+                                        userId = "user-1",
+                                        seedBase64 = encryptedSeedStd,
+                                        createdAt = "2026-01-01T00:00:00Z",
+                                    ),
+                                )
+                        }
+
+                    override suspend fun tipEphemeral(request: TipRequest): MixinResponse<Unit> =
+                        MixinResponse<Unit>().apply { data = Unit }
+
+                    override suspend fun readTipSecret(request: TipSecretReadRequest): MixinResponse<TipSecretResponse> =
+                        error("unused")
+
+                    override suspend fun updateTipSecret(request: TipSecretRequest): MixinResponse<Unit> =
+                        error("unused")
+                }
+
+            val seed = Ephemeral(fakeService).getEphemeralSeed(context, "device-1")
+
+            assertArrayEquals(expectedSeed, seed)
+        }
 }

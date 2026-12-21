@@ -25,13 +25,13 @@ import one.mixin.android.crypto.privateKeyToCurve25519
 import one.mixin.android.crypto.sha3Sum256
 import one.mixin.android.crypto.signBotSignature
 import one.mixin.android.crypto.useGoEd
-import one.mixin.android.extension.base64RawURLDecode
 import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.bodyToString
 import one.mixin.android.extension.clear
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.cutOut
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.putLong
 import one.mixin.android.extension.putString
@@ -86,7 +86,7 @@ object Session {
             Timber.e("storeAccount store encrypted salt pin token null")
             return
         }
-        val encryptedSalt = aesDecrypt(pinToken, salt.base64RawURLDecode())
+        val encryptedSalt = aesDecrypt(pinToken, salt.decodeBase64UrlOrStd())
         if (!storeEncryptedSalt(MixinApplication.appContext, encryptedSalt)) {
             Timber.e("storeAccount store encrypted salt failed")
         }

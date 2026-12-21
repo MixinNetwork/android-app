@@ -135,6 +135,8 @@ internal fun BalanceCard(
     state: WalletHomeState,
     callbacks: WalletHomeCallbacks,
     contentHorizontalPadding: Dp = 0.dp,
+    contentTopPadding: Dp = 0.dp,
+    contentBottomPadding: Dp = 0.dp,
 ) {
     val compactTextStyle = TextStyle(
         platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -142,7 +144,8 @@ internal fun BalanceCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .holidaySurpriseEffect(),
+            .holidaySurpriseEffect()
+            .padding(top = contentTopPadding, bottom = contentBottomPadding),
         horizontalAlignment = Alignment.Start,
     ) {
         Column(
