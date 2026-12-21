@@ -1204,7 +1204,7 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun balanceHeaderInfoUsesConsistentPnlAcrossValueAndPnlModes() {
+    fun balanceHeaderInfoUsesCumulativeChangeInValueModeAndStepChangeInPnlMode() {
         val data = WalletBalanceDetailData(
             currentTotalUsd = BigDecimal("260"),
             todayChange = BigDecimal("5") to BigDecimal("2.00"),
@@ -1228,14 +1228,41 @@ class WalletBalanceCalculatorTest {
         val pnlState = valueState.copy(chartMode = BalanceChartMode.PNL)
 
         val valueHeader = balanceHeaderInfo(valueState, highlightedIndex = 2, todayLabel = "Today")
-        val pnlHeader = balanceHeaderInfo(pnlState, highlightedIndex = 2, todayLabel = "Today")
-
-        assertEquals(pnlHeader, valueHeader)
-        assertAmount("260", valueHeader.valueUsd!!)
+        assertAmount("260", valueHeader.valueUsd)
         assertNotNull(valueHeader.change)
         assertAmount("160", valueHeader.change.first)
         assertAmount("160.00", valueHeader.change.second)
         assertNull(valueHeader.label)
+
+        val pnlStartHeader = balanceHeaderInfo(pnlState, highlightedIndex = 0, todayLabel = "Today")
+        assertAmount("100", pnlStartHeader.valueUsd)
+        assertNotNull(pnlStartHeader.change)
+        assertAmount("0", pnlStartHeader.change.first)
+        assertAmount("0.00", pnlStartHeader.change.second)
+        assertNull(pnlStartHeader.label)
+
+        val pnlStepHeader = balanceHeaderInfo(pnlState, highlightedIndex = 2, todayLabel = "Today")
+        assertAmount("260", pnlStepHeader.valueUsd)
+        assertNotNull(pnlStepHeader.change)
+        assertAmount("20", pnlStepHeader.change.first)
+        assertAmount("8.33", pnlStepHeader.change.second)
+        assertNull(pnlStepHeader.label)
+
+        val zeroPrevState = pnlState.copy(
+            data = data.copy(
+                valuePoints = listOf(
+                    BalanceHistoryPoint(1L, BigDecimal.ZERO),
+                    BalanceHistoryPoint(2L, BigDecimal("100")),
+                ),
+                pnlPoints = listOf(
+                    BalanceHistoryPoint(1L, BigDecimal.ZERO),
+                    BalanceHistoryPoint(2L, BigDecimal("100")),
+                ),
+            ),
+        )
+        val zeroPrevHeader = balanceHeaderInfo(zeroPrevState, highlightedIndex = 1, todayLabel = "Today")
+        assertAmount("100", zeroPrevHeader.valueUsd)
+        assertNull(zeroPrevHeader.change)
     }
 
     @Test
@@ -1649,23 +1676,35 @@ class WalletBalanceCalculatorTest {
         )
         val pnlState = valueState.copy(chartMode = BalanceChartMode.PNL)
 
-        val expected = listOf(
+        val expectedValue = listOf(
             Triple("120", "0", "0.00"),
             Triple("90", "-30", "-25.00"),
             Triple("110", "-10", "-8.33"),
             Triple("100", "-20", "-16.67"),
         )
-        assertEquals(expected.size, detail.valuePoints.size)
-        for (idx in expected.indices) {
-            val (expVal, expChange, expPct) = expected[idx]
+        val expectedPnl = listOf(
+            Triple("120", "0", "0.00"),
+            Triple("90", "-30", "-25.00"),
+            Triple("110", "20", "22.22"),
+            Triple("100", "-10", "-9.09"),
+        )
+        assertEquals(expectedValue.size, detail.valuePoints.size)
+        for (idx in expectedValue.indices) {
+            val (expVal, expChange, expPct) = expectedValue[idx]
             val valueHeader = balanceHeaderInfo(valueState, highlightedIndex = idx, todayLabel = "Today")
-            val pnlHeader = balanceHeaderInfo(pnlState, highlightedIndex = idx, todayLabel = "Today")
-            assertEquals(valueHeader, pnlHeader)
             assertAmount(expVal, valueHeader.valueUsd)
             assertNotNull(valueHeader.change)
             assertAmount(expChange, valueHeader.change.first)
             assertAmount(expPct, valueHeader.change.second)
             assertNull(valueHeader.label)
+
+            val (expPnlVal, expStepChange, expStepPct) = expectedPnl[idx]
+            val pnlHeader = balanceHeaderInfo(pnlState, highlightedIndex = idx, todayLabel = "Today")
+            assertAmount(expPnlVal, pnlHeader.valueUsd)
+            assertNotNull(pnlHeader.change)
+            assertAmount(expStepChange, pnlHeader.change.first)
+            assertAmount(expStepPct, pnlHeader.change.second)
+            assertNull(pnlHeader.label)
         }
     }
 

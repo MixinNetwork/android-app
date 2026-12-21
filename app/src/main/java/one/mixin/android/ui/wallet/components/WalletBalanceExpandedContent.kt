@@ -102,10 +102,23 @@ internal fun balanceHeaderInfo(
             label = todayLabel,
         )
     }
-    val start = valuePoints.firstOrNull()?.valueUsd
     val valueUsd = valuePoints.getOrNull(highlightedIndex)?.valueUsd
-    val pnl = pnlPoints.getOrNull(highlightedIndex)?.valueUsd
-    val change = pnl?.let { balanceChangeWithPercentage(it, start) }
+    val change = if (state.chartMode == BalanceChartMode.PNL) {
+        if (highlightedIndex == 0) {
+            balanceChangeWithPercentage(BigDecimal.ZERO, valueUsd)
+        } else {
+            val previousValue = valuePoints.getOrNull(highlightedIndex - 1)?.valueUsd
+            if (valueUsd != null && previousValue != null) {
+                balanceChangeWithPercentage(valueUsd - previousValue, previousValue)
+            } else {
+                null
+            }
+        }
+    } else {
+        val start = valuePoints.firstOrNull()?.valueUsd
+        val pnl = pnlPoints.getOrNull(highlightedIndex)?.valueUsd
+        pnl?.let { balanceChangeWithPercentage(it, start) }
+    }
     return BalanceHeaderInfo(valueUsd, change, null)
 }
 
