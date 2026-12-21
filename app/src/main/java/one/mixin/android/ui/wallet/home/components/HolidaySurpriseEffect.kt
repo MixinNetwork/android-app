@@ -1082,6 +1082,7 @@ private class ChristmasSnowEffect : HolidayEffect {
     private var cachedClipWidth = -1f
     private var cachedClipHeight = -1f
     private var cachedClipRadius = -1f
+    private var cachedClipInset = -1f
 
     private var cachedDriftWidth = -1f
     private var cachedDriftHeight = -1f
@@ -1121,7 +1122,12 @@ private class ChristmasSnowEffect : HolidayEffect {
 
         val palette = if (isDarkTheme) SnowPalette.Dark else SnowPalette.Light
         val sprites = SnowSpriteCache
-        ensureClipPath(width, height, SNOW_CARD_CORNER_RADIUS_DP * density)
+        ensureClipPath(
+            width = width,
+            height = height,
+            cornerRadiusPx = SNOW_CARD_CORNER_RADIUS_DP * density,
+            insetPx = SNOW_CARD_BORDER_WIDTH_DP * 0.5f * density,
+        )
         ensureSnowdriftGeometry(
             width = width,
             height = height,
@@ -1399,23 +1405,33 @@ private class ChristmasSnowEffect : HolidayEffect {
         width: Float,
         height: Float,
         cornerRadiusPx: Float,
+        insetPx: Float,
     ) {
-        if (cachedClipWidth == width && cachedClipHeight == height && cachedClipRadius == cornerRadiusPx) {
+        // Clip along the border stroke midline so snow meets the inner border cleanly without outer AA bleed.
+        val clampedInset = insetPx.coerceIn(0f, min(width, height) * 0.5f)
+        val innerRadius = (cornerRadiusPx - clampedInset).coerceAtLeast(0f)
+        if (
+            cachedClipWidth == width &&
+            cachedClipHeight == height &&
+            cachedClipRadius == innerRadius &&
+            cachedClipInset == clampedInset
+        ) {
             return
         }
         clipPath.reset()
         clipPath.addRoundRect(
             RoundRect(
-                left = 0f,
-                top = 0f,
-                right = width,
-                bottom = height,
-                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                left = clampedInset,
+                top = clampedInset,
+                right = width - clampedInset,
+                bottom = height - clampedInset,
+                cornerRadius = CornerRadius(innerRadius, innerRadius),
             ),
         )
         cachedClipWidth = width
         cachedClipHeight = height
-        cachedClipRadius = cornerRadiusPx
+        cachedClipRadius = innerRadius
+        cachedClipInset = clampedInset
     }
 
     private fun ensureSnowdriftGeometry(
@@ -1489,15 +1505,17 @@ private class ChristmasSnowEffect : HolidayEffect {
         } else {
             (height - SNOWDRIFT_LIGHT_MAX_HEIGHT_DP * density * heightScale).coerceAtLeast(0f)
         }
+        val borderBottomY = (height - SNOW_CARD_BORDER_WIDTH_DP * density).coerceAtLeast(0f)
+        val frontStartY = topY + maxDriftPx * 0.15f
         backDriftBrush = Brush.verticalGradient(
             colors = palette.driftBackColors,
             startY = backTopY,
-            endY = height,
+            endY = borderBottomY.coerceAtLeast(backTopY + 1f),
         )
         frontDriftBrush = Brush.verticalGradient(
             colors = palette.driftFrontColors,
-            startY = topY + maxDriftPx * 0.15f,
-            endY = height,
+            startY = frontStartY,
+            endY = borderBottomY.coerceAtLeast(frontStartY + 1f),
         )
 
         cachedDriftWidth = width
@@ -2387,6 +2405,7 @@ internal const val SNOWDRIFT_CORNER_MAX_HEIGHT_DP = 3.0f
 private const val SNOWDRIFT_CORNER_TAPER_FRACTION = 0.08f
 private const val SNOWDRIFT_SEGMENTS = 48
 internal const val SNOW_CARD_CORNER_RADIUS_DP = 8f
+private const val SNOW_CARD_BORDER_WIDTH_DP = 0.8f
 
 internal const val SLEIGH_WIDTH_DP = 52f
 internal const val SLEIGH_HEIGHT_DP = 16.5f
