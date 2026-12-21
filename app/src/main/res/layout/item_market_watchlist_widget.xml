@@ -65,6 +65,7 @@
             android:id="@+id/market_watchlist_price"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:ellipsize="end"
             android:textColor="@color/widget_market_text_primary"
             android:textSize="14sp"
             android:textStyle="bold"
