@@ -12,7 +12,6 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import one.mixin.android.R
 import java.util.concurrent.TimeUnit
 
 class MarketSinglePriceSolAppWidgetProvider : AppWidgetProvider() {
@@ -21,6 +20,11 @@ class MarketSinglePriceSolAppWidgetProvider : AppWidgetProvider() {
         super.onEnabled(context)
         scheduleWidgetWork(context)
         scheduleWidgetWorkNow(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        cancelWidgetWork(context)
     }
 
     override fun onUpdate(
@@ -32,62 +36,82 @@ class MarketSinglePriceSolAppWidgetProvider : AppWidgetProvider() {
         scheduleWidgetWork(context)
         scheduleWidgetWorkNow(context)
         appWidgetIds.forEach { appWidgetId ->
-            val views: RemoteViews = buildRemoteViews(context, appWidgetId)
+            val views: RemoteViews = buildRemoteViews(context)
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
     }
 
-    private fun scheduleWidgetWork(context: Context) {
-        val constraints: Constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val request = PeriodicWorkRequestBuilder<MarketSinglePriceWidgetWorker>(30, TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .setInputData(MarketSinglePriceWidgetWorker.buildInputData(COIN_ID))
-            .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            UNIQUE_PERIODIC_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            request,
-        )
-    }
-
-    private fun buildRemoteViews(context: Context, appWidgetId: Int): RemoteViews {
-        val views: RemoteViews = MarketSinglePriceWidgetRenderer.buildRemoteViews(
-            context = context,
-            coinId = COIN_ID,
-            title = "SOL ${context.getString(R.string.Price)}",
-        )
-        return views
-    }
-
-    private fun scheduleWidgetWorkNow(context: Context) {
-        val constraints: Constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val request = OneTimeWorkRequestBuilder<MarketSinglePriceWidgetWorker>()
-            .setConstraints(constraints)
-            .setInputData(MarketSinglePriceWidgetWorker.buildInputData(COIN_ID))
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            UNIQUE_ONE_TIME_WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
-            request,
-        )
-    }
-
     companion object {
         private const val COIN_ID: String = "solana"
+        private const val SYMBOL: String = "SOL"
         private const val UNIQUE_ONE_TIME_WORK_NAME: String = "MarketSinglePriceWidgetWorker.SOL.Once"
         private const val UNIQUE_PERIODIC_WORK_NAME: String = "MarketSinglePriceWidgetWorker.SOL"
 
+        private fun buildRemoteViews(context: Context): RemoteViews =
+            MarketSinglePriceWidgetRenderer.buildRemoteViews(
+                context = context,
+                coinId = COIN_ID,
+                title = buildSinglePriceWidgetTitle(context, SYMBOL),
+            )
+
+        private fun scheduleWidgetWork(context: Context) {
+            val constraints: Constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val request = PeriodicWorkRequestBuilder<MarketSinglePriceWidgetWorker>(30, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .setInputData(MarketSinglePriceWidgetWorker.buildInputData(COIN_ID))
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                UNIQUE_PERIODIC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request,
+            )
+        }
+
+        private fun scheduleWidgetWorkNow(context: Context) {
+            val constraints: Constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val request = OneTimeWorkRequestBuilder<MarketSinglePriceWidgetWorker>()
+                .setConstraints(constraints)
+                .setInputData(MarketSinglePriceWidgetWorker.buildInputData(COIN_ID))
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_ONE_TIME_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request,
+            )
+        }
+
+        fun cancelOneTimeWork(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_ONE_TIME_WORK_NAME)
+        }
+
+        fun cancelWidgetWork(context: Context) {
+            val workManager = WorkManager.getInstance(context)
+            workManager.cancelUniqueWork(UNIQUE_PERIODIC_WORK_NAME)
+            workManager.cancelUniqueWork(UNIQUE_ONE_TIME_WORK_NAME)
+        }
+
+        fun refreshBoundWidgets(context: Context) {
+            val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context) ?: return
+            val componentName = ComponentName(context, MarketSinglePriceSolAppWidgetProvider::class.java)
+            val appWidgetIds: IntArray = appWidgetManager.getAppWidgetIds(componentName)
+            if (appWidgetIds.isEmpty()) return
+            appWidgetIds.forEach { appWidgetId ->
+                appWidgetManager.updateAppWidget(appWidgetId, buildRemoteViews(context))
+            }
+            scheduleWidgetWork(context)
+            scheduleWidgetWorkNow(context)
+        }
+
         fun notifyWidgetDataChanged(context: Context) {
-            val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context)
+            val appWidgetManager: AppWidgetManager = AppWidgetManager.getInstance(context) ?: return
             val componentName = ComponentName(context, MarketSinglePriceSolAppWidgetProvider::class.java)
             val appWidgetIds: IntArray = appWidgetManager.getAppWidgetIds(componentName)
             appWidgetIds.forEach { appWidgetId ->
-                val views: RemoteViews = MarketSinglePriceWidgetRenderer.buildRemoteViews(context, COIN_ID, "SOL Price")
-                appWidgetManager.updateAppWidget(appWidgetId, views)
+                appWidgetManager.updateAppWidget(appWidgetId, buildRemoteViews(context))
             }
         }
     }

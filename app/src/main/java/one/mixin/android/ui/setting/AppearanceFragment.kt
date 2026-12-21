@@ -28,6 +28,7 @@ import one.mixin.android.extension.putInt
 import one.mixin.android.extension.singleChoice
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.home.web3.widget.MarketWidgetUpdater
 import one.mixin.android.util.TimeCache
 import one.mixin.android.util.getLanguage
 import one.mixin.android.util.getLocaleString
@@ -172,6 +173,7 @@ class AppearanceFragment : BaseFragment(R.layout.fragment_appearance) {
                 val quoteColor = position == 1
                 requireContext().defaultSharedPreferences.putBoolean(Constants.Account.PREF_QUOTE_COLOR, quoteColor)
                 RxBus.publish(QuoteColorEvent())
+                MarketWidgetUpdater.refreshAllBoundWidgets(requireContext().applicationContext)
                 binding.quoteColorDescTv.setText(
                     if (quoteColor) {
                         R.string.red_up_green_down

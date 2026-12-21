@@ -14,7 +14,6 @@ import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.priceFormat
 import one.mixin.android.session.Session
-import one.mixin.android.ui.wallet.MarketDetailsFragment
 import one.mixin.android.vo.Fiats
 import one.mixin.android.vo.market.MarketItem
 import java.io.File
@@ -70,7 +69,6 @@ class MarketWatchlistRemoteViewsFactory(
         val rate: BigDecimal = runCatching { BigDecimal(Fiats.getRate()) }.getOrDefault(BigDecimal.ONE)
         val priceText: String = buildPriceText(item, symbol, rate)
         val percentageValue: BigDecimal = runCatching { BigDecimal(item.priceChangePercentage24H) }.getOrDefault(BigDecimal.ZERO)
-        val isRising: Boolean = percentageValue >= BigDecimal.ZERO
         val percentageText: String = "${percentageValue.numberFormat2()}%"
         val iconBitmap: Bitmap? = loadCachedBitmap(item.coinId, CACHE_SUFFIX_ICON)
         if (isCompact) {
@@ -98,19 +96,13 @@ class MarketWatchlistRemoteViewsFactory(
             views.setTextViewText(R.id.market_watchlist_price, priceText)
             views.setTextViewText(R.id.market_watchlist_percentage, percentageText)
         }
-        val percentageColor: Int = if (isRising) {
-            context.getColor(R.color.colorGreen)
-        } else {
-            context.getColor(R.color.colorRed)
-        }
+        val percentageColor: Int = resolveMarketQuoteColor(context, percentageValue)
         if (isCompact) {
             views.setTextColor(R.id.market_watchlist_compact_percentage, percentageColor)
         } else {
             views.setTextColor(R.id.market_watchlist_percentage, percentageColor)
         }
-        val fillInIntent: Intent = Intent().apply {
-            putExtra(MarketDetailsFragment.ARGS_MARKET, item)
-        }
+        val fillInIntent: Intent = MarketWidgetIntents.openMarketDetailFillInIntent(item.coinId)
         val clickContainerId: Int = if (isCompact) {
             R.id.market_watchlist_compact_item_container
         } else {

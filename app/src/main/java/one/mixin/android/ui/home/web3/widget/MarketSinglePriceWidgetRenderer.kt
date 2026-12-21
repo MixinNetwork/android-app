@@ -13,8 +13,6 @@ import one.mixin.android.extension.numberFormat2
 import one.mixin.android.extension.priceFormat
 import one.mixin.android.session.Session
 import one.mixin.android.ui.home.MainActivity
-import one.mixin.android.ui.wallet.MarketDetailsFragment
-import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.vo.Fiats
 import one.mixin.android.vo.market.MarketItem
 import java.io.File
@@ -40,15 +38,22 @@ object MarketSinglePriceWidgetRenderer {
             null
         }
 
+        val openIntent = if (identityNumber != null) {
+            MarketWidgetIntents.openSinglePriceMarketIntent(context, coinId)
+        } else {
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            context,
+            coinId.hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        views.setOnClickPendingIntent(R.id.market_single_root, openPendingIntent)
+
         if (marketItem == null) {
-            val openIntent = Intent(context, MainActivity::class.java)
-            val openPendingIntent = PendingIntent.getActivity(
-                context,
-                coinId.hashCode(),
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            views.setOnClickPendingIntent(R.id.market_single_root, openPendingIntent)
             views.setTextViewText(R.id.market_single_symbol_name, "")
             views.setTextViewText(R.id.market_single_price, "")
             views.setTextViewText(R.id.market_single_percentage, "")
@@ -63,8 +68,7 @@ object MarketSinglePriceWidgetRenderer {
             views.setImageViewResource(R.id.market_single_icon, R.drawable.ic_avatar_place_holder)
         }
 
-        val nameText: String = marketItem.name
-        views.setTextViewText(R.id.market_single_symbol_name, "$nameText")
+        views.setTextViewText(R.id.market_single_symbol_name, marketItem.name)
 
         val fiatSymbol: String = Fiats.getSymbol()
         val rate: BigDecimal = runCatching { BigDecimal(Fiats.getRate()) }.getOrDefault(BigDecimal.ONE)
@@ -77,24 +81,7 @@ object MarketSinglePriceWidgetRenderer {
         val percentageText: String = "${percentageValue.numberFormat2()}%"
         val percentageDisplayText: String = if (isRising) "+$percentageText" else percentageText
         views.setTextViewText(R.id.market_single_percentage, percentageDisplayText)
-        val percentageColor: Int = if (isRising) {
-            context.getColor(R.color.colorGreen)
-        } else {
-            context.getColor(R.color.colorRed)
-        }
-        views.setTextColor(R.id.market_single_percentage, percentageColor)
-
-        val openIntent = Intent(context, WalletActivity::class.java).apply {
-            putExtra(WalletActivity.DESTINATION, WalletActivity.Destination.Market)
-            putExtra(MarketDetailsFragment.ARGS_MARKET, marketItem)
-        }
-        val openPendingIntent = PendingIntent.getActivity(
-            context,
-            coinId.hashCode(),
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        views.setOnClickPendingIntent(R.id.market_single_root, openPendingIntent)
+        views.setTextColor(R.id.market_single_percentage, resolveMarketQuoteColor(context, percentageValue))
         return views
     }
 

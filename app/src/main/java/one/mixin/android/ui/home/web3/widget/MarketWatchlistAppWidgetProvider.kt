@@ -19,8 +19,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import one.mixin.android.R
-import one.mixin.android.ui.home.MainActivity
-import one.mixin.android.ui.wallet.WalletActivity
 import java.util.concurrent.TimeUnit
 
 class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
@@ -28,7 +26,12 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         scheduleWidgetWork(context)
-        scheduleWidgetWorkNow(context)
+        enqueueRefreshNow(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        cancelWidgetWorkIfUnbound(context)
     }
 
     override fun onUpdate(
@@ -38,7 +41,7 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
     ) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
         scheduleWidgetWork(context)
-        scheduleWidgetWorkNow(context)
+        enqueueRefreshNow(context)
         appWidgetIds.forEach { appWidgetId ->
             val views = buildRemoteViews(context, appWidgetId)
             appWidgetManager.updateAppWidget(appWidgetId, views)
@@ -59,24 +62,18 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
         views.setRemoteAdapter(R.id.market_watchlist_list, serviceIntent)
         views.setEmptyView(R.id.market_watchlist_list, R.id.market_watchlist_empty)
 
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_NAV_ITEM_ID, R.id.nav_market)
-        }
         val openAppPendingIntent = PendingIntent.getActivity(
             context,
-            0,
-            openAppIntent,
+            REQUEST_CODE_HEADER_BASE + appWidgetId,
+            MarketWidgetIntents.openMarketTabIntent(context),
             pendingIntentImmutableFlags(PendingIntent.FLAG_UPDATE_CURRENT),
         )
         views.setOnClickPendingIntent(R.id.market_watchlist_header, openAppPendingIntent)
 
-        val templateIntent = Intent(context, WalletActivity::class.java).apply {
-            putExtra(WalletActivity.DESTINATION, WalletActivity.Destination.Market)
-        }
         val templatePendingIntent = PendingIntent.getActivity(
             context,
-            0,
-            templateIntent,
+            REQUEST_CODE_ITEM_BASE + appWidgetId,
+            MarketWidgetIntents.openMarketDetailTemplateIntent(context),
             pendingIntentFillInTemplateFlags(PendingIntent.FLAG_UPDATE_CURRENT),
         )
         views.setPendingIntentTemplate(R.id.market_watchlist_list, templatePendingIntent)
@@ -96,27 +93,25 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private fun scheduleWidgetWork(context: Context) {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val periodicWorkRequest = PeriodicWorkRequestBuilder<MarketWatchlistWidgetWorker>(30, TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            periodicWorkRequest,
-        )
-    }
-
-    private fun scheduleWidgetWorkNow(context: Context) {
-        enqueueRefreshNow(context)
-    }
-
     companion object {
-        private const val UNIQUE_WORK_NAME: String = "MarketWatchlistWidgetWorker"
-        private const val UNIQUE_ONE_TIME_WORK_NAME: String = "MarketWatchlistWidgetWorker.Once"
+        private const val REQUEST_CODE_HEADER_BASE: Int = 10_000
+        private const val REQUEST_CODE_ITEM_BASE: Int = 20_000
+        internal const val UNIQUE_WORK_NAME: String = "MarketWatchlistWidgetWorker"
+        internal const val UNIQUE_ONE_TIME_WORK_NAME: String = "MarketWatchlistWidgetWorker.Once"
+
+        fun scheduleWidgetWork(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val periodicWorkRequest = PeriodicWorkRequestBuilder<MarketWatchlistWidgetWorker>(30, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                UNIQUE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                periodicWorkRequest,
+            )
+        }
 
         fun enqueueRefreshNow(context: Context) {
             val constraints: Constraints = Constraints.Builder()
@@ -132,8 +127,27 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
             )
         }
 
+        fun cancelOneTimeWork(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_ONE_TIME_WORK_NAME)
+        }
+
+        fun cancelWidgetWorkIfUnbound(context: Context) {
+            val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
+            val watchlistIds = appWidgetManager.getAppWidgetIds(
+                ComponentName(context, MarketWatchlistAppWidgetProvider::class.java),
+            )
+            val compactIds = appWidgetManager.getAppWidgetIds(
+                ComponentName(context, MarketWatchlistCompactAppWidgetProvider::class.java),
+            )
+            if (shouldCancelSharedWatchlistWork(watchlistIds, compactIds)) {
+                val workManager = WorkManager.getInstance(context)
+                workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
+                workManager.cancelUniqueWork(UNIQUE_ONE_TIME_WORK_NAME)
+            }
+        }
+
         fun refreshBoundWidgets(context: Context) {
-            val appWidgetManager = AppWidgetManager.getInstance(context)
+            val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
             val watchlistIds = appWidgetManager.getAppWidgetIds(
                 ComponentName(context, MarketWatchlistAppWidgetProvider::class.java),
             )
@@ -147,11 +161,12 @@ class MarketWatchlistAppWidgetProvider : AppWidgetProvider() {
             if (compactIds.isNotEmpty()) {
                 MarketWatchlistCompactAppWidgetProvider.notifyWidgetDataChanged(context)
             }
+            scheduleWidgetWork(context)
             enqueueRefreshNow(context)
         }
 
         fun notifyWidgetDataChanged(context: Context) {
-            val appWidgetManager = AppWidgetManager.getInstance(context)
+            val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
             val componentName = ComponentName(context, MarketWatchlistAppWidgetProvider::class.java)
             val appWidgetIds = appWidgetManager.getAppWidgetIds(componentName)
             appWidgetIds.forEach { appWidgetId ->

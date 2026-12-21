@@ -30,7 +30,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/textPrimary"
+            android:textColor="@color/widget_market_text_primary"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -40,7 +40,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/textAssist"
+            android:textColor="@color/widget_market_text_assist"
             android:textSize="12sp" />
 
     </LinearLayout>

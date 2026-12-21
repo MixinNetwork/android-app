@@ -16,6 +16,7 @@ import one.mixin.android.extension.clear
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.getStringDeviceId
 import one.mixin.android.extension.putString
+import one.mixin.android.ui.home.web3.widget.MarketWidgetUpdater
 import one.mixin.android.util.database.clearJobsAndRawTransaction
 import one.mixin.android.vo.Account
 
@@ -56,4 +57,5 @@ suspend fun initializeAccountSession(
     }
 
     context.defaultSharedPreferences.putString(DEVICE_ID, context.getStringDeviceId())
+    MarketWidgetUpdater.refreshAllBoundWidgets(context.applicationContext)
 }

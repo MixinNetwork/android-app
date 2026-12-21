@@ -21,7 +21,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/Watchlist"
-            android:textColor="@color/textPrimary"
+            android:textColor="@color/widget_market_text_primary"
             android:textSize="12sp" />
 
         <ImageView
@@ -39,7 +39,7 @@
         android:layout_height="0dp"
         android:layout_marginTop="8dp"
         android:layout_weight="1"
-        android:divider="@color/divider"
+        android:divider="@color/widget_market_divider"
         android:dividerHeight="0.5dp"
         android:scrollbars="vertical" />
 
@@ -50,7 +50,7 @@
         android:gravity="center"
         android:paddingTop="16dp"
         android:text="@string/watchlist_empty"
-        android:textColor="@color/textAssist"
+        android:textColor="@color/widget_market_text_assist"
         android:textSize="13sp"
         android:visibility="gone" />
 

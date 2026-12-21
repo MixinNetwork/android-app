@@ -74,7 +74,7 @@ class MarketSinglePriceWidgetWorker @AssistedInject constructor(
 
     companion object {
         private const val EXTRA_COIN_ID: String = "extra_coin_id"
-        private const val ICON_SIZE_DP: Int = 48
+        private const val ICON_SIZE_DP: Int = 32
 
         private const val COIN_ID_BITCOIN: String = "bitcoin"
         private const val COIN_ID_ETHEREUM: String = "ethereum"

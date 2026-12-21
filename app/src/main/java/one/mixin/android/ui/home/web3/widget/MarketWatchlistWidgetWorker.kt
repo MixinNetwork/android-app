@@ -1,20 +1,21 @@
 package one.mixin.android.ui.home.web3.widget
 
 import android.content.Context
-import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorker
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import one.mixin.android.Constants
-import one.mixin.android.R
 import one.mixin.android.api.service.RouteService
 import one.mixin.android.api.service.UserService
 import one.mixin.android.db.MarketCoinDao
 import one.mixin.android.db.MarketDao
 import one.mixin.android.db.MarketFavoredDao
+import one.mixin.android.db.MixinDatabase
+import one.mixin.android.db.withRoomTransaction
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.nowInUtc
+import one.mixin.android.repository.MarketFavoriteSyncGuard
 import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
 import one.mixin.android.vo.market.MarketCoin
 import one.mixin.android.vo.market.MarketFavored
@@ -26,6 +27,7 @@ import java.math.BigDecimal
 class MarketWatchlistWidgetWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted parameters: WorkerParameters,
+    private val appDatabase: MixinDatabase,
     private val routeService: RouteService,
     private val userService: UserService,
     private val marketDao: MarketDao,
@@ -36,6 +38,7 @@ class MarketWatchlistWidgetWorker @AssistedInject constructor(
     override suspend fun onRun(): Result {
         val limit: Int = 500
         val now = nowInUtc()
+        val snapshotToken = MarketFavoriteSyncGuard.captureSnapshotToken()
         val response = requestRouteAPI(
             invokeNetwork = { routeService.markets(category = CATEGORY_FAVORITE, limit = limit) },
             defaultErrorHandle = {
@@ -53,8 +56,6 @@ class MarketWatchlistWidgetWorker @AssistedInject constructor(
                         createdAt = now,
                     )
                 }
-                marketFavoredDao.insertList(favoredList)
-                marketDao.upsertList(list)
                 val newMarketCoins: List<MarketCoin> = list.flatMap { market ->
                     market.assetIds?.map { assetId ->
                         MarketCoin(
@@ -67,14 +68,20 @@ class MarketWatchlistWidgetWorker @AssistedInject constructor(
                 val remoteAssetsByCoinId: Map<String, List<String>> = list.associate { market ->
                     market.coinId to (market.assetIds ?: emptyList())
                 }
-                for ((coinId, remoteAssetIds) in remoteAssetsByCoinId) {
-                    val localAssetIds: List<String> = marketCoinDao.findTokenIdsByCoinId(coinId)
-                    val assetIdsToDelete: List<String> = localAssetIds.filter { it !in remoteAssetIds }
-                    if (assetIdsToDelete.isNotEmpty()) {
-                        marketCoinDao.deleteByCoinIdAndAssetIds(coinId, assetIdsToDelete)
+                val reconciled = MarketFavoriteSyncGuard.reconcileSnapshot(snapshotToken) {
+                    appDatabase.withRoomTransaction {
+                        marketDao.upsertList(list)
+                        marketFavoredDao.replaceAll(favoredList)
+                        syncMarketCoins(remoteAssetsByCoinId, newMarketCoins)
                     }
                 }
-                marketCoinDao.insertIgnoreList(newMarketCoins)
+                if (!reconciled) {
+                    Timber.d("MarketWatchlistWidgetWorker: skipped stale favorite snapshot (token=%d)", snapshotToken)
+                    appDatabase.withRoomTransaction {
+                        marketDao.upsertList(list)
+                        syncMarketCoins(remoteAssetsByCoinId, newMarketCoins)
+                    }
+                }
                 val sortValue: Int = applicationContext.defaultSharedPreferences
                     .getInt(Constants.Account.PREF_MARKET_ORDER, 0)
                 val sort: MarketSort = MarketSort.fromValue(sortValue)
@@ -96,6 +103,22 @@ class MarketWatchlistWidgetWorker @AssistedInject constructor(
             },
         )
         return response ?: Result.failure()
+    }
+
+    private suspend fun syncMarketCoins(
+        remoteAssetsByCoinId: Map<String, List<String>>,
+        newMarketCoins: List<MarketCoin>,
+    ) {
+        for ((coinId, remoteAssetIds) in remoteAssetsByCoinId) {
+            val localAssetIds: List<String> = marketCoinDao.findTokenIdsByCoinId(coinId)
+            val assetIdsToDelete: List<String> = localAssetIds.filter { it !in remoteAssetIds }
+            if (assetIdsToDelete.isNotEmpty()) {
+                marketCoinDao.deleteByCoinIdAndAssetIds(coinId, assetIdsToDelete)
+            }
+        }
+        if (newMarketCoins.isNotEmpty()) {
+            marketCoinDao.insertIgnoreList(newMarketCoins)
+        }
     }
 
     private suspend fun cacheWidgetImages(items: List<MarketItem>) {
@@ -123,14 +146,11 @@ class MarketWatchlistWidgetWorker @AssistedInject constructor(
             }
             val percentageValue: BigDecimal = runCatching { BigDecimal(market.priceChangePercentage24H) }
                 .getOrDefault(BigDecimal.ZERO)
-            val isRising: Boolean = percentageValue >= BigDecimal.ZERO
-            val colorRes: Int = when {
-                isRising && !shouldUseColorReversed -> R.color.wallet_green
-                isRising && shouldUseColorReversed -> R.color.wallet_pink
-                !isRising && !shouldUseColorReversed -> R.color.wallet_pink
-                else -> R.color.wallet_green
-            }
-            val tintColor: Int = ContextCompat.getColor(applicationContext, colorRes)
+            val tintColor: Int = resolveMarketQuoteColor(
+                context = applicationContext,
+                percentageChange = percentageValue,
+                quoteColorReversed = shouldUseColorReversed,
+            )
             if (
                 MarketWidgetImageCache.cacheImage(
                     context = applicationContext,
