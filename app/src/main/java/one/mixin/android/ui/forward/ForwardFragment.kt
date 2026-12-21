@@ -27,7 +27,6 @@ import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import io.reactivex.android.schedulers.AndroidSchedulers
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.MixinApplication
@@ -401,7 +400,7 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
             requireActivity().finish()
         }
 
-    private fun checkPermission(afterGranted: () -> Job) {
+    private fun checkPermission(afterGranted: () -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             RxPermissions(requireActivity())
                 .request(WRITE_EXTERNAL_STORAGE)
@@ -764,7 +763,7 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
                 return@launch
             }
 
-            if (!MixinApplication.get().checkAndShowAppAuth(requireActivity())) {
+            if (!MixinApplication.get().appAuth.checkAndShow(requireActivity())) {
                 sendAndGo2Chat(cid)
             }
         }
@@ -855,7 +854,7 @@ class ForwardFragment : BaseFragment(R.layout.fragment_forward) {
         getEditorResult.launch(Pair(uri, getString(R.string.Share)))
 
         if (action is ForwardAction.System && action.conversationId != null) {
-            MixinApplication.get().checkAndShowAppAuth(requireActivity())
+            MixinApplication.get().appAuth.checkAndShow(requireActivity())
         }
     }
 

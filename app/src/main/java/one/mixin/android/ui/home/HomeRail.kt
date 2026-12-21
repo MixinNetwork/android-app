@@ -6,9 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -96,22 +94,20 @@ fun HomeRail(
                 },
         ) {
             if (compactLandscape) {
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val availableHeight = maxHeight
-                    Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = availableHeight).padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                    ) {
-                        RailItem(
-                            iconRes = if (sectionId == R.id.nav_chat) R.drawable.ic_tab_chat_selected else R.drawable.ic_tab_chat_unselected,
-                            contentDescription = stringResource(R.string.Chat_bottom),
-                            selected = sectionId == R.id.nav_chat,
-                            showDot = rememberUnseen(viewModel, ConversationFilter.All),
-                            onClick = { onSectionSelected(R.id.nav_chat) },
-                        )
-                        RailDestinations(sectionId, showWalletBadge, showMoreBadge, onSectionSelected, bottomPadding = 0.dp)
-                    }
+                // verticalScroll keeps the incoming minHeight, so fillMaxSize gives the content the viewport as its minimum height.
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                ) {
+                    RailItem(
+                        iconRes = if (sectionId == R.id.nav_chat) R.drawable.ic_tab_chat_selected else R.drawable.ic_tab_chat_unselected,
+                        contentDescription = stringResource(R.string.Chat_bottom),
+                        selected = sectionId == R.id.nav_chat,
+                        showDot = rememberUnseen(viewModel, ConversationFilter.All),
+                        onClick = { onSectionSelected(R.id.nav_chat) },
+                    )
+                    RailDestinations(sectionId, showWalletBadge, showMoreBadge, onSectionSelected, bottomPadding = 0.dp)
                 }
                 return@Box
             }

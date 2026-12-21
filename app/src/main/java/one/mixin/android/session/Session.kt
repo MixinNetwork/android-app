@@ -13,7 +13,9 @@ import okhttp3.Request
 import okio.ByteString.Companion.encode
 import okio.ByteString.Companion.toByteString
 import one.mixin.android.Constants.Account.PREF_TRIED_UPDATE_KEY
+import one.mixin.android.Constants.INTERVAL_1_HOUR
 import one.mixin.android.MixinApplication
+import one.mixin.android.api.referral.PendingReferralStore
 import one.mixin.android.crypto.EdKeyPair
 import one.mixin.android.crypto.aesDecrypt
 import one.mixin.android.crypto.calculateAgreement
@@ -23,13 +25,13 @@ import one.mixin.android.crypto.privateKeyToCurve25519
 import one.mixin.android.crypto.sha3Sum256
 import one.mixin.android.crypto.signBotSignature
 import one.mixin.android.crypto.useGoEd
-import one.mixin.android.extension.base64RawURLDecode
 import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.bodyToString
 import one.mixin.android.extension.clear
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.cutOut
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.putLong
 import one.mixin.android.extension.putString
@@ -63,12 +65,16 @@ object Session {
     private const val PREF_PIN_TOKEN = "pref_pin_token"
     private const val PREF_NAME_ACCOUNT = "pref_name_account"
     private const val PREF_NAME_TOKEN = "pref_name_token"
+    private const val PREF_HOME_REMINDER_START = "pref_home_reminder_start"
     private const val PREF_ED25519_PRIVATE_KEY = "pref_ed25519_private_key"
 
     fun storeAccount(account: Account) {
         self = account
         val preference = MixinApplication.appContext.sharedPreferences(PREF_SESSION)
         preference.putString(PREF_NAME_ACCOUNT, Gson().toJson(account.copy(salt = null)))
+        if (preference.getLong(PREF_HOME_REMINDER_START, 0L) <= 0L) {
+            preference.putLong(PREF_HOME_REMINDER_START, System.currentTimeMillis())
+        }
 
         ThirdPartyUserIdentity.setUser(account)
         val salt = account.salt
@@ -80,7 +86,7 @@ object Session {
             Timber.e("storeAccount store encrypted salt pin token null")
             return
         }
-        val encryptedSalt = aesDecrypt(pinToken, salt.base64RawURLDecode())
+        val encryptedSalt = aesDecrypt(pinToken, salt.decodeBase64UrlOrStd())
         if (!storeEncryptedSalt(MixinApplication.appContext, encryptedSalt)) {
             Timber.e("storeAccount store encrypted salt failed")
         }
@@ -118,11 +124,23 @@ object Session {
         return Instant.parse(exportedSaltAt).isAfter(baseInstant)
     }
 
+    // The timer lives in PREF_SESSION, so clearAccount() resets it on logout.
+    fun isHomeReminderDelayPassed(): Boolean {
+        val preference = MixinApplication.appContext.sharedPreferences(PREF_SESSION)
+        val start = preference.getLong(PREF_HOME_REMINDER_START, 0L)
+        return start <= 0L || System.currentTimeMillis() - start >= INTERVAL_1_HOUR
+    }
+
+    fun skipHomeReminderDelay() {
+        MixinApplication.appContext.sharedPreferences(PREF_SESSION).putLong(PREF_HOME_REMINDER_START, 1L)
+    }
+
     fun clearAccount() {
         self = null
         val preference = MixinApplication.appContext.sharedPreferences(PREF_SESSION)
         preference.clear()
         ThirdPartyUserIdentity.clearUser()
+        PendingReferralStore.clear(MixinApplication.appContext)
     }
 
     fun storeEd25519Seed(token: String) {

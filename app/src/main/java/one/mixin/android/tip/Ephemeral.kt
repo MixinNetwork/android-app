@@ -7,15 +7,14 @@ import one.mixin.android.api.service.TipService
 import one.mixin.android.crypto.aesDecrypt
 import one.mixin.android.crypto.aesEncrypt
 import one.mixin.android.crypto.generateEphemeralSeed
-import one.mixin.android.extension.base64RawURLDecode
 import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.remove
 import one.mixin.android.extension.toHex
 import one.mixin.android.session.Session
-import one.mixin.android.tip.exception.TipException
 import one.mixin.android.tip.exception.TipNullException
 import timber.log.Timber
 import javax.inject.Inject
@@ -63,12 +62,19 @@ class Ephemeral
             deviceId: String,
             seedBase64: String,
         ): ByteArray {
-            tipNetworkNullable { tipService.tipEphemeral(TipRequest(deviceId, seedBase64)) }.getOrThrow()
+            val _ = tipNetworkNullable { tipService.tipEphemeral(TipRequest(deviceId, seedBase64)) }.getOrThrow()
             val pinToken = Session.getPinToken()?.decodeBase64() ?: throw TipNullException("No pin token")
-            val cipherText = seedBase64.base64RawURLDecode()
+            val cipherText = seedBase64.decodeBase64UrlOrStd()
             val plain = aesDecrypt(pinToken, cipherText)
-            if (!storeEphemeralSeed(context, plain)) {
-                throw TipException("Store ephemeral error")
+            try {
+                if (!storeEphemeralSeed(context, plain)) {
+                    Timber.e("Store ephemeral seed returned false")
+                    clearEphemeralSeed(context)
+                }
+            } catch (e: Exception) {
+                // Keep recovered ephemeral seed usable in memory when AndroidKeyStore fails.
+                reportKeyStoreError("storeEphemeralSeed", e)
+                clearEphemeralSeed(context)
             }
             return plain
         }

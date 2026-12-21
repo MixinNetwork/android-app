@@ -28,6 +28,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -77,7 +78,7 @@ fun LabelInputPage(
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
     val labelState = rememberTextFieldState(initialText = contentText)
-    LaunchedEffect(contentText) {
+    SideEffect(contentText) {
         if (labelState.text.toString() != contentText) {
             labelState.setTextAndPlaceCursorAtEnd(contentText)
         }
@@ -111,7 +112,7 @@ fun LabelInputPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Column(modifier = Modifier.imePadding()) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -241,7 +242,7 @@ fun LabelInputPage(
                         color = if (label.isNullOrBlank()) MixinAppTheme.colors.textAssist else Color.White,
                     )
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
         }

@@ -252,7 +252,7 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
                         } else if (quoteMessageItem.type == MessageCategory.APP_BUTTON_GROUP.name) {
                             val buttons = GsonHelper.customGson.fromJson(quoteMessageItem.content, Array<ActionButtonData>::class.java)
                             var content = ""
-                            buttons.map { content += "[" + it.label + "]" }
+                            buttons.forEach { content += "[" + it.label + "]" }
                             binding.replyContentTv.text = content
                         }
                     } catch (e: Exception) {

@@ -736,6 +736,7 @@ class LinkBottomSheetDialogFragment : SchemeBottomSheet() {
             val uri = url.toUri()
             val referralCode = uri.lastPathSegment
             if (uri.pathSegments.size == 1) {
+                AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.URL)
                 InputReferralBottomSheetDialogFragment
                     .newInstance("")
                     .show(parentFragmentManager, InputReferralBottomSheetDialogFragment.TAG)
@@ -743,6 +744,7 @@ class LinkBottomSheetDialogFragment : SchemeBottomSheet() {
             } else if (referralCode.isNullOrBlank()) {
                 showError()
             } else {
+                AnalyticsTracker.trackReferralStart(AnalyticsTracker.ReferralSource.URL)
                 InputReferralBottomSheetDialogFragment
                     .newInstance(referralCode)
                     .show(parentFragmentManager, InputReferralBottomSheetDialogFragment.TAG)

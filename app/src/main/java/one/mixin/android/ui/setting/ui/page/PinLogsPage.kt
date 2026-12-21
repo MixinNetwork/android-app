@@ -19,6 +19,7 @@ import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -129,7 +130,7 @@ private fun LogsList(
         }
     }
 
-    LaunchedEffect(isLastItemVisible, logs.size) {
+    SideEffect(isLastItemVisible, logs.size) {
         if (isLastItemVisible) {
             currentLoadMore()
         }

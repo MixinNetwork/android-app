@@ -820,6 +820,7 @@ class ConversationListFragment : LinkFragment() {
         lifecycleScope.launch {
             if (!isAdded || parentFragmentManager.isStateSaved) return@launch
             if (TaskDialogActivity.consumeReturn()) return@launch
+            if (!Session.isHomeReminderDelayPassed()) return@launch
             val blockedByPhoneFlow = parentFragmentManager.fragments.any {
                 it.tag in listOf(AddPhoneBeforeFragment.TAG, VerifyFragment.TAG, VerificationFragment.TAG, MobileFragment.TAG)
             }
@@ -1017,7 +1018,7 @@ class ConversationListFragment : LinkFragment() {
                                 null
                             }
                         var content = ""
-                        buttons?.map { content += "[" + it.label + "]" }
+                        buttons?.forEach { content += "[" + it.label + "]" }
                         binding.msgTv.text = content
                         AppCompatResources.getDrawable(itemView.context, R.drawable.ic_type_touch_app)
                     }

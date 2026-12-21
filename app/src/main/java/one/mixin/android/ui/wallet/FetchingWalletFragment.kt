@@ -11,8 +11,10 @@ import kotlinx.coroutines.launch
 import one.mixin.android.R
 import one.mixin.android.databinding.FragmentComposeBinding
 import one.mixin.android.extension.openCustomerService
+import one.mixin.android.session.Session
 import one.mixin.android.tip.Tip
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.wallet.components.FetchErrorContent
 import one.mixin.android.ui.wallet.components.FetchWalletState
 import one.mixin.android.ui.wallet.components.FetchingContent
@@ -65,6 +67,13 @@ class FetchingWalletFragment : BaseFragment(R.layout.fragment_compose) {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        if (Session.getAccount() == null) {
+            activity?.let {
+                LandingActivity.show(it)
+                it.finish()
+            }
+            return
+        }
         if (hideCloseButton) {
             binding.titleView.leftIb.visibility = View.GONE
         } else {

@@ -133,7 +133,7 @@ class TextPreviewActivity : BlazeBaseActivity() {
                             R.id.forward -> {
                                 ForwardActivity.show(this@TextPreviewActivity, editable.toString())
                             }
-                            else -> ""
+                            else -> {}
                         }
                     }
                     dismissWhenClickText = true

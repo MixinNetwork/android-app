@@ -1,3 +1,22 @@
+import java.io.BufferedOutputStream
+import java.io.FileOutputStream
+import java.util.TreeMap
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.zip.ZipFile
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.commons.ClassRemapper
+import org.objectweb.asm.commons.Remapper
+
 plugins {
     id("com.android.application")
     id("dagger.hilt.android.plugin")
@@ -10,13 +29,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.firebase.firebase-perf")
     id("com.bugsnag.gradle")
+    id("androidx.baselineprofile")
 }
 
 apply(plugin = "com.google.gms.google-services")
 apply(plugin = "com.google.firebase.crashlytics")
 
 val versionMajor = 7
-val versionMinor = 2
+val versionMinor = 3
 val versionPatch = 1
 val versionBuild = 0
 
@@ -109,7 +129,6 @@ val markdownVersion = rootProject.extra["markdownVersion"] as String
 val bcVersion = rootProject.extra["bcVersion"] as String
 val jsonVersion = rootProject.extra["jsonVersion"] as String
 val sol4kVersion = rootProject.extra["sol4kVersion"] as String
-val protobufVersion = rootProject.extra["protobufVersion"] as String
 val kotsonVersion = rootProject.extra["kotsonVersion"] as String
 val lottieComposeVersion = rootProject.extra["lottieComposeVersion"] as String
 val composeBomVersion = rootProject.extra["composeBomVersion"] as String
@@ -125,6 +144,7 @@ val bugsnagVersion = rootProject.extra["bugsnagVersion"] as String
 val appsFlyerVersion = rootProject.extra["appsFlyerVersion"] as String
 val installReferrerVersion = rootProject.extra["installReferrerVersion"] as String
 val billingVersion = rootProject.extra["billingVersion"] as String
+val profileinstallerVersion = rootProject.extra["profileinstallerVersion"] as String
 
 val includeDebugX86_64 = project.findProperty("includeDebugX86_64")?.toString()?.toBoolean() ?: false
 
@@ -291,8 +311,12 @@ android {
 
     testOptions {
         unitTests {
+            all { it.maxHeapSize = "2g" }
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            all {
+                it.maxHeapSize = "2g"
+            }
         }
     }
 
@@ -352,6 +376,83 @@ room3 {
     schemaDirectory("otherChannel", "$projectDir/schemas/otherChannel")
 }
 
+@CacheableTask
+abstract class RelocateSignalProtobufTask : DefaultTask() {
+    @get:Classpath
+    abstract val inputJars: ConfigurableFileCollection
+
+    @get:OutputFile
+    abstract val outputJar: RegularFileProperty
+
+    @TaskAction
+    fun relocate() {
+        val sourceInternalPrefix = "com/google/protobuf/"
+        val targetInternalPrefix = "org/whispersystems/libsignal/shaded/protobuf/"
+        val sourceDotPrefix = "com.google.protobuf."
+        val targetDotPrefix = "org.whispersystems.libsignal.shaded.protobuf."
+
+        val remapper = object : Remapper(Opcodes.ASM9) {
+            override fun map(internalName: String): String =
+                if (internalName.startsWith(sourceInternalPrefix)) {
+                    targetInternalPrefix + internalName.removePrefix(sourceInternalPrefix)
+                } else {
+                    internalName
+                }
+
+            override fun mapValue(value: Any?): Any? =
+                if (value is String && value.startsWith(sourceDotPrefix)) {
+                    targetDotPrefix + value.removePrefix(sourceDotPrefix)
+                } else {
+                    super.mapValue(value)
+                }
+        }
+
+        val relocatedEntries = TreeMap<String, ByteArray>()
+        inputJars.files.sortedBy { it.name }.forEach { jarFile ->
+            ZipFile(jarFile).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val name = entry.name
+                    if (!name.endsWith(".class") || name == "module-info.class") continue
+                    val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                    val reader = ClassReader(bytes)
+                    val writer = ClassWriter(0)
+                    reader.accept(ClassRemapper(writer, remapper), 0)
+                    val mappedName = remapper.map(name.removeSuffix(".class")) + ".class"
+                    check(relocatedEntries.put(mappedName, writer.toByteArray()) == null) {
+                        "Duplicate relocated class entry: $mappedName"
+                    }
+                }
+            }
+        }
+
+        val outFile = outputJar.get().asFile
+        outFile.parentFile.mkdirs()
+        JarOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { jos ->
+            for ((entryName, classBytes) in relocatedEntries) {
+                val jarEntry = JarEntry(entryName).apply { time = 0L }
+                jos.putNextEntry(jarEntry)
+                jos.write(classBytes)
+                jos.closeEntry()
+            }
+        }
+    }
+}
+
+// signal-protocol-java 2.8.1 uses protoc 3.10.0 proto2 raw message info, which fails at runtime
+// on protobuf-javalite >= 3.14. Relocate its protobuf classes so other libraries can use modern javalite.
+val signalProtobufShade = configurations.create("signalProtobufShade") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+val relocateSignalProtobuf = tasks.register<RelocateSignalProtobufTask>("relocateSignalProtobuf") {
+    inputJars.from(signalProtobufShade)
+    outputJar.set(layout.buildDirectory.file("generated/shadedJars/signal-protocol-shaded.jar"))
+}
+
 dependencies {
     implementation("org.bitcoinj:bitcoinj-core:$bitcoinVersion") {
         exclude(group = "net.jcip", module = "jcip-annotations")
@@ -359,6 +460,11 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:$desugarJdkLibsVersion")
     implementation(platform("com.google.firebase:firebase-bom:$firebaseBomVersion"))
     implementation("com.google.firebase:firebase-perf")
+    constraints {
+        implementation("com.google.firebase:protolite-well-known-types:19.0.0") {
+            because("protobuf-javalite 4.x bundles DescriptorProtos and descriptor.proto")
+        }
+    }
     implementation(fileTree(mapOf("include" to listOf("*.aar"), "dir" to "libs")))
     implementation("androidx.fragment:fragment-ktx:$fragmentVersion")
     implementation("androidx.activity:activity-ktx:$activityVersion")
@@ -473,12 +579,6 @@ dependencies {
     implementation("com.google.firebase:firebase-analytics")
     implementation("com.google.firebase:firebase-crashlytics")
 
-    implementation("com.google.protobuf:protobuf-javalite") {
-        version {
-            strictly(protobufVersion)
-        }
-    }
-
     implementation("com.google.mlkit:barcode-scanning:$mlkitBarcodeVersion")
     implementation("com.google.android.play:app-update-ktx:$playVersion")
     implementation("com.google.android.gms:play-services-maps:$playServicesMapsVersion")
@@ -486,7 +586,16 @@ dependencies {
     implementation("com.google.android.gms:play-services-cronet:$googlePlayServicesVersion")
     implementation("com.google.zxing:core:$zxingVersion")
     implementation("com.github.tougee:sticky-headers-recyclerview:$stickyHeadersRecyclerViewVersion")
-    implementation("org.whispersystems:signal-protocol-android:$signalVersion")
+    signalProtobufShade("org.whispersystems:signal-protocol-java:$signalVersion")
+    signalProtobufShade("com.google.protobuf:protobuf-javalite") {
+        version {
+            strictly("3.11.0")
+        }
+    }
+    implementation(files(relocateSignalProtobuf))
+    implementation("org.whispersystems:signal-protocol-android:$signalVersion") {
+        exclude(group = "org.whispersystems", module = "signal-protocol-java")
+    }
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutinesVersion")
@@ -523,6 +632,8 @@ dependencies {
     implementation("com.github.SandroMachado:BitcoinPaymentURI:$bitcoinPaymentUriVersion")
     implementation("com.caverock:androidsvg-aar:$svgVersion")
     implementation("androidx.startup:startup-runtime:$startupVersion")
+    implementation("androidx.profileinstaller:profileinstaller:$profileinstallerVersion")
+    baselineProfile(project(":baselineprofile"))
     implementation("dnsjava:dnsjava:$dnsVersion")
     implementation("com.github.skydoves:balloon:$balloonVersion")
     implementation("org.osmdroid:osmdroid-android:$streetMapVersion")
@@ -567,6 +678,7 @@ dependencies {
 
     testImplementation("junit:junit:$junitVersion")
     testImplementation("androidx.test:core:$testCoreVersion")
+    testImplementation("org.mockito:mockito-core:$mockitoVersion")
     androidTestImplementation("org.mockito:mockito-core:$mockitoVersion")
 
     testImplementation("org.robolectric:robolectric:$robolectricVersion") {
@@ -598,12 +710,6 @@ dependencies {
     // ML Kit
     implementation("com.google.mlkit:entity-extraction:$entityExtractionVersion")
 
-    testImplementation("com.google.protobuf:protobuf-javalite") {
-        version {
-            strictly(protobufVersion)
-        }
-    }
-
     // AppsFlyer
     implementation("com.appsflyer:af-android-sdk:$appsFlyerVersion") {
         exclude(group = "com.squareup.leakcanary", module = "leakcanary-android-process")
@@ -612,6 +718,12 @@ dependencies {
     implementation("com.android.billingclient:billing:$billingVersion")
     implementation("com.android.billingclient:billing-ktx:$billingVersion")
     implementation("com.bugsnag:bugsnag-android:$bugsnagVersion")
+}
+
+baselineProfile {
+    mergeIntoMain = true
+    automaticGenerationDuringBuild = false
+    saveInSrc = true
 }
 
 composeCompiler {

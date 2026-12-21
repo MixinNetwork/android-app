@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Button
@@ -36,24 +34,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.toSize
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import kotlinx.coroutines.launch
 import one.mixin.android.R
 import one.mixin.android.api.response.ExportRequest
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.crypto.initFromSeedAndSign
-import one.mixin.android.extension.dpToPx
-import one.mixin.android.extension.pxToDp
 import one.mixin.android.extension.tickVibrate
 import one.mixin.android.extension.toHex
 import one.mixin.android.session.Session
@@ -66,7 +59,6 @@ import one.mixin.android.util.getMixinErrorStringByCode
 @Composable
 fun MnemonicPhraseBackupPinPage(tip: Tip, pop: () -> Unit, next: (String) -> Unit) {
     val context = LocalContext.current
-    var size by remember { mutableStateOf(IntSize.Zero) }
     var isLoading by remember { mutableStateOf(false) }
     var pinCode by remember { mutableStateOf("") }
     var errorInfo by remember { mutableStateOf("") }
@@ -193,49 +185,32 @@ fun MnemonicPhraseBackupPinPage(tip: Tip, pop: () -> Unit, next: (String) -> Uni
                 }
                 Spacer(modifier = Modifier.height(36.dp))
 
-                Box(
+                Column(
                     modifier =
                     Modifier
+                        .fillMaxWidth()
                         .wrapContentHeight()
                         .heightIn(120.dp, 240.dp)
-                        .onSizeChanged {
-                            size = it
-                        },
+                        .fillMaxHeight()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LazyVerticalGrid(
-                        modifier =
-                        Modifier
-                            .fillMaxHeight()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        columns = GridCells.Fixed(3),
-                        content = {
-                            items(
-                                count = list.size,
-                                key = { list[it] },
-                                contentType = { index ->
-                                    when (index) {
-                                        9 -> "empty"
-                                        11 -> "delete"
-                                        else -> "digit"
-                                    }
-                                },
-                            ) { index ->
+                    repeat(4) { row ->
+                        Row(
+                            modifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            repeat(3) { column ->
+                                val index = row * 3 + column
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier =
                                     Modifier
-                                        .height(
-                                            context.pxToDp(
-                                                (
-                                                    size.toSize().height -
-                                                        context.dpToPx(
-                                                            40f,
-                                                        )
-                                                    ) / 4,
-                                            ).dp,
-                                        )
+                                        .weight(1f)
+                                        .fillMaxHeight()
                                         .clip(shape = RoundedCornerShape(8.dp))
                                         .background(
                                             when (index) {
@@ -279,8 +254,8 @@ fun MnemonicPhraseBackupPinPage(tip: Tip, pop: () -> Unit, next: (String) -> Uni
                                     }
                                 }
                             }
-                        },
-                    )
+                        }
+                    }
                 }
             }
         }

@@ -1,6 +1,5 @@
 package one.mixin.android.ui.home.web3.trade.perps
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -33,7 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -215,6 +214,7 @@ fun AllPositionsPage(
                         totalPnl = totalPnlAmount,
                         totalPnlPercent = totalPnlPercent,
                         quoteColorReversed = quoteColorReversed,
+                        tpSlTagColor = perpsTpSlTagColor(),
                         onShowTradingGuide = onShowTradingGuide,
                         onPositionClick = onOpenPositionClick,
                         openPositions = openPositionsSnapshot,
@@ -240,7 +240,7 @@ fun AllPositionsPage(
                     )
                 } else {
                     ClosedPositionsContent(
-                        context = context,
+                        dateFormatter = rememberPerpsActivityDateFormatter(),
                         positions = closedPositionsPaging,
                         totalRealizedPnl = BigDecimal.valueOf(totalRealizedPnl),
                         quoteColorReversed = quoteColorReversed,
@@ -259,6 +259,7 @@ private fun OpenPositionsContent(
     totalPnl: BigDecimal,
     totalPnlPercent: BigDecimal,
     quoteColorReversed: Boolean,
+    tpSlTagColor: Color,
     onShowTradingGuide: () -> Unit,
     onPositionClick: (PerpsPositionItem) -> Unit,
     openPositions: List<PerpsPositionItem>,
@@ -273,7 +274,7 @@ private fun OpenPositionsContent(
         if (!isEmpty) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
+                contentPadding = PaddingValues(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 88.dp),
             ) {
                 item(key = "total_position_value", contentType = "summary_card") {
                     TotalPositionValueCard(
@@ -284,10 +285,12 @@ private fun OpenPositionsContent(
                     )
                 }
                 item(key = "header_spacer", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
                 openPositionItems(
                     positions = positions,
+                    quoteColorReversed = quoteColorReversed,
+                    tpSlTagColor = tpSlTagColor,
                     onPositionClick = onPositionClick,
                 )
                 appendLoadingItem(positions.loadState.append)
@@ -320,7 +323,7 @@ private fun OpenPositionsContent(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 20.dp)
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
                     .height(48.dp),
                 shape = RoundedCornerShape(24.dp),
             ) {
@@ -343,7 +346,7 @@ private fun OpenPositionsContent(
 
 @Composable
 private fun ClosedPositionsContent(
-    context: Context,
+    dateFormatter: PerpsActivityDateFormatter,
     positions: LazyPagingItems<PerpsOrderItem>,
     totalRealizedPnl: BigDecimal,
     quoteColorReversed: Boolean,
@@ -356,7 +359,7 @@ private fun ClosedPositionsContent(
         if (!isEmpty) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
             ) {
                 item(key = "total_realized_pnl", contentType = "summary_card") {
                     TotalRealizedPnlCard(
@@ -365,11 +368,12 @@ private fun ClosedPositionsContent(
                     )
                 }
                 item(key = "header_spacer", contentType = "spacer") {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
                 closedPositionItems(
-                    context = context,
+                    dateFormatter = dateFormatter,
                     positions = positions,
+                    quoteColorReversed = quoteColorReversed,
                     onPositionClick = onPositionClick,
                 )
                 appendLoadingItem(positions.loadState.append)
@@ -397,6 +401,8 @@ private fun ClosedPositionsContent(
 
 private fun LazyListScope.openPositionItems(
     positions: LazyPagingItems<PerpsPositionItem>,
+    quoteColorReversed: Boolean,
+    tpSlTagColor: Color,
     onPositionClick: (PerpsPositionItem) -> Unit,
 ) {
     if (positions.itemCount == 0) return
@@ -427,6 +433,8 @@ private fun LazyListScope.openPositionItems(
         ) {
             OpenPositionItem(
                 position = position,
+                quoteColorReversed = quoteColorReversed,
+                tpSlTagColor = tpSlTagColor,
                 onClick = { onPositionClick(position) },
             )
         }
@@ -440,8 +448,8 @@ private fun Modifier.groupedItemBorder(
     isLast: Boolean,
     cornerRadius: Dp = 8.dp,
     borderWidth: Dp = 0.8.dp,
-): Modifier = this.drawBehind {
-    drawRect(color = backgroundColor)
+): Modifier = this.drawWithCache {
+    // Rebuilt only when the size changes; drawing reuses the cached path and stroke.
     val r = cornerRadius.toPx()
     val sw = borderWidth.toPx()
     val half = sw / 2f
@@ -452,6 +460,7 @@ private fun Modifier.groupedItemBorder(
     val right = w - half
     val bottom = h - half
     val path = Path()
+    val stroke = Stroke(width = sw)
     when {
         isFirst && isLast -> path.addRoundRect(
             RoundRect(Rect(left, top, right, bottom), CornerRadius(r, r)),
@@ -479,12 +488,16 @@ private fun Modifier.groupedItemBorder(
             path.lineTo(right, h)
         }
     }
-    drawPath(path, color = borderColor, style = Stroke(width = sw))
+    onDrawBehind {
+        drawRect(color = backgroundColor)
+        drawPath(path, color = borderColor, style = stroke)
+    }
 }
 
 private fun LazyListScope.closedPositionItems(
-    context: Context,
+    dateFormatter: PerpsActivityDateFormatter,
     positions: LazyPagingItems<PerpsOrderItem>,
+    quoteColorReversed: Boolean,
     onPositionClick: (PerpsOrderItem) -> Unit,
 ) {
     items(
@@ -495,9 +508,9 @@ private fun LazyListScope.closedPositionItems(
         },
     ) { index ->
         val order = positions[index] ?: return@items
-        val date = order.createdAtDateLabel(context)
+        val date = order.createdAtDateLabel(dateFormatter)
         val previousDate = if (index > 0) {
-            positions.peek(index - 1)?.createdAtDateLabel(context)
+            positions.peek(index - 1)?.createdAtDateLabel(dateFormatter)
         } else {
             null
         }
@@ -535,11 +548,13 @@ private fun LazyListScope.closedPositionItems(
             if (order.orderType == PerpsOrder.TYPE_CLOSE) {
                 ClosedActivityItem(
                     order = order,
+                    quoteColorReversed = quoteColorReversed,
                     onClick = { onPositionClick(order) },
                 )
             } else {
                 OpenedOrderItem(
                     order = order,
+                    quoteColorReversed = quoteColorReversed,
                     onClick = { onPositionClick(order) },
                 )
             }

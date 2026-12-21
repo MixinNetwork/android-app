@@ -28,7 +28,6 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.R
@@ -85,7 +85,7 @@ fun OrderDetailPage(
     val orderTypeLimit = stringResource(R.string.order_type_limit)
     val orderTypeSwap = stringResource(R.string.order_type_swap)
     val viewModel: SwapViewModel = hiltViewModel()
-    val orderItem = viewModel.getOrderById(orderId).collectAsState(null)
+    val orderItem = remember(orderId) { viewModel.getOrderById(orderId) }.collectAsStateWithLifecycle(null)
     var walletDisplayName by remember { mutableStateOf<String?>(null) }
     var toAddress by remember { mutableStateOf<String?>(null) }
     var isCancelling by remember { mutableStateOf(false) }
@@ -99,7 +99,7 @@ fun DetailItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -211,7 +211,7 @@ fun DetailItem(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
+                            .padding(horizontal = 10.dp)
                             .cardBackground(
                                 MixinAppTheme.colors.background,
                                 MixinAppTheme.colors.borderColor
@@ -272,7 +272,7 @@ fun DetailItem(
                                 }
                             )
                         }
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         val scope = rememberCoroutineScope()
                         when {
                             order.type == "limit" && (uiState == OrderState.PRICING || uiState == OrderState.CREATED || uiState == OrderState.QUOTING || uiState == OrderState.PENDING) -> {
@@ -280,7 +280,7 @@ fun DetailItem(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .wrapContentHeight()
-                                        .padding(horizontal = 20.dp)
+                                        .padding(horizontal = 16.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(MixinAppTheme.colors.backgroundWindow),
                                     verticalAlignment = Alignment.CenterVertically
@@ -344,7 +344,7 @@ fun DetailItem(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .wrapContentHeight()
-                                        .padding(horizontal = 20.dp)
+                                        .padding(horizontal = 16.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(MixinAppTheme.colors.backgroundWindow),
                                     verticalAlignment = Alignment.CenterVertically
@@ -386,7 +386,7 @@ fun DetailItem(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
+                            .padding(horizontal = 10.dp)
                             .wrapContentHeight()
                             .cardBackground(
                                 MixinAppTheme.colors.background,
@@ -442,7 +442,7 @@ fun DetailItem(
                             val isPrivacyWallet = currentWalletId != null && currentWalletId == Session.getAccountId()
                             if (isPrivacyWallet) {
                                 ItemWalletContent(title = stringResource(id = R.string.Wallet).uppercase(), fontSize = 16.sp, padding = 0.dp)
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
                             } else {
                                 ItemContent(
                                     title = stringResource(id = R.string.Receivers).uppercase(),
@@ -451,7 +451,7 @@ fun DetailItem(
                                     isAddress = !toAddress.isNullOrBlank(),
                                     padding = 0.dp
                                 )
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
                             }
                             order.expiredAt?.let { exp ->
                                 DetailItem(
@@ -467,7 +467,7 @@ fun DetailItem(
                             val isPrivacyWallet = currentWalletId != null && currentWalletId == Session.getAccountId()
                             if (isPrivacyWallet) {
                                 ItemWalletContent(title = stringResource(id = R.string.Wallet).uppercase(), fontSize = 16.sp, padding = 0.dp)
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
                             } else {
                                 ItemContent(
                                     title = stringResource(id = R.string.Receivers).uppercase(),
@@ -476,7 +476,7 @@ fun DetailItem(
                                     isAddress = !toAddress.isNullOrBlank(),
                                     padding = 0.dp
                                 )
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
                             }
                             DetailItem(
                                 label = stringResource(R.string.Type).uppercase(),
@@ -513,7 +513,7 @@ fun DetailPriceItemLimit(orderItem: OrderItem) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -571,7 +571,7 @@ private fun DetailPriceItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -625,7 +625,7 @@ private fun DetailItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(

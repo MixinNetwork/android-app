@@ -2,6 +2,7 @@
 
 package one.mixin.android.ui.conversation.holder
 
+import android.graphics.drawable.Drawable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -24,16 +25,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import coil3.asDrawable
+import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -77,12 +86,16 @@ fun AppCard(
     isWhite: Boolean = false,
     coverClick: (() -> Unit)? = null,
     mentionUserMap: Map<String, String> = emptyMap(),
+    coverAlpha: () -> Float = { 1f },
+    onCoverPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    onCoverDrawableReady: ((Drawable?) -> Unit)? = null,
 ) {
     val configuration = LocalConfiguration.current
     val screenWidthDp = configuration.screenWidthDp.dp
     val context = LocalContext.current
-    val textSize = (context.defaultSharedPreferences.getInt(Constants.Account.PREF_TEXT_SIZE, 14).textDp)
-    val titleSize = ((context.defaultSharedPreferences.getInt(Constants.Account.PREF_TEXT_SIZE, 14) + 2).textDp)
+    val textSizePref = remember(context) { context.defaultSharedPreferences.getInt(Constants.Account.PREF_TEXT_SIZE, 14) }
+    val textSize = textSizePref.textDp
+    val titleSize = (textSizePref + 2).textDp
 
     MixinAppTheme {
         Column(modifier = Modifier
@@ -92,57 +105,60 @@ fun AppCard(
                 interactionSource = remember { MutableInteractionSource() },
                 onClick = contentClick, onLongClick = contentLongClick
             )) {
+            val coverModifierBase =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (isMe) 0.dp else 7.dp,
+                        end = if (isMe) {
+                            if (isLast) 6.dp else 7.dp
+                        } else 0.dp,
+                    )
+            val coverTrailingModifier =
+                Modifier
+                    .wrapContentHeight()
+                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                    .graphicsLayer { alpha = coverAlpha() }
+                    .then(if (onCoverPlaced != null) Modifier.onPlaced(onCoverPlaced) else Modifier)
+                    .then(
+                        if (coverClick != null) {
+                            Modifier.clickable(
+                                indication = null,
+                                interactionSource = remember { MutableInteractionSource() },
+                            ) { coverClick() }
+                        } else {
+                            Modifier
+                        },
+                    )
             if (!appCardData.coverUrl.isNullOrBlank()) {
-                CoilImage(
+                val placeholderPainter = painterResource(id = R.drawable.bot_default)
+                AsyncImage(
                     model = appCardData.coverUrl,
-                    placeholder = R.drawable.bot_default,
+                    contentDescription = null,
+                    placeholder = placeholderPainter,
+                    error = placeholderPainter,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = if (isMe) 0.dp else 7.dp, end = if (isMe) {
-                                if (isLast) 6.dp else 7.dp
-                            } else 0.dp
-                        )
+                    onSuccess = { state ->
+                        onCoverDrawableReady?.invoke(state.result.image.asDrawable(context.resources))
+                    },
+                    modifier = coverModifierBase
                         .aspectRatio(1.0f)
-                        .wrapContentHeight()
-                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                        .then(
-                            if (coverClick != null) {
-                                Modifier.clickable(
-                                    indication = null,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                ) { coverClick() }
-                            } else {
-                                Modifier
-                            }
-                        )
+                        .then(coverTrailingModifier),
                 )
             } else if (appCardData.cover != null) {
-                CoilImage(
+                val thumbPainter = appCardData.cover.thumbnailDrawable?.let { rememberAsyncImagePainter(it) }
+                AsyncImage(
                     model = appCardData.cover.url,
-                    placeholder = appCardData.cover.thumbnailDrawable,
+                    contentDescription = null,
+                    placeholder = thumbPainter,
+                    error = thumbPainter,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = if (isMe) 0.dp else 7.dp, end = if (isMe) {
-                                if (isLast) 6.dp else 7.dp
-                            } else 0.dp
-                        )
+                    onSuccess = { state ->
+                        onCoverDrawableReady?.invoke(state.result.image.asDrawable(context.resources))
+                    },
+                    modifier = coverModifierBase
                         .aspectRatio(appCardData.cover.radio)
-                        .wrapContentHeight()
-                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                        .then(
-                            if (coverClick != null) {
-                                Modifier.clickable(
-                                    indication = null,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                ) { coverClick() }
-                            } else {
-                                Modifier
-                            }
-                        )
+                        .then(coverTrailingModifier),
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -196,8 +212,11 @@ private fun Int.textDp(density: Density): TextUnit = with(density) {
 val Int.textDp: TextUnit
     @Composable get() = this.textDp(density = LocalDensity.current)
 
-private const val URL_PATTERN = "\\b[a-zA-Z+]+:(?://)?[\\w-]+(?:\\.[\\w-]+)*(?:[\\w.,@?^=%&:/~+#-]*[\\w@?^=%&/~+#-])?\\b/?"
-private const val BOT_PATTERN = "(?<=^|\\D)7000\\d{6}(?=$|\\D)"
+private val URL_PATTERN: Pattern = Pattern.compile("\\b[a-zA-Z+]+:(?://)?[\\w-]+(?:\\.[\\w-]+)*(?:[\\w.,@?^=%&:/~+#-]*[\\w@?^=%&/~+#-])?\\b/?")
+private val BOT_PATTERN: Pattern = Pattern.compile("(?<=^|\\D)7000\\d{6}(?=$|\\D)")
+
+private val LINK_SPAN_STYLE = SpanStyle(color = Color(0xFF5FA7E4), textDecoration = TextDecoration.None)
+private val HIGHLIGHT_SPAN_STYLE = SpanStyle(background = Color(0x660D94FC))
 
 private const val LONG_CLICK_TIME = 200L
 
@@ -215,11 +234,8 @@ fun ClickableTextWithUrlsAndBots(
 ) {
     val annotatedString = remember(text, mentionUserMap) {
         buildAnnotatedString {
-            val urlPattern = Pattern.compile(URL_PATTERN)
-            val botPattern = Pattern.compile(BOT_PATTERN)
-
-            val urlMatcher = urlPattern.matcher(text)
-            val botMatcher = botPattern.matcher(text)
+            val urlMatcher = URL_PATTERN.matcher(text)
+            val botMatcher = BOT_PATTERN.matcher(text)
 
             var lastIndex = 0
 
@@ -250,12 +266,7 @@ fun ClickableTextWithUrlsAndBots(
 
                 append(text.substring(lastIndex, start))
                 pushStringAnnotation(tag = if (isUrl) "URL" else "BOT", annotation = detectedText)
-                withStyle(
-                    style = SpanStyle(
-                        color = if (isUrl) Color(0xFF5FA7E4) else Color(0xFF00FF00),
-                        textDecoration = if (isUrl) TextDecoration.Underline else TextDecoration.None
-                    )
-                ) {
+                withStyle(style = LINK_SPAN_STYLE) {
                     append(if (isUrl) detectedText else appCardMentionDisplayText(detectedText, mentionUserMap))
                 }
                 pop()
@@ -271,65 +282,36 @@ fun ClickableTextWithUrlsAndBots(
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var highlightedUrl by remember { mutableStateOf<String?>(null) }
 
+    val displayText = remember(annotatedString, highlightedUrl) {
+        val highlighted = highlightedUrl
+        if (highlighted == null) {
+            annotatedString
+        } else {
+            buildAnnotatedString {
+                append(annotatedString)
+                annotatedString.getStringAnnotations(0, annotatedString.length).forEach { range ->
+                    if (range.item == highlighted) {
+                        addStyle(HIGHLIGHT_SPAN_STYLE, range.start, range.end)
+                    }
+                }
+            }
+        }
+    }
+
+    val currentAnnotatedString by rememberUpdatedState(annotatedString)
+    val currentContentClick by rememberUpdatedState(contentClick)
+    val currentContentLongClick by rememberUpdatedState(contentLongClick)
+    val currentUrlClick by rememberUpdatedState(urlClick)
+    val currentUrlLongClick by rememberUpdatedState(urlLongClick)
+    val currentBotClick by rememberUpdatedState(botClick)
+
     val coroutineScope = rememberCoroutineScope()
 
     var isLongPressed by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
 
     BasicText(
-        text = buildAnnotatedString {
-            val urlPattern = Pattern.compile(URL_PATTERN)
-            val botPattern = Pattern.compile(BOT_PATTERN)
-
-            val urlMatcher = urlPattern.matcher(text)
-            val botMatcher = botPattern.matcher(text)
-
-            var lastIndex = 0
-
-            var nextUrlMatch = if (urlMatcher.find()) urlMatcher else null
-            var nextBotMatch = if (botMatcher.find()) botMatcher else null
-
-            while (nextUrlMatch != null || nextBotMatch != null) {
-                val isUrlNext = nextUrlMatch != null && (nextBotMatch == null || nextUrlMatch!!.start() < nextBotMatch!!.start())
-
-                val start: Int
-                val end: Int
-                val detectedText: String
-                val isUrl: Boolean
-
-                if (isUrlNext) {
-                    start = nextUrlMatch!!.start()
-                    end = nextUrlMatch!!.end()
-                    detectedText = nextUrlMatch!!.group()
-                    isUrl = true
-                    nextUrlMatch = if (urlMatcher.find()) urlMatcher else null
-                } else {
-                    start = nextBotMatch!!.start()
-                    end = nextBotMatch!!.end()
-                    detectedText = nextBotMatch!!.group()
-                    isUrl = false
-                    nextBotMatch = if (botMatcher.find()) botMatcher else null
-                }
-
-                append(text.substring(lastIndex, start))
-                pushStringAnnotation(tag = if (isUrl) "URL" else "BOT", annotation = detectedText)
-                withStyle(
-                    style = SpanStyle(
-                        color = Color(0xFF5FA7E4),
-                        textDecoration = TextDecoration.None,
-                        background = if (highlightedUrl == detectedText) Color(0x660D94FC) else Color.Transparent
-                    )
-                ) {
-                    append(if (isUrl) detectedText else appCardMentionDisplayText(detectedText, mentionUserMap))
-                }
-                pop()
-                lastIndex = end
-            }
-
-            if (lastIndex < text.length) {
-                append(text.substring(lastIndex))
-            }
-        },
+        text = displayText,
         style = TextStyle(fontSize = fontSize, color = MixinAppTheme.colors.textPrimary, lineHeight = fontSize * 1.25),
         modifier = Modifier
             .fillMaxWidth()
@@ -338,25 +320,25 @@ fun ClickableTextWithUrlsAndBots(
                     if (!isLongPressed) {
                         layoutResult?.let {
                             val position = it.getOffsetForPosition(offsetPosition)
-                            val annotation = annotatedString
+                            val annotation = currentAnnotatedString
                                 .getStringAnnotations(start = position, end = position)
                                 .firstOrNull()
 
                             if (annotation != null) {
                                 if (annotation.tag == "URL") {
-                                    urlClick(annotation.item)
+                                    currentUrlClick(annotation.item)
                                 } else if (annotation.tag == "BOT") {
-                                    botClick(annotation.item)
+                                    currentBotClick(annotation.item)
                                 }
                             } else {
-                                contentClick()
+                                currentContentClick()
                             }
                         }
                     }
                 }, onLongPress = { offsetPosition ->
                     layoutResult?.let {
                         val position = it.getOffsetForPosition(offsetPosition)
-                        val annotation = annotatedString
+                        val annotation = currentAnnotatedString
                             .getStringAnnotations(start = position, end = position)
                             .firstOrNull()
 
@@ -364,11 +346,11 @@ fun ClickableTextWithUrlsAndBots(
                             job = coroutineScope.launch {
                                 delay(LONG_CLICK_TIME)
                                 highlightedUrl = annotation.item
-                                urlLongClick(annotation.item)
+                                currentUrlLongClick(annotation.item)
                                 isLongPressed = true
                             }
                         } else {
-                            contentLongClick()
+                            currentContentLongClick()
                         }
                     }
                 })

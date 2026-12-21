@@ -58,9 +58,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import one.mixin.android.Constants.Account.PREF_QUOTE_COLOR
 import one.mixin.android.Constants.Account.PREF_SWAP_LAST_PAIR
 import one.mixin.android.Constants.Account.PREF_WEB3_SWAP_LAST_PAIR
 import one.mixin.android.R
@@ -90,6 +92,7 @@ import one.mixin.android.vo.route.OrderState
 import one.mixin.android.web3.isNativeSolAsset
 import one.mixin.android.web3.js.Web3Signer
 import one.mixin.android.web3.nativeSolSpendableBalance
+import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
@@ -144,6 +147,7 @@ fun LimitOrderContent(
     lastOrderTime: Long?,
     reviewing: Boolean,
     autoFocus: Boolean,
+    onAutoFocusConsumed: () -> Unit = {},
     onSelectToken: (Boolean, SelectTokenType) -> Unit,
     onLimitReview: (SwapToken, SwapToken, CreateLimitOrderResponse) -> Unit,
     onDeposit: (SwapToken) -> Unit,
@@ -200,6 +204,14 @@ fun LimitOrderContent(
     val displayedLimitOrders: List<Order> = remember(limitOrders) {
         limitOrders.take(MAX_DISPLAY_ORDER_COUNT)
     }
+    val orderAssetIds: Set<String> = remember(displayedLimitOrders) {
+        displayedLimitOrders.flatMapTo(HashSet()) { listOf(it.payAssetId, it.receiveAssetId) }
+    }
+    val orderAssets by remember(orderAssetIds) { viewModel.assetItemsFlow(orderAssetIds) }
+        .collectAsStateWithLifecycle(emptyMap())
+    val quoteColorReversed = remember(context) {
+        context.defaultSharedPreferences.getBoolean(PREF_QUOTE_COLOR, false)
+    }
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -212,8 +224,14 @@ fun LimitOrderContent(
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                viewModel.getLimitOrders(state = OrderState.PENDING.value, offset = null, walletId = walletId, limit = null).data?.let {
-                    limitOrders = it
+                try {
+                    viewModel.getLimitOrders(state = OrderState.PENDING.value, offset = null, walletId = walletId, limit = null).data?.let {
+                        limitOrders = it
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.w(e, "Failed to poll limit orders")
                 }
                 delay(10000)
             }
@@ -235,8 +253,10 @@ fun LimitOrderContent(
     val rotation = animateFloatAsState(if (isReverse) 180f else 0f, label = "rotation")
 
     fromToken?.let {
-        val fromBalance = viewModel.tokenExtraFlow(it).collectAsStateWithLifecycle(it.balance).value
-        val toBalance = toToken?.let { viewModel.tokenExtraFlow(it).collectAsStateWithLifecycle(it.balance).value }
+        val fromBalanceFlow = remember(it.walletId, it.assetId) { viewModel.tokenExtraFlow(it) }
+        val fromBalance = fromBalanceFlow.collectAsStateWithLifecycle(it.balance).value
+        val toBalanceFlow = remember(toToken?.walletId, toToken?.assetId) { toToken?.let { t -> viewModel.tokenExtraFlow(t) } }
+        val toBalance = toToken?.let { t -> toBalanceFlow?.collectAsStateWithLifecycle(t.balance)?.value }
         val rawFromBalanceValue = fromBalance?.toBigDecimalOrNull() ?: BigDecimal.ZERO
         val availableFromBalanceValue = if (it.isNativeSolAsset()) {
             nativeSolSpendableBalance(rawFromBalanceValue)
@@ -324,7 +344,7 @@ fun LimitOrderContent(
                                 if (it.isFocused) {
                                     focusedField = FocusedField.IN_AMOUNT
                                 }
-                            }, token = fromToken, text = inputText, title = stringResource(id = R.string.swap_send), readOnly = false, autoFocus = autoFocus, selectClick = {
+                            }, token = fromToken, text = inputText, title = stringResource(id = R.string.swap_send), readOnly = false, autoFocus = autoFocus, onAutoFocusConsumed = onAutoFocusConsumed, selectClick = {
                                 keyboardController?.hide()
                                 focusManager.clearFocus()
                                 onSelectToken(isReverse, if (isReverse) SelectTokenType.To else SelectTokenType.From)
@@ -438,7 +458,7 @@ fun LimitOrderContent(
                     Column(modifier = Modifier
                         .wrapContentHeight()
                         .padding(horizontal = 20.dp)
-                        .padding(bottom = 20.dp)) {
+                        .padding(bottom = 16.dp)) {
                         Spacer(modifier = Modifier.height(16.dp))
                         if (availableHeight == null) {
                             Spacer(modifier = Modifier.weight(1f))
@@ -540,23 +560,26 @@ fun LimitOrderContent(
                     }
                 } else {
                     if (limitOrders.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Column(
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
+                                .padding(horizontal = 10.dp)
                                 .fillMaxWidth()
                                 .wrapContentHeight()
                                 .clip(RoundedCornerShape(8.dp))
-                                .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)
-                                .padding(vertical = 16.dp),
+                                .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor),
                         ) {
-                            Row(modifier = Modifier
-                                    .padding(horizontal = 16.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
                                     .clickable {
                                         keyboardController?.hide()
                                         focusManager.clearFocus()
                                         onOrderList(walletId, true, AnalyticsTracker.SpotTradeType.ADVANCED)
-                                    }) {
+                                    }
+                                    .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(text = "${stringResource(id = R.string.open_orders)} (${limitOrders.size})", color = MixinAppTheme.colors.textPrimary)
                                 Spacer(modifier = Modifier.weight(1f))
                                 Icon(
@@ -565,16 +588,20 @@ fun LimitOrderContent(
                                     contentDescription = null,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
                             displayedLimitOrders.forEach { order ->
-                                OpenOrderItem(order = order, onClick = {
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                    onLimitOrderClick(order.orderId)
-                                })
+                                OpenOrderItem(
+                                    order = order,
+                                    fromToken = orderAssets[order.payAssetId],
+                                    toToken = orderAssets[order.receiveAssetId],
+                                    quoteColorReversed = quoteColorReversed,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus()
+                                        onLimitOrderClick(order.orderId)
+                                    },
+                                )
                             }
                             if (limitOrders.size > MAX_DISPLAY_ORDER_COUNT) {
-                                Spacer(modifier = Modifier.height(8.dp))
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -582,25 +609,26 @@ fun LimitOrderContent(
                                             keyboardController?.hide()
                                             focusManager.clearFocus()
                                             onOrderList(walletId, true, AnalyticsTracker.SpotTradeType.ADVANCED)
-                                        },
+                                        }
+                                        .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        modifier = Modifier
-                                            .padding(vertical = 8.dp, horizontal = 16.dp),
                                         text = stringResource(R.string.view_all),
                                         color = MixinAppTheme.colors.accent,
                                     )
                                 }
+                            } else {
+                                Spacer(modifier = Modifier.height(16.dp))
                             }
                         }
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                     } else {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Column(
                             modifier = Modifier
-                                .padding(horizontal = 20.dp)
-                                .padding(bottom = 20.dp)
+                                .padding(horizontal = 10.dp)
+                                .padding(bottom = 16.dp)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .cardBackground(Color.Transparent, MixinAppTheme.colors.borderColor)

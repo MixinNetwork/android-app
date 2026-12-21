@@ -35,7 +35,7 @@ data class VerificationRequest(
 enum class VerificationPurpose {
     SESSION,
     PHONE,
-    DEACTIVATED,
+    DEACTIVATION,
     ANONYMOUS_SESSION,
     NONE
 }

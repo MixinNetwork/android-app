@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
@@ -17,13 +18,17 @@ import com.uber.autodispose.android.lifecycle.AndroidLifecycleScopeProvider
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
+import one.mixin.android.Constants.AssetId.USDC_ASSET_ARB_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_BASE_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_BEP_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_ETH_ID
+import one.mixin.android.Constants.AssetId.USDC_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_SOL_ID
+import one.mixin.android.Constants.AssetId.USDT_ASSET_ARB_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_BEP_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
+import one.mixin.android.Constants.AssetId.USDT_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_SOL_ID
 import one.mixin.android.R
@@ -98,25 +103,28 @@ class Web3AddressFragment : BaseFragment() {
             )
         }
         lifecycleScope.launch {
-            val address = this@Web3AddressFragment.address
-            if (address == null) {
+            val initialAddress = this@Web3AddressFragment.address
+            if (initialAddress == null) {
                 binding.va.displayedChild = 1
                 return@launch
             }
-            val wallet = walletViewModel.getWalletByDestination(address)
+            val wallet = walletViewModel.getWalletByDestination(initialAddress)
             if (wallet != null) {
                 binding.title.setSubTitle(getString(R.string.Receive), wallet.name)
                 binding.title.setWalletNameSubTitleStyle()
             }
             binding.copy.setOnClickListener {
+                val currentAddress = this@Web3AddressFragment.address ?: return@setOnClickListener
                 context?.heavyClickVibrate()
-                context?.getClipboardManager()?.setPrimaryClip(ClipData.newPlainText(null, address))
+                context?.getClipboardManager()?.setPrimaryClip(ClipData.newPlainText(null, currentAddress))
                 toast(R.string.copied_to_clipboard)
             }
             binding.amount.setOnClickListener {
+                val currentAddress = this@Web3AddressFragment.address ?: return@setOnClickListener
+                val currentToken = web3Token
                 InputAmountBottomSheetDialogFragment.newInstance(
-                    web3Token,
-                    address
+                    currentToken,
+                    currentAddress
                 ).apply {
                     this.onCopyClick = { depositUri ->
                         this@Web3AddressFragment.lifecycleScope.launch {
@@ -129,8 +137,8 @@ class Web3AddressFragment : BaseFragment() {
                         this@Web3AddressFragment.lifecycleScope.launch {
                             DepositShareActivity.show(
                                 requireContext(),
-                                web3Token,
-                                address,
+                                currentToken,
+                                currentAddress,
                                 depositUri,
                                 amount
                             )
@@ -140,12 +148,13 @@ class Web3AddressFragment : BaseFragment() {
             }
 
             binding.share.setOnClickListener {
+                val currentAddress = this@Web3AddressFragment.address ?: return@setOnClickListener
                 refreshScreenshot(requireContext(), 0x66FF0000)
                 DepositShareActivity.show(
                     requireContext(),
                     web3Token,
-                    address,
-                    address
+                    currentAddress,
+                    currentAddress
                 )
             }
 
@@ -160,20 +169,23 @@ class Web3AddressFragment : BaseFragment() {
                         if (Web3Signer.evmAddress.isBlank()) {
                             mapOf(
                                 USDT_ASSET_SOL_ID to "Solana",
-                                )
+                            )
                         } else if (Web3Signer.solanaAddress.isBlank()) {
                             mapOf(
                                 USDT_ASSET_ETH_ID to "Ethereum",
                                 USDT_ASSET_POL_ID to "Polygon",
                                 USDT_ASSET_BEP_ID to "BSC",
+                                USDT_ASSET_OP_ID to "Optimism",
+                                USDT_ASSET_ARB_ID to "Arbitrum",
                             )
-
                         } else {
                             mapOf(
                                 USDT_ASSET_ETH_ID to "Ethereum",
                                 USDT_ASSET_SOL_ID to "Solana",
                                 USDT_ASSET_POL_ID to "Polygon",
                                 USDT_ASSET_BEP_ID to "BSC",
+                                USDT_ASSET_OP_ID to "Optimism",
+                                USDT_ASSET_ARB_ID to "Arbitrum",
                             )
                         }
                     )
@@ -189,6 +201,8 @@ class Web3AddressFragment : BaseFragment() {
                                 USDC_ASSET_BASE_ID to "Base",
                                 USDC_ASSET_POL_ID to "Polygon",
                                 USDC_ASSET_BEP_ID to "BSC",
+                                USDC_ASSET_OP_ID to "Optimism",
+                                USDC_ASSET_ARB_ID to "Arbitrum",
                                 Constants.ChainId.Arc to "Arc"
                             )
                         } else {
@@ -261,20 +275,18 @@ class Web3AddressFragment : BaseFragment() {
     }
 
     private fun updateChips() {
+        val accentColor = requireContext().colorFromAttribute(R.attr.color_accent)
+        val primaryTextColor = requireContext().colorFromAttribute(R.attr.text_primary)
+        val selectedBackgroundColor = requireContext().colorFromAttribute(R.attr.bg_clip)
+        val unselectedStrokeColor = ContextCompat.getColor(requireContext(), R.color.color_gray)
         binding.networkChipGroup.children.forEach {
             if (it is Chip) {
-                if (it.tag == web3Token.assetId) {
-                    val accentColor = requireContext().colorFromAttribute(R.attr.color_accent)
-                    it.setTextColor(accentColor)
-                    it.chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                    it.chipStrokeColor = ColorStateList.valueOf(accentColor)
-                    it.chipStrokeWidth = 1.dp.toFloat()
-                } else {
-                    it.setTextColor(requireContext().colorFromAttribute(R.attr.text_assist))
-                    it.chipBackgroundColor = ColorStateList.valueOf(Color.TRANSPARENT)
-                    it.chipStrokeColor = ColorStateList.valueOf(requireContext().colorFromAttribute(R.attr.bg_gray))
-                    it.chipStrokeWidth = 1.dp.toFloat()
-                }
+                val same = it.tag == web3Token.assetId
+                it.isChecked = same
+                it.setTextColor(if (same) accentColor else primaryTextColor)
+                it.chipBackgroundColor = ColorStateList.valueOf(if (same) selectedBackgroundColor else Color.TRANSPARENT)
+                it.chipStrokeColor = ColorStateList.valueOf(if (same) accentColor else unselectedStrokeColor)
+                it.chipStrokeWidth = 1.dp.toFloat()
             }
         }
     }

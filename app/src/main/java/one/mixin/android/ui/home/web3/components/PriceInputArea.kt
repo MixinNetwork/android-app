@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import kotlinx.coroutines.CancellationException
 import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.api.response.web3.QuoteResult
@@ -35,6 +36,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.ui.home.web3.trade.SwapViewModel
 import one.mixin.android.ui.home.web3.trade.limitTradeInputDecimalPlaces
 import one.mixin.android.ui.home.web3.trade.tradeInputMaxDecimalPlaces
+import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -55,9 +57,9 @@ fun PriceInputArea(
 
     // Display price shown in the input field, initialized from market price
     var displayPrice by remember { mutableStateOf("") }
-    
+
     var marketPrice by remember { mutableStateOf<BigDecimal?>(null) }
-    
+
     // Loading state when fetching price from API
     var isPriceLoading by remember { mutableStateOf(false) }
 
@@ -107,7 +109,7 @@ fun PriceInputArea(
         } == true
         onPriceInvertedChange(isFromUsd && !isToUsd)
     }
-    
+
     LaunchedEffect(priceMultiplier) {
         if (priceMultiplier != null && marketPrice != null && marketPrice!! > BigDecimal.ZERO) {
             val newPrice = marketPrice!!.multiply(BigDecimal(priceMultiplier.toString()))
@@ -116,7 +118,7 @@ fun PriceInputArea(
             displayPrice = formatDisplayPrice(newPrice)
         }
     }
-    
+
     LaunchedEffect(fromToken, toToken, lastOrderTime, isPriceInverted) {
         marketPrice = null
         displayPrice = ""
@@ -125,53 +127,60 @@ fun PriceInputArea(
         val fromT = fromToken
         val toT = toToken
         if (fromT != null && toT != null) {
-            var fromMarket = viewModel.checkMarketById(fromT.assetId, false)
-            var toMarket = viewModel.checkMarketById(toT.assetId, false)
-            var fromP = fromMarket?.currentPrice?.toBigDecimalOrNull()
-            var toP = toMarket?.currentPrice?.toBigDecimalOrNull()
-            if (fromP != null && toP != null && toP > BigDecimal.ZERO) {
-                val price = fromP.multiply(BigDecimal(0.99)).divide(toP, 8, RoundingMode.HALF_UP)
-                marketPrice = price
-                val priceString = formatStandardPrice(price)
-                onStandardPriceChanged(priceString)
-                displayPrice = formatDisplayPrice(price)
-                
-                fromMarket = viewModel.checkMarketById(fromT.assetId, true)
-                toMarket = viewModel.checkMarketById(toT.assetId, true)
-                fromP = fromMarket?.currentPrice?.toBigDecimalOrNull()
-                toP = toMarket?.currentPrice?.toBigDecimalOrNull()
+            try {
+                var fromMarket = viewModel.checkMarketById(fromT.assetId, false)
+                var toMarket = viewModel.checkMarketById(toT.assetId, false)
+                var fromP = fromMarket?.currentPrice?.toBigDecimalOrNull()
+                var toP = toMarket?.currentPrice?.toBigDecimalOrNull()
                 if (fromP != null && toP != null && toP > BigDecimal.ZERO) {
-                    val updatedPrice = fromP.multiply(BigDecimal(0.99)).divide(toP, 8, RoundingMode.HALF_UP)
-                    if (price != updatedPrice) {
-                        marketPrice = updatedPrice
-                        val updatedPriceString = formatStandardPrice(updatedPrice)
-                        onStandardPriceChanged(updatedPriceString)
-                        displayPrice = formatDisplayPrice(updatedPrice)
+                    val price = fromP.multiply(BigDecimal(0.99)).divide(toP, 8, RoundingMode.HALF_UP)
+                    marketPrice = price
+                    val priceString = formatStandardPrice(price)
+                    onStandardPriceChanged(priceString)
+                    displayPrice = formatDisplayPrice(price)
+
+                    fromMarket = viewModel.checkMarketById(fromT.assetId, true)
+                    toMarket = viewModel.checkMarketById(toT.assetId, true)
+                    fromP = fromMarket?.currentPrice?.toBigDecimalOrNull()
+                    toP = toMarket?.currentPrice?.toBigDecimalOrNull()
+                    if (fromP != null && toP != null && toP > BigDecimal.ZERO) {
+                        val updatedPrice = fromP.multiply(BigDecimal(0.99)).divide(toP, 8, RoundingMode.HALF_UP)
+                        if (price != updatedPrice) {
+                            marketPrice = updatedPrice
+                            val updatedPriceString = formatStandardPrice(updatedPrice)
+                            onStandardPriceChanged(updatedPriceString)
+                            displayPrice = formatDisplayPrice(updatedPrice)
+                        }
                     }
-                }
-            } else {
-                isPriceLoading = true
-                val amount = runCatching { fromT.toLongAmount("1").toString() }.getOrElse { "1" }
-                viewModel.quote(context, fromT.symbol, fromT.assetId, toT.assetId, amount, "")
-                    .onSuccess { q ->
-                        val rate = runCatching { parseRateFromQuote(q) }.getOrNull() ?: BigDecimal.ZERO
-                        if (rate > BigDecimal.ZERO) {
-                            val price = rate
-                            marketPrice = price
-                            val priceString = formatStandardPrice(price)
-                            onStandardPriceChanged(priceString)
-                            displayPrice = formatDisplayPrice(price)
-                        } else {
+                } else {
+                    isPriceLoading = true
+                    val amount = runCatching { fromT.toLongAmount("1").toString() }.getOrElse { "1" }
+                    viewModel.quote(context, fromT.symbol, fromT.assetId, toT.assetId, amount, "")
+                        .onSuccess { q ->
+                            val rate = runCatching { parseRateFromQuote(q) }.getOrNull() ?: BigDecimal.ZERO
+                            if (rate > BigDecimal.ZERO) {
+                                val price = rate
+                                marketPrice = price
+                                val priceString = formatStandardPrice(price)
+                                onStandardPriceChanged(priceString)
+                                displayPrice = formatDisplayPrice(price)
+                            } else {
+                                displayPrice = ""
+                                onStandardPriceChanged("")
+                            }
+                            isPriceLoading = false
+                        }
+                        .onFailure {
                             displayPrice = ""
                             onStandardPriceChanged("")
+                            isPriceLoading = false
                         }
-                        isPriceLoading = false
-                    }
-                    .onFailure {
-                        displayPrice = ""
-                        onStandardPriceChanged("")
-                        isPriceLoading = false
-                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Failed to fetch market price")
+                isPriceLoading = false
             }
         } else {
             isPriceLoading = false

@@ -32,6 +32,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,7 +94,7 @@ fun ImportWalletDetailPage(
 ) {
     val context = LocalContext.current
     val textState = remember { TextFieldState(initialText = contentText) }
-    LaunchedEffect(contentText) {
+    SideEffect(contentText) {
         if (textState.text.toString() != contentText) {
             textState.setTextAndPlaceCursorAtEnd(contentText)
         }
@@ -133,7 +134,7 @@ fun ImportWalletDetailPage(
     val walletName = walletNameState.text.toString()
     var hasInitializedWalletName by rememberSaveable(showWalletNameInput) { mutableStateOf(false) }
 
-    LaunchedEffect(defaultWalletName, showWalletNameInput) {
+    SideEffect(defaultWalletName, showWalletNameInput) {
         if (showWalletNameInput && !hasInitializedWalletName && !defaultWalletName.isNullOrBlank()) {
             walletNameState.setTextAndPlaceCursorAtEnd(defaultWalletName.take(36))
             hasInitializedWalletName = true
@@ -283,7 +284,7 @@ fun ImportWalletDetailPage(
                 modifier = Modifier
                     .imePadding()
                     .fillMaxSize()
-                    .padding(16.dp)
+                    .padding(horizontal = 10.dp, vertical = 16.dp)
             ) {
                 if (showWalletNameInput) {
                     Column(
@@ -321,7 +322,7 @@ fun ImportWalletDetailPage(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 Row(
@@ -381,7 +382,7 @@ fun ImportWalletDetailPage(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Box(
                     modifier = Modifier
@@ -562,7 +563,7 @@ fun ImportWalletDetailPage(
                         color = Color.White
                     )
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

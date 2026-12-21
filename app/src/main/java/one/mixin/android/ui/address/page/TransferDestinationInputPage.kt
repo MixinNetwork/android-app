@@ -29,6 +29,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,7 +105,7 @@ fun TransferDestinationInputPage(
     var showCashAccount by remember { mutableStateOf(false) }
     var cashRewardApy by remember { mutableStateOf<String?>(null) }
     val textState = rememberTextFieldState(initialText = contentText)
-    LaunchedEffect(contentText) {
+    SideEffect(contentText) {
         if (textState.text.toString() != contentText) {
             textState.setTextAndPlaceCursorAtEnd(contentText)
         }
@@ -154,7 +155,7 @@ fun TransferDestinationInputPage(
         }
     }
 
-    LaunchedEffect(addressShown) {
+    SideEffect(addressShown) {
         if (addressShown) {
             onShowAddressBook()
         }
@@ -209,7 +210,7 @@ fun TransferDestinationInputPage(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 10.dp)
                 .imePadding(),
         ) {
             TokenInfoHeader(token = token, web3Token = web3Token)
@@ -317,7 +318,7 @@ fun TransferDestinationInputPage(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             if (text.isBlank()) {
                 Column {
@@ -331,7 +332,7 @@ fun TransferDestinationInputPage(
                                 onShowAddressBook()
                             }
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     if (showCashAccount) {
                         DestinationMenu(
@@ -343,7 +344,7 @@ fun TransferDestinationInputPage(
                             },
                             badge = cashAccountBadge,
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     if (token != null) {
                         DestinationMenu(
@@ -355,7 +356,7 @@ fun TransferDestinationInputPage(
                             },
                             true
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     } else {
                         DestinationMenu(
                             R.drawable.ic_destination_contact,
@@ -366,7 +367,7 @@ fun TransferDestinationInputPage(
                             },
                             true
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     if (web3Token != null) {
                         DestinationMenu(
@@ -379,7 +380,7 @@ fun TransferDestinationInputPage(
                             },
                             isPrivacy = false
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     } else if (hasSafeWallet && safeWalletChainId != null) {
                         DestinationMenu(
                             R.drawable.ic_destination_wallet,
@@ -391,7 +392,7 @@ fun TransferDestinationInputPage(
                             },
                             isPrivacy = false
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     } else if (token?.chainId?.let { isWeb3TransferSupported(it) } == true) {
                         DestinationMenu(
                             R.drawable.ic_destination_wallet,
@@ -402,7 +403,7 @@ fun TransferDestinationInputPage(
                             },
                             free = true
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             } else {

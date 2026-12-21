@@ -103,7 +103,7 @@ class PasswordView : View {
 
     fun clear() {
         pos = 0
-        (0 until count).map { passwordList[it] = ' ' }
+        (0 until count).forEach { passwordList[it] = ' ' }
         invalidate()
 
         listener?.onChange(pos)

@@ -28,6 +28,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -74,7 +75,7 @@ fun AddressInputPage(
     isLoading: Boolean = false
 ) {
     val addressState = rememberTextFieldState(initialText = contentText)
-    LaunchedEffect(contentText, networkChainId) {
+    SideEffect(contentText, networkChainId) {
         if (addressState.text.toString() != contentText) {
             addressState.setTextAndPlaceCursorAtEnd(contentText)
         }
@@ -116,7 +117,7 @@ fun AddressInputPage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Column(modifier = Modifier.imePadding()) {
                 Row(
@@ -291,7 +292,7 @@ fun AddressInputPage(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

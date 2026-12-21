@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,25 +40,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -69,7 +64,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -80,6 +75,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -105,6 +101,7 @@ import one.mixin.android.ui.home.web3.market.MarketFavoriteAnimationIntent
 import one.mixin.android.ui.home.web3.market.MarketFavoriteIcon
 import one.mixin.android.ui.home.web3.market.shouldClearFavoriteAnimationIntent
 import one.mixin.android.ui.home.web3.trade.CandleChart
+import one.mixin.android.ui.home.web3.trade.RollingNumberText
 import one.mixin.android.ui.wallet.MarketDescriptionTextView
 import one.mixin.android.ui.wallet.alert.components.cardBackground
 import one.mixin.android.ui.wallet.selectLocalizedMarketDescription
@@ -115,8 +112,9 @@ import one.mixin.android.widget.components.MixinButton
 import org.threeten.bp.Instant
 import java.math.BigDecimal
 import java.util.Locale
+import kotlin.math.max
 import kotlin.math.roundToInt
-import one.mixin.android.widget.isExpandedSheetScreen
+import androidx.compose.ui.layout.Layout as ComposeLayout
 
 private const val DEFAULT_TIME_FRAME_INDEX = 2
 private const val CLOSED_POSITION_PREVIEW_LIMIT = 100
@@ -370,7 +368,7 @@ fun PerpsMarketDetailPage(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 10.dp)
                     .padding(bottom = 80.dp)
             ) {
 
@@ -408,7 +406,7 @@ fun PerpsMarketDetailPage(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 if (currentPosition != null && market != null) {
                     val pnl = currentPosition.unrealizedPnl?.toBigDecimalOrNull() ?: BigDecimal.ZERO
@@ -433,7 +431,7 @@ fun PerpsMarketDetailPage(
                         )
                     }
 
-                    LaunchedEffect(hasTakeProfit, hasStopLoss, guideType) {
+                    SideEffect(hasTakeProfit, hasStopLoss, guideType) {
                         if ((guideType == TpSlGuideType.TAKE_PROFIT && hasTakeProfit) ||
                             (guideType == TpSlGuideType.STOP_LOSS && hasStopLoss)
                         ) {
@@ -447,12 +445,11 @@ fun PerpsMarketDetailPage(
                             PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT -> currentPosition.takeProfitPrice.orEmpty()
                             PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS -> currentPosition.stopLossPrice.orEmpty()
                         }
-                        val currentPrice = currentPosition.markPrice.orEmpty().ifBlank { currentPosition.entryPrice }
                         val requestMarginAmount = currentPosition.margin ?: currentPosition.openPayAmount.orEmpty()
                         PerpsTpSlBottomSheetDialogFragment.newInstance(
                             mode = mode,
                             price = existingPrice,
-                            currentPrice = currentPrice,
+                            currentPrice = market?.last,
                             isLong = currentPosition.side.equals("long", ignoreCase = true),
                             marketIconUrl = currentPosition.iconUrl.orEmpty(),
                             marketSymbol = currentPosition.tokenSymbol ?: "",
@@ -461,10 +458,9 @@ fun PerpsMarketDetailPage(
                             entryPrice = currentPosition.entryPrice,
                             marketId = currentPosition.marketId,
                             priceScale = currentPosition.priceScale,
-                            liquidationPrice = currentPosition.liquidationPrice,
+                            liquidationPrice = resolveTpSlLiquidationBound(currentPosition.liquidationPrice) ?: return,
                             positionQuantity = currentPosition.quantity,
-                            estimatedCloseFee = currentPosition.estimatedCloseFee,
-                            feeReferencePrice = currentPosition.markPrice.orEmpty().ifBlank { currentPosition.entryPrice },
+                            feeRate = currentPosition.feeRate,
                         ).setOnApply { value ->
                             val normalizedValue = value?.trim().orEmpty()
                             if (normalizedValue == existingPrice) return@setOnApply
@@ -521,16 +517,17 @@ fun PerpsMarketDetailPage(
                             },
                             layout = PerpsTpSlGuideCardLayout.DETAIL,
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     OpenPositionCard(
                         position = currentPosition,
+                        lastPrice = market?.last,
                         viewModel = viewModel,
                         onShare = {
                             onSharePosition(currentPosition)
                         },
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 if (market != null) {
@@ -544,7 +541,7 @@ fun PerpsMarketDetailPage(
                                 ).show(activity.supportFragmentManager, PerpetualGuideBottomSheetDialogFragment.TAG)
                             }
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     MarketInfoCard(
                         market = market!!,
@@ -558,9 +555,10 @@ fun PerpsMarketDetailPage(
                 }
 
                 if (closedPositions.isNotEmpty() && market != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     ClosedPositionsSection(
                         positions = closedPositions,
+                        quoteColorReversed = quoteColorReversed,
                         onViewAll = {
                             val activity = context as? FragmentActivity ?: return@ClosedPositionsSection
                             activity.supportFragmentManager.navigateToPerpsRoute(
@@ -582,7 +580,7 @@ fun PerpsMarketDetailPage(
                 }
 
                 if (currentPosition != null && market != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     HowPerpsWorksCard(
                         onLearnClick = {
                             AnalyticsTracker.trackPerpsGuide(AnalyticsTracker.PerpsSource.PERPS_DETAIL_CARD)
@@ -598,7 +596,7 @@ fun PerpsMarketDetailPage(
                     selectLocalizedMarketDescription(descriptions, Locale.getDefault().language)
                 }
                 if (!description.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     MarketAboutSection(description)
                 }
 
@@ -620,7 +618,7 @@ fun PerpsMarketDetailPage(
                     .fillMaxWidth()
                     .background(MixinAppTheme.colors.background)
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 20.dp, top = 20.dp)
+                    .padding(bottom = 16.dp, top = 16.dp)
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     PerpsBottomActionPlaceholder()
@@ -1130,18 +1128,20 @@ private fun MarketDetailCard(
                     }
                 }
                 Spacer(modifier = Modifier.height(7.dp))
-                Text(
+                RollingNumberText(
                     text = formatPerpsPrice(displayPrice, market.priceScale),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.W500,
-                    color = MixinAppTheme.colors.textPrimary
+                    color = MixinAppTheme.colors.textPrimary,
+                    flashUpColor = risingColor,
+                    flashDownColor = fallingColor,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(
+                RollingNumberText(
                     text = changeText,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    color = changeColor
+                    color = changeColor,
                 )
             }
 
@@ -1168,6 +1168,13 @@ private fun MarketDetailCard(
                 timeFrame = timeFrameValues[selectedTimeFrame],
                 marketPrice = market.last,
                 priceScale = market.priceScale,
+                availableTimeFrames = timeFrameValues,
+                onTimeFrameChange = { targetTimeFrame ->
+                    val targetIndex = timeFrameValues.indexOf(targetTimeFrame)
+                    if (targetIndex >= 0 && targetIndex != selectedTimeFrame) {
+                        onTimeFrameChange(targetIndex)
+                    }
+                },
             )
         }
 
@@ -1181,6 +1188,58 @@ private fun MarketDetailCard(
     }
 }
 
+private val TimeFrameIndicatorSpec = spring(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow,
+    visibilityThreshold = 0.001f,
+)
+
+/**
+ * Pill position for [TimeFrameSelector]. Item geometry is written by the selector's measure pass into plain
+ * fields, so layout never feeds back into composition; [targetIndex] and [progress] are only read during layout.
+ */
+private class TimeFrameIndicatorState(selectedIndex: Int) {
+    var itemLefts = IntArray(0)
+        private set
+    var itemWidths = IntArray(0)
+        private set
+    var targetIndex by mutableIntStateOf(selectedIndex)
+        private set
+    val progress = Animatable(1f)
+    var displayedLeft = 0f
+    var displayedWidth = 0f
+    var measured = false
+    private var fromLeft = 0f
+    private var fromWidth = 0f
+
+    fun ensureCapacity(count: Int) {
+        if (itemLefts.size != count) {
+            itemLefts = IntArray(count)
+            itemWidths = IntArray(count)
+        }
+    }
+
+    fun itemCenter(index: Int): Float? =
+        if (measured && index in itemLefts.indices) itemLefts[index] + itemWidths[index] / 2f else null
+
+    /** Interpolates from where the pill was when the selection changed toward the target item. */
+    fun resolve(targetLeft: Int, targetWidth: Int, fraction: Float) {
+        displayedLeft = fromLeft + (targetLeft - fromLeft) * fraction
+        displayedWidth = fromWidth + (targetWidth - fromWidth) * fraction
+    }
+
+    suspend fun animateTo(index: Int) {
+        if (index != targetIndex) {
+            fromLeft = displayedLeft
+            fromWidth = displayedWidth
+            // Reset progress before moving the target so no frame shows the pill at the new item early.
+            progress.snapTo(if (measured) 0f else 1f)
+            targetIndex = index
+        }
+        progress.animateTo(1f, TimeFrameIndicatorSpec)
+    }
+}
+
 /** Segmented time-frame picker: a grey track with a pill that slides to the selected option. */
 @Composable
 private fun TimeFrameSelector(
@@ -1190,82 +1249,49 @@ private fun TimeFrameSelector(
 ) {
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
-    var viewportWidth by remember { mutableIntStateOf(0) }
-    // Large screens share the track evenly; phones keep content-sized options.
-    val expanded = LocalContext.current.isExpandedSheetScreen()
-    val itemMinWidth = if (expanded && viewportWidth > 0 && labels.isNotEmpty()) {
-        with(density) { ((viewportWidth - 6.dp.toPx() - (labels.size - 1) * 1.dp.toPx()) / labels.size).coerceAtLeast(0f).toDp() }
-    } else {
-        0.dp
-    }
-    val itemBounds = remember(labels.size) { mutableStateListOf<Rect?>().apply { repeat(labels.size) { add(null) } } }
-    val indicatorX = remember { Animatable(0f) }
-    val indicatorWidth = remember { Animatable(0f) }
-    var indicatorPlaced by remember { mutableStateOf(false) }
-    val target = itemBounds.getOrNull(selectedIndex)
+    val indicator = remember { TimeFrameIndicatorState(selectedIndex) }
 
-    LaunchedEffect(target) {
-        target ?: return@LaunchedEffect
-        if (!indicatorPlaced) {
-            indicatorX.snapTo(target.left)
-            indicatorWidth.snapTo(target.width)
-            indicatorPlaced = true
-        } else {
-            val spec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-            launch { indicatorX.animateTo(target.left, spec) }
-            indicatorWidth.animateTo(target.width, spec)
+    LaunchedEffect(selectedIndex) {
+        launch {
+            snapshotFlow { scrollState.viewportSize to scrollState.maxValue }
+                .collectLatest { (viewportWidth, maxScroll) ->
+                    if (viewportWidth <= 0) return@collectLatest
+                    val center = indicator.itemCenter(selectedIndex) ?: return@collectLatest
+                    val centeredOffset = center + with(density) { 3.dp.toPx() } - viewportWidth / 2f
+                    scrollState.animateScrollTo(centeredOffset.roundToInt().coerceIn(0, maxScroll))
+                }
         }
-    }
-    LaunchedEffect(selectedIndex, target, viewportWidth, scrollState.maxValue) {
-        val bounds = target ?: return@LaunchedEffect
-        if (viewportWidth <= 0) return@LaunchedEffect
-        val centeredOffset = bounds.center.x + with(density) { 3.dp.toPx() } - viewportWidth / 2f
-        scrollState.animateScrollTo(centeredOffset.roundToInt().coerceIn(0, scrollState.maxValue))
+        indicator.animateTo(selectedIndex)
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(21.dp))
-            .background(MixinAppTheme.colors.backgroundWindow)
-            .onSizeChanged { viewportWidth = it.width },
+            .background(MixinAppTheme.colors.backgroundWindow),
     ) {
-        Box(Modifier.horizontalScroll(scrollState).padding(3.dp)) {
-            if (indicatorPlaced) {
+        // fillMaxWidth before horizontalScroll keeps the viewport width as the content's minWidth,
+        // so items can share the track evenly within the same measure pass.
+        ComposeLayout(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState)
+                .padding(3.dp),
+            content = {
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(indicatorX.value.roundToInt(), 0) }
-                        .layout { measurable, constraints ->
-                            val width = indicatorWidth.value.roundToInt().coerceIn(constraints.minWidth, constraints.maxWidth)
-                            val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-                            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-                        }
                         .height(36.dp)
                         .background(MixinAppTheme.colors.background, RoundedCornerShape(18.dp))
                 )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
                 labels.forEachIndexed { index, label ->
-                    if (index > 0) {
-                        // Hide the divider next to the selected pill.
-                        val showDivider = index != selectedIndex && index - 1 != selectedIndex
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(12.dp)
-                                .background(if (showDivider) MixinAppTheme.colors.borderColor else Color.Transparent)
-                        )
-                    }
                     Box(
                         modifier = Modifier
-                            .onPlaced { itemBounds[index] = it.boundsInParent() }
-                            .widthIn(min = itemMinWidth)
                             .height(36.dp)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                             ) { onSelect(index) }
-                            .padding(horizontal = 12.dp),
+                            .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -1278,6 +1304,61 @@ private fun TimeFrameSelector(
                         )
                     }
                 }
+                for (index in 1 until labels.size) {
+                    // Hide the divider next to the selected pill.
+                    val showDivider = index != selectedIndex && index - 1 != selectedIndex
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(12.dp)
+                            .background(if (showDivider) MixinAppTheme.colors.borderColor else Color.Transparent)
+                    )
+                }
+            },
+        ) { measurables, constraints ->
+            val count = labels.size
+            val dividerPlaceables = List(max(count - 1, 0)) { measurables[1 + count + it].measure(Constraints(maxHeight = constraints.maxHeight)) }
+            val dividersWidth = dividerPlaceables.sumOf { it.width }
+            // Share the track evenly when all options fit; narrower screens or large fonts fall back to horizontal scroll.
+            val itemMinWidth = if (count > 0) ((constraints.minWidth - dividersWidth) / count).coerceAtLeast(0) else 0
+            val itemConstraints = Constraints(minWidth = itemMinWidth, maxHeight = constraints.maxHeight)
+            val itemPlaceables = List(count) { measurables[1 + it].measure(itemConstraints) }
+
+            indicator.ensureCapacity(count)
+            var x = 0
+            var height = constraints.minHeight
+            for (i in 0 until count) {
+                if (i > 0) {
+                    height = max(height, dividerPlaceables[i - 1].height)
+                    x += dividerPlaceables[i - 1].width
+                }
+                indicator.itemLefts[i] = x
+                indicator.itemWidths[i] = itemPlaceables[i].width
+                height = max(height, itemPlaceables[i].height)
+                x += itemPlaceables[i].width
+            }
+            val width = max(x, constraints.minWidth)
+
+            val indicatorPlaceable = if (count > 0) {
+                val target = indicator.targetIndex.coerceIn(0, count - 1)
+                indicator.resolve(indicator.itemLefts[target], indicator.itemWidths[target], indicator.progress.value)
+                indicator.measured = true
+                val indicatorWidth = indicator.displayedWidth.roundToInt().coerceAtLeast(0)
+                measurables[0].measure(Constraints(minWidth = indicatorWidth, maxWidth = indicatorWidth, maxHeight = constraints.maxHeight))
+            } else {
+                null
+            }
+
+            layout(width, height) {
+                indicatorPlaceable?.placeRelative(indicator.displayedLeft.roundToInt(), 0)
+                for (i in 0 until count) {
+                    if (i > 0) {
+                        val divider = dividerPlaceables[i - 1]
+                        divider.placeRelative(indicator.itemLefts[i] - divider.width, (height - divider.height) / 2)
+                    }
+                    val item = itemPlaceables[i]
+                    item.placeRelative(indicator.itemLefts[i], (height - item.height) / 2)
+                }
             }
         }
     }
@@ -1286,6 +1367,7 @@ private fun TimeFrameSelector(
 @Composable
 private fun OpenPositionCard(
     position: PerpsPositionItem,
+    lastPrice: String?,
     viewModel: PerpetualViewModel,
     onShare: () -> Unit,
 ) {
@@ -1333,13 +1415,12 @@ private fun OpenPositionCard(
             PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT -> position.takeProfitPrice.orEmpty()
             PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS -> position.stopLossPrice.orEmpty()
         }
-        val currentPrice = position.markPrice.orEmpty().ifBlank { position.entryPrice }
         val requestMarginAmount = position.margin ?: position.openPayAmount.orEmpty()
 
         PerpsTpSlBottomSheetDialogFragment.newInstance(
             mode = mode,
             price = existingPrice,
-            currentPrice = currentPrice,
+            currentPrice = lastPrice,
             isLong = isLong,
             marketIconUrl = position.iconUrl.orEmpty(),
             marketSymbol = position.tokenSymbol ?: "",
@@ -1348,10 +1429,9 @@ private fun OpenPositionCard(
             entryPrice = position.entryPrice,
             marketId = position.marketId,
             priceScale = position.priceScale,
-            liquidationPrice = position.liquidationPrice,
+            liquidationPrice = resolveTpSlLiquidationBound(position.liquidationPrice) ?: return,
             positionQuantity = position.quantity,
-            estimatedCloseFee = position.estimatedCloseFee,
-            feeReferencePrice = position.markPrice.orEmpty().ifBlank { position.entryPrice },
+            feeRate = position.feeRate,
         ).setOnApply { value ->
             val normalizedValue = value?.trim().orEmpty()
             if (normalizedValue == existingPrice) {
@@ -1416,7 +1496,7 @@ private fun OpenPositionCard(
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Column {
             Row(
@@ -1479,7 +1559,7 @@ private fun OpenPositionCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Column {
             Row(
@@ -1532,7 +1612,7 @@ private fun OpenPositionCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Column {
             Row(
@@ -1613,7 +1693,7 @@ private fun OpenPositionCard(
         }
     }
 
-    Spacer(modifier = Modifier.height(16.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1627,7 +1707,7 @@ private fun OpenPositionCard(
             style = compactTextStyle,
             color = MixinAppTheme.colors.textMinor,
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = stringResource(R.string.Entry_Price).uppercase(),
             fontSize = 12.sp,
@@ -1643,7 +1723,7 @@ private fun OpenPositionCard(
             style = compactTextStyle,
             color = MixinAppTheme.colors.textPrimary,
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         CompactPerpsInfoLabel(
             text = stringResource(R.string.Liquidation_Price).uppercase(),
             compactTextStyle = compactTextStyle,
@@ -1679,7 +1759,7 @@ private fun OpenPositionCard(
                 color = MixinAppTheme.colors.textAssist,
             )
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         CompactPerpsInfoLabel(
             text = stringResource(R.string.perps_funding_payments).uppercase(),
             compactTextStyle = compactTextStyle,
@@ -1797,10 +1877,11 @@ private fun formatMarketTpSlDisplayValue(rawValue: String?, priceScale: Int): St
 @Composable
 private fun ClosedPositionsSection(
     positions: List<PerpsOrderItem>,
+    quoteColorReversed: Boolean,
     onViewAll: () -> Unit,
     onPositionClick: (PerpsOrderItem) -> Unit,
 ) {
-    val context = LocalContext.current
+    val dateFormatter = rememberPerpsActivityDateFormatter()
     val displayPositions = positions.take(3)
 
     Column(
@@ -1808,13 +1889,13 @@ private fun ClosedPositionsSection(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-            .padding(vertical = 16.dp)
+            .padding(bottom = 16.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onViewAll)
-                .padding(horizontal = 16.dp),
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1833,11 +1914,9 @@ private fun ClosedPositionsSection(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
         var previousDate: String? = null
         displayPositions.forEach { order ->
-            val date = order.createdAtDateLabel(context)
+            val date = order.createdAtDateLabel(dateFormatter)
             if (date != previousDate) {
                 PerpsActivityDateHeader(
                     date = date,
@@ -1848,11 +1927,13 @@ private fun ClosedPositionsSection(
             if (order.orderType == PerpsOrder.TYPE_CLOSE) {
                 ClosedActivityItem(
                     order = order,
+                    quoteColorReversed = quoteColorReversed,
                     onClick = { onPositionClick(order) },
                 )
             } else {
                 OpenedOrderItem(
                     order = order,
+                    quoteColorReversed = quoteColorReversed,
                     onClick = { onPositionClick(order) },
                 )
             }

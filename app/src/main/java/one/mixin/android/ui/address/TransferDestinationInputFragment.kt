@@ -352,7 +352,7 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
                                     requireView().hideKeyboard()
                                     web3Token?.let { tokenToSend ->
                                         this@TransferDestinationInputFragment.lifecycleScope.launch {
-                                            runCatching { web3ViewModel.findAndSyncDepositEntry(tokenToSend) }
+                                            val _ = runCatching { web3ViewModel.findAndSyncDepositEntry(tokenToSend) }
                                         }
                                     }
                                     WalletListBottomSheetDialogFragment.newInstance(fromWalletId, web3Token?.chainId ?: token!!.chainId).apply {
