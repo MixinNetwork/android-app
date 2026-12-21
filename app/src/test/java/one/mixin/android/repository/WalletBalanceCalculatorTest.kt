@@ -1266,6 +1266,75 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
+    fun privacyTodayChangeMatchesLastPointOf1DValueChart() = runBlocking {
+        val now = base + 30 * MINUTE
+        val start24h = base - 23 * hour
+        val depositHour = base - 10 * hour
+        val cache = PriceCache()
+        val repo = createRepository(
+            cache = cache,
+            privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", balance = "2", priceUsd = "100", changeUsd = "0.05", hidden = false)),
+            privacyAssets = listOf(AssetBalance("btc", "2", "100", "0.05")),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-btc", start24h - hour, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", depositHour, "1"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-btc", "2")),
+            tickers = { it.reply("100") },
+            clock = { now },
+        )
+
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val d1Detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        val w1Detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.W1)
+        val (summaryChange, summaryTotal) = repo.privacyTodaySummary(userId)
+
+        val d1State = WalletBalanceChartState(
+            expandable = true,
+            expanded = true,
+            selectedRange = BalanceHistoryRange.D1,
+            chartMode = BalanceChartMode.VALUE,
+            data = d1Detail,
+        )
+        val lastPointHeader = balanceHeaderInfo(d1State, highlightedIndex = d1Detail.valuePoints.lastIndex, todayLabel = "Today")
+
+        // Holdings doubled from 1 BTC ($100) to 2 BTC ($200) at flat $100 price -> +$100 (+100.00%),
+        // matching the last point of the 1D Value chart rather than spot changeUsd (5%).
+        assertAmount("200", summaryTotal)
+        assertNotNull(lastPointHeader.change)
+        assertAmount("100", lastPointHeader.change.first)
+        assertAmount("100.00", lastPointHeader.change.second)
+        assertEquals(lastPointHeader.change, d1Detail.todayChange)
+        assertEquals(lastPointHeader.change, w1Detail.todayChange)
+        assertEquals(lastPointHeader.change, summaryChange)
+    }
+
+    @Test
+    fun privacyTodayChangeIsNullWhen24hStartValueIsZero() = runBlocking {
+        val now = base + 30 * MINUTE
+        val depositHour = base - 5 * hour
+        val cache = PriceCache()
+        val repo = createRepository(
+            cache = cache,
+            privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", balance = "1", priceUsd = "100", changeUsd = "0.10", hidden = false)),
+            privacyAssets = listOf(AssetBalance("btc", "1", "100", "0.10")),
+            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", depositHour, "1")),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-btc", "1")),
+            tickers = { it.reply("100") },
+            clock = { now },
+        )
+
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val d1Detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        val (summaryChange, _) = repo.privacyTodaySummary(userId)
+
+        assertNull(d1Detail.todayChange)
+        assertNull(summaryChange)
+    }
+
+    @Test
     fun normalizeFiatDisplayChangePreventsNegativeZero() {
         assertAmount("0", normalizeFiatDisplayChange(BigDecimal("-0.001"), BigDecimal.ONE))
         assertAmount("0", normalizeFiatDisplayChange(BigDecimal("-0.009"), BigDecimal.ONE))

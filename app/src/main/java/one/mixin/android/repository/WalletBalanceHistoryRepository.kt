@@ -124,6 +124,13 @@ class WalletBalanceHistoryRepository internal constructor(
 
         private fun bucketStart(time: Long, bucketSize: Long): Long =
             Math.floorDiv(time, bucketSize) * bucketSize
+
+        private fun List<BalanceHistoryPoint>.latest24hChange(): Pair<BigDecimal, BigDecimal>? {
+            if (size < 2) return null
+            val start = first().valueUsd
+            val end = last().valueUsd
+            return balanceChangeWithPercentage(end - start, start)
+        }
     }
 
     private data class GranularitySpec(
@@ -273,17 +280,25 @@ class WalletBalanceHistoryRepository internal constructor(
             hasCollectibles = categorized.hasCollectibles,
         )
         val total = categoryBreakdown.fold(BigDecimal.ZERO) { acc, item -> acc + item.valueUsd }
-        val change = categoryBreakdown.fold(BigDecimal.ZERO) { acc, item -> acc + item.todayChangeUsd }
         val header = WalletBalanceDetailData(
             currentTotalUsd = total,
-            todayChange = WalletBalanceCalculator.todayChangeWithPercentage(change, total),
+            todayChange = null,
             categoryBreakdown = categoryBreakdown,
         )
         val assets = loadPrivacyAssetSeries(userId) ?: return header
         if (assets.isEmpty()) return header
 
         val (values, pnls) = computeLocalPrivacySeries(assets, range)
-        return header.copy(valuePoints = values, pnlPoints = pnls)
+        val d1Values = if (range == BalanceHistoryRange.D1) {
+            values
+        } else {
+            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).first
+        }
+        return header.copy(
+            todayChange = d1Values.latest24hChange(),
+            valuePoints = values,
+            pnlPoints = pnls,
+        )
     }
 
     /**
@@ -324,6 +339,21 @@ class WalletBalanceHistoryRepository internal constructor(
 
             syncPrices(pending, states, spec, windowStart, lastBucket, forceRefresh)
         }
+    }
+
+    /**
+     * Returns the 24h value change and percentage matching the last point of the 1D Value chart,
+     * paired with the current total in USD for the privacy wallet.
+     */
+    suspend fun privacyTodaySummary(userId: String): Pair<Pair<BigDecimal, BigDecimal>?, BigDecimal> {
+        val total = WalletBalanceCalculator.totalValueUsd(loadPrivacySpotHoldings())
+        val assets = loadPrivacyAssetSeries(userId)
+        val todayChange = if (assets.isNullOrEmpty()) {
+            null
+        } else {
+            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).first.latest24hChange()
+        }
+        return todayChange to total
     }
 
     /**

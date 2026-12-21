@@ -138,7 +138,8 @@ class WalletBalanceChartController(
         val initialRange = state.value.selectedRange
         val cacheVersionBefore = historyRepository.currentPriceCacheVersion()
         val (summaryPair, sparkline, needsHistorySync, hasAnyHistory) = withContext(Dispatchers.IO) {
-            val (change, total) = historyRepository.privacyTodayChange()
+            val todaySummary = historyRepository.privacyTodaySummary(privacyUserId)
+            val total = todaySummary.second
             val rangeSparkline = historyRepository.privacySparkline(privacyUserId, initialRange)
             val otherRangeHistory = if (total.signum() > 0 || rangeSparkline.isNotEmpty()) {
                 true
@@ -146,7 +147,7 @@ class WalletBalanceChartController(
                 historyRepository.hasAnyPrivacyBalanceHistory(privacyUserId, excludeRange = initialRange)
             }
             SummarySnapshot(
-                todayChange = WalletBalanceCalculator.todayChangeWithPercentage(change, total) to total,
+                todayChange = todaySummary,
                 sparkline = rangeSparkline,
                 needsHistorySync = historyRepository.shouldScheduleHistorySync(privacyUserId),
                 hasAnyHistory = otherRangeHistory,
@@ -196,19 +197,35 @@ class WalletBalanceChartController(
                 }
                 if (boundUserId != privacyUserId) return@launch
                 val cacheUpdated = updated || historyRepository.currentPriceCacheVersion() != cacheVersionBefore
-                if (range == state.value.selectedRange && (cacheUpdated || state.value.sparkline.isEmpty())) {
-                    val fresh = withContext(Dispatchers.IO) { historyRepository.privacySparkline(privacyUserId, range) }
+                val shouldRefreshSparkline = range == state.value.selectedRange && (cacheUpdated || state.value.sparkline.isEmpty())
+                val shouldRefreshTodayChange = range == BalanceHistoryRange.D1 && (cacheUpdated || state.value.todayChange == null)
+                if (shouldRefreshSparkline || shouldRefreshTodayChange) {
+                    val freshSparkline = if (shouldRefreshSparkline) {
+                        withContext(Dispatchers.IO) { historyRepository.privacySparkline(privacyUserId, range) }
+                    } else {
+                        null
+                    }
+                    val freshTodayChange = if (shouldRefreshTodayChange) {
+                        withContext(Dispatchers.IO) { historyRepository.privacyTodaySummary(privacyUserId).first }
+                    } else {
+                        null
+                    }
                     if (boundUserId == privacyUserId) {
                         mutableState.update { current ->
-                            if (current.selectedRange != range) {
-                                current
-                            } else {
+                            val updateSparkline = freshSparkline != null && current.selectedRange == range
+                            if (updateSparkline) {
                                 sparklineRange = range
-                                current.copy(
-                                    expandable = current.expandable || fresh.isNotEmpty(),
-                                    sparkline = fresh,
-                                )
                             }
+                            current.copy(
+                                expandable = current.expandable || (freshSparkline?.isNotEmpty() == true),
+                                todayChange = if (shouldRefreshTodayChange) freshTodayChange else current.todayChange,
+                                sparkline = if (updateSparkline) freshSparkline else current.sparkline,
+                                data = if (shouldRefreshTodayChange) {
+                                    current.data?.copy(todayChange = freshTodayChange)
+                                } else {
+                                    current.data
+                                },
+                            )
                         }
                     }
                 }
