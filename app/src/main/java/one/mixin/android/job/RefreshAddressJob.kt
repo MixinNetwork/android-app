@@ -17,7 +17,6 @@ class RefreshAddressJob(private val chainId: String) : BaseJob(
         if (response.isSuccess && response.data != null) {
             response.data?.let {
                 assetRepo.saveAddresses(it)
-                assetRepo.backfillAddressLastUsed(it)
             }
         }
     }

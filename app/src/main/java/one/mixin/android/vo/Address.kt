@@ -47,7 +47,7 @@ data class Address(
     @SerializedName("dust")
     val dust: String?,
     @ColumnInfo(name = "last_used_at")
-    val lastUsedAt: Long? = null,
+    val lastUsedAt: String? = null,
 ) : Parcelable
 
 

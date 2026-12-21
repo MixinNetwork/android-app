@@ -737,6 +737,9 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                     isFeeWaived = isFeeWaived,
                                     onTxhash = { _, serializedTx ->
                                     },
+                                    onTransferSuccess = {
+                                        markWeb3AddressUsed(token.chainId, toAddress, addressTag)
+                                    },
                                     onDismiss = { isDone ->
                                         if (isDone) {
                                             handleSuccessfulWeb3Transfer()
@@ -1391,15 +1394,13 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         binding.contentTextView.text = nativeWeb3FeeText(gas, chainToken?.symbol ?: token.getChainSymbolFromName())
     }
 
-    private fun handleSuccessfulWeb3Transfer() {
-        val token = web3Token
-        val toAddress = toAddress
-        val tag = addressTag
-        if (token != null && toAddress != null) {
-            MixinApplication.get().applicationScope.launch {
-                web3ViewModel.markAddressUsed(token.chainId, toAddress, tag)
-            }
+    private fun markWeb3AddressUsed(chainId: String, destination: String, tag: String?) {
+        MixinApplication.get().applicationScope.launch {
+            web3ViewModel.markAddressUsed(chainId, destination, tag)
         }
+    }
+
+    private fun handleSuccessfulWeb3Transfer() {
         if (!isAdded) return
         AnalyticsTracker.trackAssetSendEnd()
         val navController = findNavController()
@@ -2519,6 +2520,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
             )
             else -> throw IllegalArgumentException("Gasless is not supported for ${token.chainId}")
         }
+        markWeb3AddressUsed(token.chainId, toAddress, addressTag)
         requireContext().defaultSharedPreferences.putLong(Constants.BIOMETRIC_PIN_CHECK, System.currentTimeMillis())
         requireContext().updatePinCheck()
     }

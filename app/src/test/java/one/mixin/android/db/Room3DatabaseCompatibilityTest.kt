@@ -61,6 +61,18 @@ class Room3DatabaseCompatibilityTest {
     }
 
     @Test
+    fun tokenLevelMigrationPreservesExistingTokens() {
+        verifyLegacyDatabase(
+            MixinDatabase::class.java,
+            "INSERT INTO tokens(asset_id, kernel_asset_id, symbol, name, icon_url, price_btc, price_usd, chain_id, change_usd, change_btc, confirmations, asset_key, dust, precision) VALUES('asset', 'kernel', 'BTC', 'Bitcoin', '', '1', '100', 'asset', '0', '0', 1, '', '0', 8)",
+            "SELECT asset_id || ':' || level FROM tokens",
+            "asset:10",
+            schemaVersion = 73,
+            migrations = arrayOf(MixinDatabaseMigrations.MIGRATION_73_74),
+        )
+    }
+
+    @Test
     fun walletDatabasePreservesLegacyRawTransaction() {
         verifyLegacyDatabase(
             WalletDatabase::class.java,

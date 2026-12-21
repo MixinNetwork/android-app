@@ -864,6 +864,9 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
                                 navigateToInputFragmentWithBundle(Bundle().apply {
                                     putString(InputFragment.ARGS_FROM_ADDRESS, fromAddress)
                                     putString(InputFragment.ARGS_TO_ADDRESS, des)
+                                    if (tag != null) {
+                                        putString(InputFragment.ARGS_TO_ADDRESS_TAG, tag)
+                                    }
                                     putParcelable(InputFragment.ARGS_WEB3_TOKEN, web3Token)
                                     putParcelable(InputFragment.ARGS_WEB3_CHAIN_TOKEN, chainToken)
                                 })
