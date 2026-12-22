@@ -134,7 +134,6 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         const val ARGS_TO_USER = "args_to_user"
 
         const val ARGS_WEB3_TOKEN = "args_web3_token"
-        const val ARGS_WEB3_AMOUNT = "args_web3_amount"
         const val ARGS_WEB3_CHAIN_TOKEN = "args_web3_chain_token"
 
         const val ARGS_TOKEN = "args_token"
@@ -789,9 +788,6 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                             }
                         }
                     updateUI()
-                }
-                if (transferType == TransferType.WEB3 && savedInstanceState == null) {
-                    arguments?.getString(ARGS_WEB3_AMOUNT)?.let { v = it }
                 }
                 updateUI()
             }

@@ -20,7 +20,6 @@ import one.mixin.android.db.web3.vo.isClassic
 import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
-import one.mixin.android.ui.home.web3.trade.SwapActivity
 import one.mixin.android.ui.wallet.WalletListBottomSheetDialogFragment
 import one.mixin.android.web3.js.Web3Signer
 
@@ -37,9 +36,6 @@ internal class WalletRequest<T>(private val walletRef: String, private val param
         return params
     }
 }
-
-@Serializable
-private class SwapRequest(val output: String)
 
 internal data class Owner(val user: String, val wallet: String, val address: String, val name: String)
 
@@ -68,13 +64,6 @@ internal class WalletHost(
                     "wallet" to mapOf("name" to current?.name.orEmpty()),
                 )
             }
-        }
-        installTransfers(activity, repository)
-        handle<SwapRequest>("wallet.openSwap") { request, session ->
-            require(request.output.isNotBlank())
-            session.checkSelected()
-            SwapActivity.show(activity, output = request.output, inMixin = false, walletId = session.owner.wallet)
-            mapOf("opened" to true)
         }
         handle<EmptyRequest>("wallet.select") { _, session ->
             val changed = selectWallet(session.owner, session.start)

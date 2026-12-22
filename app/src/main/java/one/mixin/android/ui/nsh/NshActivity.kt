@@ -18,11 +18,12 @@ import kotlinx.serialization.Serializable
 import one.mixin.android.BuildConfig
 import one.mixin.android.R
 import one.mixin.android.db.web3.vo.WalletItem
+import one.mixin.android.extension.isMixinUrl
 import one.mixin.android.extension.isNightMode
+import one.mixin.android.extension.openAsUrlOrWeb
 import one.mixin.android.extension.toast
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.ui.home.web3.Web3ViewModel
-import one.mixin.android.ui.web.WebActivity
 import timber.log.Timber
 
 @Serializable
@@ -89,11 +90,13 @@ class NshActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this) {
             if (!page.handleBack()) finish()
         }
+        // Mixin links open the app's own pages, as they do in a web view; other pages open in the web view.
         page.handleRequest<OpenURL>("mixin.openURL", lifecycleScope) { request ->
             val uri = URI(request.url)
-            require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
+            require(uri.userInfo == null)
+            require(request.url.isMixinUrl() || uri.scheme == "https" && !uri.host.isNullOrBlank())
             if (!foreground) fail("STALE_SESSION")
-            WebActivity.show(this, request.url, null)
+            request.url.openAsUrlOrWeb(this, null, supportFragmentManager, lifecycleScope)
             mapOf("opened" to true)
         }
         // NSH only writes console output to logcat; copy it into the logs users export.
