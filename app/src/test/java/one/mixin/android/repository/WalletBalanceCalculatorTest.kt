@@ -663,6 +663,81 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
+    fun homeAndAssetsControllersSyncRangeAndChartModeBidirectionally() = runBlocking {
+        val now = base + 30 * MINUTE
+        val cache = PriceCache()
+        val repository = createRepository(
+            cache = cache,
+            privacyMetas = listOf(btcMeta),
+            privacyAssets = listOf(btcBalance),
+            privacyDeltas = btcBaseline,
+            privacySyncState = completedState,
+            tickers = { it.reply("100") },
+            clock = { now },
+        )
+        BalanceHistoryRange.entries.forEach { repository.syncMissingPrivacyPricesIfNeeded(userId, it) }
+
+        WalletBalanceHistoryRepository.clearSelectedRange()
+        var sharedMode = BalanceChartMode.VALUE
+        val scopeHome = CoroutineScope(coroutineContext + SupervisorJob())
+        val scopeAssets = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val homeController = WalletBalanceChartController(
+                scope = scopeHome,
+                historyRepository = repository,
+                initialRange = { WalletBalanceHistoryRepository.selectedRange(userId) },
+                onRangeChanged = { WalletBalanceHistoryRepository.setSelectedRange(userId, it) },
+                initialChartMode = { sharedMode },
+                onChartModeChanged = { sharedMode = it },
+            )
+            homeController.bindPrivacy(userId)
+            homeController.refreshSummary()
+            homeController.toggleExpanded()
+            homeController.selectRange(BalanceHistoryRange.M1)
+            homeController.selectChartMode(BalanceChartMode.PNL)
+
+            val assetsController = WalletBalanceChartController(
+                scope = scopeAssets,
+                historyRepository = repository,
+                initialRange = { WalletBalanceHistoryRepository.selectedRange(userId) },
+                onRangeChanged = { WalletBalanceHistoryRepository.setSelectedRange(userId, it) },
+                initialChartMode = { sharedMode },
+                onChartModeChanged = { sharedMode = it },
+            )
+            assetsController.bindPrivacy(userId)
+            assetsController.refreshSummary()
+            assertEquals(BalanceHistoryRange.M1, assetsController.state.value.selectedRange)
+            assertEquals(BalanceChartMode.PNL, assetsController.state.value.chartMode)
+            assertEquals(31, assetsController.state.value.sparkline.size)
+
+            assetsController.toggleExpanded()
+            assetsController.selectRange(BalanceHistoryRange.D1)
+            assetsController.selectChartMode(BalanceChartMode.VALUE)
+
+            homeController.bindPrivacy(userId)
+            homeController.refreshSummary()
+            repeat(50) {
+                if (homeController.state.value.selectedRange == BalanceHistoryRange.D1 &&
+                    homeController.state.value.chartMode == BalanceChartMode.VALUE &&
+                    homeController.state.value.sparkline.size == 25 &&
+                    homeController.state.value.data?.valuePoints?.size == 25
+                ) {
+                    return@repeat
+                }
+                delay(10)
+            }
+            assertEquals(BalanceHistoryRange.D1, homeController.state.value.selectedRange)
+            assertEquals(BalanceChartMode.VALUE, homeController.state.value.chartMode)
+            assertEquals(25, homeController.state.value.sparkline.size)
+            assertEquals(25, homeController.state.value.data?.valuePoints?.size)
+        } finally {
+            WalletBalanceHistoryRepository.clearSelectedRange()
+            scopeHome.cancel()
+            scopeAssets.cancel()
+        }
+    }
+
+    @Test
     fun uninitializedHistoryReturnsEmptySeriesAndRequestsSchedule() = runBlocking {
         val now = base + 30 * MINUTE
         val repository = createRepository(

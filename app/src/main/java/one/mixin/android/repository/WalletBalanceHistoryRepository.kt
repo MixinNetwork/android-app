@@ -121,6 +121,21 @@ class WalletBalanceHistoryRepository internal constructor(
         private val syncStateMutex = Mutex()
         private val priceFetchPermits = Semaphore(PRICE_FETCH_PARALLELISM)
         private val priceCacheGeneration = AtomicLong(0L)
+        @Volatile
+        private var selectedRangeByUser: Pair<String, BalanceHistoryRange>? = null
+
+        fun selectedRange(userId: String): BalanceHistoryRange =
+            selectedRangeByUser?.takeIf { it.first == userId }?.second ?: BalanceHistoryRange.W1
+
+        fun setSelectedRange(userId: String, range: BalanceHistoryRange) {
+            if (userId.isNotBlank()) {
+                selectedRangeByUser = userId to range
+            }
+        }
+
+        fun clearSelectedRange() {
+            selectedRangeByUser = null
+        }
 
         private fun bucketStart(time: Long, bucketSize: Long): Long =
             Math.floorDiv(time, bucketSize) * bucketSize

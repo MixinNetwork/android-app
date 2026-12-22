@@ -50,6 +50,7 @@ import one.mixin.android.job.RefreshUserJob
 import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
 import one.mixin.android.repository.AccountRepository
 import one.mixin.android.repository.BalanceChartMode
+import one.mixin.android.repository.BalanceHistoryRange
 import one.mixin.android.repository.CashRepository
 import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.TokenRepository
@@ -94,6 +95,15 @@ internal constructor(
         scope = viewModelScope,
         historyRepository = walletBalanceHistoryRepository,
         onScheduleHistorySync = { jobManager.addJobInBackground(SyncPrivacyBalanceHistoryJob()) },
+        initialRange = {
+            Session.getAccountId()?.let(WalletBalanceHistoryRepository::selectedRange)
+                ?: BalanceHistoryRange.W1
+        },
+        onRangeChanged = { range ->
+            Session.getAccountId()?.let { userId ->
+                WalletBalanceHistoryRepository.setSelectedRange(userId, range)
+            }
+        },
         initialChartMode = {
             runCatching {
                 MixinApplication.appContext.defaultSharedPreferences

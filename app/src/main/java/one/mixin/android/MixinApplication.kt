@@ -74,6 +74,7 @@ import one.mixin.android.extension.putInt
 import one.mixin.android.extension.remove
 import one.mixin.android.job.BlazeMessageService
 import one.mixin.android.job.MixinJobManager
+import one.mixin.android.repository.WalletBalanceHistoryRepository
 import one.mixin.android.session.resolveCurrentUserScopeManager
 import one.mixin.android.session.Session
 import androidx.fragment.app.FragmentActivity
@@ -740,6 +741,7 @@ open class MixinApplication :
             runBlocking {
                 mixinDb.privacyBalanceHistoryDao().clearAll()
             }
+            WalletBalanceHistoryRepository.clearSelectedRange()
         }
         runBlocking {
             SignalDatabase.getDatabase(this@MixinApplication).clearAllTables()

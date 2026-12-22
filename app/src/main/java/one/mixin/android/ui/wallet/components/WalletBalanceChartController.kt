@@ -57,10 +57,17 @@ class WalletBalanceChartController(
     private val scope: CoroutineScope,
     private val historyRepository: WalletBalanceHistoryRepository,
     private val onScheduleHistorySync: () -> Unit = {},
+    private val initialRange: () -> BalanceHistoryRange = { BalanceHistoryRange.W1 },
+    private val onRangeChanged: (BalanceHistoryRange) -> Unit = {},
     private val initialChartMode: () -> BalanceChartMode = { BalanceChartMode.VALUE },
     private val onChartModeChanged: (BalanceChartMode) -> Unit = {},
 ) {
-    private val mutableState = MutableStateFlow(WalletBalanceChartState(chartMode = initialChartMode()))
+    private val mutableState = MutableStateFlow(
+        WalletBalanceChartState(
+            selectedRange = initialRange(),
+            chartMode = initialChartMode(),
+        ),
+    )
     val state: StateFlow<WalletBalanceChartState> = mutableState.asStateFlow()
 
     private var boundUserId: String? = null
@@ -71,8 +78,32 @@ class WalletBalanceChartController(
 
     fun bindPrivacy(userId: String?) {
         if (boundUserId == userId) {
-            if (userId.isNullOrBlank() && state.value.expandable) {
-                mutableState.update { it.copy(expandable = false, expanded = false, isChartLoading = false, data = null) }
+            if (userId.isNullOrBlank()) {
+                if (state.value.expandable) {
+                    mutableState.update { it.copy(expandable = false, expanded = false, isChartLoading = false, data = null) }
+                }
+                return
+            }
+            val targetRange = initialRange()
+            val targetMode = initialChartMode()
+            val current = state.value
+            val rangeChanged = current.selectedRange != targetRange
+            if (rangeChanged || current.chartMode != targetMode) {
+                if (rangeChanged) {
+                    detailJob?.cancel()
+                    detailJob = null
+                    sparklineJob?.cancel()
+                    sparklineJob = null
+                    sparklineRange = null
+                }
+                mutableState.update {
+                    it.copy(
+                        selectedRange = targetRange,
+                        chartMode = targetMode,
+                        isChartLoading = if (rangeChanged) false else it.isChartLoading,
+                        data = if (rangeChanged) null else it.data,
+                    )
+                }
             }
             return
         }
@@ -84,7 +115,10 @@ class WalletBalanceChartController(
         detailJob = null
         sparklineJob = null
         sparklineRange = null
-        mutableState.value = WalletBalanceChartState(chartMode = initialChartMode())
+        mutableState.value = WalletBalanceChartState(
+            selectedRange = initialRange(),
+            chartMode = initialChartMode(),
+        )
     }
 
     fun toggleExpanded() {
@@ -105,7 +139,11 @@ class WalletBalanceChartController(
     }
 
     fun selectRange(range: BalanceHistoryRange) {
-        if (state.value.selectedRange != range || state.value.data == null) loadDetail(range)
+        val changed = state.value.selectedRange != range
+        if (changed) {
+            onRangeChanged(range)
+        }
+        if (changed || state.value.data == null) loadDetail(range)
     }
 
     fun selectChartMode(mode: BalanceChartMode) {
