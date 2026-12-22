@@ -231,6 +231,9 @@ fun isWeb3TransferSupported(chainId: String): Boolean =
         chainId == Constants.ChainId.TRON_CHAIN_ID ||
         chainId in Constants.Web3UtxoChainIds
 
+fun isWeb3SwapSupported(chainId: String): Boolean =
+    chainId != Constants.ChainId.TRON_CHAIN_ID && isWeb3TransferSupported(chainId)
+
 fun Web3TokenItem.getChainSymbolFromName(): String {
     return when {
         chainId == Constants.ChainId.ETHEREUM_CHAIN_ID -> "ETH"
@@ -414,6 +417,7 @@ suspend fun Web3TokenItem.buildTransaction(
             data = unsignedTxJson,
             fee = tronFee,
             broadcast = true,
+            tronFeeLimit = tronFeeLimit?.toString(),
         )
     } else {
         throw IllegalStateException("Not support: $chainId")

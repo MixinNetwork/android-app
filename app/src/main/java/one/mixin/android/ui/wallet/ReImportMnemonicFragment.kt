@@ -119,9 +119,12 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
                 onComplete = { words ->
                     lifecycleScope.launch {
                         val saved = viewModel.saveWeb3PrivateKey(requireContext(), viewModel.getSpendKey()!!, walletId!!, words)
-                        if (!saved || !ensureUtxoAddresses(walletId, words) || !ensureTronAddress(walletId, words)) {
+                        if (!saved || !ensureUtxoAddresses(walletId, words)) {
                             toast(R.string.Save_failure)
                             return@launch
+                        }
+                        if (!ensureTronAddress(walletId, words)) {
+                            Timber.w("Deferred Tron address backfill after mnemonic re-import walletId=$walletId")
                         }
                         validateMnemonicForOtherWallets(words)
                         toast(R.string.Success)

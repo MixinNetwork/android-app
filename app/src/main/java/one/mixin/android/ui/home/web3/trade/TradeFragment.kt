@@ -61,7 +61,7 @@ import one.mixin.android.db.web3.vo.Web3TokenFeeItem
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.buildTransaction
 import one.mixin.android.db.web3.vo.isTransferSupported
-import one.mixin.android.db.web3.vo.isWeb3TransferSupported
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.event.TradeMarketSelectedEvent
 import one.mixin.android.extension.addToList
 import one.mixin.android.extension.alertDialogBuilder
@@ -1362,8 +1362,8 @@ class TradeFragment : BaseFragment() {
             tokens.firstOrNull { t -> t.getUnique() != tempFromToken?.getUnique() && t.getUnique() in Constants.usdIds }
         }
         if (!inMixin()) {
-            tempFromToken = tempFromToken?.takeIf { isWeb3TransferSupported(it.chain.chainId) }
-            tempToToken = tempToToken?.takeIf { isWeb3TransferSupported(it.chain.chainId) }
+            tempFromToken = tempFromToken?.takeIf { isWeb3SwapSupported(it.chain.chainId) }
+            tempToToken = tempToToken?.takeIf { isWeb3SwapSupported(it.chain.chainId) }
         }
         resolveDuplicateSwapTokenPair(
             tokens = tokens,

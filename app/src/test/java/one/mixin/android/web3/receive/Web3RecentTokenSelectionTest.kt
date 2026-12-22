@@ -31,4 +31,18 @@ class Web3RecentTokenSelectionTest {
             )
         )
     }
+
+    @Test
+    fun remoteTronTokenRequiresTronAddressAndExcludesTrc10() {
+        val tron = Constants.ChainId.TRON_CHAIN_ID
+        val usdtTrc20 = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+        assertFalse(shouldIncludeRemoteWeb3Token(tron, tron, "", hasLitecoinAddress = false, hasTronAddress = false))
+        assertFalse(shouldIncludeRemoteWeb3Token(tron, "usdt-id", usdtTrc20, hasLitecoinAddress = false, hasTronAddress = false))
+        assertFalse(shouldIncludeRemoteWeb3Token(tron, "trc10-id", "1002000", hasLitecoinAddress = false, hasTronAddress = false))
+
+        assertTrue(shouldIncludeRemoteWeb3Token(tron, tron, "", hasLitecoinAddress = false, hasTronAddress = true))
+        assertTrue(shouldIncludeRemoteWeb3Token(tron, "usdt-id", usdtTrc20, hasLitecoinAddress = false, hasTronAddress = true))
+        assertFalse(shouldIncludeRemoteWeb3Token(tron, "trc10-id", "1002000", hasLitecoinAddress = false, hasTronAddress = true))
+        assertFalse(shouldIncludeRemoteWeb3Token(tron, "unknown-id", "not-a-valid-key", hasLitecoinAddress = false, hasTronAddress = true))
+    }
 }

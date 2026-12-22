@@ -463,7 +463,24 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 }
                 if (signMessage.type == JsSignMessage.TYPE_TRON_TRANSACTION) {
                     val priv = viewModel.getWeb3Priv(requireContext(), pin, Constants.ChainId.TRON_CHAIN_ID)
-                    val signedTransaction = TronKeyGenerator.signTransaction(priv, requireNotNull(signMessage.data))
+                    val rawTx = requireNotNull(signMessage.data)
+                    val isInnerTronTransfer = signMessage.broadcast && url == null &&
+                        token != null && !toAddress.isNullOrBlank() && !amount.isNullOrBlank()
+                    val unsignedTx = if (isInnerTronTransfer && TronKeyGenerator.isTransactionExpiringSoon(rawTx)) {
+                        rpc.createTronTransaction(
+                            token = token!!,
+                            fromAddress = Web3Signer.tronAddress,
+                            toAddress = toAddress!!,
+                            amount = amount!!,
+                            feeLimitSun = signMessage.tronFeeLimit?.toBigIntegerOrNull(),
+                        )
+                    } else {
+                        rawTx
+                    }
+                    if (!isInnerTronTransfer && TronKeyGenerator.isTransactionExpired(unsignedTx)) {
+                        throw IllegalStateException("Tron transaction has expired")
+                    }
+                    val signedTransaction = TronKeyGenerator.signTransaction(priv, unsignedTx)
                     if (signMessage.broadcast) {
                         step = Step.Sending
                         viewModel.postRawTx(

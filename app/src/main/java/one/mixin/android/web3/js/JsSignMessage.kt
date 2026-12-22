@@ -25,6 +25,7 @@ class JsSignMessage(
     val virtualSize: Int? = null, // UTXO chain vbytes
     val utxoChainId: String? = null,
     val broadcast: Boolean = false,
+    val tronFeeLimit: String? = null,
     private val evmChainId: String? = null,
 ) : Parcelable {
     val transactionChain get() = evmChainId?.let(::findChainByHexReference)

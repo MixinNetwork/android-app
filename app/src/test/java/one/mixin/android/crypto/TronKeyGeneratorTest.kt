@@ -1,6 +1,7 @@
 package one.mixin.android.crypto
 
 import one.mixin.android.Constants
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.db.web3.vo.isWeb3TransferSupported
 import one.mixin.android.tip.bip44.Bip44Path
 import org.bitcoinj.base.Base58
@@ -18,7 +19,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.web3j.crypto.Bip32ECKeyPair.HARDENED_BIT
 import org.web3j.utils.Numeric
+import java.io.ByteArrayOutputStream
 import java.math.BigInteger
+import java.security.MessageDigest
 
 class TronKeyGeneratorTest {
     private val mnemonic = "legal winner thank year wave sausage worth useful legal winner thank yellow"
@@ -122,6 +125,7 @@ class TronKeyGeneratorTest {
     @Test
     fun tronEnablesTransfersWithoutClassifyingTronAsEvmOrUtxo() {
         assertTrue(isWeb3TransferSupported(Constants.ChainId.TRON_CHAIN_ID))
+        assertFalse(isWeb3SwapSupported(Constants.ChainId.TRON_CHAIN_ID))
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3ChainIds)
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3EvmChainIds)
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3UtxoChainIds)
@@ -212,22 +216,185 @@ class TronKeyGeneratorTest {
         assertFalse(TronKeyGenerator.parseTransactionReview(malformedPadding)!!.isTrc20Transfer)
 
         assertNull(TronKeyGenerator.parseTransactionReview("not-json"))
-        assertEquals("not-json", TronKeyGenerator.formatTransactionReview("not-json"))
+        assertTrue(TronKeyGenerator.formatTransactionReview("not-json").startsWith("Invalid Tron transaction"))
     }
 
-    private fun tronTx(type: String, value: JSONObject, visible: Boolean? = null): String =
-        JSONObject()
-            .apply { if (visible != null) put("visible", visible) }
+    @Test
+    fun rejectsSpoofedRawDataJsonAndSignsValidProtobufTransaction() {
+        val priv = TronKeyGenerator.getPrivateKeyFromMnemonic(mnemonic, index = 0)
+        val owner = TronKeyGenerator.privateKeyToAddress(priv)
+        val recipient = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+        val attacker = "TPY6vUAMVTBGbaDChy4NWEgLfapU1pKh9d"
+        val ownerHex = Numeric.toHexStringNoPrefix(Base58.decodeChecked(owner))
+        val recipientHex = Numeric.toHexStringNoPrefix(Base58.decodeChecked(recipient))
+        val recipientWord = recipientHex.substring(2).padStart(64, '0')
+        val drainWord = BigInteger.valueOf(999_999_999L).toString(16).padStart(64, '0')
+
+        // Real raw_data_hex drains USDT-TRC20, while raw_data JSON claims a harmless 1 TRX transfer.
+        val realRawDataHex = encodeTronRawDataHex(
+            type = "TriggerSmartContract",
+            value = JSONObject()
+                .put("owner_address", ownerHex)
+                .put("contract_address", recipientHex)
+                .put("data", "a9059cbb$recipientWord$drainWord")
+                .put("call_value", 0),
+            expiration = 1_800_000_060_000L,
+        )
+        val realTxId = MessageDigest.getInstance("SHA-256").digest(realRawDataHex)
+        val spoofed = JSONObject()
+            .put("txID", Numeric.toHexStringNoPrefix(realTxId))
+            .put("raw_data_hex", Numeric.toHexStringNoPrefix(realRawDataHex))
             .put(
                 "raw_data",
                 JSONObject().put(
                     "contract",
                     JSONArray().put(
                         JSONObject()
-                            .put("type", type)
-                            .put("parameter", JSONObject().put("value", value)),
+                            .put("type", "TransferContract")
+                            .put(
+                                "parameter",
+                                JSONObject().put(
+                                    "value",
+                                    JSONObject()
+                                        .put("owner_address", ownerHex)
+                                        .put("to_address", Numeric.toHexStringNoPrefix(Base58.decodeChecked(attacker)))
+                                        .put("amount", 1_000_000L),
+                                ),
+                            ),
                     ),
                 ),
             )
             .toString()
+
+        assertNull(TronKeyGenerator.parseTransactionReview(spoofed))
+        val reviewText = TronKeyGenerator.formatTransactionReview(spoofed)
+        assertTrue(reviewText.startsWith("Invalid Tron transaction"))
+        assertFalse(reviewText.contains("1 TRX"))
+        assertThrows(IllegalArgumentException::class.java) {
+            TronKeyGenerator.signTransaction(priv, spoofed)
+        }
+
+        // Valid protobuf-backed transaction signs cleanly and checks expiry from raw_data_hex.
+        val valid = tronTx(
+            type = "TransferContract",
+            value = JSONObject()
+                .put("owner_address", ownerHex)
+                .put("to_address", recipientHex)
+                .put("amount", 1_000_000L),
+            expiration = 1_800_000_060_000L,
+        )
+        val signed = JSONObject(TronKeyGenerator.signTransaction(priv, valid))
+        assertEquals(1, signed.getJSONArray("signature").length())
+        assertFalse(TronKeyGenerator.isTransactionExpiringSoon(valid, nowMs = 1_800_000_000_000L))
+        assertTrue(TronKeyGenerator.isTransactionExpiringSoon(valid, nowMs = 1_800_000_050_000L))
+        assertFalse(TronKeyGenerator.isTransactionExpired(valid, nowMs = 1_800_000_050_000L))
+        assertTrue(TronKeyGenerator.isTransactionExpired(valid, nowMs = 1_800_000_060_000L))
+        assertThrows(IllegalArgumentException::class.java) {
+            val otherPriv = TronKeyGenerator.getPrivateKeyFromMnemonic(mnemonic, index = 1)
+            TronKeyGenerator.signTransaction(otherPriv, valid)
+        }
+    }
+
+    private fun tronTx(
+        type: String,
+        value: JSONObject,
+        visible: Boolean? = null,
+        expiration: Long = 0L,
+    ): String {
+        val rawDataBytes = encodeTronRawDataHex(type, value, visible ?: false, expiration)
+        val txId = Numeric.toHexStringNoPrefix(MessageDigest.getInstance("SHA-256").digest(rawDataBytes))
+        return JSONObject()
+            .apply { if (visible != null) put("visible", visible) }
+            .put("txID", txId)
+            .put("raw_data_hex", Numeric.toHexStringNoPrefix(rawDataBytes))
+            .put(
+                "raw_data",
+                JSONObject()
+                    .apply { if (expiration > 0L) put("expiration", expiration) }
+                    .put(
+                        "contract",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("type", type)
+                                .put("parameter", JSONObject().put("value", value)),
+                        ),
+                    ),
+            )
+            .toString()
+    }
+
+    private fun encodeTronRawDataHex(
+        type: String,
+        value: JSONObject,
+        visible: Boolean = false,
+        expiration: Long = 0L,
+    ): ByteArray {
+        fun addressBytes(raw: String): ByteArray =
+            if (raw.startsWith("T")) Base58.decodeChecked(raw) else Numeric.hexStringToByteArray(raw)
+
+        val (typeEnum, valueBytes) = when (type) {
+            "TransferContract" -> 1 to ProtoWriter().apply {
+                writeBytes(1, addressBytes(value.getString("owner_address")))
+                value.optString("to_address").takeIf { it.isNotBlank() }?.let { writeBytes(2, addressBytes(it)) }
+                if (value.has("amount")) writeVarintField(3, value.getLong("amount"))
+            }.toByteArray()
+            "TransferAssetContract" -> 2 to ProtoWriter().apply {
+                value.optString("asset_name").takeIf { it.isNotBlank() }?.let { raw ->
+                    val bytes = if (visible) raw.toByteArray(Charsets.US_ASCII) else Numeric.hexStringToByteArray(raw)
+                    writeBytes(1, bytes)
+                }
+                writeBytes(2, addressBytes(value.getString("owner_address")))
+                value.optString("to_address").takeIf { it.isNotBlank() }?.let { writeBytes(3, addressBytes(it)) }
+                if (value.has("amount")) writeVarintField(4, value.getLong("amount"))
+            }.toByteArray()
+            "TriggerSmartContract" -> 31 to ProtoWriter().apply {
+                writeBytes(1, addressBytes(value.getString("owner_address")))
+                value.optString("contract_address").takeIf { it.isNotBlank() }?.let { writeBytes(2, addressBytes(it)) }
+                if (value.has("call_value")) writeVarintField(3, value.getLong("call_value"))
+                value.optString("data").takeIf { it.isNotBlank() }?.let { writeBytes(4, Numeric.hexStringToByteArray(it)) }
+            }.toByteArray()
+            else -> error("Unsupported test contract type: $type")
+        }
+        val anyBytes = ProtoWriter().apply {
+            writeBytes(1, "type.googleapis.com/protocol.$type".toByteArray(Charsets.UTF_8))
+            writeBytes(2, valueBytes)
+        }.toByteArray()
+        val contractBytes = ProtoWriter().apply {
+            writeVarintField(1, typeEnum.toLong())
+            writeBytes(2, anyBytes)
+        }.toByteArray()
+        return ProtoWriter().apply {
+            if (expiration > 0L) writeVarintField(8, expiration)
+            writeBytes(11, contractBytes)
+        }.toByteArray()
+    }
+
+    private class ProtoWriter {
+        private val out = ByteArrayOutputStream()
+
+        fun writeVarintField(field: Int, value: Long) {
+            writeVarint((field.toLong() shl 3) or 0L)
+            writeVarint(value)
+        }
+
+        fun writeBytes(field: Int, data: ByteArray) {
+            writeVarint((field.toLong() shl 3) or 2L)
+            writeVarint(data.size.toLong())
+            out.write(data)
+        }
+
+        private fun writeVarint(v: Long) {
+            var remaining = v
+            while (true) {
+                if ((remaining and 0x7FL.inv()) == 0L) {
+                    out.write(remaining.toInt())
+                    return
+                }
+                out.write(((remaining and 0x7FL) or 0x80L).toInt())
+                remaining = remaining ushr 7
+            }
+        }
+
+        fun toByteArray(): ByteArray = out.toByteArray()
+    }
 }

@@ -801,7 +801,8 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                             if (tokenPrice <= BigDecimal.ZERO) {
                                 tokenBalance
                             } else {
-                                BigDecimal(v).divide(tokenPrice, 8, RoundingMode.DOWN).stripTrailingZeros().toString()
+                                val maxScale = web3Token?.precision?.coerceIn(0, 8) ?: 8
+                                BigDecimal(v).divide(tokenPrice, maxScale, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
                             }
                         }
                     updateUI()
@@ -1517,7 +1518,13 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                         if (tokenPrice <= BigDecimal.ZERO) {
                             "≈ 0 $tokenSymbol"
                         } else {
-                            "≈ ${(value.toBigDecimal().divide(tokenPrice, 8, RoundingMode.UP))} $tokenSymbol"
+                            val tokenPrecision = web3Token?.precision?.takeIf { it in 0..8 }
+                            val converted = if (tokenPrecision != null) {
+                                value.toBigDecimal().divide(tokenPrice, tokenPrecision, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+                            } else {
+                                value.toBigDecimal().divide(tokenPrice, 8, RoundingMode.UP).toString()
+                            }
+                            "≈ $converted $tokenSymbol"
                         }
                 }
             } else {
@@ -1933,8 +1940,13 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
             if (!isReverse && isWeb3Max) {
                 targetValue.stripTrailingZeros().toPlainString()
             } else {
+                val maxScale = if (!isReverse && transferType == TransferType.WEB3) {
+                    web3Token?.precision?.coerceIn(0, 8) ?: 8
+                } else {
+                    8
+                }
                 targetValue
-                    .setScale(8, RoundingMode.DOWN)
+                    .setScale(maxScale, RoundingMode.DOWN)
                     .stripTrailingZeros()
                     .toPlainString()
             }

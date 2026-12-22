@@ -52,6 +52,8 @@ import one.mixin.android.extension.scrollToCenterCheckedRadio
 import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.MixinBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.components.RecentTokens
+import one.mixin.android.util.TronTokenType
+import one.mixin.android.util.resolveTronTokenType
 import one.mixin.android.util.viewBinding
 import one.mixin.android.widget.BottomSheet
 import timber.log.Timber
@@ -61,6 +63,23 @@ import java.util.concurrent.TimeUnit
 internal fun shouldHandleRecentTokenClick(type: Int, chainId: String): Boolean =
     type != Web3TokenListBottomSheetDialogFragment.TYPE_FROM_SEND ||
         isWeb3TransferSupported(chainId)
+
+internal fun shouldIncludeRemoteWeb3Token(
+    chainId: String,
+    assetId: String,
+    assetKey: String?,
+    hasLitecoinAddress: Boolean,
+    hasTronAddress: Boolean,
+): Boolean {
+    if (!isWeb3TransferSupported(chainId)) return false
+    if (chainId == Constants.ChainId.Litecoin && !hasLitecoinAddress) return false
+    if (chainId == TRON_CHAIN_ID) {
+        if (!hasTronAddress) return false
+        val tronType = resolveTronTokenType(assetId, chainId, assetKey)
+        if (tronType != TronTokenType.NATIVE_TRX && tronType != TronTokenType.TRC20) return false
+    }
+    return true
+}
 
 @AndroidEntryPoint
 class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
@@ -406,8 +425,13 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
             bottomViewModel.getWeb3Address(it, TRON_CHAIN_ID)
         } != null
         val remoteAssets = fuzzyResults.filter {
-            (isWeb3TransferSupported(it.chainId) && (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)) ||
-                (it.chainId == TRON_CHAIN_ID && hasTronAddress)
+            shouldIncludeRemoteWeb3Token(
+                chainId = it.chainId,
+                assetId = it.assetId,
+                assetKey = it.assetKey,
+                hasLitecoinAddress = hasLitecoinAddress,
+                hasTronAddress = hasTronAddress,
+            )
         }.map { item ->
             bottomViewModel.web3TokenItemById(walletId ?: "", item.assetId).let { local ->
                 if (local != null && (local.level >= 10 || local.hidden == false)) {
