@@ -72,7 +72,7 @@ private fun Modifier.chartScrubbing(
     indexAt: (x: Float, width: Float, count: Int) -> Int,
     onIndexChange: (Int) -> Unit,
 ): Modifier = pointerInput(pointCount, indexAt) {
-    if (pointCount < 2) return@pointerInput
+    if (pointCount < 1) return@pointerInput
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val isDrag = withTimeoutOrNull(SCRUB_LONG_PRESS_TIMEOUT_MS) {

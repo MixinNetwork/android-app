@@ -117,7 +117,7 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun computeValueAndPnlSeriesUsesTotalValueChangeFromStart() {
+    fun computeValueSeriesTracksAmountAndPrice() {
         val t0 = base - 2 * hour
         val t1 = base - hour
         val t2 = base
@@ -130,7 +130,7 @@ class WalletBalanceCalculatorTest {
                 livePriceUsd = BigDecimal("130"),
                 sortedDeltas = listOf(
                     BASELINE_BUCKET to BigDecimal("1"),
-                    t1 to BigDecimal("1"),
+                    t1 - hour to BigDecimal("1"),
                 ),
             ),
         )
@@ -142,18 +142,15 @@ class WalletBalanceCalculatorTest {
             ),
         )
 
-        val (values, pnls) = WalletBalanceCalculator.computeValueAndPnlSeries(assets, prices, timestamps, t2)
+        val values = WalletBalanceCalculator.computeValueSeries(assets, prices, timestamps, t2)
         assertEquals(3, values.size)
         assertAmount("100", values[0].valueUsd)
         assertAmount("240", values[1].valueUsd)
         assertAmount("260", values[2].valueUsd)
-        assertAmount("0", pnls[0].valueUsd)
-        assertAmount("140", pnls[1].valueUsd)
-        assertAmount("160", pnls[2].valueUsd)
     }
 
     @Test
-    fun fullWithdrawalReflectsZeroValueAndNegativeTotalChange() {
+    fun fullWithdrawalReflectsZeroValue() {
         val t0 = base - 2 * hour
         val t1 = base - hour
         val t2 = base
@@ -164,7 +161,7 @@ class WalletBalanceCalculatorTest {
                 livePriceUsd = BigDecimal("80"),
                 sortedDeltas = listOf(
                     BASELINE_BUCKET to BigDecimal("1"),
-                    t1 to BigDecimal("-1"),
+                    t1 - hour to BigDecimal("-1"),
                 ),
             ),
         )
@@ -176,13 +173,10 @@ class WalletBalanceCalculatorTest {
             ),
         )
 
-        val (values, pnls) = WalletBalanceCalculator.computeValueAndPnlSeries(assets, prices, listOf(t0, t1, t2), t2)
+        val values = WalletBalanceCalculator.computeValueSeries(assets, prices, listOf(t0, t1, t2), t2)
         assertAmount("100", values[0].valueUsd)
         assertAmount("0", values[1].valueUsd)
         assertAmount("0", values[2].valueUsd)
-        assertAmount("0", pnls[0].valueUsd)
-        assertAmount("-100", pnls[1].valueUsd)
-        assertAmount("-100", pnls[2].valueUsd)
     }
 
     @Test
@@ -241,7 +235,7 @@ class WalletBalanceCalculatorTest {
             cache = cache,
             privacySyncState = completedState,
             privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", "1", "100", "0", false)),
-            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", start, "1")),
+            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", start - hour, "1")),
             unspentOutputs = listOf(OutputAmount("k-btc", "1")),
             tickers = {
                 requests.add(it.bucket)
@@ -271,7 +265,7 @@ class WalletBalanceCalculatorTest {
         assertEquals(start, cache.states["btc"]?.allSyncedFrom)
         val rolled = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.ALL)
         assertEquals(second, rolled.valuePoints.map { it.timestamp })
-        assertEquals(second, rolled.pnlPoints.map { it.timestamp })
+        assertEquals(second.drop(1), rolled.pnlPoints.map { it.timestamp })
     }
 
     @Test
@@ -334,7 +328,6 @@ class WalletBalanceCalculatorTest {
         val assetsSummary = detail.categoryBreakdown.single()
         assertAmount("110", assetsSummary.valueUsd)
         assertAmount("100", assetsSummary.percentage)
-        assertAmount("10", assetsSummary.todayChangeUsd)
     }
 
     @Test
@@ -400,23 +393,23 @@ class WalletBalanceCalculatorTest {
             if (range == BalanceHistoryRange.D1) assertEquals(25, repository.privacySparkline(userId, BalanceHistoryRange.D1).size)
         }
         assertTrue(requests.isEmpty())
-        assertEquals(24, cache.rows(GRANULARITY_HOURLY).size)
-        assertEquals(28, cache.rows(GRANULARITY_HOUR_6).size)
-        assertEquals(30, cache.rows(GRANULARITY_DAILY).size)
-        assertEquals(52, cache.rows(GRANULARITY_WEEKLY).size)
+        assertEquals(25, cache.rows(GRANULARITY_HOURLY).size)
+        assertEquals(29, cache.rows(GRANULARITY_HOUR_6).size)
+        assertEquals(31, cache.rows(GRANULARITY_DAILY).size)
+        assertEquals(53, cache.rows(GRANULARITY_WEEKLY).size)
         assertEquals(52, cache.rows(GRANULARITY_ALL).size)
-        assertEquals(186, cache.assetRows("btc").size)
+        assertEquals(190, cache.assetRows("btc").size)
         assertEquals(AssetPriceSyncState("btc", base, base, base, base, base, base - 51 * week), cache.states["btc"])
-        assertEquals((0..23).map { base - (23 - it) * hour }, cache.rows(GRANULARITY_HOURLY).map { it.bucketAt })
-        assertEquals((0..51).map { base - (51 - it) * week }, cache.rows(GRANULARITY_WEEKLY).map { it.bucketAt })
+        assertEquals((0..24).map { base - (24 - it) * hour }, cache.rows(GRANULARITY_HOURLY).map { it.bucketAt })
+        assertEquals((0..52).map { base - (52 - it) * week }, cache.rows(GRANULARITY_WEEKLY).map { it.bucketAt })
 
         now = base + 3 * hour + 30 * MINUTE
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
         assertEquals((1..3).map { base + it * hour }, requests.sorted())
         val lastHour = base + 3 * hour
-        assertEquals((0..23).map { lastHour - (23 - it) * hour }, cache.rows(GRANULARITY_HOURLY).map { it.bucketAt })
+        assertEquals((0..24).map { lastHour - (24 - it) * hour }, cache.rows(GRANULARITY_HOURLY).map { it.bucketAt })
         assertEquals(lastHour, cache.states["btc"]?.hourlySyncedTo)
-        assertTrue(cache.assetRows("btc").size <= 186)
+        assertTrue(cache.assetRows("btc").size <= 190)
     }
 
     @Test
@@ -779,7 +772,7 @@ class WalletBalanceCalculatorTest {
         )
 
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(List(24) { "sol" }, requests)
+        assertEquals(List(25) { "sol" }, requests)
         val detail = repository.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
         assertAmount("200", detail.valuePoints.first().valueUsd)
         assertAmount("0", detail.valuePoints.last().valueUsd)
@@ -804,7 +797,7 @@ class WalletBalanceCalculatorTest {
         )
         BalanceHistoryRange.entries.forEach { repository.syncMissingPrivacyPricesIfNeeded(userId, it) }
         val initialRequests = requests.size
-        assertEquals(24 + 24 + 23 + 47, initialRequests)
+        assertEquals(25 + 24 + 23 + 48, initialRequests)
 
         allowRequests = false
         assertEquals(29, repository.privacySparkline(userId).size)
@@ -835,7 +828,7 @@ class WalletBalanceCalculatorTest {
             clock = { now },
         )
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(24, requests.size)
+        assertEquals(25, requests.size)
         requests.clear()
 
         now += hour
@@ -863,7 +856,7 @@ class WalletBalanceCalculatorTest {
             val repo = createRepository(
                 cache = cache,
                 privacyMetas = listOf(btcMeta),
-                privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", base - 5 * week, "2")),
+                privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", base - 5 * week - hour, "2")),
                 privacySyncState = completedState,
                 tickers = {
                     requests.add(it)
@@ -919,14 +912,14 @@ class WalletBalanceCalculatorTest {
         assertFalse(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
         remotePrice = "200"
         assertTrue(repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1, forceRefresh = true))
-        assertEquals(48, requests)
+        assertEquals(50, requests)
         val rows = cache.rows(GRANULARITY_HOURLY)
         assertTrue(rows.all { it.priceUsd == "200" })
         remotePrice = ""
         assertFailsWith<IOException> {
             repository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1, forceRefresh = true)
         }
-        assertEquals(72, requests)
+        assertEquals(75, requests)
         assertEquals(rows, cache.rows(GRANULARITY_HOURLY))
         assertEquals(base, cache.states["btc"]?.hourlySyncedTo)
     }
@@ -941,7 +934,7 @@ class WalletBalanceCalculatorTest {
             it.reply("20")
         }
         assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1, forceRefresh = true))
-        assertEquals(23, cache.assetRows("btc").size)
+        assertEquals(24, cache.assetRows("btc").size)
         assertTrue(existing in cache.assetRows("btc"))
         assertNull(cache.prices[Triple("btc", GRANULARITY_HOURLY, base)])
         assertTrue(cache.states.isEmpty())
@@ -997,7 +990,7 @@ class WalletBalanceCalculatorTest {
             clock = { base + 30 * MINUTE },
         )
         assertTrue(mixedRepository.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-        assertEquals(List(24) { "cent" }, requests)
+        assertEquals(List(25) { "cent" }, requests)
         val detail = mixedRepository.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
         assertAmount("0.029", detail.valuePoints.first().valueUsd)
         assertAmount("0.019", detail.valuePoints.last().valueUsd)
@@ -1013,7 +1006,7 @@ class WalletBalanceCalculatorTest {
         val repo = createRepository(
             cache = cache,
             privacyMetas = metas + metas.first() + btcMeta.copy(assetId = ""),
-            privacyDeltas = metas.map { PrivacyBalanceHourlyDelta(it.kernelAssetId, base - week, "2") } + btcBaseline,
+            privacyDeltas = metas.map { PrivacyBalanceHourlyDelta(it.kernelAssetId, base - week - hour, "2") } + btcBaseline,
             privacySyncState = completedState,
             tickers = { request ->
                 requests.add(request)
@@ -1062,7 +1055,7 @@ class WalletBalanceCalculatorTest {
                 }
             }
             assertFailsWith<IOException>(case) { repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1) }
-            assertEquals(24, calls)
+            assertEquals(25, calls)
             assertTrue(cache.prices.isEmpty())
             assertTrue(cache.states.isEmpty())
         }
@@ -1079,7 +1072,7 @@ class WalletBalanceCalculatorTest {
         assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
         for (meta in metas) assertEquals(base, cache.states[meta.assetId]?.hourlySyncedTo)
         for (meta in metas.take(3)) assertTrue(cache.assetRows(meta.assetId).isEmpty())
-        assertEquals(List(24) { "1.25" }, cache.assetRows("valid").map { it.priceUsd })
+        assertEquals(List(25) { "1.25" }, cache.assetRows("valid").map { it.priceUsd })
         assertEquals("123", cache.prices[Triple("fallback", GRANULARITY_HOURLY, base)]?.priceUsd)
         assertFalse(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
     }
@@ -1105,7 +1098,7 @@ class WalletBalanceCalculatorTest {
         assertEquals(previous, cache.states["btc"])
         assertTrue(old in cache.assetRows("btc"))
         assertEquals((0..8).map { base - it * hour }, requests.filter { "btc" in it.assetIds }.map { it.bucket }.sortedDescending())
-        assertEquals(15, requests.count { it.assetIds == listOf("eth") })
+        assertEquals(16, requests.count { it.assetIds == listOf("eth") })
         assertEquals(8, requests.count { it.assetIds == listOf("btc", "eth") })
         assertEquals(9, cache.assetRows("btc").count { it.granularity == GRANULARITY_HOURLY })
         assertNull(cache.prices[Triple("btc", GRANULARITY_HOURLY, base - 12 * hour)])
@@ -1202,7 +1195,7 @@ class WalletBalanceCalculatorTest {
 
             dao.saveSyncResult("btc", upsertItems = listOf(old), syncState = state)
             assertTrue(repo.privacySparkline(userId).isEmpty())
-            assertEquals("2", dao.priceCacheVersion(versionKey))
+            assertEquals("3", dao.priceCacheVersion(versionKey))
             assertTrue(dao.pricesAtBuckets(listOf("btc"), listOf(base)).isEmpty())
             assertTrue(dao.syncStates(listOf("btc")).isEmpty())
 
@@ -1210,8 +1203,8 @@ class WalletBalanceCalculatorTest {
             dao.saveSyncResult("btc", upsertItems = listOf(old, old.copy(granularity = GRANULARITY_ALL)), syncState = state)
             dao.upsertProperty(Property("asset_price_sync_state:eth", "legacy", "old"))
             assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
-            assertEquals(24, requests.size)
-            assertEquals("2", dao.priceCacheVersion(versionKey))
+            assertEquals(25, requests.size)
+            assertEquals("3", dao.priceCacheVersion(versionKey))
             assertTrue(dao.findPropertiesByKeys(listOf("asset_price_sync_state:eth")).isEmpty())
             val fresh = old.copy(priceUsd = "10")
             assertEquals(listOf(fresh), dao.pricesAtBuckets(listOf("btc"), listOf(base)))
@@ -1250,10 +1243,6 @@ class WalletBalanceCalculatorTest {
                 BalanceHistoryPoint(1L, BigDecimal.ZERO),
                 BalanceHistoryPoint(2L, BigDecimal.ZERO),
             ),
-            pnlPoints = listOf(
-                BalanceHistoryPoint(1L, BigDecimal.ZERO),
-                BalanceHistoryPoint(2L, BigDecimal.ZERO),
-            ),
         )
         assertFalse(allZero.hasRenderableChart(BalanceChartMode.VALUE))
         assertFalse(allZero.hasRenderableChart(BalanceChartMode.PNL))
@@ -1267,18 +1256,13 @@ class WalletBalanceCalculatorTest {
         assertTrue(positiveValueFlatPnl.hasRenderableChart(BalanceChartMode.VALUE))
         assertTrue(positiveValueFlatPnl.hasRenderableChart(BalanceChartMode.PNL))
 
-        val zeroValueNonZeroPnl = allZero.copy(
-            pnlPoints = listOf(
-                BalanceHistoryPoint(1L, BigDecimal.ZERO),
-                BalanceHistoryPoint(2L, BigDecimal("-5.25")),
-            ),
-        )
+        val zeroValueNonZeroPnl = allZero.copy(leadInValueUsd = BigDecimal("5.25"))
         assertFalse(zeroValueNonZeroPnl.hasRenderableChart(BalanceChartMode.VALUE))
         assertTrue(zeroValueNonZeroPnl.hasRenderableChart(BalanceChartMode.PNL))
     }
 
     @Test
-    fun balanceHeaderInfoUsesCumulativeChangeInValueModeAndStepChangeInPnlMode() {
+    fun balanceHeaderInfoUsesRangeChangeInValueModeAndPeriodicPnlInPnlMode() {
         val data = WalletBalanceDetailData(
             currentTotalUsd = BigDecimal("260"),
             todayChange = BigDecimal("5") to BigDecimal("2.00"),
@@ -1286,11 +1270,6 @@ class WalletBalanceCalculatorTest {
                 BalanceHistoryPoint(1L, BigDecimal("100")),
                 BalanceHistoryPoint(2L, BigDecimal("240")),
                 BalanceHistoryPoint(3L, BigDecimal("260")),
-            ),
-            pnlPoints = listOf(
-                BalanceHistoryPoint(1L, BigDecimal.ZERO),
-                BalanceHistoryPoint(2L, BigDecimal("140")),
-                BalanceHistoryPoint(3L, BigDecimal("160")),
             ),
         )
         val valueState = WalletBalanceChartState(
@@ -1308,19 +1287,21 @@ class WalletBalanceCalculatorTest {
         assertAmount("160.00", valueHeader.change.second)
         assertNull(valueHeader.label)
 
+        // Without a lead-in the first bar is t_1 - t_0.
+        assertEquals(listOf(2L, 3L), data.pnlPoints.map { it.timestamp })
         val pnlStartHeader = balanceHeaderInfo(pnlState, highlightedIndex = 0, todayLabel = "Today")
-        assertAmount("100", pnlStartHeader.valueUsd)
+        assertAmount("240", pnlStartHeader.valueUsd)
         assertNotNull(pnlStartHeader.change)
-        assertAmount("0", pnlStartHeader.change.first)
-        assertAmount("0.00", pnlStartHeader.change.second)
+        assertAmount("140", pnlStartHeader.change.first)
+        assertAmount("140.00", pnlStartHeader.change.second)
         assertNull(pnlStartHeader.label)
 
-        val pnlStepHeader = balanceHeaderInfo(pnlState, highlightedIndex = 2, todayLabel = "Today")
-        assertAmount("260", pnlStepHeader.valueUsd)
-        assertNotNull(pnlStepHeader.change)
-        assertAmount("20", pnlStepHeader.change.first)
-        assertAmount("8.33", pnlStepHeader.change.second)
-        assertNull(pnlStepHeader.label)
+        val periodicPnlHeader = balanceHeaderInfo(pnlState, highlightedIndex = 1, todayLabel = "Today")
+        assertAmount("260", periodicPnlHeader.valueUsd)
+        assertNotNull(periodicPnlHeader.change)
+        assertAmount("20", periodicPnlHeader.change.first)
+        assertAmount("8.33", periodicPnlHeader.change.second)
+        assertNull(periodicPnlHeader.label)
 
         val zeroPrevState = pnlState.copy(
             data = data.copy(
@@ -1328,13 +1309,10 @@ class WalletBalanceCalculatorTest {
                     BalanceHistoryPoint(1L, BigDecimal.ZERO),
                     BalanceHistoryPoint(2L, BigDecimal("100")),
                 ),
-                pnlPoints = listOf(
-                    BalanceHistoryPoint(1L, BigDecimal.ZERO),
-                    BalanceHistoryPoint(2L, BigDecimal("100")),
-                ),
             ),
         )
-        val zeroPrevHeader = balanceHeaderInfo(zeroPrevState, highlightedIndex = 1, todayLabel = "Today")
+        assertAmount("0", zeroPrevState.data?.pnlPoints?.single()?.valueUsd)
+        val zeroPrevHeader = balanceHeaderInfo(zeroPrevState, highlightedIndex = 0, todayLabel = "Today")
         assertAmount("100", zeroPrevHeader.valueUsd)
         assertNull(zeroPrevHeader.change)
 
@@ -1345,13 +1323,6 @@ class WalletBalanceCalculatorTest {
                 BalanceHistoryPoint(3L, BigDecimal("100")),
                 BalanceHistoryPoint(4L, BigDecimal("120")),
                 BalanceHistoryPoint(5L, BigDecimal("80")),
-            ),
-            pnlPoints = listOf(
-                BalanceHistoryPoint(1L, BigDecimal.ZERO),
-                BalanceHistoryPoint(2L, BigDecimal.ZERO),
-                BalanceHistoryPoint(3L, BigDecimal.ZERO),
-                BalanceHistoryPoint(4L, BigDecimal("20")),
-                BalanceHistoryPoint(5L, BigDecimal("-20")),
             ),
         )
         val leadingZeroValueState = valueState.copy(data = leadingZeroData)
@@ -1379,7 +1350,43 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun computeValueAndPnlSeriesUsesFirstPositiveBaselineWhenWindowStartsAtZero() {
+    fun firstPointComparesWithSampleBeforeWindowExceptAll() = runBlocking {
+        val periods = mapOf(
+            BalanceHistoryRange.D1 to day,
+            BalanceHistoryRange.W1 to week,
+            BalanceHistoryRange.M1 to 30 * day,
+            BalanceHistoryRange.Y1 to 52 * week,
+        )
+        for (range in BalanceHistoryRange.entries) {
+            val leadIn = periods[range]?.let { base - it }
+            val repo = createRepository(
+                cache = PriceCache(),
+                privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", "1", "150", "0", false)),
+                privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", base - 60 * week - hour, "1")),
+                privacySyncState = completedState,
+                unspentOutputs = listOf(OutputAmount("k-btc", "1")),
+                tickers = { it.reply(if (it.bucket == leadIn) "100" else "120") },
+                clock = { base + 30 * MINUTE },
+            )
+            assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, range))
+            val detail = repo.loadLocalPrivacyBalanceDetail(userId, range)
+            val state = WalletBalanceChartState(expandable = true, expanded = true, selectedRange = range, data = detail)
+            val expectedFirst = if (leadIn == null) "0" else "20"
+            assertEquals(detail.valuePoints.size - if (leadIn == null) 1 else 0, detail.pnlPoints.size)
+            for (mode in BalanceChartMode.entries) {
+                val first = balanceHeaderInfo(state.copy(chartMode = mode), highlightedIndex = 0, todayLabel = "Today")
+                assertAmount("120", first.valueUsd)
+                assertAmount(expectedFirst, first.change?.first)
+                assertAmount(expectedFirst, first.change?.second)
+            }
+            val last = balanceHeaderInfo(state, highlightedIndex = detail.valuePoints.lastIndex, todayLabel = "Today")
+            assertAmount(if (leadIn == null) "30" else "50", last.change?.first)
+            assertAmount(expectedFirst, detail.pnlPoints.first().valueUsd)
+        }
+    }
+
+    @Test
+    fun computeValueSeriesKeepsLeadingZerosWithoutTrimming() {
         val t0 = base - 3 * hour
         val t1 = base - 2 * hour
         val t2 = base - hour
@@ -1389,7 +1396,7 @@ class WalletBalanceCalculatorTest {
                 assetId = "btc",
                 liveAmount = BigDecimal("1"),
                 livePriceUsd = BigDecimal("80"),
-                sortedDeltas = listOf(t1 to BigDecimal("1")),
+                sortedDeltas = listOf(t1 - hour to BigDecimal("1")),
             ),
         )
         val prices = mapOf(
@@ -1401,7 +1408,7 @@ class WalletBalanceCalculatorTest {
             ),
         )
 
-        val (values, pnls) = WalletBalanceCalculator.computeValueAndPnlSeries(
+        val values = WalletBalanceCalculator.computeValueSeries(
             assets = assets,
             storedPricesByAsset = prices,
             timestamps = listOf(t0, t1, t2, t3),
@@ -1413,10 +1420,6 @@ class WalletBalanceCalculatorTest {
         assertAmount("100", values[1].valueUsd)
         assertAmount("120", values[2].valueUsd)
         assertAmount("80", values[3].valueUsd)
-        assertAmount("0", pnls[0].valueUsd)
-        assertAmount("0", pnls[1].valueUsd)
-        assertAmount("20", pnls[2].valueUsd)
-        assertAmount("-20", pnls[3].valueUsd)
     }
 
     @Test
@@ -1468,6 +1471,29 @@ class WalletBalanceCalculatorTest {
         assertAmount("50.00", summaryChange.second)
         assertEquals(summaryChange, d1Detail.todayChange)
         assertEquals(summaryChange, w1Detail.todayChange)
+    }
+
+    @Test
+    fun transferInFirstUtcHourCountsTowardTodayChange() = runBlocking {
+        val now = base + 2 * hour + 30 * MINUTE
+        val repo = createRepository(
+            privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", "1.5", "100", "0", false)),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-btc", BASELINE_BUCKET, "1"),
+                // Deposited between 00:00 and 01:00 UTC.
+                PrivacyBalanceHourlyDelta("k-btc", base, "0.5"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-btc", "1.5")),
+            tickers = { it.reply("100") },
+            clock = { now },
+        )
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        assertAmount("50", detail.todayChange?.first)
+        assertAmount("50.00", detail.todayChange?.second)
+        assertAmount("100", detail.valuePoints.first { it.timestamp == base }.valueUsd)
+        assertAmount("150", detail.valuePoints.first { it.timestamp == base + hour }.valueUsd)
     }
 
     @Test
@@ -1545,7 +1571,7 @@ class WalletBalanceCalculatorTest {
         val earlierStart = lastWeek - 20 * week
         val cache = PriceCache()
         val requests = mutableListOf<Long>()
-        var deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", laterStart, "1"))
+        var deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", laterStart - hour, "1"))
 
         fun buildRepo() = createRepository(
             cache = cache,
@@ -1572,7 +1598,7 @@ class WalletBalanceCalculatorTest {
         cache.bucketQueries.clear()
 
         // Same week, but windowStart moves earlier: must backfill instead of skipping.
-        deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", earlierStart, "1"))
+        deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", earlierStart - hour, "1"))
         assertTrue(buildRepo().syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
         val earlierBuckets = (0..9).map { earlierStart + it * week }
         assertEquals(earlierBuckets, requests.sorted())
@@ -1594,7 +1620,7 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun allRangeComputesPnlOnFullWeeklyGridBeforeDownsampling() = runBlocking {
+    fun allRangeComputesPeriodicPnlBetweenDownsampledPoints() = runBlocking {
         val week = 7 * day
         val now = base + 30 * MINUTE
         val lastWeek = Math.floorDiv(now, week) * week
@@ -1613,7 +1639,7 @@ class WalletBalanceCalculatorTest {
             privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", "1", "200", "0", false)),
             privacyDeltas = listOf(
                 // Anchor earliest delta at startWeek with dust, then buy 1 BTC on skipped week buyWeek at $100 -> $200.
-                PrivacyBalanceHourlyDelta("k-btc", startWeek, "0.0001"),
+                PrivacyBalanceHourlyDelta("k-btc", startWeek - hour, "0.0001"),
                 PrivacyBalanceHourlyDelta("k-btc", startWeek + hour, "-0.0001"),
                 PrivacyBalanceHourlyDelta("k-btc", buyWeek, "1"),
             ),
@@ -1623,9 +1649,9 @@ class WalletBalanceCalculatorTest {
 
         val detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.ALL)
         assertEquals(53, detail.valuePoints.size)
-        assertEquals(53, detail.pnlPoints.size)
-        // Start value is 0.0001 * $100 = $0.01 and end value is 1 * $200 = $200 -> total value change is $199.99.
-        assertAmount("199.99", detail.pnlPoints.last().valueUsd)
+        assertEquals(52, detail.pnlPoints.size)
+        // Bars compare displayed samples, so together they cover $0.01 -> $200.
+        assertAmount("199.99", detail.pnlPoints.fold(BigDecimal.ZERO) { acc, point -> acc + point.valueUsd })
     }
 
     @Test
@@ -1704,8 +1730,8 @@ class WalletBalanceCalculatorTest {
             cache = cache,
             privacyMetas = listOf(cnbMeta, pricedBtcMeta),
             privacyDeltas = listOf(
-                PrivacyBalanceHourlyDelta("k-cnb", cnbStart, "100000"),
-                PrivacyBalanceHourlyDelta("k-btc", btcStart, "1"),
+                PrivacyBalanceHourlyDelta("k-cnb", cnbStart - hour, "100000"),
+                PrivacyBalanceHourlyDelta("k-btc", btcStart - hour, "1"),
             ),
             privacySyncState = completedState,
             unspentOutputs = listOf(OutputAmount("k-cnb", "100000"), OutputAmount("k-btc", "1")),
@@ -1737,9 +1763,9 @@ class WalletBalanceCalculatorTest {
                 PrivacyAssetMeta("old", "k-old", "2", "0", "0", false),
             ),
             privacyDeltas = listOf(
-                PrivacyBalanceHourlyDelta("k-cnb", cnbStart, "100000"),
-                PrivacyBalanceHourlyDelta("k-old", delistedStart, "2"),
-                PrivacyBalanceHourlyDelta("k-btc", btcStart, "1"),
+                PrivacyBalanceHourlyDelta("k-cnb", cnbStart - hour, "100000"),
+                PrivacyBalanceHourlyDelta("k-old", delistedStart - hour, "2"),
+                PrivacyBalanceHourlyDelta("k-btc", btcStart - hour, "1"),
             ),
             privacySyncState = completedState,
             unspentOutputs = listOf(
@@ -1758,7 +1784,7 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun allRangeNonThursdayDepositTrimsLeadingZeroBucketAndProducesNegativePnlBars() = runBlocking {
+    fun allRangeNonThursdayDepositStartsAtNextWeeklySampleAndProducesNegativePnlBars() = runBlocking {
         val now = base + 30 * MINUTE
         val week0 = base - 3 * week
         val week1 = base - 2 * week
@@ -1782,19 +1808,18 @@ class WalletBalanceCalculatorTest {
         )
 
         assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
-        assertEquals(week0, cache.states["btc"]?.allSyncedFrom)
+        assertEquals(week1, cache.states["btc"]?.allSyncedFrom)
 
         val detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.ALL)
         assertEquals(listOf(week1, week2, base, now), detail.valuePoints.map { it.timestamp })
-        assertEquals(listOf(week1, week2, base, now), detail.pnlPoints.map { it.timestamp })
+        assertEquals(listOf(week2, base, now), detail.pnlPoints.map { it.timestamp })
         assertAmount("120", detail.valuePoints[0].valueUsd)
         assertAmount("90", detail.valuePoints[1].valueUsd)
         assertAmount("110", detail.valuePoints[2].valueUsd)
         assertAmount("100", detail.valuePoints[3].valueUsd)
-        assertAmount("0", detail.pnlPoints[0].valueUsd)
-        assertAmount("-30", detail.pnlPoints[1].valueUsd)
+        assertAmount("-30", detail.pnlPoints[0].valueUsd)
+        assertAmount("20", detail.pnlPoints[1].valueUsd)
         assertAmount("-10", detail.pnlPoints[2].valueUsd)
-        assertAmount("-20", detail.pnlPoints[3].valueUsd)
         assertEquals(listOf(120f, 90f, 110f, 100f), repo.privacySparkline(userId, BalanceHistoryRange.ALL))
     }
 
@@ -1814,7 +1839,7 @@ class WalletBalanceCalculatorTest {
         val repo = createRepository(
             cache = cache,
             privacyMetas = listOf(PrivacyAssetMeta("new", "k-new", "1", "50", "0", false)),
-            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-new", start, "1")),
+            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-new", start - hour, "1")),
             privacySyncState = completedState,
             unspentOutputs = listOf(OutputAmount("k-new", "1")),
             tickers = { it.reply(quotes.getValue(it.bucket)) },
@@ -1828,10 +1853,9 @@ class WalletBalanceCalculatorTest {
         assertAmount("80", detail.valuePoints[1].valueUsd)
         assertAmount("60", detail.valuePoints[2].valueUsd)
         assertAmount("50", detail.valuePoints[3].valueUsd)
-        assertAmount("0", detail.pnlPoints[0].valueUsd)
+        assertAmount("-20", detail.pnlPoints[0].valueUsd)
         assertAmount("-20", detail.pnlPoints[1].valueUsd)
-        assertAmount("-40", detail.pnlPoints[2].valueUsd)
-        assertAmount("-50", detail.pnlPoints[3].valueUsd)
+        assertAmount("-10", detail.pnlPoints[2].valueUsd)
 
         // Direct calculator check: tracked asset with empty history does not borrow livePrice in ALL,
         // dust keeps livePrice, and non-ALL preserves original future-quote fallback.
@@ -1840,15 +1864,15 @@ class WalletBalanceCalculatorTest {
             assetId = "tracked",
             liveAmount = BigDecimal("1"),
             livePriceUsd = BigDecimal("50"),
-            sortedDeltas = listOf(start to BigDecimal("1")),
+            sortedDeltas = listOf(start - hour to BigDecimal("1")),
         )
         val dust = AssetBalanceSeries(
             assetId = "dust",
             liveAmount = BigDecimal("0.003"),
             livePriceUsd = BigDecimal("3"),
-            sortedDeltas = listOf(start to BigDecimal("0.003")),
+            sortedDeltas = listOf(start - hour to BigDecimal("0.003")),
         )
-        val (allValues, _) = WalletBalanceCalculator.computeValueAndPnlSeries(
+        val allValues = WalletBalanceCalculator.computeValueSeries(
             assets = listOf(trackedNoHistory, dust),
             storedPricesByAsset = emptyMap(),
             timestamps = timestamps,
@@ -1860,7 +1884,7 @@ class WalletBalanceCalculatorTest {
         assertAmount("0.009", allValues[1].valueUsd)
         assertAmount("50.009", allValues[2].valueUsd)
 
-        val (nonAllValues, _) = WalletBalanceCalculator.computeValueAndPnlSeries(
+        val nonAllValues = WalletBalanceCalculator.computeValueSeries(
             assets = listOf(trackedNoHistory),
             storedPricesByAsset = mapOf("tracked" to listOf(AssetPriceHistory("tracked", GRANULARITY_WEEKLY, firstQuoted, "100"))),
             timestamps = timestamps,
@@ -1913,7 +1937,6 @@ class WalletBalanceCalculatorTest {
             Triple("100", "-20", "-16.67"),
         )
         val expectedPnl = listOf(
-            Triple("120", "0", "0.00"),
             Triple("90", "-30", "-25.00"),
             Triple("110", "20", "22.22"),
             Triple("100", "-10", "-9.09"),
@@ -1927,13 +1950,15 @@ class WalletBalanceCalculatorTest {
             assertAmount(expChange, valueHeader.change.first)
             assertAmount(expPct, valueHeader.change.second)
             assertNull(valueHeader.label)
-
-            val (expPnlVal, expStepChange, expStepPct) = expectedPnl[idx]
+        }
+        assertEquals(expectedPnl.size, detail.pnlPoints.size)
+        for (idx in expectedPnl.indices) {
+            val (expPnlVal, expPeriodicPnl, expPeriodicPct) = expectedPnl[idx]
             val pnlHeader = balanceHeaderInfo(pnlState, highlightedIndex = idx, todayLabel = "Today")
             assertAmount(expPnlVal, pnlHeader.valueUsd)
             assertNotNull(pnlHeader.change)
-            assertAmount(expStepChange, pnlHeader.change.first)
-            assertAmount(expStepPct, pnlHeader.change.second)
+            assertAmount(expPeriodicPnl, pnlHeader.change.first)
+            assertAmount(expPeriodicPct, pnlHeader.change.second)
             assertNull(pnlHeader.label)
         }
     }
@@ -1945,7 +1970,7 @@ class WalletBalanceCalculatorTest {
         val narrowStart = base - 10 * week
         val cache = PriceCache()
         val requests = mutableListOf<Long>()
-        var deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", wideStart, "1"))
+        var deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", wideStart - hour, "1"))
 
         fun buildRepo() = createRepository(
             cache = cache,
@@ -1979,7 +2004,7 @@ class WalletBalanceCalculatorTest {
         val expectedMissing = fullNarrowBuckets.filter { it !in cachedNarrowBefore }
         assertTrue(expectedMissing.isNotEmpty())
 
-        deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", narrowStart, "1"))
+        deltas = listOf(PrivacyBalanceHourlyDelta("k-btc", narrowStart - hour, "1"))
         requests.clear()
         assertTrue(buildRepo().syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.ALL))
         assertEquals(expectedMissing, requests.sorted())
@@ -2006,8 +2031,8 @@ class WalletBalanceCalculatorTest {
                 PrivacyAssetMeta("btc", "k-btc", "1", "100", "0", false),
             ),
             privacyDeltas = listOf(
-                PrivacyBalanceHourlyDelta("k-eth", oldStart, "1"),
-                PrivacyBalanceHourlyDelta("k-btc", newStart, "1"),
+                PrivacyBalanceHourlyDelta("k-eth", oldStart - hour, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", newStart - hour, "1"),
             ),
             privacySyncState = completedState,
             unspentOutputs = listOf(OutputAmount("k-eth", "1"), OutputAmount("k-btc", "1")),
@@ -2068,7 +2093,7 @@ class WalletBalanceCalculatorTest {
         // 2. All historical values are zero (unpriced asset only).
         val zeroRepo = createRepository(
             privacyMetas = listOf(PrivacyAssetMeta("cnb", "k-cnb", "100", "0", "0", false)),
-            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-cnb", base - 3 * week, "100")),
+            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-cnb", base - 3 * week - hour, "100")),
             privacySyncState = completedState,
             unspentOutputs = listOf(OutputAmount("k-cnb", "100")),
             clock = { base + 30 * MINUTE },

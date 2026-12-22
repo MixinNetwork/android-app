@@ -33,7 +33,6 @@ data class WalletAssetCategorySummary(
     val category: WalletAssetCategory,
     val valueUsd: BigDecimal,
     val percentage: BigDecimal,
-    val todayChangeUsd: BigDecimal,
 )
 
 data class WalletAssetHolding(
@@ -59,9 +58,22 @@ data class WalletBalanceDetailData(
     val currentTotalUsd: BigDecimal,
     val todayChange: Pair<BigDecimal, BigDecimal>?,
     val valuePoints: List<BalanceHistoryPoint> = emptyList(),
-    val pnlPoints: List<BalanceHistoryPoint> = emptyList(),
     val categoryBreakdown: List<WalletAssetCategorySummary> = emptyList(),
-)
+    // Value of the sample right before the window, one full range before the latest bucket. Null for ALL.
+    val leadInValueUsd: BigDecimal? = null,
+) {
+    val baselineValueUsd: BigDecimal?
+        get() = leadInValueUsd?.takeIf { it.signum() > 0 }
+            ?: valuePoints.firstOrNull { it.valueUsd.signum() > 0 }?.valueUsd
+
+    // Periodic PnL against the previous sample. Without a lead-in the first sample is only a baseline and has no bar.
+    // A sample that follows a zero balance has no meaningful return and stays at zero.
+    val pnlPoints: List<BalanceHistoryPoint> =
+        (listOfNotNull(leadInValueUsd) + valuePoints.map { it.valueUsd })
+            .zip(if (leadInValueUsd == null) valuePoints.drop(1) else valuePoints) { previous, point ->
+                point.copy(valueUsd = if (previous.signum() > 0) point.valueUsd - previous else ZERO)
+            }
+}
 
 internal fun balanceChangeWithPercentage(change: BigDecimal, openingValue: BigDecimal?): Pair<BigDecimal, BigDecimal>? =
     openingValue?.takeIf { it.signum() > 0 }?.let {
@@ -69,8 +81,6 @@ internal fun balanceChangeWithPercentage(change: BigDecimal, openingValue: BigDe
     }
 
 object WalletBalanceCalculator {
-    private const val HOUR_MILLIS = 60 * 60 * 1000L
-
     fun totalValueUsd(holdings: List<WalletAssetHolding>): BigDecimal {
         var total = ZERO
         for (holding in holdings) {
@@ -118,14 +128,13 @@ object WalletBalanceCalculator {
         val rawByCategory = WalletAssetCategory.entries
             .filter { it != WalletAssetCategory.COLLECTIBLES || hasCollectibles }
             .map { category ->
-                val (change, value) = todayChange(holdingsByCategory[category].orEmpty())
-                Triple(category, value, change)
+                category to totalValueUsd(holdingsByCategory[category].orEmpty())
             }
-            .filterNot { (category, value, _) ->
+            .filterNot { (category, value) ->
                 category == WalletAssetCategory.COLLECTIBLES && value.signum() <= 0
             }
-        val totalValue = rawByCategory.fold(ZERO) { acc, (_, value, _) -> acc + value }
-        return rawByCategory.map { (category, value, change) ->
+        val totalValue = rawByCategory.fold(ZERO) { acc, (_, value) -> acc + value }
+        return rawByCategory.map { (category, value) ->
             val percentage = if (totalValue.signum() > 0) {
                 value.movePointRight(2).divide(totalValue, 2, RoundingMode.HALF_UP)
             } else {
@@ -135,7 +144,6 @@ object WalletBalanceCalculator {
                 category = category,
                 valueUsd = value,
                 percentage = percentage,
-                todayChangeUsd = change,
             )
         }
     }
@@ -167,7 +175,7 @@ object WalletBalanceCalculator {
         var running = ZERO
         var peak = liveAmount.coerceAtLeast(ZERO)
         var deltaIdx = 0
-        while (deltaIdx < sortedDeltas.size && sortedDeltas[deltaIdx].first <= windowStart) {
+        while (deltaIdx < sortedDeltas.size && sortedDeltas[deltaIdx].first < windowStart) {
             running += sortedDeltas[deltaIdx].second
             deltaIdx++
         }
@@ -198,20 +206,20 @@ object WalletBalanceCalculator {
     }
 
     /**
-     * Computes historical portfolio values and total value change from hourly UTXO deltas
+     * Computes historical portfolio values from hourly UTXO deltas
      * and historical asset prices without adjusting for deposits or withdrawals:
-     *   value(t_k) = Σ_i amount_i(floorToHour(t_k)) * price_i(t_k)
-     *   pnl(t_k)   = value(t_k) - value(t_0)
+     *   value(t_k) = Σ_i amount_i(t_k) * price_i(t_k)
+     * An hourly delta covers transfers within [hour, hour + 1h), so a sample on the hour excludes that hour's delta.
      */
-    fun computeValueAndPnlSeries(
+    fun computeValueSeries(
         assets: List<AssetBalanceSeries>,
         storedPricesByAsset: Map<String, List<AssetPriceHistory>>,
         timestamps: List<Long>,
         endTime: Long,
         trackedAssetIds: Set<String> = emptySet(),
         trimLeadingZeroValues: Boolean = false,
-    ): Pair<List<BalanceHistoryPoint>, List<BalanceHistoryPoint>> {
-        if (assets.isEmpty() || timestamps.size < 2) return emptyList<BalanceHistoryPoint>() to emptyList()
+    ): List<BalanceHistoryPoint> {
+        if (assets.isEmpty() || timestamps.size < 2) return emptyList()
         require(timestamps.last() == endTime && (1..timestamps.lastIndex).all { timestamps[it - 1] < timestamps[it] })
 
         val values = Array(timestamps.size) { ZERO }
@@ -230,8 +238,7 @@ object WalletBalanceCalculator {
 
             for (index in timestamps.indices) {
                 val time = timestamps[index]
-                val sampleHour = Math.floorDiv(time, HOUR_MILLIS) * HOUR_MILLIS
-                while (deltaIdx < deltas.size && deltas[deltaIdx].first <= sampleHour) {
+                while (deltaIdx < deltas.size && deltas[deltaIdx].first < time) {
                     runningAmount += deltas[deltaIdx].second
                     deltaIdx++
                 }
@@ -269,24 +276,9 @@ object WalletBalanceCalculator {
             0
         }
         if (startIndex < 0 || timestamps.size - startIndex < 2) {
-            return emptyList<BalanceHistoryPoint>() to emptyList()
+            return emptyList()
         }
 
-        val baseIndex = if (trimLeadingZeroValues) {
-            startIndex
-        } else {
-            values.indexOfFirst { it.signum() > 0 }
-        }
-        val baseValue = if (baseIndex >= 0) values[baseIndex] else ZERO
-        val valuePoints = ArrayList<BalanceHistoryPoint>(timestamps.size - startIndex)
-        val pnlPoints = ArrayList<BalanceHistoryPoint>(timestamps.size - startIndex)
-        for (index in startIndex until timestamps.size) {
-            val time = timestamps[index]
-            val value = values[index]
-            valuePoints.add(BalanceHistoryPoint(time, value))
-            val pnl = if (baseIndex in startIndex..index) value - baseValue else ZERO
-            pnlPoints.add(BalanceHistoryPoint(time, pnl))
-        }
-        return valuePoints to pnlPoints
+        return (startIndex until timestamps.size).map { BalanceHistoryPoint(timestamps[it], values[it]) }
     }
 }

@@ -156,12 +156,15 @@ class WalletBalanceHistoryRepository internal constructor(
         val pruneWindow: Boolean = true,
     ) {
         fun lastBucket(now: Long): Long = bucketStart(now, bucketMillis)
-        fun windowStart(lastBucket: Long): Long = lastBucket - (maxBuckets - 1) * bucketMillis
+
+        // Fixed windows include one lead-in bucket used only as the change baseline.
+        fun windowStart(lastBucket: Long): Long =
+            lastBucket - (if (pruneWindow) maxBuckets else maxBuckets - 1) * bucketMillis
 
         fun buckets(start: Long, last: Long): List<Long> =
             List(((last - start) / bucketMillis).toInt() + 1) { start + it * bucketMillis }
 
-        fun sampleIndices(size: Int): List<Int> = if (size <= maxBuckets) {
+        fun sampleIndices(size: Int): List<Int> = if (pruneWindow || size <= maxBuckets) {
             (0 until size).toList()
         } else {
             List(maxBuckets) { it * (size - 1) / (maxBuckets - 1) }.distinct()
@@ -169,6 +172,11 @@ class WalletBalanceHistoryRepository internal constructor(
 
         fun sampleIndices(grid: List<Long>): List<Int> = sampleIndices(grid.size)
     }
+
+    private data class PrivacySeries(
+        val values: List<BalanceHistoryPoint> = emptyList(),
+        val leadInValueUsd: BigDecimal? = null,
+    )
 
     private data class AllWindowContext(
         val windowStart: Long,
@@ -214,8 +222,9 @@ class WalletBalanceHistoryRepository internal constructor(
             .asSequence()
             .mapNotNull { WalletBalanceCalculator.firstPositiveHour(it.sortedDeltas) }
             .minOrNull()
-        val windowStart = earliest?.let { bucketStart(it, allSpec.bucketMillis).coerceAtMost(lastBucket) }
-            ?: weeklySpec.windowStart(lastBucket)
+        // Start at the first weekly sample that includes the earliest transfer, so sync and display sample the same weeks.
+        val windowStart = earliest?.let { (bucketStart(it, allSpec.bucketMillis) + allSpec.bucketMillis).coerceAtMost(lastBucket) }
+            ?: allSpec.windowStart(lastBucket)
         return AllWindowContext(windowStart, cachedUntrackedPrices)
     }
 
@@ -260,9 +269,8 @@ class WalletBalanceHistoryRepository internal constructor(
         if (assets.isEmpty()) return false
         return BalanceHistoryRange.entries.any { range ->
             if (range == excludeRange) return@any false
-            val (values, pnls) = computeLocalPrivacySeries(assets, range)
-            (values.size >= 2 && values.any { it.valueUsd.signum() > 0 }) ||
-                (pnls.size >= 2 && pnls.any { it.valueUsd.signum() != 0 })
+            val values = computeLocalPrivacySeries(assets, range).values
+            values.size >= 2 && values.any { it.valueUsd.signum() > 0 }
         }
     }
 
@@ -275,7 +283,7 @@ class WalletBalanceHistoryRepository internal constructor(
     ): List<Float> {
         val assets = loadPrivacyAssetSeries(userId) ?: return emptyList()
         if (assets.isEmpty()) return emptyList()
-        val (values, _) = computeLocalPrivacySeries(assets, range)
+        val values = computeLocalPrivacySeries(assets, range).values
         return values.map { it.valueUsd.toFloat() }
             .takeIf { it.size >= 2 && it.any { value -> value > 0f } }
             .orEmpty()
@@ -304,16 +312,16 @@ class WalletBalanceHistoryRepository internal constructor(
         val assets = loadPrivacyAssetSeries(userId) ?: return header
         if (assets.isEmpty()) return header
 
-        val (values, pnls) = computeLocalPrivacySeries(assets, range)
+        val (values, leadInValue) = computeLocalPrivacySeries(assets, range)
         val d1Values = if (range == BalanceHistoryRange.D1) {
             values
         } else {
-            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).first
+            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).values
         }
         return header.copy(
             todayChange = d1Values.utcTodayChange(),
             valuePoints = values,
-            pnlPoints = pnls,
+            leadInValueUsd = leadInValue,
         )
     }
 
@@ -367,7 +375,7 @@ class WalletBalanceHistoryRepository internal constructor(
         val todayChange = if (assets.isNullOrEmpty()) {
             null
         } else {
-            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).first.utcTodayChange()
+            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).values.utcTodayChange()
         }
         return todayChange to total
     }
@@ -426,7 +434,7 @@ class WalletBalanceHistoryRepository internal constructor(
     private suspend fun computeLocalPrivacySeries(
         assets: List<AssetBalanceSeries>,
         range: BalanceHistoryRange,
-    ): Pair<List<BalanceHistoryPoint>, List<BalanceHistoryPoint>> {
+    ): PrivacySeries {
         val spec = specFor(range)
         val isAll = spec.granularity == GRANULARITY_ALL
         val now = clock()
@@ -466,19 +474,19 @@ class WalletBalanceHistoryRepository internal constructor(
                     (state.allSyncedFrom != windowStart && !cachedBucketsByAsset[assetId].orEmpty().containsAll(sampledBuckets))
             }
             if (hasPendingAllSync) {
-                return emptyList<BalanceHistoryPoint>() to emptyList()
+                return PrivacySeries()
             }
         } else if (prices.isEmpty() && trackedAssetIds.isNotEmpty()) {
             val syncedIds = loadSyncStates(trackedAssetIds)
                 .filter { it.syncedTo(spec.granularity) > 0L }
                 .mapTo(mutableSetOf()) { it.assetId }
             if (syncedIds.size < trackedAssetIds.size) {
-                return emptyList<BalanceHistoryPoint>() to emptyList()
+                return PrivacySeries()
             }
         }
 
         val timestamps = grid.filter { it < now } + now
-        val (values, pnls) = WalletBalanceCalculator.computeValueAndPnlSeries(
+        val values = WalletBalanceCalculator.computeValueSeries(
             assets = assets,
             storedPricesByAsset = prices.groupBy { it.assetId },
             timestamps = timestamps,
@@ -486,14 +494,15 @@ class WalletBalanceHistoryRepository internal constructor(
             trackedAssetIds = if (isAll) trackedAssetIds.toSet() else emptySet(),
             trimLeadingZeroValues = isAll,
         )
-        if (values.isEmpty()) return values to pnls
+        if (values.isEmpty()) return PrivacySeries()
+        if (!isAll) return PrivacySeries(values.drop(1), values.first().valueUsd)
         val hasTrailingNow = now > lastBucket
         val historicalCount = if (hasTrailingNow) values.size - 1 else values.size
-        if (historicalCount <= spec.maxBuckets) return values to pnls
+        if (historicalCount <= spec.maxBuckets) return PrivacySeries(values)
 
-        // Calculate PnL and trim leading zeros on the full weekly grid before downsampling.
+        // Trim leading zeros on the full weekly grid before downsampling.
         val indices = spec.sampleIndices(historicalCount) + listOfNotNull(values.lastIndex.takeIf { hasTrailingNow })
-        return indices.map { values[it] } to indices.map { pnls[it] }
+        return PrivacySeries(indices.map { values[it] })
     }
 
     private suspend fun syncPrices(

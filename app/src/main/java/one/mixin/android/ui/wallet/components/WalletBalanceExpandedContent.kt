@@ -102,22 +102,19 @@ internal fun balanceHeaderInfo(
             label = todayLabel,
         )
     }
-    val valueUsd = valuePoints.getOrNull(highlightedIndex)?.valueUsd
-    val change = if (state.chartMode == BalanceChartMode.PNL) {
-        if (highlightedIndex == 0) {
-            balanceChangeWithPercentage(BigDecimal.ZERO, valueUsd)
-        } else {
-            val previousValue = valuePoints.getOrNull(highlightedIndex - 1)?.valueUsd
-            if (valueUsd != null && previousValue != null) {
-                balanceChangeWithPercentage(valueUsd - previousValue, previousValue)
-            } else {
-                null
-            }
-        }
+    val isPnl = state.chartMode == BalanceChartMode.PNL
+    // The PnL series has no bar for the first sample when there is nothing to compare it with.
+    val valueIndex = if (isPnl) highlightedIndex + valuePoints.size - pnlPoints.size else highlightedIndex
+    val valueUsd = valuePoints.getOrNull(valueIndex)?.valueUsd
+    // Value mode shows the change over the selected range; PnL mode shows periodic PnL since the previous sample.
+    val change = if (isPnl) {
+        val previousValue = if (valueIndex == 0) data?.leadInValueUsd else valuePoints.getOrNull(valueIndex - 1)?.valueUsd
+        balanceChangeWithPercentage(pnlPoints[highlightedIndex].valueUsd, previousValue)
     } else {
-        val baseIndex = valuePoints.indexOfFirst { it.valueUsd.signum() > 0 }
-        if (baseIndex >= 0 && highlightedIndex >= baseIndex && valueUsd != null) {
-            val baseValue = valuePoints[baseIndex].valueUsd
+        val baseValue = data?.baselineValueUsd
+        val hasLeadIn = (data?.leadInValueUsd?.signum() ?: 0) > 0
+        val firstPositiveIndex = valuePoints.indexOfFirst { it.valueUsd.signum() > 0 }
+        if (baseValue != null && valueUsd != null && (hasLeadIn || highlightedIndex >= firstPositiveIndex)) {
             balanceChangeWithPercentage(valueUsd - baseValue, baseValue)
         } else {
             null
@@ -226,9 +223,7 @@ internal fun WalletBalanceExpandedBody(
     Box(Modifier.fillMaxWidth().height(ChartAreaHeight), contentAlignment = Alignment.Center) {
         when {
             hasRenderableChart && isPnl -> {
-                val baseUsd = remember(valuePoints) {
-                    valuePoints.firstOrNull { it.valueUsd.signum() > 0 }?.valueUsd?.toDouble()
-                }
+                val baseUsd = data?.baselineValueUsd?.toDouble()
                 val series = remember(points, baseUsd) {
                     if (baseUsd == null || baseUsd <= 0.0) {
                         List(points.size) { 0f }
@@ -283,7 +278,7 @@ internal fun WalletBalanceExpandedBody(
     if (showCategoryBreakdown) {
         data?.categoryBreakdown?.takeIf { it.isNotEmpty() }?.let {
             Spacer(Modifier.height(16.dp))
-            WalletBalanceBreakdown(it)
+            WalletBalanceBreakdown(it, (data.todayChange ?: state.todayChange)?.first)
         }
     }
 }
@@ -318,22 +313,21 @@ private fun BalanceRangeRow(selectedRange: BalanceHistoryRange, onRangeSelected:
 }
 
 @Composable
-private fun WalletBalanceBreakdown(items: List<WalletAssetCategorySummary>) {
+private fun WalletBalanceBreakdown(items: List<WalletAssetCategorySummary>, todayChangeUsd: BigDecimal?) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items.forEach { item -> BreakdownRow(item) }
+        items.forEach { item ->
+            // The balance history only tracks fungible assets, so today's change belongs to the Assets row.
+            BreakdownRow(item, todayChangeUsd.takeIf { item.category == WalletAssetCategory.ASSETS })
+        }
     }
 }
 
 @Composable
-private fun BreakdownRow(item: WalletAssetCategorySummary) {
+private fun BreakdownRow(item: WalletAssetCategorySummary, todayChangeUsd: BigDecimal?) {
     val (iconRes, nameRes) = when (item.category) {
         WalletAssetCategory.ASSETS -> R.drawable.ic_wallet_category_assets to R.string.Assets
         WalletAssetCategory.COLLECTIBLES -> R.drawable.ic_wallet_category_collectibles to R.string.Collectibles
     }
-    val displayFiatChange = normalizeFiatDisplayChange(item.todayChangeUsd)
-    val isRising = displayFiatChange.signum() >= 0
-    val changeColor = quoteColor(isRising)
-    val sign = if (isRising) "+" else "-"
     Row(
         Modifier
             .fillMaxWidth()
@@ -370,20 +364,26 @@ private fun BreakdownRow(item: WalletAssetCategorySummary) {
         }
         Spacer(Modifier.width(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "$sign${Fiats.getSymbol()}${displayFiatChange.abs().numberFormat2()}",
-                color = changeColor,
-                fontSize = 12.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight.Normal,
-                style = CompactTextStyle,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(changeColor.copy(alpha = 0.1f))
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-            Spacer(Modifier.width(6.dp))
+            if (todayChangeUsd != null) {
+                val displayFiatChange = normalizeFiatDisplayChange(todayChangeUsd)
+                val isRising = displayFiatChange.signum() >= 0
+                val changeColor = quoteColor(isRising)
+                val sign = if (isRising) "+" else "-"
+                Text(
+                    text = "$sign${Fiats.getSymbol()}${displayFiatChange.abs().numberFormat2()}",
+                    color = changeColor,
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Normal,
+                    style = CompactTextStyle,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(changeColor.copy(alpha = 0.1f))
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
                 text = item.valueUsd.fiatAmount(),
                 color = MixinAppTheme.colors.textPrimary,

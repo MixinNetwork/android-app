@@ -40,7 +40,7 @@ internal fun WalletBalanceDetailData.hasRenderableChart(mode: BalanceChartMode):
     val hasPositiveValue = valuePoints.size >= 2 && valuePoints.any { it.valueUsd.signum() > 0 }
     return when (mode) {
         BalanceChartMode.VALUE -> hasPositiveValue
-        BalanceChartMode.PNL -> pnlPoints.size >= 2 && (hasPositiveValue || pnlPoints.any { it.valueUsd.signum() != 0 })
+        BalanceChartMode.PNL -> pnlPoints.isNotEmpty() && (hasPositiveValue || pnlPoints.any { it.valueUsd.signum() != 0 })
     }
 }
 
