@@ -10,8 +10,8 @@ import androidx.room3.Update
 import kotlinx.coroutines.flow.Flow
 import one.mixin.android.Constants
 import one.mixin.android.db.BaseDao.Companion.ESCAPE_SUFFIX
-import one.mixin.android.db.web3.vo.AssetBalance
-import one.mixin.android.db.web3.vo.PrivacyAssetMeta
+import one.mixin.android.vo.AssetBalance
+import one.mixin.android.vo.PrivacyAssetMeta
 import one.mixin.android.vo.PriceAndChange
 import one.mixin.android.vo.TokenEntry
 import one.mixin.android.vo.WalletHomeTokenSummary

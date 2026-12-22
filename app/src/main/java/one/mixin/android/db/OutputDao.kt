@@ -6,7 +6,7 @@ import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.RoomWarnings
 import androidx.room3.Transaction
-import one.mixin.android.db.web3.vo.OutputAmount
+import one.mixin.android.vo.OutputAmount
 import one.mixin.android.ui.home.web3.components.InscriptionState
 import one.mixin.android.vo.UtxoItem
 import one.mixin.android.vo.safe.Output

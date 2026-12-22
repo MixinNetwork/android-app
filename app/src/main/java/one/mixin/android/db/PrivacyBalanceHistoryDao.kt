@@ -1,15 +1,14 @@
-package one.mixin.android.db.web3
+package one.mixin.android.db
 
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Transaction
-import one.mixin.android.db.BaseDao
-import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
-import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
-import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
 import one.mixin.android.extension.nowInUtc
+import one.mixin.android.vo.PrivacyBalanceHourlyDelta
+import one.mixin.android.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
+import one.mixin.android.vo.PrivacyBalanceSyncState
 import one.mixin.android.vo.Property
 import java.math.BigDecimal
 
@@ -54,7 +53,7 @@ interface PrivacyBalanceHistoryDao : BaseDao<PrivacyBalanceHourlyDelta> {
     @Query("DELETE FROM privacy_balance_hourly_deltas")
     suspend fun clearDeltas()
 
-    @Query("DELETE FROM properties WHERE `key` LIKE 'privacy_balance_sync_state:%'")
+    @Query("DELETE FROM properties WHERE `key` GLOB 'privacy_balance_sync_state:*'")
     suspend fun clearSyncStates()
 
     suspend fun updateSyncedToHour(userId: String, syncedToHour: Long) {

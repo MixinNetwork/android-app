@@ -1,11 +1,11 @@
 package one.mixin.android.repository
 
-import one.mixin.android.db.web3.vo.AssetPriceHistory
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_ALL
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
+import one.mixin.android.vo.AssetPriceHistory
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_ALL
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
 import one.mixin.android.vo.market.Price
 import java.math.BigDecimal
 import java.math.BigDecimal.ZERO

@@ -6,9 +6,9 @@ import kotlinx.coroutines.runBlocking
 import one.mixin.android.RxBus
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.ServerErrorException
-import one.mixin.android.db.web3.vo.OutputAmount
-import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
-import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
+import one.mixin.android.vo.OutputAmount
+import one.mixin.android.vo.PrivacyBalanceHourlyDelta
+import one.mixin.android.vo.PrivacyBalanceSyncState
 import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.repository.BalanceHistoryRange

@@ -16,14 +16,14 @@ import kotlin.test.assertTrue
 import one.mixin.android.crypto.db.SignalDatabase
 import one.mixin.android.db.datasource.RoomDatabaseCompat
 import one.mixin.android.db.pending.PendingDatabaseImp
-import one.mixin.android.db.web3.vo.AssetPriceHistory
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
-import one.mixin.android.db.web3.vo.AssetPriceSyncState
-import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
-import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
+import one.mixin.android.vo.AssetPriceHistory
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
+import one.mixin.android.vo.AssetPriceSyncState
+import one.mixin.android.vo.PrivacyBalanceHourlyDelta
+import one.mixin.android.vo.PrivacyBalanceSyncState
 import java.math.BigDecimal
 import one.mixin.android.fts.FtsDatabase
 import org.junit.Rule
@@ -54,7 +54,10 @@ class Room3DatabaseCompatibilityTest {
             "SELECT asset_id || ':' || COALESCE(primitive_asset_id, 'missing') FROM tokens",
             "asset:missing",
             schemaVersion = 72,
-            migrations = arrayOf(MixinDatabaseMigrations.MIGRATION_72_73),
+            migrations = arrayOf(
+                MixinDatabaseMigrations.MIGRATION_72_73,
+                MixinDatabaseMigrations.MIGRATION_73_74,
+            ),
         )
     }
 
@@ -69,14 +72,14 @@ class Room3DatabaseCompatibilityTest {
     }
 
     @Test
-    fun walletDatabaseMigration8To9CreatesAssetPriceTables() {
+    fun mainDatabaseMigration73To74CreatesAssetPriceTables() {
         verifyLegacyDatabase(
-            WalletDatabase::class.java,
-            "INSERT INTO raw_transactions(hash, chain_id, account, nonce, raw, state, created_at, updated_at) VALUES('hash', 'chain', 'account', '7', 'signed-wallet', 'pending', '2026-09-08T00:00:00Z', '2026-09-08T00:00:00Z')",
-            "SELECT hash || ':' || raw || ':' || nonce FROM raw_transactions",
-            "hash:signed-wallet:7",
-            schemaVersion = 8,
-            migrations = arrayOf(WalletDatabase.MIGRATION_8_9),
+            MixinDatabase::class.java,
+            "INSERT INTO raw_transactions(request_id, raw_transaction, receiver_id, type, state, created_at) VALUES('request', 'signed-main', 'receiver', 1, 'pending', '2026-09-08T00:00:00Z')",
+            "SELECT request_id || ':' || raw_transaction FROM raw_transactions",
+            "request:signed-main",
+            schemaVersion = 73,
+            migrations = arrayOf(MixinDatabaseMigrations.MIGRATION_73_74),
         ) { database ->
             assertScalar(
                 database,

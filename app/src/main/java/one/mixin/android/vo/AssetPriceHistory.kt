@@ -1,4 +1,4 @@
-package one.mixin.android.db.web3.vo
+package one.mixin.android.vo
 
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity

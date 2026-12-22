@@ -63,7 +63,6 @@ import one.mixin.android.crypto.PrivacyPreference.clearPrivacyPreferences
 import one.mixin.android.crypto.db.SignalDatabase
 import one.mixin.android.crypto.removeValueFromEncryptedPreferences
 import one.mixin.android.db.MixinDatabase
-import one.mixin.android.db.WalletDatabase
 import one.mixin.android.di.NetworkDispatcherRegistry
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.enableWideColorGamutIfSupported
@@ -736,11 +735,10 @@ open class MixinApplication :
         jobManager.clear()
         clearPrivacyPreferences(this)
         identityNumber?.let { scopedIdentity ->
-            MixinDatabase.getDatabase(this, scopedIdentity).participantSessionDao().clearKey(sessionId)
+            val mixinDb = MixinDatabase.getDatabase(this, scopedIdentity)
+            mixinDb.participantSessionDao().clearKey(sessionId)
             runBlocking {
-                WalletDatabase.getDatabase(this@MixinApplication, scopedIdentity)
-                    .privacyBalanceHistoryDao()
-                    .clearAll()
+                mixinDb.privacyBalanceHistoryDao().clearAll()
             }
         }
         runBlocking {

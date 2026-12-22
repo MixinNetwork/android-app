@@ -6,14 +6,14 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import one.mixin.android.crypto.db.SignalDatabase
+import one.mixin.android.db.AssetPriceHistoryDao
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.OrderDao
+import one.mixin.android.db.PrivacyBalanceHistoryDao
 import one.mixin.android.db.Web3PropertyDao
 import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.pending.PendingDatabase
 import one.mixin.android.db.web3.SafeWalletsDao
-import one.mixin.android.db.web3.AssetPriceHistoryDao
-import one.mixin.android.db.web3.PrivacyBalanceHistoryDao
 import one.mixin.android.db.web3.WalletOutputDao
 import one.mixin.android.db.web3.Web3AddressDao
 import one.mixin.android.db.web3.Web3ChainDao
@@ -138,6 +138,10 @@ internal object BaseDbModule {
     @Provides
     fun provideMemberOrderDao(db: MixinDatabase) = db.memberOrderDao()
     @Provides
+    fun provideAssetPriceHistoryDao(db: MixinDatabase): AssetPriceHistoryDao = db.assetPriceHistoryDao()
+    @Provides
+    fun providePrivacyBalanceHistoryDao(db: MixinDatabase): PrivacyBalanceHistoryDao = db.privacyBalanceHistoryDao()
+    @Provides
     fun provideWeb3TokenDao(db: WalletDatabase): Web3TokenDao = db.web3TokenDao()
     @Provides
     fun provideWeb3TransactionDao(db: WalletDatabase): Web3TransactionDao = db.web3TransactionDao()
@@ -159,8 +163,4 @@ internal object BaseDbModule {
     fun provideSafeWalletsDao(db: WalletDatabase): SafeWalletsDao = db.safeWalletsDao()
     @Provides
     fun provideWalletOutputDao(db: WalletDatabase): WalletOutputDao = db.walletOutputDao()
-    @Provides
-    fun provideAssetPriceHistoryDao(db: WalletDatabase): AssetPriceHistoryDao = db.assetPriceHistoryDao()
-    @Provides
-    fun providePrivacyBalanceHistoryDao(db: WalletDatabase): PrivacyBalanceHistoryDao = db.privacyBalanceHistoryDao()
 }

@@ -1,14 +1,13 @@
-package one.mixin.android.db.web3
+package one.mixin.android.db
 
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Transaction
-import one.mixin.android.db.BaseDao
-import one.mixin.android.db.web3.vo.AssetPriceHistory
-import one.mixin.android.db.web3.vo.AssetPriceSyncState
 import one.mixin.android.extension.nowInUtc
+import one.mixin.android.vo.AssetPriceHistory
+import one.mixin.android.vo.AssetPriceSyncState
 import one.mixin.android.vo.Property
 
 @Dao

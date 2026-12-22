@@ -17,22 +17,21 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.ResponseError
 import one.mixin.android.api.request.TickersRequest
-import one.mixin.android.api.response.web3.WalletOutput
-import one.mixin.android.db.WalletDatabase
-import one.mixin.android.db.web3.AssetPriceHistoryDao
-import one.mixin.android.db.web3.vo.AssetBalance
-import one.mixin.android.db.web3.vo.AssetPriceHistory
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_ALL
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
-import one.mixin.android.db.web3.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
-import one.mixin.android.db.web3.vo.AssetPriceSyncState
-import one.mixin.android.db.web3.vo.OutputAmount
-import one.mixin.android.db.web3.vo.PrivacyAssetMeta
-import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta
-import one.mixin.android.db.web3.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
-import one.mixin.android.db.web3.vo.PrivacyBalanceSyncState
+import one.mixin.android.db.AssetPriceHistoryDao
+import one.mixin.android.db.MixinDatabase
+import one.mixin.android.vo.AssetBalance
+import one.mixin.android.vo.AssetPriceHistory
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_ALL
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_DAILY
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_HOURLY
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_HOUR_6
+import one.mixin.android.vo.AssetPriceHistory.Companion.GRANULARITY_WEEKLY
+import one.mixin.android.vo.AssetPriceSyncState
+import one.mixin.android.vo.OutputAmount
+import one.mixin.android.vo.PrivacyAssetMeta
+import one.mixin.android.vo.PrivacyBalanceHourlyDelta
+import one.mixin.android.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
+import one.mixin.android.vo.PrivacyBalanceSyncState
 import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
 import one.mixin.android.ui.wallet.components.WalletBalanceChartController
 import one.mixin.android.ui.wallet.components.WalletBalanceChartState
@@ -1092,15 +1091,15 @@ class WalletBalanceCalculatorTest {
     @Test
     fun roomResetsOnlyOldPricesAndExactStateKeysBeforeReadingOrSyncing() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, WalletDatabase::class.java)
+        val db = Room.inMemoryDatabaseBuilder(context, MixinDatabase::class.java)
             .setDriver(AndroidSQLiteDriver()).allowMainThreadQueries().build()
         try {
             val dao = db.assetPriceHistoryDao()
             val history = db.privacyBalanceHistoryDao()
             history.insertListSuspend(btcBaseline)
             history.upsertSyncState(completedState)
-            val output = WalletOutput("out", "btc", "tx", 1L, "2", "addr", "", "", "unspent", "", "")
-            db.walletOutputDao().insertSuspend(output)
+            val savedOutput = output(1L, "btc", "2", "unspent", "2026-01-01T00:00:00Z")
+            db.outputDao().insertSuspend(savedOutput)
             val preserved = listOf(
                 "assetXpriceXsyncXstate:btc",
                 "asset_price_sync_state",
@@ -1161,7 +1160,7 @@ class WalletBalanceCalculatorTest {
             assertEquals(preserved.toSet(), dao.findPropertiesByKeys(preserved.map { it.key }).toSet())
             assertEquals(completedState, history.getSyncState(userId))
             assertEquals(btcBaseline, history.allDeltas())
-            assertEquals(output, db.walletOutputDao().outputByOutpoint("tx", 1L, "btc"))
+            assertEquals(listOf(OutputAmount("btc", "2", null)), db.outputDao().findUnspentOutputAmounts())
         } finally {
             db.close()
         }
