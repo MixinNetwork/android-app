@@ -119,6 +119,7 @@ import org.sol4k.Constants.SIGNATURE_LENGTH
 import org.sol4kt.VersionedTransactionCompat
 import timber.log.Timber
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.math.RoundingMode
 import java.util.UUID
 import javax.inject.Inject
@@ -713,18 +714,34 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                         return@launch
                                     }
                                 }
-                                val transaction = if (token.chainId in Constants.Web3UtxoChainIds) {
-                                    runCatching {
-                                        token.buildTransaction(rpc, fromAddress, toAddress, amount, web3ViewModel.outputsByAddress(fromAddress, token.chainId), rate, miniFee)
-                                    }.onFailure { e ->
-                                        Timber.e("Build Transaction Error: ${e.message}")
-                                        if (e is EmptyUtxoException) {
+                                val transaction: JsSignMessage = (
+                                    if (token.chainId in Constants.Web3UtxoChainIds) {
+                                        runCatching {
+                                            token.buildTransaction(rpc, fromAddress, toAddress, amount, web3ViewModel.outputsByAddress(fromAddress, token.chainId), rate, miniFee)
+                                        }.onFailure { e ->
+                                            Timber.e("Build Transaction Error: ${e.message}")
+                                            if (e is EmptyUtxoException) {
+                                                ErrorHandler.handleError(e)
+                                            }
+                                        }.getOrNull()
+                                    } else if (token.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+                                        runCatching {
+                                            token.buildTransaction(
+                                                rpc,
+                                                fromAddress,
+                                                toAddress,
+                                                amount,
+                                                tronFeeLimit = tronFeeLimitSun,
+                                                tronFee = gas,
+                                            )
+                                        }.onFailure { e ->
+                                            Timber.e(e, "Build Tron Transaction Error")
                                             ErrorHandler.handleError(e)
-                                        }
-                                    }.getOrNull()
-                                } else {
-                                    token.buildTransaction(rpc, fromAddress, toAddress, amount)
-                                } ?: return@launch
+                                        }.getOrNull()
+                                    } else {
+                                        token.buildTransaction(rpc, fromAddress, toAddress, amount)
+                                    }
+                                ) ?: return@launch
                                 showBrowserBottomSheetDialogFragment(
                                     requireActivity(),
                                     transaction,
@@ -2014,6 +2031,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     private var gas: BigDecimal? = null
     private var rate: BigDecimal? = null
     private var miniFee: String? = null
+    private var tronFeeLimitSun: BigInteger? = null
 
     private var btcFeeRecalculateJob: Job? = null
     private var web3FeeRefreshJob: Job? = null
@@ -2335,6 +2353,43 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         val binding = bindingOrNull() ?: return false
         val toAddress = toAddress ?: return false
         val fromAddress = fromAddress ?: return false
+        if (t.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+            val estimate = web3ViewModel.calcTronFee(t, fromAddress, toAddress, tokenBalance)
+            if (!isAdded) return false
+            gas = estimate.fee
+            tronFeeLimitSun = estimate.feeLimitSun
+            if (gas == null) {
+                if (dialog.isShowing) {
+                    dialog.dismiss()
+                }
+                return false
+            }
+            if (chainToken?.assetId == t.assetId) {
+                val balance = runCatching {
+                    tokenBalance.toBigDecimalOrNull()?.subtract(gas ?: BigDecimal.ZERO)
+                        ?.max(BigDecimal.ZERO)?.numberFormat12()
+                }.getOrDefault("0")
+                binding.balanceTv.text = getString(R.string.available_balance, "$balance $tokenSymbol")
+            } else {
+                binding.balanceTv.text = getString(R.string.available_balance, "${tokenBalance.numberFormat12()} $tokenSymbol")
+            }
+            updateUI()
+            if (dialog.isShowing) {
+                dialog.dismiss()
+                val available = if (chainToken?.assetId == t.assetId) {
+                    BigDecimal(tokenBalance).subtract(gas ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+                } else {
+                    BigDecimal(tokenBalance)
+                }
+                v = if (isReverse) {
+                    available.multiply(tokenPrice).setScale(2, RoundingMode.DOWN).toPlainString()
+                } else {
+                    available.toPlainString()
+                }
+                updateUI()
+            }
+            return true
+        }
         if (t.chainId in Constants.Web3UtxoChainIds) {
             jobManager.addJobInBackground(RefreshWeb3UtxoJob(t.walletId, t.chainId))
         }

@@ -11,4 +11,11 @@ data class EstimateFeeResponse(
     @SerializedName("unit_limit") val unitLimit: String?,
     @SerializedName("fee_rate") val feeRate: String?,
     @SerializedName("min_fee") val minFee: String?,
+    @SerializedName("fee_limit") val feeLimit: String? = null,
+    @SerializedName("energy_used") val energyUsed: String? = null,
+    @SerializedName("energy_fee") val energyFee: String? = null,
+    @SerializedName("bandwidth_used") val bandwidthUsed: String? = null,
+    @SerializedName("bandwidth_fee") val bandwidthFee: String? = null,
+    @SerializedName("activation_fee") val activationFee: String? = null,
+    @SerializedName("estimated_fee") val estimatedFee: String? = null,
 )

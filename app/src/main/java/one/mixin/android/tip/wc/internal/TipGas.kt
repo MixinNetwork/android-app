@@ -1,6 +1,9 @@
 package one.mixin.android.tip.wc.internal
 
+import one.mixin.android.Constants
+import one.mixin.android.api.request.web3.EstimateFeeRequest
 import one.mixin.android.api.request.web3.EstimateFeeResponse
+import one.mixin.android.crypto.TronKeyGenerator
 import org.bitcoinj.base.Coin
 import org.web3j.utils.Convert
 import org.web3j.utils.Numeric
@@ -29,6 +32,68 @@ data class TipGas(
         val gas = selectMaxFeePerGas(maxFeePerGas)
         return Convert.fromWei(gas.run { BigDecimal(this) }, Convert.Unit.GWEI).setScale(2, RoundingMode.UP)
     }
+}
+
+data class TronFeeEstimate(
+    val chainId: String,
+    val estimatedFeeSun: BigInteger,
+    val feeLimitSun: BigInteger? = null,
+    val energyUsed: BigInteger? = null,
+    val energyFeeSun: BigInteger? = null,
+    val bandwidthUsed: BigInteger? = null,
+    val bandwidthFeeSun: BigInteger? = null,
+    val activationFeeSun: BigInteger? = null,
+) {
+    val estimatedFeeTrx: BigDecimal
+        get() = BigDecimal(estimatedFeeSun).movePointLeft(6).stripTrailingZeros()
+
+    val activationFeeTrx: BigDecimal?
+        get() = activationFeeSun?.let { BigDecimal(it).movePointLeft(6).stripTrailingZeros() }
+
+    val isActivationRequired: Boolean
+        get() = (activationFeeSun ?: BigInteger.ZERO) > BigInteger.ZERO
+}
+
+fun buildTronFeeEstimate(response: EstimateFeeResponse): TronFeeEstimate? {
+    val estimatedFeeSun = response.estimatedFee?.toBigIntegerOrNull() ?: return null
+    return TronFeeEstimate(
+        chainId = response.chainId,
+        estimatedFeeSun = estimatedFeeSun,
+        feeLimitSun = response.feeLimit?.toBigIntegerOrNull(),
+        energyUsed = response.energyUsed?.toBigIntegerOrNull(),
+        energyFeeSun = response.energyFee?.toBigIntegerOrNull(),
+        bandwidthUsed = response.bandwidthUsed?.toBigIntegerOrNull(),
+        bandwidthFeeSun = response.bandwidthFee?.toBigIntegerOrNull(),
+        activationFeeSun = response.activationFee?.toBigIntegerOrNull(),
+    )
+}
+
+fun buildTronEstimateFeeRequest(
+    fromAddress: String,
+    toAddress: String,
+    contractAddress: String? = null,
+    rawAmount: BigInteger? = null,
+): EstimateFeeRequest {
+    if (contractAddress == null) {
+        return EstimateFeeRequest(
+            chainId = Constants.ChainId.TRON_CHAIN_ID,
+            rawTransaction = null,
+            data = null,
+            from = fromAddress,
+            to = toAddress,
+        )
+    }
+    val data = TronKeyGenerator.encodeTrc20TransferData(
+        toAddress = toAddress,
+        rawAmount = requireNotNull(rawAmount) { "TRC-20 estimate fee requires rawAmount" },
+    )
+    return EstimateFeeRequest(
+        chainId = Constants.ChainId.TRON_CHAIN_ID,
+        rawTransaction = null,
+        data = data,
+        from = fromAddress,
+        to = contractAddress,
+    )
 }
 
 fun buildTipGas(assetId: String, response: EstimateFeeResponse): TipGas {

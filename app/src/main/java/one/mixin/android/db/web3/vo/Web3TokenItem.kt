@@ -14,6 +14,8 @@ import one.mixin.android.extension.base64Encode
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
 import one.mixin.android.ui.common.biometric.EmptyUtxoException
+import one.mixin.android.util.TronTokenType
+import one.mixin.android.util.resolveTronTokenType
 import one.mixin.android.vo.Fiats
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.web3.Rpc
@@ -41,6 +43,7 @@ import org.web3j.utils.Convert
 import org.web3j.utils.Numeric
 import timber.log.Timber
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.math.RoundingMode
 
 @Parcelize
@@ -96,6 +99,7 @@ data class Web3TokenItem(
             chainId == Constants.ChainId.PEARL_CHAIN_ID -> "Pearl"
             chainId == Constants.ChainId.Litecoin -> "Litecoin"
             chainId == Constants.ChainId.SOLANA_CHAIN_ID -> "Solana"
+            chainId == Constants.ChainId.TRON_CHAIN_ID -> "TRON"
             else -> chainId
         }
     }
@@ -213,13 +217,18 @@ fun Web3TokenItem.getChainFromName(): Chain {
     }
 }
 
-fun Web3TokenItem.isTransferSupported(): Boolean {
-    return isWeb3TransferSupported(chainId)
-}
+fun Web3TokenItem.isTransferSupported(): Boolean =
+    if (chainId == Constants.ChainId.TRON_CHAIN_ID) {
+        val type = resolveTronTokenType(assetId, chainId, assetKey)
+        type == TronTokenType.NATIVE_TRX || type == TronTokenType.TRC20
+    } else {
+        isWeb3TransferSupported(chainId)
+    }
 
 fun isWeb3TransferSupported(chainId: String): Boolean =
     chainId in Constants.Web3EvmChainIds ||
         chainId == Constants.ChainId.SOLANA_CHAIN_ID ||
+        chainId == Constants.ChainId.TRON_CHAIN_ID ||
         chainId in Constants.Web3UtxoChainIds
 
 fun Web3TokenItem.getChainSymbolFromName(): String {
@@ -274,6 +283,8 @@ suspend fun Web3TokenItem.buildTransaction(
     localUtxos: List<WalletOutput>? = null,
     rate: BigDecimal? = BigDecimal.ONE,
     minFee: String? = null,
+    tronFeeLimit: BigInteger? = null,
+    tronFee: BigDecimal? = null,
 ): JsSignMessage {
     if (chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
         Web3Signer.useSolana()
@@ -394,6 +405,16 @@ suspend fun Web3TokenItem.buildTransaction(
         } else {
             throw EmptyUtxoException
         }
+    } else if (chainId == Constants.ChainId.TRON_CHAIN_ID) {
+        Web3Signer.useTron()
+        val unsignedTxJson = rpc.createTronTransaction(this, fromAddress, toAddress, v, tronFeeLimit)
+        return JsSignMessage(
+            callbackId = 0L,
+            type = JsSignMessage.TYPE_TRON_TRANSACTION,
+            data = unsignedTxJson,
+            fee = tronFee,
+            broadcast = true,
+        )
     } else {
         throw IllegalStateException("Not support: $chainId")
     }

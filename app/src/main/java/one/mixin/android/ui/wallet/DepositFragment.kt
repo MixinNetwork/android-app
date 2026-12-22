@@ -135,7 +135,7 @@ class DepositFragment : BaseFragment() {
                 notSupportLl.isVisible = false
                 sv.isVisible = true
                 binding.assetName.text = "${asset.name} (${asset.symbol})"
-                binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey)
+                binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey, asset.assetId)
                 binding.minimumDepositValue.text = "${asset.dust} ${asset.symbol}"
                 binding.blockConfirmationsValue.text = asset.confirmations.toString()
             }
@@ -488,7 +488,7 @@ class DepositFragment : BaseFragment() {
         }
         updateChips(asset.assetId)
         binding.assetName.text = "${asset.name} (${asset.symbol})"
-        binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey)
+        binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey, asset.assetId)
         binding.minimumDepositValue.text = "${asset.dust} ${asset.symbol}"
         binding.blockConfirmationsValue.text = asset.confirmations.toString()
         binding.blockConfirmationsTitle.setOnClickListener {

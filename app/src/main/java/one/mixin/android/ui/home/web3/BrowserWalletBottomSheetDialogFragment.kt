@@ -265,7 +265,11 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 signMessage.solanaTxSource,
                 asset,
                 signMessage.wcEthereumTransaction,
-                solanaSignInInput?.toMessage() ?: signMessage.reviewData,
+                if (signMessage.type == JsSignMessage.TYPE_TRON_TRANSACTION) {
+                    signMessage.data?.let(TronKeyGenerator::formatTransactionReview)
+                } else {
+                    solanaSignInInput?.toMessage() ?: signMessage.reviewData
+                },
                 url,
                 title,
                 errorInfo,
@@ -460,7 +464,20 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 if (signMessage.type == JsSignMessage.TYPE_TRON_TRANSACTION) {
                     val priv = viewModel.getWeb3Priv(requireContext(), pin, Constants.ChainId.TRON_CHAIN_ID)
                     val signedTransaction = TronKeyGenerator.signTransaction(priv, requireNotNull(signMessage.data))
-                    settleJsonSuccess(signedTransaction)
+                    if (signMessage.broadcast) {
+                        step = Step.Sending
+                        viewModel.postRawTx(
+                            signedTransaction,
+                            Constants.ChainId.TRON_CHAIN_ID,
+                            Web3Signer.tronAddress,
+                            toAddress,
+                            token?.assetId,
+                            if (isFeeWaived) "free" else null,
+                        )
+                        settleSuccess(JSONObject(signedTransaction).optString("txID"))
+                    } else {
+                        settleJsonSuccess(signedTransaction)
+                    }
                 } else if (signMessage.type == JsSignMessage.TYPE_TRON_MESSAGE) {
                     val priv = viewModel.getWeb3Priv(requireContext(), pin, Constants.ChainId.TRON_CHAIN_ID)
                     require(

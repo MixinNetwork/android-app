@@ -639,7 +639,7 @@ fun InputAmountPreviewScreen(
                 ActionButton(
                     text = stringResource(R.string.Forward),
                     onClick = {
-                        val tokenDisplayName = "${getChainName(tokenChainId, tokenChainName, tokenAssetKey)}"
+                        val tokenDisplayName = "${getChainName(tokenChainId, tokenChainName, tokenAssetKey, tokenAssetId)}"
                         onForward(tokenDisplayName, finalDepositUri, primaryAmount)
                     },
                     backgroundColor = MixinAppTheme.colors.accent,

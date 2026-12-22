@@ -53,7 +53,11 @@ import one.mixin.android.tip.wc.WalletConnect
 import one.mixin.android.tip.wc.WalletConnectV2
 import one.mixin.android.tip.wc.internal.Chain
 import one.mixin.android.tip.wc.internal.buildTipGas
+import one.mixin.android.tip.wc.internal.buildTronEstimateFeeRequest
+import one.mixin.android.tip.wc.internal.buildTronFeeEstimate
 import one.mixin.android.tip.wc.internal.estimateFeeInBtc
+import one.mixin.android.util.TronTokenType
+import one.mixin.android.util.resolveTronTokenType
 import one.mixin.android.ui.common.biometric.NftBiometricItem
 import one.mixin.android.ui.common.biometric.maxUtxoCount
 import one.mixin.android.ui.home.inscription.component.OwnerState
@@ -75,6 +79,7 @@ import one.mixin.android.web3.send.BtcTransactionBuilder
 import org.sol4kt.VersionedTransactionCompat
 import timber.log.Timber
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.math.RoundingMode
 import java.util.UUID
 import javax.inject.Inject
@@ -469,7 +474,53 @@ class Web3ViewModel @Inject constructor(
         val fee: BigDecimal?,
         val rate: BigDecimal?,
         val minFee: String?,
+        val feeLimitSun: BigInteger? = null,
     )
+
+    suspend fun calcTronFee(
+        token: Web3TokenItem,
+        fromAddress: String,
+        toAddress: String,
+        amount: String,
+    ): FeeEstimateResult {
+        val tokenType = resolveTronTokenType(token.assetId, token.chainId, token.assetKey)
+        val request = when (tokenType) {
+            TronTokenType.TRC20 -> {
+                val rawAmount = amount.toBigDecimalOrNull()
+                    ?.takeIf { it > BigDecimal.ZERO }
+                    ?.multiply(BigDecimal.TEN.pow(token.precision))
+                    ?.setScale(0, RoundingMode.DOWN)
+                    ?.toBigInteger()
+                    ?: BigInteger.ONE
+                buildTronEstimateFeeRequest(
+                    fromAddress = fromAddress,
+                    toAddress = toAddress,
+                    contractAddress = token.assetKey,
+                    rawAmount = rawAmount,
+                )
+            }
+            TronTokenType.NATIVE_TRX -> {
+                buildTronEstimateFeeRequest(
+                    fromAddress = fromAddress,
+                    toAddress = toAddress,
+                )
+            }
+            TronTokenType.TRC10, null -> return FeeEstimateResult(null, null, null)
+        }
+        val response = withContext(Dispatchers.IO) {
+            runCatching { web3Repository.estimateFee(request) }.getOrNull()
+        }
+        if (response?.isSuccess != true || response.data == null) {
+            return FeeEstimateResult(null, null, null)
+        }
+        val tronFee = buildTronFeeEstimate(response.data!!) ?: return FeeEstimateResult(null, null, null)
+        return FeeEstimateResult(
+            fee = tronFee.estimatedFeeTrx,
+            rate = null,
+            minFee = null,
+            feeLimitSun = tronFee.feeLimitSun,
+        )
+    }
 
     suspend fun calcFee(
         token: Web3TokenItem,

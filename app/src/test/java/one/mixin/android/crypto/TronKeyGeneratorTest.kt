@@ -12,10 +12,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.web3j.crypto.Bip32ECKeyPair.HARDENED_BIT
 import org.web3j.utils.Numeric
+import java.math.BigInteger
 
 class TronKeyGeneratorTest {
     private val mnemonic = "legal winner thank year wave sausage worth useful legal winner thank yellow"
@@ -117,10 +120,114 @@ class TronKeyGeneratorTest {
     }
 
     @Test
-    fun keySupportDoesNotEnableTransfersOrClassifyTronAsEvmOrUtxo() {
-        assertFalse(isWeb3TransferSupported(Constants.ChainId.TRON_CHAIN_ID))
+    fun tronEnablesTransfersWithoutClassifyingTronAsEvmOrUtxo() {
+        assertTrue(isWeb3TransferSupported(Constants.ChainId.TRON_CHAIN_ID))
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3ChainIds)
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3EvmChainIds)
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3UtxoChainIds)
     }
+
+    @Test
+    fun parsesTransferTransferAssetAndTrc20TransactionReviews() {
+        val owner = "TUJ2YbSDGtCqzRz7quPQidRCMC98jDAPXc"
+        val recipient = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+        val ownerHex = Numeric.toHexStringNoPrefix(Base58.decodeChecked(owner))
+        val recipientHex = Numeric.toHexStringNoPrefix(Base58.decodeChecked(recipient))
+
+        val trxTx = tronTx(
+            type = "TransferContract",
+            value = JSONObject()
+                .put("owner_address", ownerHex)
+                .put("to_address", recipientHex)
+                .put("amount", 1_500_000L),
+        )
+        val trxReview = TronKeyGenerator.parseTransactionReview(trxTx)!!
+        assertEquals("TransferContract", trxReview.type)
+        assertEquals(owner, trxReview.ownerAddress)
+        assertEquals(recipient, trxReview.toAddress)
+        assertEquals(BigInteger.valueOf(1_500_000L), trxReview.amount)
+        assertTrue(trxReview.toDisplayText().contains("1.5 TRX (1500000 sun)"))
+
+        val trc10HexTx = tronTx(
+            type = "TransferAssetContract",
+            value = JSONObject()
+                .put("owner_address", ownerHex)
+                .put("to_address", recipientHex)
+                .put("asset_name", "31303032303030")
+                .put("amount", 42),
+            visible = false,
+        )
+        val trc10HexReview = TronKeyGenerator.parseTransactionReview(trc10HexTx)!!
+        assertEquals("1002000", trc10HexReview.assetId)
+        assertEquals(BigInteger.valueOf(42), trc10HexReview.amount)
+
+        val trc10VisibleTx = tronTx(
+            type = "TransferAssetContract",
+            value = JSONObject()
+                .put("owner_address", owner)
+                .put("to_address", recipient)
+                .put("asset_name", "1002000")
+                .put("amount", 42),
+            visible = true,
+        )
+        assertEquals("1002000", TronKeyGenerator.parseTransactionReview(trc10VisibleTx)!!.assetId)
+
+        val recipientWord = recipientHex.substring(2).padStart(64, '0')
+        val amountWord = BigInteger.valueOf(2_000_000L).toString(16).padStart(64, '0')
+        val trc20Tx = tronTx(
+            type = "TriggerSmartContract",
+            value = JSONObject()
+                .put("owner_address", ownerHex)
+                .put("contract_address", recipientHex)
+                .put("data", "a9059cbb$recipientWord$amountWord")
+                .put("call_value", 0),
+        )
+        val trc20Review = TronKeyGenerator.parseTransactionReview(trc20Tx)!!
+        assertTrue(trc20Review.isTrc20Transfer)
+        assertEquals(recipient, trc20Review.contractAddress)
+        assertEquals(recipient, trc20Review.toAddress)
+        assertEquals(BigInteger.valueOf(2_000_000L), trc20Review.amount)
+        assertTrue(trc20Review.toDisplayText().contains("TRC-20 transfer"))
+
+        val nonTransferCall = tronTx(
+            type = "TriggerSmartContract",
+            value = JSONObject()
+                .put("owner_address", ownerHex)
+                .put("contract_address", recipientHex)
+                .put("data", "095ea7b3${"0".repeat(128)}"),
+        )
+        val approveReview = TronKeyGenerator.parseTransactionReview(nonTransferCall)!!
+        assertFalse(approveReview.isTrc20Transfer)
+        assertEquals("095ea7b3", approveReview.functionSelector)
+        assertNull(approveReview.toAddress)
+        assertNull(approveReview.amount)
+
+        val malformedPadding = tronTx(
+            type = "TriggerSmartContract",
+            value = JSONObject()
+                .put("owner_address", ownerHex)
+                .put("contract_address", recipientHex)
+                .put("data", "a9059cbb${"1".padStart(24, '0')}${recipientHex.substring(2)}$amountWord"),
+        )
+        assertFalse(TronKeyGenerator.parseTransactionReview(malformedPadding)!!.isTrc20Transfer)
+
+        assertNull(TronKeyGenerator.parseTransactionReview("not-json"))
+        assertEquals("not-json", TronKeyGenerator.formatTransactionReview("not-json"))
+    }
+
+    private fun tronTx(type: String, value: JSONObject, visible: Boolean? = null): String =
+        JSONObject()
+            .apply { if (visible != null) put("visible", visible) }
+            .put(
+                "raw_data",
+                JSONObject().put(
+                    "contract",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("type", type)
+                            .put("parameter", JSONObject().put("value", value)),
+                    ),
+                ),
+            )
+            .toString()
 }
