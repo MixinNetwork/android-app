@@ -16,6 +16,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.launchIn
@@ -346,6 +347,23 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     private fun refreshEstimatedGasAndAsset(chain: Chain) {
         if (signMessage.isTronMessage()) {
             lifecycleScope.launch {
+                if (signMessage.type == JsSignMessage.TYPE_TRON_TRANSACTION && parsedTx == null) {
+                    val rawTx = signMessage.data
+                    if (!rawTx.isNullOrBlank()) {
+                        try {
+                            parsedTx = viewModel.simulateWeb3Tx(
+                                rawTx,
+                                Constants.ChainId.TRON_CHAIN_ID,
+                                Web3Signer.tronAddress,
+                                toAddress,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.e(e)
+                        }
+                    }
+                }
                 asset = viewModel.refreshAsset(Constants.ChainId.TRON_CHAIN_ID)
             }
             return
@@ -462,9 +480,10 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     return@launch
                 }
                 if (signMessage.type == JsSignMessage.TYPE_TRON_TRANSACTION) {
+                    require(signMessage.broadcast) { "Tron dApp signing is not supported" }
                     val priv = viewModel.getWeb3Priv(requireContext(), pin, Constants.ChainId.TRON_CHAIN_ID)
                     val rawTx = requireNotNull(signMessage.data)
-                    val isInnerTronTransfer = signMessage.broadcast && url == null &&
+                    val isInnerTronTransfer = url == null &&
                         token != null && !toAddress.isNullOrBlank() && !amount.isNullOrBlank()
                     val unsignedTx = if (isInnerTronTransfer && TronKeyGenerator.isTransactionExpiringSoon(rawTx)) {
                         rpc.createTronTransaction(
@@ -481,30 +500,16 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                         throw IllegalStateException("Tron transaction has expired")
                     }
                     val signedTransaction = TronKeyGenerator.signTransaction(priv, unsignedTx)
-                    if (signMessage.broadcast) {
-                        step = Step.Sending
-                        viewModel.postRawTx(
-                            signedTransaction,
-                            Constants.ChainId.TRON_CHAIN_ID,
-                            Web3Signer.tronAddress,
-                            toAddress,
-                            token?.assetId,
-                            if (isFeeWaived) "free" else null,
-                        )
-                        settleSuccess(JSONObject(signedTransaction).optString("txID"))
-                    } else {
-                        settleJsonSuccess(signedTransaction)
-                    }
-                } else if (signMessage.type == JsSignMessage.TYPE_TRON_MESSAGE) {
-                    val priv = viewModel.getWeb3Priv(requireContext(), pin, Constants.ChainId.TRON_CHAIN_ID)
-                    require(
-                        TronKeyGenerator.privateKeyToAddress(priv).equals(Web3Signer.tronAddress, ignoreCase = true)
-                    ) { "Tron signing key does not match the selected wallet" }
-                    val signature = TronKeyGenerator.signMessageV2(
-                        priv,
-                        signMessage.tronMessageBytes ?: requireNotNull(signMessage.data).toByteArray(Charsets.UTF_8),
+                    step = Step.Sending
+                    viewModel.postRawTx(
+                        signedTransaction,
+                        Constants.ChainId.TRON_CHAIN_ID,
+                        Web3Signer.tronAddress,
+                        toAddress,
+                        token?.assetId,
+                        if (isFeeWaived) "free" else null,
                     )
-                    settleSuccess(signature)
+                    settleSuccess(JSONObject(signedTransaction).optString("txID"))
                 } else if (signMessage.type == JsSignMessage.TYPE_UTXO_TRANSACTION) {
                     val rawHex = signMessage.data ?: throw IllegalArgumentException("empty UTXO transaction hex")
                     val chainId = utxoChainId
@@ -646,12 +651,6 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     private fun settleSuccess(result: String) {
         settleRequest(
             "mixinwallet.${Web3Signer.currentNetwork}.sendResponse(${signMessage.callbackId}, ${JSONObject.quote(result)});",
-        )
-    }
-
-    private fun settleJsonSuccess(result: String) {
-        settleRequest(
-            "mixinwallet.${Web3Signer.currentNetwork}.sendResponse(${signMessage.callbackId}, $result);",
         )
     }
 

@@ -87,14 +87,14 @@ class Web3FeeRefreshTest {
     }
 
     @Test
-    fun utxoChainsRetryNativeFeesWithoutRequestingGaslessFees() = runBlocking {
-        for (chainId in listOf(Constants.ChainId.BITCOIN_CHAIN_ID, Constants.ChainId.Litecoin)) {
+    fun utxoAndTronChainsRetryNativeFeesWithoutRequestingGaslessFees() = runBlocking {
+        for (chainId in listOf(Constants.ChainId.BITCOIN_CHAIN_ID, Constants.ChainId.Litecoin, Constants.ChainId.TRON_CHAIN_ID)) {
             var nativeAttempts = 0
             refreshWeb3TransferFees(
                 chainId = chainId,
                 retryDelayMillis = 1,
                 refreshNativeFee = { ++nativeAttempts == 2 },
-                refreshGaslessFee = { error("UTXO chains must not request gasless fees") },
+                refreshGaslessFee = { error("Chains without gasless support must not request gasless fees") },
                 onRefresh = {},
             )
             assertEquals(2, nativeAttempts)
