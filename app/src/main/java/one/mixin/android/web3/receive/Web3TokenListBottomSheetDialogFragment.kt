@@ -33,6 +33,7 @@ import one.mixin.android.Constants.ChainId.Polygon
 import one.mixin.android.Constants.ChainId.Robinhood
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.Constants.ChainId.TON_CHAIN_ID
+import one.mixin.android.Constants.ChainId.TRON_CHAIN_ID
 import one.mixin.android.Constants.ChainId.XLayer
 import one.mixin.android.R
 import one.mixin.android.databinding.FragmentAssetListBottomSheetBinding
@@ -112,7 +113,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
             radioAll.isVisible = true
             radioBtc.isVisible = true
             radioEth.isVisible = true
-            radioTron.isVisible = false
+            radioTron.isVisible = type == TYPE_FROM_RECEIVE
             radioToncoin.isVisible = false
             radioBase.isVisible = true
             radioBsc.isVisible = true
@@ -132,6 +133,10 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
 
                     R.id.radio_solana -> {
                         SOLANA_CHAIN_ID
+                    }
+
+                    R.id.radio_tron -> {
+                        TRON_CHAIN_ID
                     }
 
                     R.id.radio_base -> {
@@ -397,9 +402,12 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         val hasLitecoinAddress = walletId?.let {
             bottomViewModel.getWeb3Address(it, Constants.ChainId.Litecoin)
         } != null
+        val hasTronAddress = walletId?.let {
+            bottomViewModel.getWeb3Address(it, TRON_CHAIN_ID)
+        } != null
         val remoteAssets = fuzzyResults.filter {
-            isWeb3TransferSupported(it.chainId) &&
-                (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)
+            (isWeb3TransferSupported(it.chainId) && (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)) ||
+                (it.chainId == TRON_CHAIN_ID && hasTronAddress)
         }.map { item ->
             bottomViewModel.web3TokenItemById(walletId ?: "", item.assetId).let { local ->
                 if (local != null && (local.level >= 10 || local.hidden == false)) {

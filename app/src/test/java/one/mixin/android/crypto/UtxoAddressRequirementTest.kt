@@ -52,7 +52,7 @@ class UtxoAddressRequirementTest {
     fun completeUtxoAddressSetDoesNotRequireUpdate() {
         assertFalse(
             CryptoWalletHelper.hasMissingUtxoAddress(
-                chainIds = setOf(btc, pearl, Constants.ChainId.Litecoin),
+                chainIds = setOf(btc, pearl, Constants.ChainId.Litecoin, Constants.ChainId.TRON_CHAIN_ID),
             )
         )
     }
@@ -65,7 +65,14 @@ class UtxoAddressRequirementTest {
 
     @Test
     fun completeAddressSetDoesNotShowUnlockPrompt() {
-        assertEquals(null, CryptoWalletHelper.missingUtxoAddress(setOf(btc, pearl, Constants.ChainId.Litecoin)))
+        assertEquals(null, CryptoWalletHelper.missingUtxoAddress(setOf(btc, pearl, Constants.ChainId.Litecoin, Constants.ChainId.TRON_CHAIN_ID)))
+    }
+
+    @Test
+    fun missingTronRequiresUnlockAfterUtxoAddresses() {
+        val utxo = setOf(btc, pearl, Constants.ChainId.Litecoin)
+        assertTrue(CryptoWalletHelper.hasMissingUtxoAddress(utxo))
+        assertEquals(CryptoWalletHelper.MissingUtxoAddress.TRON, CryptoWalletHelper.missingUtxoAddress(utxo))
     }
 
     @Test

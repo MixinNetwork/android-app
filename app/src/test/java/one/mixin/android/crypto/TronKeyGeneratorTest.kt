@@ -22,14 +22,15 @@ class TronKeyGeneratorTest {
 
     @Test
     fun defaultAddressMatchesTipGoReferenceVector() {
-        val wallet = CryptoWalletHelper.mnemonicToTronWallet(mnemonic)
+        val privateKey = TronKeyGenerator.getPrivateKeyFromMnemonic(mnemonic)
+        val address = TronKeyGenerator.privateKeyToAddress(privateKey)
 
-        assertEquals("TUJ2YbSDGtCqzRz7" + "quPQidRCMC98jDAPXc", wallet.address)
-        assertEquals("m/44'/195'/0'/0/0", wallet.path)
-        assertEquals(32, TronKeyGenerator.parsePrivateKey(wallet.privateKey).size)
-        assertEquals(wallet.address, CryptoWalletHelper.privateKeyToAddress(wallet.privateKey, Constants.ChainId.TRON_CHAIN_ID))
-        assertEquals(wallet.address, CryptoWalletHelper.mnemonicToAddress(mnemonic, Constants.ChainId.TRON_CHAIN_ID))
-        assertTrue(TronKeyGenerator.isAddressValid(wallet.address))
+        assertEquals("TUJ2YbSDGtCqzRz7" + "quPQidRCMC98jDAPXc", address)
+        assertEquals("m/44'/195'/0'/0/0", Bip44Path.tronPathString())
+        assertEquals(32, privateKey.size)
+        assertEquals(address, CryptoWalletHelper.privateKeyToAddress(Numeric.toHexString(privateKey), Constants.ChainId.TRON_CHAIN_ID))
+        assertEquals(address, CryptoWalletHelper.mnemonicToAddress(mnemonic, Constants.ChainId.TRON_CHAIN_ID))
+        assertTrue(TronKeyGenerator.isAddressValid(address))
     }
 
     @Test
@@ -46,23 +47,19 @@ class TronKeyGeneratorTest {
     }
 
     @Test
-    fun mnemonicPassphraseAndIndexArePreservedAcrossKeyAndWalletHelpers() {
+    fun mnemonicPassphraseAndIndexArePreservedAcrossKeyAndAddressHelpers() {
         val addresses = mutableSetOf<String>()
         for (passphrase in listOf("", "TREZOR")) {
             val seed = MnemonicCode.toSeed(mnemonic.split(" "), passphrase)
             for (index in 0..9) {
                 val key = TronKeyGenerator.getPrivateKeyFromMnemonic(mnemonic, passphrase, index)
-                val wallet = CryptoWalletHelper.mnemonicToTronWallet(mnemonic, passphrase, index)
+                val address = TronKeyGenerator.privateKeyToAddress(key)
+                val path = Bip44Path.tronPathString(index)
                 assertArrayEquals(key, TronKeyGenerator.getPrivateKeyFromSeed(seed, index))
                 assertEquals(32, key.size)
-                assertEquals(TronKeyGenerator.privateKeyToAddress(key), wallet.address)
-                assertEquals(wallet.address, CryptoWalletHelper.mnemonicToAddress(mnemonic, Constants.ChainId.TRON_CHAIN_ID, passphrase, index))
-                assertEquals(Bip44Path.tronPathString(index), wallet.path)
-                assertEquals(index, CryptoWalletHelper.extractIndexFromPath(wallet.path))
-                if (passphrase.isEmpty()) {
-                    assertEquals(wallet.privateKey, CryptoWalletHelper.mnemonicToImportedPrivateKey(mnemonic, Constants.ChainId.TRON_CHAIN_ID, index))
-                }
-                addresses += wallet.address
+                assertEquals(address, CryptoWalletHelper.mnemonicToAddress(mnemonic, Constants.ChainId.TRON_CHAIN_ID, passphrase, index))
+                assertEquals(index, CryptoWalletHelper.extractIndexFromPath(path))
+                addresses += address
             }
         }
         assertEquals(20, addresses.size)

@@ -58,6 +58,7 @@ import one.mixin.android.ui.home.MainActivity
 import one.mixin.android.ui.wallet.INITIAL_CLASSIC_WALLET_INDEX
 import one.mixin.android.ui.wallet.buildClassicWalletRequest
 import one.mixin.android.ui.wallet.backfillLitecoinAddress
+import one.mixin.android.ui.wallet.buildClassicTronAddressRequest
 import one.mixin.android.ui.wallet.buildClassicUtxoAddressRequests
 import one.mixin.android.ui.wallet.ensureInitialClassicWallet
 import one.mixin.android.ui.wallet.validateWalletAddressUpdateResponse
@@ -93,6 +94,7 @@ internal fun resolveClassicUtxoBackfillPlan(
         add(BITCOIN_CHAIN_ID)
         add(PEARL_CHAIN_ID)
         add(Constants.ChainId.Litecoin)
+        add(Constants.ChainId.TRON_CHAIN_ID)
     }
     return ClassicUtxoBackfillPlan(
         derivationIndex = derivationIndex,
@@ -446,7 +448,7 @@ class TipFlowInteractor @Inject internal constructor(
         val litecoinUpdated = web3Repository.backfillLitecoinAddress(walletId) { index ->
             tipPrivToPrivateKey(spendKey, Constants.ChainId.Litecoin, index)
         }
-        val missingAddresses = buildClassicUtxoAddressRequests(spendKey, backfillPlan.derivationIndex)
+        val missingAddresses = (buildClassicUtxoAddressRequests(spendKey, backfillPlan.derivationIndex) + buildClassicTronAddressRequest(spendKey, backfillPlan.derivationIndex))
             .filter { it.chainId in backfillPlan.missingChainIds && it.chainId != Constants.ChainId.Litecoin }
         if (missingAddresses.isEmpty()) return litecoinUpdated
         return requestRouteAPI(
@@ -564,9 +566,11 @@ class TipFlowInteractor @Inject internal constructor(
             val solAddress: String = getTipAddress(context, pin, SOLANA_CHAIN_ID)
             val evmAddress: String = getTipAddress(context, pin, ETHEREUM_CHAIN_ID)
             val pearlAddress: String = getTipAddress(context, pin, PEARL_CHAIN_ID)
+            val tronAddress: String = getTipAddress(context, pin, Constants.ChainId.TRON_CHAIN_ID)
             Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Solana.name, solAddress)
             Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Ethereum.name, evmAddress)
             Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Pearl.name, pearlAddress)
+            Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Tron.name, tronAddress)
             return true
         }
         if (registerResp.errorCode == ErrorHandler.INVALID_PIN_FORMAT) {

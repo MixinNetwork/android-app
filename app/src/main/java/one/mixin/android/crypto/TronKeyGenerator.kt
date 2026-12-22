@@ -7,13 +7,19 @@ import one.mixin.android.tip.bip44.generateBip44Key
 import org.bitcoinj.base.Base58
 import org.bitcoinj.base.exceptions.AddressFormatException
 import org.bitcoinj.crypto.MnemonicCode
+import org.json.JSONArray
+import org.json.JSONObject
 import org.web3j.crypto.Bip32ECKeyPair
 import org.web3j.crypto.ECKeyPair
+import org.web3j.crypto.Hash
 import org.web3j.crypto.Keys
+import org.web3j.crypto.Sign
 import org.web3j.utils.Numeric
+import java.security.MessageDigest
 
 object TronKeyGenerator {
     private const val ADDRESS_PREFIX = 0x41
+    private const val MESSAGE_PREFIX = "\u0019TRON Signed Message:\n"
     private val hexPrivateKey = Regex("^(?:0[xX])?[0-9a-fA-F]{64}$")
 
     fun getPrivateKeyFromMnemonic(mnemonic: String, passphrase: String = "", index: Int = 0): ByteArray {
@@ -49,11 +55,57 @@ object TronKeyGenerator {
         }
     }
 
+    fun signMessageV2(privateKey: ByteArray, message: String): String =
+        signMessageV2(privateKey, message.toByteArray(Charsets.UTF_8))
+
+    fun signMessageV2(privateKey: ByteArray, messageBytes: ByteArray): String {
+        val prefix = "$MESSAGE_PREFIX${messageBytes.size}".toByteArray(Charsets.UTF_8)
+        return Numeric.toHexString(signDigest(privateKey, Hash.sha3(prefix + messageBytes)))
+    }
+
+    fun signTransaction(privateKey: ByteArray, transactionJson: String): String {
+        val transaction = JSONObject(transactionJson)
+        val txId = Numeric.hexStringToByteArray(transaction.getString("txID"))
+        val rawData = Numeric.hexStringToByteArray(transaction.getString("raw_data_hex"))
+        // The signature covers txID only, so bind it to the raw data being signed.
+        require(MessageDigest.getInstance("SHA-256").digest(rawData).contentEquals(txId)) {
+            "Tron txID does not match raw_data_hex"
+        }
+        val contracts = transaction.getJSONObject("raw_data").getJSONArray("contract")
+        require(contracts.length() > 0) { "Tron transaction has no contract" }
+        val address = privateKeyToAddress(privateKey)
+        val ownerAddress = contracts.getJSONObject(0)
+            .getJSONObject("parameter")
+            .getJSONObject("value")
+            .getString("owner_address")
+        val expectedHexAddress = Base58.decodeChecked(address).hexString()
+        require(
+            ownerAddress == address || Numeric.cleanHexPrefix(ownerAddress).equals(expectedHexAddress, ignoreCase = true),
+        ) { "Tron transaction owner does not match the selected wallet" }
+        val signature = Numeric.toHexStringNoPrefix(signDigest(privateKey, txId))
+        val signatures = transaction.optJSONArray("signature") ?: JSONArray().also {
+            transaction.put("signature", it)
+        }
+        if ((0 until signatures.length()).none { signatures.optString(it).equals(signature, ignoreCase = true) }) {
+            signatures.put(signature)
+        }
+        return transaction.toString()
+    }
+
+    private fun signDigest(privateKey: ByteArray, digest: ByteArray): ByteArray {
+        validateSecp256k1PrivateKey(privateKey)
+        require(digest.size == 32) { "Tron digest must be 32 bytes" }
+        val signature = Sign.signMessage(digest, ECKeyPair.create(privateKey), false)
+        return signature.r + signature.s + signature.v
+    }
+
     internal fun deriveFromTipSeed(seed: ByteArray, index: Int): TipDerivedKey {
         val privateKey = getPrivateKeyFromSeed(seed, index)
         val address = privateKeyToAddress(privateKey)
-        val expectedAddress = Blockchain.generateTronAddress(seed.hexString(), Bip44Path.tronPathString(index))
-        check(address == expectedAddress) { "Tron address mismatch" }
+        val privateKeyAddressFromGo = Blockchain.generateTronAddressFromPrivateKey(privateKey.hexString())
+        check(address == privateKeyAddressFromGo) { "Tron private key address mismatch" }
+        val seedAddressFromGo = Blockchain.generateTronAddress(seed.hexString(), Bip44Path.tronPathString(index))
+        check(address == seedAddressFromGo) { "Tron seed address mismatch" }
         return TipDerivedKey(privateKey, address)
     }
 }

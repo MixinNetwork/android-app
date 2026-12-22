@@ -7,6 +7,8 @@ import one.mixin.android.extension.hexString
 import one.mixin.android.tip.bip44.Bip44Path
 import org.bitcoinj.base.Base58
 import org.bitcoinj.crypto.MnemonicCode
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -116,6 +118,7 @@ class TronGoParityTest {
             val expected = Numeric.toHexString(signature.r + signature.s + signature.v)
 
             assertEquals(expected, Blockchain.signTronMessageV2(privateKey.hexString(), message))
+            assertEquals(expected, TronKeyGenerator.signMessageV2(privateKey, message))
             assertEquals(address, Blockchain.recoverTronMessageV2Address(message, expected))
         }
     }
@@ -129,7 +132,25 @@ class TronGoParityTest {
         val digest = MessageDigest.getInstance("SHA-256").digest(rawData)
         val signature = Sign.signMessage(digest, keyPair, false)
         assertEquals(digest.hexString(), Blockchain.tronTransactionID(rawData.hexString()))
-        assertEquals((signature.r + signature.s + signature.v).hexString(), Blockchain.signTronRawTransaction(privateKey.hexString(), rawData.hexString()))
+        val transaction = JSONObject()
+            .put("txID", digest.hexString())
+            .put("raw_data_hex", rawData.hexString())
+            .put(
+                "raw_data",
+                JSONObject().put(
+                    "contract",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "parameter",
+                            JSONObject().put("value", JSONObject().put("owner_address", Base58.decodeChecked(address).hexString())),
+                        ),
+                    ),
+                ),
+            )
+        val signed = JSONObject(TronKeyGenerator.signTransaction(privateKey, transaction.toString()))
+        assertEquals((signature.r + signature.s + signature.v).hexString(), signed.getJSONArray("signature").getString(0))
+        val tampered = JSONObject(transaction.toString()).put("raw_data_hex", "00")
+        assertTrue(runCatching { TronKeyGenerator.signTransaction(privateKey, tampered.toString()) }.isFailure)
 
         val addressWord = Base58.decodeChecked(address).copyOfRange(1, 21).hexString().padStart(64, '0')
         for (amount in listOf(BigInteger.ZERO, BigInteger.valueOf(1_000_000), BigInteger.ONE.shiftLeft(256) - BigInteger.ONE)) {

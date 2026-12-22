@@ -205,6 +205,7 @@ fun Web3TokenItem.getChainFromName(): Chain {
         chainId == Constants.ChainId.Robinhood -> Chain.Robinhood
         chainId == Constants.ChainId.Arc -> Chain.Arc
         chainId == Constants.ChainId.SOLANA_CHAIN_ID -> Chain.Solana
+        chainId == Constants.ChainId.TRON_CHAIN_ID -> Chain.Tron
         chainId == Constants.ChainId.BITCOIN_CHAIN_ID -> Chain.Bitcoin
         chainId == Constants.ChainId.PEARL_CHAIN_ID -> Chain.Bitcoin
         chainId == Constants.ChainId.Litecoin -> Chain.Bitcoin
@@ -238,6 +239,7 @@ fun Web3TokenItem.getChainSymbolFromName(): String {
         chainId == Constants.ChainId.PEARL_CHAIN_ID -> "PRL"
         chainId == Constants.ChainId.Litecoin -> "LTC"
         chainId == Constants.ChainId.SOLANA_CHAIN_ID -> "SOL"
+        chainId == Constants.ChainId.TRON_CHAIN_ID -> "TRX"
         else -> throw IllegalArgumentException("Not support: $chainId")
     }
 }

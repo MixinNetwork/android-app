@@ -15,6 +15,7 @@ import one.mixin.android.R
 import one.mixin.android.api.request.web3.WalletRequest
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.UtxoChainConfig
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.crypto.UtxoKeyGenerator
 import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.db.web3.vo.Web3Wallet
@@ -24,6 +25,7 @@ import one.mixin.android.repository.UserRepository
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.tip.Tip
 import one.mixin.android.ui.wallet.backfillLitecoinAddress
+import one.mixin.android.ui.wallet.backfillTronAddress
 import one.mixin.android.ui.wallet.buildClassicWalletRequest
 import one.mixin.android.ui.wallet.classicWalletIndexForCreation
 import one.mixin.android.ui.wallet.commonWalletName
@@ -193,6 +195,7 @@ class FetchWalletViewModel @Inject constructor(
                     val btcWallet = CryptoWalletHelper.mnemonicToBitcoinSegwitWallet(mnemonic, index = index)
                     val pearlWallet = CryptoWalletHelper.mnemonicToPearlWallet(mnemonic, index = index)
                     val litecoinWallet = CryptoWalletHelper.mnemonicToLitecoinWallet(mnemonic, index = index)
+                    val tronWallet = CryptoWalletHelper.mnemonicToTronWallet(mnemonic, index = index)
 
                     val name = commonWalletName(requireNotNull(nextWalletNameIndex))
                     IndexedWallet(
@@ -200,10 +203,11 @@ class FetchWalletViewModel @Inject constructor(
                         ethereumWallet = ethereumWallet,
                         solanaWallet = solanaWallet,
                         btcWallet = btcWallet,
+                        tronWallet = tronWallet,
                         pearlWallet = pearlWallet,
                         litecoinWallet = litecoinWallet,
                         exists = web3Repository.anyAddressExists(
-                            listOf(ethereumWallet.address, solanaWallet.address, btcWallet.address, pearlWallet.address, litecoinWallet.address)
+                            listOf(ethereumWallet.address, solanaWallet.address, btcWallet.address, pearlWallet.address, litecoinWallet.address, tronWallet.address)
                         ),
                     )
                 }
@@ -215,6 +219,7 @@ class FetchWalletViewModel @Inject constructor(
                         it.btcWallet.address,
                         it.pearlWallet?.address,
                         it.litecoinWallet?.address,
+                        it.tronWallet.address,
                     )
                 }
                 val response = web3Repository.searchAssetsByAddresses(addresses)
@@ -239,7 +244,8 @@ class FetchWalletViewModel @Inject constructor(
                                 tokensMap[wallet.btcWallet.address] ?: emptyList()
                             val pearlTokens = wallet.pearlWallet?.let { tokensMap[it.address] } ?: emptyList()
                             val litecoinTokens = wallet.litecoinWallet?.let { tokensMap[it.address] } ?: emptyList()
-                            val allTokens = (evmTokens + solanaTokens + btcTokens + pearlTokens + litecoinTokens).sortedByDescending {
+                            val tronTokens = tokensMap[wallet.tronWallet.address] ?: emptyList()
+                            val allTokens = (evmTokens + solanaTokens + btcTokens + pearlTokens + litecoinTokens + tronTokens).sortedByDescending {
                                 (it.priceUSD.toBigDecimalOrNull() ?: BigDecimal.ZERO) * (it.amount.toBigDecimalOrNull() ?: BigDecimal.ZERO)
                             }
                             wallet.copy(assets = allTokens)
@@ -323,6 +329,9 @@ class FetchWalletViewModel @Inject constructor(
             web3Repository.backfillLitecoinAddress(wallet.id) { index ->
                 UtxoKeyGenerator.getPrivateKeyFromMnemonic(mnemonic, Constants.ChainId.Litecoin, index = index)
             }
+            web3Repository.backfillTronAddress(wallet.id) { index ->
+                Numeric.hexStringToByteArray(CryptoWalletHelper.mnemonicToTronWallet(mnemonic, index = index).privateKey)
+            }
             jobManager.addJobInBackground(RefreshSingleWalletJob(wallet.id))
         }
 
@@ -375,6 +384,13 @@ class FetchWalletViewModel @Inject constructor(
                             chainId = Constants.ChainId.SOLANA_CHAIN_ID,
                             path = it.solanaWallet.path,
                             privateKey = it.solanaWallet.privateKey,
+                            category = category
+                        ),
+                        createSignedWeb3AddressRequest(
+                            destination = it.tronWallet.address,
+                            chainId = Constants.ChainId.TRON_CHAIN_ID,
+                            path = it.tronWallet.path,
+                            privateKey = it.tronWallet.privateKey,
                             category = category
                         )
                     )
@@ -514,6 +530,7 @@ class FetchWalletViewModel @Inject constructor(
                     ecKey.getPrivateKeyEncoded(BitcoinNetwork.MAINNET).toBase58()
                 }
                 Constants.ChainId.Litecoin -> UtxoChainConfig.forChain(chainId).wif.encode(it)
+                Constants.ChainId.TRON_CHAIN_ID,
                 in Constants.Web3EvmChainIds -> {
                     Numeric.toHexString(it)
                 }
@@ -570,6 +587,8 @@ class FetchWalletViewModel @Inject constructor(
                             getBitcoinPrivateKeyBytes(key)
                         } else if (chainId == Constants.ChainId.Litecoin) {
                             UtxoKeyGenerator.parseLitecoinPrivateKey(key)
+                        } else if (chainId == Constants.ChainId.TRON_CHAIN_ID) {
+                            TronKeyGenerator.parsePrivateKey(key)
                         } else {
                             Numeric.hexStringToByteArray(key)
                         }

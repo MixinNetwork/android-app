@@ -31,6 +31,7 @@ import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_SOL_ID
+import one.mixin.android.Constants.AssetId.USDT_ASSET_TRC_ID
 import one.mixin.android.R
 import one.mixin.android.compose.InputAmountBottomSheetDialogFragment
 import one.mixin.android.databinding.FragmentWeb3AddressBinding
@@ -166,27 +167,22 @@ class Web3AddressFragment : BaseFragment() {
                 if (Constants.AssetId.usdtAssets.containsKey(web3Token.assetId)) {
                     binding.networkChipGroup.isVisible = true
                     initChips(
-                        if (Web3Signer.evmAddress.isBlank()) {
-                            mapOf(
-                                USDT_ASSET_SOL_ID to "Solana",
-                            )
-                        } else if (Web3Signer.solanaAddress.isBlank()) {
-                            mapOf(
-                                USDT_ASSET_ETH_ID to "Ethereum",
-                                USDT_ASSET_POL_ID to "Polygon",
-                                USDT_ASSET_BEP_ID to "BSC",
-                                USDT_ASSET_OP_ID to "Optimism",
-                                USDT_ASSET_ARB_ID to "Arbitrum",
-                            )
-                        } else {
-                            mapOf(
-                                USDT_ASSET_ETH_ID to "Ethereum",
-                                USDT_ASSET_SOL_ID to "Solana",
-                                USDT_ASSET_POL_ID to "Polygon",
-                                USDT_ASSET_BEP_ID to "BSC",
-                                USDT_ASSET_OP_ID to "Optimism",
-                                USDT_ASSET_ARB_ID to "Arbitrum",
-                            )
+                        buildMap {
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDT_ASSET_ETH_ID, "Ethereum")
+                            }
+                            if (Web3Signer.solanaAddress.isNotBlank()) {
+                                put(USDT_ASSET_SOL_ID, "Solana")
+                            }
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDT_ASSET_POL_ID, "Polygon")
+                                put(USDT_ASSET_BEP_ID, "BSC")
+                                put(USDT_ASSET_OP_ID, "Optimism")
+                                put(USDT_ASSET_ARB_ID, "Arbitrum")
+                            }
+                            if (Web3Signer.tronAddress.isNotBlank()) {
+                                put(USDT_ASSET_TRC_ID, "TRON")
+                            }
                         }
                     )
                 } else if (usdcAssets.containsKey(web3Token.assetId)) {

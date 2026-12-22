@@ -37,6 +37,7 @@ object CryptoWalletHelper {
         BITCOIN,
         PEARL,
         LITECOIN,
+        TRON,
     }
 
     private fun getSecureStorage(context: Context): SharedPreferences? {
@@ -112,7 +113,7 @@ object CryptoWalletHelper {
 
     fun hasMissingUtxoAddress(
         chainIds: Collection<String>,
-    ): Boolean = Constants.Web3UtxoChainIds.any { it !in chainIds }
+    ): Boolean = Constants.Web3UtxoChainIds.any { it !in chainIds } || Constants.ChainId.TRON_CHAIN_ID !in chainIds
 
     fun missingUtxoAddress(
         chainIds: Collection<String>,
@@ -120,6 +121,7 @@ object CryptoWalletHelper {
         Constants.ChainId.PEARL_CHAIN_ID !in chainIds -> MissingUtxoAddress.PEARL
         Constants.ChainId.BITCOIN_CHAIN_ID !in chainIds -> MissingUtxoAddress.BITCOIN
         Constants.ChainId.Litecoin !in chainIds -> MissingUtxoAddress.LITECOIN
+        Constants.ChainId.TRON_CHAIN_ID !in chainIds -> MissingUtxoAddress.TRON
         else -> null
     }
 
@@ -194,12 +196,21 @@ object CryptoWalletHelper {
     }
 
     fun mnemonicToTronWallet(mnemonic: String, passphrase: String = "", index: Int = 0): CryptoWallet {
+        val path = Bip44Path.tronPathString(index)
         val privateKey = TronKeyGenerator.getPrivateKeyFromMnemonic(mnemonic, passphrase, index)
+        val address = TronKeyGenerator.privateKeyToAddress(privateKey)
+        // The Go mnemonic API only supports an empty passphrase.
+        val addressFromGo = if (passphrase.isEmpty()) {
+            Blockchain.generateTronAddressFromMnemonic(mnemonic, path)
+        } else {
+            Blockchain.generateTronAddressFromPrivateKey(Numeric.toHexString(privateKey))
+        }
+        check(address == addressFromGo) { "Tron address mismatch: $addressFromGo != $address" }
         return CryptoWallet(
             mnemonic = mnemonic,
             privateKey = Numeric.toHexString(privateKey),
-            address = TronKeyGenerator.privateKeyToAddress(privateKey),
-            path = Bip44Path.tronPathString(index),
+            address = address,
+            path = path,
         )
     }
 
