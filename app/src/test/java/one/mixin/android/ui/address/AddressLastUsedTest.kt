@@ -177,13 +177,13 @@ class AddressLastUsedTest {
     }
 
     @Test
-    fun migration73To74BackfillsFromPrivacyWithdrawalsAndNonWatchWeb3History() = runBlocking {
+    fun migration73To74BackfillsFromPrivacyWithdrawalsAndIgnoresWeb3History() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbDir = temporaryFolder.newFolder("account-db")
         val mainDbFile = File(dbDir, Constants.DataBase.DB_NAME)
         val web3DbFile = File(dbDir, Constants.DataBase.WEB3_DB_NAME)
 
-        // Seed sibling web3.db with classic wallet + watch wallet transactions.
+        // Seed sibling web3.db with a successful classic wallet transfer_out that must not backfill.
         val web3Db = Room.databaseBuilder(context, WalletDatabase::class.java, web3DbFile.absolutePath)
             .setDriver(AndroidSQLiteDriver())
             .allowMainThreadQueries()
@@ -192,19 +192,15 @@ class AddressLastUsedTest {
             web3Db.web3WalletDao().insertListSuspend(
                 listOf(
                     Web3Wallet("classic-wallet", WalletCategory.CLASSIC.value, "Classic", time, time),
-                    Web3Wallet("watch-wallet", WalletCategory.WATCH_ADDRESS.value, "Watch", time, time),
                 ),
             )
             web3Db.web3AddressDao().insertListSuspend(
                 listOf(
                     Web3Address("addr-evm", "classic-wallet", chain, "0xOwnerClassic", null, time),
-                    Web3Address("addr-sol", "classic-wallet", Constants.ChainId.Solana, "SolOwner", null, time),
-                    Web3Address("addr-watch", "watch-wallet", chain, "0xOwnerWatch", null, time),
                 ),
             )
             web3Db.web3TransactionDao().insertListSuspend(
                 listOf(
-                    // Shared EVM address used on Base chain (should count for Base address).
                     Web3Transaction(
                         transactionHash = "tx-base-ok",
                         chainId = Constants.ChainId.Base,
@@ -217,69 +213,6 @@ class AddressLastUsedTest {
                         receivers = listOf(AssetChange("base", "1", "0xownerclassic", "0xbaseaddr")),
                         sendAssetId = "base",
                         transactionAt = "2026-04-01T10:00:00.500Z",
-                        createdAt = time,
-                        updatedAt = time,
-                    ),
-                    // Watch wallet transfer to same address at a later date MUST be ignored.
-                    Web3Transaction(
-                        transactionHash = "tx-watch-ignored",
-                        chainId = Constants.ChainId.Base,
-                        address = "0xownerwatch",
-                        transactionType = "transfer_out",
-                        status = "success",
-                        blockNumber = 2,
-                        fee = "0",
-                        senders = emptyList(),
-                        receivers = listOf(AssetChange("base", "1", "0xownerwatch", "0xbaseaddr")),
-                        sendAssetId = "base",
-                        transactionAt = "2026-05-01T10:00:00Z",
-                        createdAt = time,
-                        updatedAt = time,
-                    ),
-                    // Failed and incoming transfers MUST be ignored.
-                    Web3Transaction(
-                        transactionHash = "tx-failed",
-                        chainId = chain,
-                        address = "0xownerclassic",
-                        transactionType = "transfer_out",
-                        status = "failed",
-                        blockNumber = 3,
-                        fee = "0",
-                        senders = emptyList(),
-                        receivers = listOf(AssetChange("asset", "1", "0xownerclassic", "0xAbCd")),
-                        sendAssetId = "asset",
-                        transactionAt = "2026-06-01T00:00:00Z",
-                        createdAt = time,
-                        updatedAt = time,
-                    ),
-                    Web3Transaction(
-                        transactionHash = "tx-transfer-in",
-                        chainId = chain,
-                        address = "0xownerclassic",
-                        transactionType = "transfer_in",
-                        status = "success",
-                        blockNumber = 4,
-                        fee = "0",
-                        senders = listOf(AssetChange("asset", "1", "0xAbCd", "0xownerclassic")),
-                        receivers = listOf(AssetChange("asset", "1", "0xAbCd", "0xownerclassic")),
-                        receiveAssetId = "asset",
-                        transactionAt = "2026-06-02T00:00:00Z",
-                        createdAt = time,
-                        updatedAt = time,
-                    ),
-                    // Web3 transfer must NOT backfill tagged addresses.
-                    Web3Transaction(
-                        transactionHash = "tx-sol-untagged",
-                        chainId = Constants.ChainId.Solana,
-                        address = "SolOwner",
-                        transactionType = "transfer_out",
-                        status = "success",
-                        blockNumber = 5,
-                        fee = "0",
-                        senders = emptyList(),
-                        receivers = listOf(AssetChange("sol", "1", "SolOwner", "SolDest")),
-                        sendAssetId = "sol",
-                        transactionAt = "2026-04-10T00:00:00Z",
                         createdAt = time,
                         updatedAt = time,
                     ),
@@ -334,7 +267,7 @@ class AddressLastUsedTest {
         try {
             val dao = migrated.addressDao()
             assertEquals("2026-02-01T00:00:00.900123456Z", dao.findAddressById("eth-untagged", chain)?.lastUsedAt)
-            assertEquals("2026-04-01T10:00:00.500000000Z", dao.findAddressById("base-untagged", Constants.ChainId.Base)?.lastUsedAt)
+            assertNull(dao.findAddressById("base-untagged", Constants.ChainId.Base)?.lastUsedAt)
             assertEquals("2026-03-01T12:00:00.000000000Z", dao.findAddressById("xrp-tagged", Constants.ChainId.RIPPLE_CHAIN_ID)?.lastUsedAt)
             assertNull(dao.findAddressById("xrp-untagged", Constants.ChainId.RIPPLE_CHAIN_ID)?.lastUsedAt)
             assertNull(dao.findAddressById("sol-tagged", Constants.ChainId.Solana)?.lastUsedAt)
