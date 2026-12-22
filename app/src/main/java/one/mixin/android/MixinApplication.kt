@@ -279,6 +279,11 @@ open class MixinApplication :
         // Ending the launch period triggers NativeBridge.refreshSymbolTable(), which crashes with SIGSEGV.
         config.launchDurationMillis = 0
         config.sendLaunchCrashesSynchronously = false
+        // The launch period never ends in manual mode, so derive the flag from the event's own uptime.
+        config.addOnSend { event ->
+            event.app.isLaunching = (event.app.duration?.toLong() ?: 0L) < 5_000L
+            true
+        }
         if (BuildConfig.DEBUG) {
             config.releaseStage = "development"
         } else {
