@@ -115,9 +115,13 @@ internal fun balanceHeaderInfo(
             }
         }
     } else {
-        val start = valuePoints.firstOrNull()?.valueUsd
-        val pnl = pnlPoints.getOrNull(highlightedIndex)?.valueUsd
-        pnl?.let { balanceChangeWithPercentage(it, start) }
+        val baseIndex = valuePoints.indexOfFirst { it.valueUsd.signum() > 0 }
+        if (baseIndex >= 0 && highlightedIndex >= baseIndex && valueUsd != null) {
+            val baseValue = valuePoints[baseIndex].valueUsd
+            balanceChangeWithPercentage(valueUsd - baseValue, baseValue)
+        } else {
+            null
+        }
     }
     return BalanceHeaderInfo(valueUsd, change, null)
 }
@@ -247,10 +251,11 @@ internal fun WalletBalanceExpandedBody(
                         null to null
                     }
                 }
+                val firstPositive = series.firstOrNull { it > 0f } ?: series.first()
                 val rising = if (state.selectedRange == BalanceHistoryRange.D1) {
-                    (state.todayChange ?: data?.todayChange)?.first?.let { it.signum() >= 0 } ?: (series.last() >= series.first())
+                    (state.todayChange ?: data?.todayChange)?.first?.let { it.signum() >= 0 } ?: (series.last() >= firstPositive)
                 } else {
-                    series.last() >= series.first()
+                    series.last() >= firstPositive
                 }
                 WalletBalanceLineChart(
                     values = series,

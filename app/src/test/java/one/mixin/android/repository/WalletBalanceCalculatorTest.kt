@@ -1337,6 +1337,86 @@ class WalletBalanceCalculatorTest {
         val zeroPrevHeader = balanceHeaderInfo(zeroPrevState, highlightedIndex = 1, todayLabel = "Today")
         assertAmount("100", zeroPrevHeader.valueUsd)
         assertNull(zeroPrevHeader.change)
+
+        val leadingZeroData = data.copy(
+            valuePoints = listOf(
+                BalanceHistoryPoint(1L, BigDecimal.ZERO),
+                BalanceHistoryPoint(2L, BigDecimal.ZERO),
+                BalanceHistoryPoint(3L, BigDecimal("100")),
+                BalanceHistoryPoint(4L, BigDecimal("120")),
+                BalanceHistoryPoint(5L, BigDecimal("80")),
+            ),
+            pnlPoints = listOf(
+                BalanceHistoryPoint(1L, BigDecimal.ZERO),
+                BalanceHistoryPoint(2L, BigDecimal.ZERO),
+                BalanceHistoryPoint(3L, BigDecimal.ZERO),
+                BalanceHistoryPoint(4L, BigDecimal("20")),
+                BalanceHistoryPoint(5L, BigDecimal("-20")),
+            ),
+        )
+        val leadingZeroValueState = valueState.copy(data = leadingZeroData)
+        val beforeFirstPositive = balanceHeaderInfo(leadingZeroValueState, highlightedIndex = 1, todayLabel = "Today")
+        assertAmount("0", beforeFirstPositive.valueUsd)
+        assertNull(beforeFirstPositive.change)
+
+        val atFirstPositive = balanceHeaderInfo(leadingZeroValueState, highlightedIndex = 2, todayLabel = "Today")
+        assertAmount("100", atFirstPositive.valueUsd)
+        assertNotNull(atFirstPositive.change)
+        assertAmount("0", atFirstPositive.change.first)
+        assertAmount("0.00", atFirstPositive.change.second)
+
+        val afterFirstPositiveUp = balanceHeaderInfo(leadingZeroValueState, highlightedIndex = 3, todayLabel = "Today")
+        assertAmount("120", afterFirstPositiveUp.valueUsd)
+        assertNotNull(afterFirstPositiveUp.change)
+        assertAmount("20", afterFirstPositiveUp.change.first)
+        assertAmount("20.00", afterFirstPositiveUp.change.second)
+
+        val afterFirstPositiveDown = balanceHeaderInfo(leadingZeroValueState, highlightedIndex = 4, todayLabel = "Today")
+        assertAmount("80", afterFirstPositiveDown.valueUsd)
+        assertNotNull(afterFirstPositiveDown.change)
+        assertAmount("-20", afterFirstPositiveDown.change.first)
+        assertAmount("-20.00", afterFirstPositiveDown.change.second)
+    }
+
+    @Test
+    fun computeValueAndPnlSeriesUsesFirstPositiveBaselineWhenWindowStartsAtZero() {
+        val t0 = base - 3 * hour
+        val t1 = base - 2 * hour
+        val t2 = base - hour
+        val t3 = base
+        val assets = listOf(
+            AssetBalanceSeries(
+                assetId = "btc",
+                liveAmount = BigDecimal("1"),
+                livePriceUsd = BigDecimal("80"),
+                sortedDeltas = listOf(t1 to BigDecimal("1")),
+            ),
+        )
+        val prices = mapOf(
+            "btc" to listOf(
+                AssetPriceHistory("btc", GRANULARITY_HOURLY, t0, "100"),
+                AssetPriceHistory("btc", GRANULARITY_HOURLY, t1, "100"),
+                AssetPriceHistory("btc", GRANULARITY_HOURLY, t2, "120"),
+                AssetPriceHistory("btc", GRANULARITY_HOURLY, t3, "80"),
+            ),
+        )
+
+        val (values, pnls) = WalletBalanceCalculator.computeValueAndPnlSeries(
+            assets = assets,
+            storedPricesByAsset = prices,
+            timestamps = listOf(t0, t1, t2, t3),
+            endTime = t3,
+            trimLeadingZeroValues = false,
+        )
+        assertEquals(4, values.size)
+        assertAmount("0", values[0].valueUsd)
+        assertAmount("100", values[1].valueUsd)
+        assertAmount("120", values[2].valueUsd)
+        assertAmount("80", values[3].valueUsd)
+        assertAmount("0", pnls[0].valueUsd)
+        assertAmount("0", pnls[1].valueUsd)
+        assertAmount("20", pnls[2].valueUsd)
+        assertAmount("-20", pnls[3].valueUsd)
     }
 
     @Test

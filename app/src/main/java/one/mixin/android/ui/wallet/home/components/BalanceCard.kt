@@ -276,11 +276,12 @@ internal fun BalanceCard(
                                         .size(width = 102.dp, height = 56.dp)
                                         .alpha(sparklineAlpha),
                                 ) {
+                                    val sparklineStart = chartState.sparkline.firstOrNull { it > 0f } ?: chartState.sparkline.first()
                                     val sparklineRising = if (chartState.selectedRange == BalanceHistoryRange.D1) {
                                         chartState.todayChange?.first?.let { it.signum() >= 0 }
-                                            ?: (chartState.sparkline.last() >= chartState.sparkline.first())
+                                            ?: (chartState.sparkline.last() >= sparklineStart)
                                     } else {
-                                        chartState.sparkline.last() >= chartState.sparkline.first()
+                                        chartState.sparkline.last() >= sparklineStart
                                     }
                                     LineChart(
                                         dataPointsData = chartState.sparkline,

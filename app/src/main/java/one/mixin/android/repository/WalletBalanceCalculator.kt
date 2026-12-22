@@ -272,14 +272,20 @@ object WalletBalanceCalculator {
             return emptyList<BalanceHistoryPoint>() to emptyList()
         }
 
-        val startValue = values[startIndex]
+        val baseIndex = if (trimLeadingZeroValues) {
+            startIndex
+        } else {
+            values.indexOfFirst { it.signum() > 0 }
+        }
+        val baseValue = if (baseIndex >= 0) values[baseIndex] else ZERO
         val valuePoints = ArrayList<BalanceHistoryPoint>(timestamps.size - startIndex)
         val pnlPoints = ArrayList<BalanceHistoryPoint>(timestamps.size - startIndex)
         for (index in startIndex until timestamps.size) {
             val time = timestamps[index]
             val value = values[index]
             valuePoints.add(BalanceHistoryPoint(time, value))
-            pnlPoints.add(BalanceHistoryPoint(time, value - startValue))
+            val pnl = if (baseIndex in startIndex..index) value - baseValue else ZERO
+            pnlPoints.add(BalanceHistoryPoint(time, pnl))
         }
         return valuePoints to pnlPoints
     }
