@@ -43,7 +43,6 @@ class CircleProgress
         private val mTextPaint: Paint
         private val mBackgroundPaint: Paint
         private val mForkPath: Path
-        private val mArrowPath: Path
 
         private var currentGlobalAngle: Float = 0f
             set(currentGlobalAngle) {
@@ -116,7 +115,6 @@ class CircleProgress
             drawable.colorFilter = PorterDuffColorFilter(mPlayColor, PorterDuff.Mode.MULTIPLY)
 
             mForkPath = Path()
-            mArrowPath = Path()
 
             mTextPaint = Paint()
             mTextPaint.color = 0xFFACACAC.toInt()
