@@ -276,6 +276,9 @@ open class MixinApplication :
         config.enabledErrorTypes.anrs = true
         config.enabledErrorTypes.ndkCrashes = true
         config.enabledErrorTypes.unhandledExceptions = true
+        // Ending the launch period triggers NativeBridge.refreshSymbolTable(), which crashes with SIGSEGV.
+        config.launchDurationMillis = 0
+        config.sendLaunchCrashesSynchronously = false
         if (BuildConfig.DEBUG) {
             config.releaseStage = "development"
         } else {
