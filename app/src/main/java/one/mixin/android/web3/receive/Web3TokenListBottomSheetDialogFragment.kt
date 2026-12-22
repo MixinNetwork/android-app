@@ -132,7 +132,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
             radioAll.isVisible = true
             radioBtc.isVisible = true
             radioEth.isVisible = true
-            radioTron.isVisible = type == TYPE_FROM_RECEIVE
+            radioTron.isVisible = true
             radioToncoin.isVisible = false
             radioBase.isVisible = true
             radioBsc.isVisible = true

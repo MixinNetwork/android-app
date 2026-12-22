@@ -306,12 +306,12 @@ fun BrowserPage(
                     }
                     Box(modifier = Modifier.height(10.dp))
                 } else if (type == JsSignMessage.TYPE_TRON_TRANSACTION) {
-                    if (parsedTx != null) {
+                    if (parsedTx != null && parsedTx.code == null && parsedTx.hasChanges()) {
                         ParsedTxPreview(parsedTx = parsedTx, asset = asset)
-                        Box(modifier = Modifier.height(10.dp))
-                    }
-                    MessagePreview(content = data ?: "") {
-                        onPreviewMessage.invoke(it)
+                    } else {
+                        MessagePreview(content = data ?: "") {
+                            onPreviewMessage.invoke(it)
+                        }
                     }
                     Box(modifier = Modifier.height(10.dp))
                 } else if (type == JsSignMessage.TYPE_GASLESS_TRANSFER && token != null && amount != null) {

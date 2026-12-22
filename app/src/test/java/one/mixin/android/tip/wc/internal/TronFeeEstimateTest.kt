@@ -132,12 +132,7 @@ class TronFeeEstimateTest {
         )
         val trc20Fee = buildTronFeeEstimate(trc20Response)!!
         assertEquals(BigInteger.valueOf(10_401_730L), trc20Fee.feeLimitSun)
-        assertEquals(BigInteger.valueOf(72_321L), trc20Fee.energyUsed)
-        assertEquals(BigInteger.valueOf(100L), trc20Fee.energyFeeSun)
-        assertEquals(BigInteger.valueOf(345L), trc20Fee.bandwidthUsed)
-        assertEquals(BigInteger.valueOf(1_000L), trc20Fee.bandwidthFeeSun)
         assertEquals(0, trc20Fee.estimatedFeeTrx.compareTo(BigDecimal("7.2302")))
-        assertFalse(trc20Fee.isActivationRequired)
 
         val trxResponse = gson.fromJson(
             """
@@ -153,10 +148,8 @@ class TronFeeEstimateTest {
             EstimateFeeResponse::class.java,
         )
         val trxFee = buildTronFeeEstimate(trxResponse)!!
-        assertEquals(BigInteger.valueOf(1_000_000L), trxFee.activationFeeSun)
-        assertEquals(0, trxFee.activationFeeTrx!!.compareTo(BigDecimal.ONE))
+        assertNull(trxFee.feeLimitSun)
         assertEquals(0, trxFee.estimatedFeeTrx.compareTo(BigDecimal("1.1")))
-        assertTrue(trxFee.isActivationRequired)
 
         assertNull(buildTronFeeEstimate(trxResponse.copy(estimatedFee = null)))
         assertNull(buildTronFeeEstimate(trxResponse.copy(estimatedFee = "not-a-number")))

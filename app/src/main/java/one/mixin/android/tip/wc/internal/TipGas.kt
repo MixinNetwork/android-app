@@ -35,36 +35,18 @@ data class TipGas(
 }
 
 data class TronFeeEstimate(
-    val chainId: String,
     val estimatedFeeSun: BigInteger,
     val feeLimitSun: BigInteger? = null,
-    val energyUsed: BigInteger? = null,
-    val energyFeeSun: BigInteger? = null,
-    val bandwidthUsed: BigInteger? = null,
-    val bandwidthFeeSun: BigInteger? = null,
-    val activationFeeSun: BigInteger? = null,
 ) {
     val estimatedFeeTrx: BigDecimal
         get() = BigDecimal(estimatedFeeSun).movePointLeft(6).stripTrailingZeros()
-
-    val activationFeeTrx: BigDecimal?
-        get() = activationFeeSun?.let { BigDecimal(it).movePointLeft(6).stripTrailingZeros() }
-
-    val isActivationRequired: Boolean
-        get() = (activationFeeSun ?: BigInteger.ZERO) > BigInteger.ZERO
 }
 
 fun buildTronFeeEstimate(response: EstimateFeeResponse): TronFeeEstimate? {
     val estimatedFeeSun = response.estimatedFee?.toBigIntegerOrNull() ?: return null
     return TronFeeEstimate(
-        chainId = response.chainId,
         estimatedFeeSun = estimatedFeeSun,
         feeLimitSun = response.feeLimit?.toBigIntegerOrNull(),
-        energyUsed = response.energyUsed?.toBigIntegerOrNull(),
-        energyFeeSun = response.energyFee?.toBigIntegerOrNull(),
-        bandwidthUsed = response.bandwidthUsed?.toBigIntegerOrNull(),
-        bandwidthFeeSun = response.bandwidthFee?.toBigIntegerOrNull(),
-        activationFeeSun = response.activationFee?.toBigIntegerOrNull(),
     )
 }
 
