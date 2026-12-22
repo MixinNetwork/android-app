@@ -300,7 +300,7 @@ fun BrowserPage(
                 )
                 if (isCancel) {
                   // empty
-                } else if (JsSignMessage.isSignMessage(type)) {
+                } else if (JsSignMessage.isSignMessage(type) || type == JsSignMessage.TYPE_TRON_TRANSACTION) {
                     MessagePreview(content = data ?: "") {
                         onPreviewMessage.invoke(it)
                     }
