@@ -29,6 +29,7 @@ import timber.log.Timber
 import java.io.IOException
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -41,6 +42,7 @@ class WalletBalanceHistoryRepository internal constructor(
     private val tokenService: TokenService,
     private val clock: () -> Long = System::currentTimeMillis,
     private val retryDelay: suspend (Long) -> Unit = { delay(it) },
+    private val zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     @Inject
     constructor(
@@ -140,11 +142,21 @@ class WalletBalanceHistoryRepository internal constructor(
         private fun bucketStart(time: Long, bucketSize: Long): Long =
             Math.floorDiv(time, bucketSize) * bucketSize
 
-        private fun List<BalanceHistoryPoint>.utcTodayChange(): Pair<BigDecimal, BigDecimal>? {
-            if (size < 2) return null
-            val end = last()
-            val utcDayStart = bucketStart(end.timestamp, DAY_MILLIS)
-            val start = firstOrNull { it.timestamp == utcDayStart }?.valueUsd ?: return null
+        private fun PrivacySeries.localTodayChange(zoneId: ZoneId): Pair<BigDecimal, BigDecimal>? {
+            if (values.size < 2) return null
+            val end = values.last()
+            val localDayStart = Instant.ofEpochMilli(end.timestamp)
+                .atZone(zoneId)
+                .toLocalDate()
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+            val startBucket = bucketStart(localDayStart, HOUR_MILLIS)
+            val start = if (startBucket == values.first().timestamp - HOUR_MILLIS) {
+                leadInValueUsd
+            } else {
+                values.firstOrNull { it.timestamp == startBucket }?.valueUsd
+            } ?: return null
             return balanceChangeWithPercentage(end.valueUsd - start, start)
         }
     }
@@ -312,16 +324,16 @@ class WalletBalanceHistoryRepository internal constructor(
         val assets = loadPrivacyAssetSeries(userId) ?: return header
         if (assets.isEmpty()) return header
 
-        val (values, leadInValue) = computeLocalPrivacySeries(assets, range)
-        val d1Values = if (range == BalanceHistoryRange.D1) {
-            values
+        val series = computeLocalPrivacySeries(assets, range)
+        val d1Series = if (range == BalanceHistoryRange.D1) {
+            series
         } else {
-            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).values
+            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1)
         }
         return header.copy(
-            todayChange = d1Values.utcTodayChange(),
-            valuePoints = values,
-            leadInValueUsd = leadInValue,
+            todayChange = d1Series.localTodayChange(zoneId),
+            valuePoints = series.values,
+            leadInValueUsd = series.leadInValueUsd,
         )
     }
 
@@ -366,8 +378,8 @@ class WalletBalanceHistoryRepository internal constructor(
     }
 
     /**
-     * Returns today's value change and percentage since UTC 00:00 from the 1D value series,
-     * paired with the current total in USD for the privacy wallet.
+     * Returns today's value change and percentage since 00:00 in the current time zone from the
+     * 1D value series, paired with the current total in USD for the privacy wallet.
      */
     suspend fun privacyTodaySummary(userId: String): Pair<Pair<BigDecimal, BigDecimal>?, BigDecimal> {
         val total = WalletBalanceCalculator.totalValueUsd(loadPrivacySpotHoldings())
@@ -375,7 +387,7 @@ class WalletBalanceHistoryRepository internal constructor(
         val todayChange = if (assets.isNullOrEmpty()) {
             null
         } else {
-            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).values.utcTodayChange()
+            computeLocalPrivacySeries(assets, BalanceHistoryRange.D1).localTodayChange(zoneId)
         }
         return todayChange to total
     }

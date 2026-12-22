@@ -52,6 +52,7 @@ import java.io.IOException
 import java.lang.reflect.Proxy
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.ZoneId
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
 import kotlin.test.Test
@@ -1423,27 +1424,32 @@ class WalletBalanceCalculatorTest {
     }
 
     @Test
-    fun privacyTodayChangeUsesUtcMidnightBaselineWhile1DChartUsesLast24Hours() = runBlocking {
-        // base is UTC 00:00; simulate 10:30 UTC so 1D starts at yesterday 11:00 UTC while Today starts at base (00:00 UTC).
+    fun privacyTodayChangeUsesLocalMidnightBaselineWhileChartsStayUtc() = runBlocking {
+        // base is UTC 00:00; in Asia/Shanghai (UTC+8), local midnight is base - 8h (16:00Z previous day).
+        // Simulate 10:30 UTC (18:30+08:00) so 1D starts at yesterday 11:00Z while Today starts at 16:00Z.
         val utcMidnight = base
+        val localMidnight = utcMidnight - 8 * hour
         val now = utcMidnight + 10 * hour + 30 * MINUTE
         val yesterdayHour = utcMidnight - 13 * hour
-        val depositBeforeMidnight = utcMidnight - 2 * hour
-        val depositAfterMidnight = utcMidnight + 4 * hour
+        val depositBeforeLocalMidnight = localMidnight - 2 * hour
+        val depositBetweenLocalAndUtcMidnight = localMidnight + 2 * hour
+        val depositAfterUtcMidnight = utcMidnight + 4 * hour
         val cache = PriceCache()
         val repo = createRepository(
             cache = cache,
-            privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", balance = "3", priceUsd = "100", changeUsd = "0.05", hidden = false)),
-            privacyAssets = listOf(AssetBalance("btc", "3", "100", "0.05")),
+            privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", balance = "4", priceUsd = "100", changeUsd = "0.05", hidden = false)),
+            privacyAssets = listOf(AssetBalance("btc", "4", "100", "0.05")),
             privacyDeltas = listOf(
                 PrivacyBalanceHourlyDelta("k-btc", yesterdayHour - hour, "1"),
-                PrivacyBalanceHourlyDelta("k-btc", depositBeforeMidnight, "1"),
-                PrivacyBalanceHourlyDelta("k-btc", depositAfterMidnight, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", depositBeforeLocalMidnight, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", depositBetweenLocalAndUtcMidnight, "1"),
+                PrivacyBalanceHourlyDelta("k-btc", depositAfterUtcMidnight, "1"),
             ),
             privacySyncState = completedState,
-            unspentOutputs = listOf(OutputAmount("k-btc", "3")),
+            unspentOutputs = listOf(OutputAmount("k-btc", "4")),
             tickers = { it.reply("100") },
             clock = { now },
+            zoneId = ZoneId.of("Asia/Shanghai"),
         )
 
         assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
@@ -1451,7 +1457,8 @@ class WalletBalanceCalculatorTest {
         val w1Detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.W1)
         val (summaryChange, summaryTotal) = repo.privacyTodaySummary(userId)
 
-        // 1D chart spans 24h: $100 (yesterday 11:00 UTC) -> $300 (now), change = +$200 (+200.00%).
+        // 1D chart keeps UTC hourly buckets: $100 (yesterday 11:00Z) -> $400 (now), change = +$300 (+300.00%).
+        assertEquals(0L, d1Detail.valuePoints.first().timestamp % hour)
         val d1State = WalletBalanceChartState(
             expandable = true,
             expanded = true,
@@ -1461,56 +1468,85 @@ class WalletBalanceCalculatorTest {
         )
         val lastPointHeader = balanceHeaderInfo(d1State, highlightedIndex = d1Detail.valuePoints.lastIndex, todayLabel = "Today")
         assertNotNull(lastPointHeader.change)
-        assertAmount("200", lastPointHeader.change.first)
-        assertAmount("200.00", lastPointHeader.change.second)
+        assertAmount("300", lastPointHeader.change.first)
+        assertAmount("300.00", lastPointHeader.change.second)
 
-        // Today subtitle compares now ($300) against UTC 00:00 ($200): +$100 (+50.00%).
-        assertAmount("300", summaryTotal)
+        // Today subtitle compares now ($400) against local 00:00 ($200 at 16:00Z): +$200 (+100.00%).
+        assertAmount("400", summaryTotal)
         assertNotNull(summaryChange)
-        assertAmount("100", summaryChange.first)
-        assertAmount("50.00", summaryChange.second)
+        assertAmount("200", summaryChange.first)
+        assertAmount("100.00", summaryChange.second)
         assertEquals(summaryChange, d1Detail.todayChange)
         assertEquals(summaryChange, w1Detail.todayChange)
     }
 
     @Test
-    fun transferInFirstUtcHourCountsTowardTodayChange() = runBlocking {
+    fun privacyTodayChangeUsesLeadInBucketForHalfHourTimezoneLateAtNight() = runBlocking {
+        // Asia/Kolkata is UTC+05:30; at 18:20Z (23:50 IST), local midnight is prev day 18:30Z whose floored UTC hour
+        // is prev day 18:00Z == lastBucket - 24h (leadInValueUsd).
+        val lastBucket = base + 18 * hour
+        val now = lastBucket + 20 * MINUTE
+        val localMidnightFloored = lastBucket - 24 * hour
+        val repo = createRepository(
+            privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", "3", "100", "0", false)),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-btc", localMidnightFloored - hour, "2"),
+                PrivacyBalanceHourlyDelta("k-btc", localMidnightFloored + hour, "1"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-btc", "3")),
+            tickers = { it.reply("100") },
+            clock = { now },
+            zoneId = ZoneId.of("Asia/Kolkata"),
+        )
+        assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        assertAmount("100", detail.todayChange?.first)
+        assertAmount("50.00", detail.todayChange?.second)
+    }
+
+    @Test
+    fun transferInFirstLocalHourCountsTowardTodayChange() = runBlocking {
+        // Asia/Shanghai local midnight is base - 8h (16:00Z previous day).
+        val localMidnight = base - 8 * hour
         val now = base + 2 * hour + 30 * MINUTE
         val repo = createRepository(
             privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", "1.5", "100", "0", false)),
             privacyDeltas = listOf(
                 PrivacyBalanceHourlyDelta("k-btc", BASELINE_BUCKET, "1"),
-                // Deposited between 00:00 and 01:00 UTC.
-                PrivacyBalanceHourlyDelta("k-btc", base, "0.5"),
+                // Deposited between 00:00 and 01:00 local time.
+                PrivacyBalanceHourlyDelta("k-btc", localMidnight, "0.5"),
             ),
             privacySyncState = completedState,
             unspentOutputs = listOf(OutputAmount("k-btc", "1.5")),
             tickers = { it.reply("100") },
             clock = { now },
+            zoneId = ZoneId.of("Asia/Shanghai"),
         )
         assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
         val detail = repo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
         assertAmount("50", detail.todayChange?.first)
         assertAmount("50.00", detail.todayChange?.second)
-        assertAmount("100", detail.valuePoints.first { it.timestamp == base }.valueUsd)
-        assertAmount("150", detail.valuePoints.first { it.timestamp == base + hour }.valueUsd)
+        assertAmount("100", detail.valuePoints.first { it.timestamp == localMidnight }.valueUsd)
+        assertAmount("150", detail.valuePoints.first { it.timestamp == localMidnight + hour }.valueUsd)
     }
 
     @Test
-    fun privacyTodayChangeIsNullWhenUtcMidnightValueIsZero() = runBlocking {
-        val utcMidnight = base
-        val now = utcMidnight + 6 * hour + 30 * MINUTE
-        val depositAfterMidnight = utcMidnight + 2 * hour
+    fun privacyTodayChangeIsNullWhenLocalMidnightValueIsZero() = runBlocking {
+        val localMidnight = base - 8 * hour
+        val now = base + 6 * hour + 30 * MINUTE
+        val depositAfterLocalMidnight = localMidnight + 2 * hour
         val cache = PriceCache()
         val repo = createRepository(
             cache = cache,
             privacyMetas = listOf(PrivacyAssetMeta("btc", "k-btc", balance = "1", priceUsd = "100", changeUsd = "0.10", hidden = false)),
             privacyAssets = listOf(AssetBalance("btc", "1", "100", "0.10")),
-            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", depositAfterMidnight, "1")),
+            privacyDeltas = listOf(PrivacyBalanceHourlyDelta("k-btc", depositAfterLocalMidnight, "1")),
             privacySyncState = completedState,
             unspentOutputs = listOf(OutputAmount("k-btc", "1")),
             tickers = { it.reply("100") },
             clock = { now },
+            zoneId = ZoneId.of("Asia/Shanghai"),
         )
 
         assertTrue(repo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
@@ -2212,6 +2248,7 @@ class WalletBalanceCalculatorTest {
         tickers: suspend (TickersRequest) -> MixinResponse<List<Ticker>> = { error("Unexpected request $it") },
         retryDelay: suspend (Long) -> Unit = { error("Unexpected delay $it") },
         clock: () -> Long,
+        zoneId: ZoneId = ZoneId.of("UTC"),
     ) = WalletBalanceHistoryRepository(
         assetPriceHistoryDao = priceDao ?: stub { method, args ->
             @Suppress("UNCHECKED_CAST")
@@ -2286,6 +2323,7 @@ class WalletBalanceCalculatorTest {
         },
         retryDelay = retryDelay,
         clock = clock,
+        zoneId = zoneId,
     )
 
     private inline fun <reified T> stub(
