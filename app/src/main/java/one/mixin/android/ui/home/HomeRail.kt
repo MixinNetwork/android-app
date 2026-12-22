@@ -1,9 +1,18 @@
 package one.mixin.android.ui.home
 
+import android.animation.ValueAnimator
 import android.content.Context
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -31,12 +41,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.isActivityEmbedded
@@ -213,18 +226,103 @@ private fun RailItem(
     onClick: () -> Unit,
     tint: Color = Color.Unspecified,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = remember { Animatable(NavIconBounce.REST_SCALE) }
+
+    LaunchedEffect(interactionSource) {
+        var animationJob: Job? = null
+        interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is PressInteraction.Press -> {
+                    animationJob?.cancel()
+                    animationJob = launch {
+                        if (!ValueAnimator.areAnimatorsEnabled()) {
+                            scale.snapTo(NavIconBounce.REST_SCALE)
+                            return@launch
+                        }
+                        scale.animateTo(
+                            targetValue = NavIconBounce.PRESS_SCALE,
+                            animationSpec = tween(
+                                durationMillis = NavIconBounce.PRESS_DURATION_MS,
+                                easing = LinearOutSlowInEasing,
+                            ),
+                        )
+                    }
+                }
+
+                is PressInteraction.Release -> {
+                    animationJob?.cancel()
+                    animationJob = launch {
+                        if (!ValueAnimator.areAnimatorsEnabled()) {
+                            scale.snapTo(NavIconBounce.REST_SCALE)
+                            return@launch
+                        }
+                        scale.animateTo(
+                            targetValue = NavIconBounce.SQUASH_SCALE,
+                            animationSpec = tween(
+                                durationMillis = NavIconBounce.SQUASH_DURATION_MS,
+                                easing = LinearEasing,
+                            ),
+                        )
+                        scale.animateTo(
+                            targetValue = NavIconBounce.OVERSHOOT_SCALE,
+                            animationSpec = tween(
+                                durationMillis = NavIconBounce.REBOUND_DURATION_MS,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                        scale.animateTo(
+                            targetValue = NavIconBounce.REST_SCALE,
+                            animationSpec = tween(
+                                durationMillis = NavIconBounce.SETTLE_DURATION_MS,
+                                easing = FastOutSlowInEasing,
+                            ),
+                        )
+                    }
+                }
+
+                is PressInteraction.Cancel -> {
+                    animationJob?.cancel()
+                    animationJob = launch {
+                        if (!ValueAnimator.areAnimatorsEnabled()) {
+                            scale.snapTo(NavIconBounce.REST_SCALE)
+                            return@launch
+                        }
+                        scale.animateTo(
+                            targetValue = NavIconBounce.REST_SCALE,
+                            animationSpec = tween(
+                                durationMillis = NavIconBounce.CANCEL_DURATION_MS,
+                                easing = LinearOutSlowInEasing,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) MixinAppTheme.colors.backgroundGrayLight else Color.Transparent)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier
+                .size(24.dp)
+                .graphicsLayer {
+                    val value = scale.value
+                    scaleX = value
+                    scaleY = value
+                },
             tint = tint,
         )
         if (showDot) {

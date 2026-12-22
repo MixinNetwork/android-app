@@ -286,6 +286,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             currentSectionId.intValue = value
         }
     private var isRestoringBottomNavSelection: Boolean = false
+    private var bottomNavIconBounce: BottomNavigationIconBounce? = null
 
     private val homeFilterViewModel: HomeFilterViewModel by viewModels()
 
@@ -776,6 +777,8 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     }
 
     override fun onDestroy() {
+        bottomNavIconBounce?.release()
+        bottomNavIconBounce = null
         super.onDestroy()
         appUpdateManager.unregisterListener(updatedListener)
     }
@@ -1389,15 +1392,20 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             }
             supportFragmentManager.addOnBackStackChangedListener { updateBottomNavigationLayout() }
             bottomNav.menu.findItem(lastBottomNavItemId).isChecked = true
+            bottomNavIconBounce = (bottomNavIconBounce ?: BottomNavigationIconBounce(bottomNav)).also { it.attach() }
 
             bottomNav.setOnItemSelectedListener {
                 if (isRestoringBottomNavSelection) {
                     isRestoringBottomNavSelection = false
                     return@setOnItemSelectedListener true
                 }
+                bottomNavIconBounce?.onItemSelectedOrReselected(it.itemId)
                 setBottomNavigationCollapsed(false)
                 handleNavigationItemSelected(it.itemId)
                 return@setOnItemSelectedListener it.itemId in listOf(R.id.nav_chat, R.id.nav_wallet, R.id.nav_more, R.id.nav_market)
+            }
+            bottomNav.setOnItemReselectedListener {
+                bottomNavIconBounce?.onItemSelectedOrReselected(it.itemId)
             }
             ConversationEmbedding.updateHomeSection(homeSectionFor(lastBottomNavItemId))
             observeEmbeddedSplits()
