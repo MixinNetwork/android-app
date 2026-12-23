@@ -58,6 +58,17 @@ import timber.log.Timber
 import java.math.BigDecimal
 import javax.inject.Inject
 
+internal fun formatExportedPrivateKey(chainId: String, privateKey: ByteArray): String? =
+    when (chainId) {
+        Constants.ChainId.SOLANA_CHAIN_ID -> Keypair.fromSecretKey(privateKey).secret.encodeToBase58String()
+        Constants.ChainId.BITCOIN_CHAIN_ID,
+        Constants.ChainId.PEARL_CHAIN_ID -> ECKey.fromPrivate(privateKey, true).getPrivateKeyEncoded(BitcoinNetwork.MAINNET).toBase58()
+        Constants.ChainId.Litecoin -> UtxoChainConfig.forChain(chainId).wif.encode(privateKey)
+        Constants.ChainId.TRON_CHAIN_ID,
+        in Constants.Web3EvmChainIds -> Numeric.toHexString(privateKey)
+        else -> null
+    }
+
 @HiltViewModel
 class FetchWalletViewModel @Inject constructor(
     private val tip: Tip,
@@ -518,27 +529,8 @@ class FetchWalletViewModel @Inject constructor(
             Timber.e("Wallet ID does not match current wallet ID, cannot get private key.")
             return null
         }
-        return CryptoWalletHelper.getWeb3PrivateKey(context, currentSpendKey, chainId)?.let {
-            when (chainId) {
-                Constants.ChainId.SOLANA_CHAIN_ID -> {
-                    val kp = Keypair.fromSecretKey(it)
-                    kp.secret.encodeToBase58String()
-                }
-                Constants.ChainId.BITCOIN_CHAIN_ID,
-                Constants.ChainId.PEARL_CHAIN_ID -> {
-                    val ecKey: ECKey = ECKey.fromPrivate(it, true)
-                    ecKey.getPrivateKeyEncoded(BitcoinNetwork.MAINNET).toBase58()
-                }
-                Constants.ChainId.Litecoin -> UtxoChainConfig.forChain(chainId).wif.encode(it)
-                Constants.ChainId.TRON_CHAIN_ID,
-                in Constants.Web3EvmChainIds -> {
-                    Numeric.toHexString(it)
-                }
-                else -> {
-                    null
-                }
-            }
-        }
+        val privateKey = CryptoWalletHelper.getWeb3PrivateKey(context, currentSpendKey, chainId) ?: return null
+        return formatExportedPrivateKey(chainId, privateKey)
     }
 
     fun getWeb3Mnemonic(context: Context): String? {

@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import dagger.hilt.android.AndroidEntryPoint
+import one.mixin.android.Constants.ChainId
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
@@ -16,6 +17,7 @@ import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.extension.withArgs
+import one.mixin.android.pay.TRX_PRECISION
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
 import one.mixin.android.util.GsonHelper
@@ -90,6 +92,7 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
         var inputAmount by rememberSaveable { mutableStateOf("0") }
         var isPrimaryMode by rememberSaveable { mutableStateOf(true) }
 
+        val amountScale = if ((token?.assetId ?: web3Token?.assetId) == ChainId.TRON_CHAIN_ID) TRX_PRECISION else 8
         val minValue = remember(minimum) { minimum?.toBigDecimalOrNull() }
         val maxValue = remember(maximum) { maximum?.toBigDecimalOrNull() }
 
@@ -101,7 +104,7 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                 val minorValue = inputAmount.toBigDecimalOrNull() ?: BigDecimal.ZERO
                 val priceDecimal = price.toBigDecimal()
                 val primaryValue = if (priceDecimal > BigDecimal.ZERO) {
-                    minorValue.divide(priceDecimal, 8, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+                    minorValue.divide(priceDecimal, amountScale, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
                 } else "0"
                 formatAmount(primaryValue, tokenSymbol)
             }
@@ -134,7 +137,8 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                 maximum = maxValue,
                 onNumberClick = { number ->
                     val currentCurrency = if (isPrimaryMode) null else Fiats.getAccountCurrencyAppearance()
-                    inputAmount = AmountInputHandler.handleNumberInput(inputAmount, number, isPrimaryMode, currentCurrency)
+                    val updated = AmountInputHandler.handleNumberInput(inputAmount, number, isPrimaryMode, currentCurrency)
+                    if (!isPrimaryMode || updated.substringAfter('.', "").length <= amountScale) inputAmount = updated
                     onAmountChanged?.invoke(formattedPrimaryAmount, formattedMinorAmount)
                     onNumberClick?.invoke(number)
                 },
@@ -150,7 +154,7 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                         val minorValue = inputAmount.toBigDecimalOrNull() ?: BigDecimal.ZERO
                         val priceDecimal = price.toBigDecimal()
                         if (priceDecimal > BigDecimal.ZERO) {
-                            minorValue.divide(priceDecimal, 8, RoundingMode.DOWN)
+                            minorValue.divide(priceDecimal, amountScale, RoundingMode.DOWN)
                         } else {
                             BigDecimal.ZERO
                         }

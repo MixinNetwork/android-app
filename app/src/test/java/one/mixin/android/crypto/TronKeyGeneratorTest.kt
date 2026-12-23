@@ -4,6 +4,7 @@ import one.mixin.android.Constants
 import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.db.web3.vo.isWeb3TransferSupported
 import one.mixin.android.tip.bip44.Bip44Path
+import one.mixin.android.ui.wallet.viewmodel.formatExportedPrivateKey
 import org.bitcoinj.base.Base58
 import org.bitcoinj.crypto.ECKey
 import org.bitcoinj.crypto.MnemonicCode
@@ -27,6 +28,22 @@ class TronKeyGeneratorTest {
     private val mnemonic = "legal winner thank year wave sausage worth useful legal winner thank yellow"
 
     @Test
+    fun exportedTronPrivateKeyRoundTripsAtTheSelectedIndex() {
+        val chainId = Constants.ChainId.TRON_CHAIN_ID
+        for (index in listOf(0, 7)) {
+            val key = requireNotNull(CryptoWalletHelper.getMnemonicPrivateKey(mnemonic, chainId, index))
+            val exported = requireNotNull(formatExportedPrivateKey(chainId, key))
+            assertTrue(exported.matches(Regex("0x[0-9a-f]{64}")))
+            assertArrayEquals(key, TronKeyGenerator.parsePrivateKey(exported))
+            assertEquals(
+                CryptoWalletHelper.mnemonicToAddress(mnemonic, chainId, index = index),
+                CryptoWalletHelper.privateKeyToAddress(exported, chainId),
+            )
+            assertNull(formatExportedPrivateKey("unknown", key))
+        }
+    }
+
+    @Test
     fun defaultAddressMatchesTipGoReferenceVector() {
         val privateKey = TronKeyGenerator.getPrivateKeyFromMnemonic(mnemonic)
         val address = TronKeyGenerator.privateKeyToAddress(privateKey)
@@ -47,7 +64,9 @@ class TronKeyGeneratorTest {
 
         assertEquals(expected, TronKeyGenerator.privateKeyToAddress(privateKey))
         for (encoded in listOf(hex, "0x$hex", "0X${hex.uppercase()}")) {
-            assertArrayEquals(privateKey, TronKeyGenerator.parsePrivateKey(encoded))
+            val parsed = TronKeyGenerator.parsePrivateKey(encoded)
+            assertArrayEquals(privateKey, parsed)
+            assertEquals("0x$hex", formatExportedPrivateKey(Constants.ChainId.TRON_CHAIN_ID, parsed))
             assertEquals(expected, CryptoWalletHelper.privateKeyToAddress(encoded, Constants.ChainId.TRON_CHAIN_ID))
         }
     }

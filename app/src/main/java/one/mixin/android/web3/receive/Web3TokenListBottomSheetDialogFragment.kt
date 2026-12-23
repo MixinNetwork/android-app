@@ -309,7 +309,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                                 if (shouldHandleRecentTokenClick(type, tokenItem.chainId)) {
                                     requireContext().defaultSharedPreferences.addToList(key, tokenItem.assetId)
                                     this@Web3TokenListBottomSheetDialogFragment.lifecycleScope.launch {
-                                        if (tokenItem.chainId == Constants.ChainId.Litecoin &&
+                                        if ((tokenItem.chainId == Constants.ChainId.Litecoin || tokenItem.chainId == TRON_CHAIN_ID) &&
                                             bottomViewModel.getWeb3Address(walletId.orEmpty(), tokenItem.chainId) == null
                                         ) return@launch
                                         var web3Token = defaultAssets.find { it.assetId == tokenItem.assetId }
@@ -337,6 +337,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                                             }
                                         }
                                         web3Token?.let {
+                                            if (it.chainId == TRON_CHAIN_ID && !it.isTransferSupported()) return@launch
                                             if (asyncOnAsset != null) {
                                                 asyncClick(it)
                                             } else {
@@ -390,7 +391,8 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 it.name.containsIgnoreCase(s) || 
                 it.symbol.containsIgnoreCase(s) || 
                 (it.chainName?.containsIgnoreCase(s) ?: false) ||
-                it.getChainDisplayName().containsIgnoreCase(s)
+                it.getChainDisplayName().containsIgnoreCase(s) ||
+                (it.chainId == TRON_CHAIN_ID && it.assetKey == s)
             }.sortedByDescending { 
                 it.name.equalsIgnoreCase(s) || it.symbol.equalsIgnoreCase(s) 
             })

@@ -72,7 +72,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.buildTransaction
 import one.mixin.android.db.web3.vo.getChainFromName
-import one.mixin.android.db.web3.vo.isTransferSupported
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.extension.base64Encode
 import one.mixin.android.extension.booleanFromAttribute
 import one.mixin.android.extension.composeDp
@@ -727,7 +727,7 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
             val token = bottomViewModel.web3TokenItemById(Web3Signer.currentWalletId, inAsset.assetId)
             if (token != null) {
                 try {
-                    if (!token.isTransferSupported()) {
+                    if (!isWeb3SwapSupported(token.chainId)) {
                         throw IllegalArgumentException(getString(R.string.Not_support))
                     }
                     this@LimitTransferBottomSheetDialogFragment.token = token

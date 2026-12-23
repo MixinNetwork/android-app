@@ -3,6 +3,8 @@ package one.mixin.android.util
 import one.mixin.android.Constants
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.isTransferSupported
+import one.mixin.android.web3.ChainType
+import one.mixin.android.web3.Web3ChainId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,6 +14,13 @@ import org.junit.Test
 class TronChainNetworkTest {
     private val tronChainId = Constants.ChainId.TRON_CHAIN_ID
     private val usdtTrc20Contract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+
+    @Test
+    fun numericTronIdDoesNotFallBackToSolanaOrEip155() {
+        assertEquals(ChainType.tron, Web3ChainId.getChainType(195))
+        assertEquals(tronChainId, Web3ChainId.getChain(195).getWeb3ChainId())
+        assertFalse(195 in Web3ChainId.eip155ChainIds)
+    }
 
     @Test
     fun distinguishesNativeTrxTrc10AndTrc20() {

@@ -253,6 +253,7 @@ class Web3AddressFragment : BaseFragment() {
 
     private fun updateUI() {
         val address = this@Web3AddressFragment.address ?: return
+        binding.amount.isVisible = web3Token.chainId != Constants.ChainId.TRON_CHAIN_ID || web3Token.assetId == Constants.ChainId.TRON_CHAIN_ID
         binding.addressView.loadAddress(
             scopeProvider,
             address,

@@ -506,7 +506,7 @@ object CryptoWalletHelper {
         }
     }
 
-    private fun getMnemonicPrivateKey(
+    internal fun getMnemonicPrivateKey(
         mnemonic: String,
         chainId: String,
         derivationIndex: Int,

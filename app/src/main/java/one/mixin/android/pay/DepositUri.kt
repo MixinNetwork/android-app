@@ -2,8 +2,17 @@ package one.mixin.android.pay
 
 import one.mixin.android.Constants
 import one.mixin.android.Constants.ChainId
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.session.Session
 import java.math.BigDecimal
+
+internal const val TRX_PRECISION = 6
+
+internal fun parseTrxAmount(amount: String): BigDecimal? {
+    if (!amount.matches(Regex("[0-9]{1,13}([.][0-9]+)?"))) return null
+    val value = amount.toBigDecimalOrNull()?.stripTrailingZeros() ?: return null
+    return value.takeIf { it.scale() <= TRX_PRECISION && it.movePointRight(TRX_PRECISION) <= Long.MAX_VALUE.toBigDecimal() }
+}
 
 internal fun generateDepositUri(
     assetId: String?,
@@ -16,6 +25,12 @@ internal fun generateDepositUri(
     if (assetId.isNullOrEmpty() || amount == "0") return null
     if (address == null) {
         return "${Constants.Scheme.HTTPS_PAY}/${Session.getAccountId()}?asset=${assetId}&amount=$amount"
+    }
+
+    if (chainId == ChainId.TRON_CHAIN_ID) {
+        if (assetId != chainId || !TronKeyGenerator.isAddressValid(address)) return null
+        val trx = parseTrxAmount(amount.removeSuffix("."))?.takeIf { it.signum() > 0 } ?: return null
+        return "tron:$address?amount=${trx.toPlainString()}"
     }
 
     val cleanAmount = amount.replace(Regex("[^0-9.]"), "")

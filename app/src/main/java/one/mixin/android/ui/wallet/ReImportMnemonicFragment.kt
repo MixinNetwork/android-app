@@ -141,6 +141,7 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
     private fun validateMnemonic(mnemonic: List<String>): String? {
         val mnemonicPhrase = mnemonic.joinToString(" ")
         val index: Int? = resolveDerivationIndex()
+        if (tronAddressInfo != null && index == null) return getString(R.string.reimport_mnemonic_phrase_error)
         evmAddressInfo?.let {
             val derivedAddress = CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.ETHEREUM_CHAIN_ID, "", requireNotNull(index))
             if (!derivedAddress.equals(it.destination, ignoreCase = true)) {
@@ -175,7 +176,7 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
         }
         tronAddressInfo?.let {
             val derivedAddress = CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.TRON_CHAIN_ID, "", requireNotNull(index))
-            if (!derivedAddress.equals(it.destination, ignoreCase = true)) {
+            if (derivedAddress != it.destination) {
                 return getString(R.string.reimport_mnemonic_phrase_error)
             }
         }
@@ -299,9 +300,8 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
                     derivedAddress.equals(address.destination, ignoreCase = true)
                 } ?: false
                 val isTronMatch: Boolean = tronAddress?.let { address: Web3Address ->
-                    val index: Int = requireNotNull(CryptoWalletHelper.extractIndexFromPath(address.path!!))
-                    val derivedAddress: String = CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.TRON_CHAIN_ID, "", index)
-                    derivedAddress.equals(address.destination, ignoreCase = true)
+                    val index = address.path?.let(CryptoWalletHelper::extractIndexFromPath) ?: return@let false
+                    CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.TRON_CHAIN_ID, "", index) == address.destination
                 } ?: false
                 val isWalletMatch: Boolean =
                     (evmAddress == null || isEvmMatch) &&

@@ -60,7 +60,6 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenFeeItem
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.buildTransaction
-import one.mixin.android.db.web3.vo.isTransferSupported
 import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.event.TradeMarketSelectedEvent
 import one.mixin.android.extension.addToList
@@ -1304,7 +1303,7 @@ class TradeFragment : BaseFragment() {
                 ).distinct(),
             )
         } else {
-            web3tokens = web3tokens?.filter { it.isTransferSupported() }
+            web3tokens = web3tokens?.filter { isWeb3SwapSupported(it.chainId) }
         }
         var swappable = web3tokens ?: tokenItems
         if (!inMixin() && web3tokens.isNullOrEmpty()) {
@@ -1313,7 +1312,7 @@ class TradeFragment : BaseFragment() {
                 return
             }
             swappable = swapViewModel.findWeb3AssetItems(walletId!!)
-                .filter { it.isTransferSupported() }
+                .filter { isWeb3SwapSupported(it.chainId) }
             web3tokens = swappable
         } else if (swappable.isNullOrEmpty()) {
             swappable = swapViewModel.findAssetItemsWithBalance()

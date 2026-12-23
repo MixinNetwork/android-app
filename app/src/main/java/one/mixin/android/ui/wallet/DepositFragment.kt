@@ -336,6 +336,7 @@ class DepositFragment : BaseFragment() {
 
             // Check if asset supports amount input (QR code generation)
             val supportsAmountInput = when (asset.chainId) {
+                Constants.ChainId.TRON_CHAIN_ID -> asset.assetId == Constants.ChainId.TRON_CHAIN_ID
                 Constants.ChainId.BITCOIN_CHAIN_ID,
                 Constants.ChainId.PEARL_CHAIN_ID,
                 Constants.ChainId.ETHEREUM_CHAIN_ID,
