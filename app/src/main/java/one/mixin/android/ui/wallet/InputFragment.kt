@@ -125,6 +125,9 @@ import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.max
 
+internal fun exceedsTronPrecision(chainId: String, precision: Int, amount: String): Boolean =
+    chainId == Constants.ChainId.TRON_CHAIN_ID && amount.substringAfter('.', "").length > precision
+
 @AndroidEntryPoint
 class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionClicker {
     companion object {
@@ -347,6 +350,9 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                     // do nothing
                                     return
                                 } else if (value == "." && v.contains(".")) {
+                                    // do nothing
+                                    return
+                                } else if (exceedsWeb3TronPrecision(v + value)) {
                                     // do nothing
                                     return
                                 } else {
@@ -976,9 +982,16 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         val normalizedText: String = rawText.trim().replace(",", "")
         val pastedValue: String = normalizedText.filter { it.isDigit() || it == '.' }
         if (pastedValue.isBlank()) return
+        val significantValue = if (pastedValue.contains('.')) pastedValue.trimEnd('0') else pastedValue
+        if (exceedsWeb3TronPrecision(significantValue)) return
         pendingWeb3ShortcutPercentage = null
         v = pastedValue
         updateUI()
+    }
+
+    private fun exceedsWeb3TronPrecision(amount: String): Boolean {
+        val transferToken = web3Token ?: return false
+        return !isReverse && exceedsTronPrecision(transferToken.chainId, transferToken.precision, amount)
     }
 
     private fun currentInputAmount(): String {
