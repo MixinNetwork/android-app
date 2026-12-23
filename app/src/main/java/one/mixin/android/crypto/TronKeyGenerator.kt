@@ -159,6 +159,27 @@ object TronKeyGenerator {
             buildReview(parsed, txId.hexString())
         }.getOrNull()
 
+    /** [contractAddress] is null for native TRX. */
+    fun requireMatchingTransfer(
+        transactionJson: String,
+        toAddress: String,
+        rawAmount: BigInteger,
+        contractAddress: String?,
+    ) {
+        val review = parseTransactionReview(transactionJson)
+        val matches = review != null &&
+            review.toAddress == toAddress &&
+            review.amount == rawAmount &&
+            if (contractAddress == null) {
+                review.type == "TransferContract"
+            } else {
+                review.isTrc20Transfer &&
+                    review.contractAddress == contractAddress &&
+                    review.callValue == BigInteger.ZERO
+            }
+        require(matches) { "Tron transaction does not match the requested transfer" }
+    }
+
     fun encodeTrc20TransferData(toAddress: String, rawAmount: BigInteger): String {
         require(isAddressValid(toAddress)) { "Invalid Tron recipient address" }
         require(rawAmount >= BigInteger.ZERO && rawAmount.bitLength() <= 256) {
@@ -479,6 +500,8 @@ object TronKeyGenerator {
 
         fun readTag(): Pair<Int, Int> {
             val tag = readVarint()
+            // Protobuf truncates tags to 32 bits, so an oversized tag could hide a field from this parser.
+            require(tag in 0..0xFFFFFFFFL) { "Invalid protobuf tag: $tag" }
             val fieldNumber = (tag ushr 3).toInt()
             val wireType = (tag and 0x7L).toInt()
             require(fieldNumber > 0) { "Invalid protobuf field number: $fieldNumber" }

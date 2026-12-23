@@ -314,6 +314,78 @@ class TronKeyGeneratorTest {
         }
     }
 
+    @Test
+    fun rejectsTransactionsThatDoNotMatchTheRequestedTransfer() {
+        val owner = "TUJ2YbSDGtCqzRz7quPQidRCMC98jDAPXc"
+        val recipient = "TPY6vUAMVTBGbaDChy4NWEgLfapU1pKh9d"
+        val contract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+        val amount = BigInteger.valueOf(1_500_000L)
+
+        fun assertMismatch(tx: String, to: String = recipient, raw: BigInteger = amount, token: String? = null) {
+            assertThrows(IllegalArgumentException::class.java) {
+                TronKeyGenerator.requireMatchingTransfer(tx, to, raw, token)
+            }
+        }
+
+        val trx = tronTx(
+            type = "TransferContract",
+            value = JSONObject().put("owner_address", owner).put("to_address", recipient).put("amount", amount.toLong()),
+        )
+        TronKeyGenerator.requireMatchingTransfer(trx, recipient, amount, null)
+        assertMismatch(trx, to = owner)
+        assertMismatch(trx, raw = amount + BigInteger.ONE)
+        assertMismatch(trx, token = contract)
+        assertMismatch("not-json")
+
+        fun trc20(callValue: Long = 0L, selector: String = "a9059cbb") = tronTx(
+            type = "TriggerSmartContract",
+            value = JSONObject()
+                .put("owner_address", owner)
+                .put("contract_address", contract)
+                .put("data", selector + TronKeyGenerator.encodeTrc20TransferData(recipient, amount).removePrefix("0xa9059cbb"))
+                .put("call_value", callValue),
+        )
+        TronKeyGenerator.requireMatchingTransfer(trc20(), recipient, amount, contract)
+        assertMismatch(trc20(), to = owner, token = contract)
+        assertMismatch(trc20(), raw = amount + BigInteger.ONE, token = contract)
+        assertMismatch(trc20(), token = recipient)
+        assertMismatch(trc20())
+        assertMismatch(trc20(callValue = 1L), token = contract)
+        assertMismatch(trc20(selector = "095ea7b3"), token = contract)
+    }
+
+    @Test
+    fun rejectsOversizedProtobufTagsHidingAnotherRecipient() {
+        val owner = "TUJ2YbSDGtCqzRz7quPQidRCMC98jDAPXc"
+        val recipient = "TPY6vUAMVTBGbaDChy4NWEgLfapU1pKh9d"
+        val attacker = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+
+        fun transfer(hidden: Boolean): String {
+            val value = ProtoWriter().apply {
+                writeBytes(1, Base58.decodeChecked(owner))
+                writeBytes(2, Base58.decodeChecked(recipient))
+                writeVarintField(3, 1L)
+                // Truncating this tag to 32 bits yields field 2 (to_address).
+                if (hidden) writeBytes((1 shl 29) or 2, Base58.decodeChecked(attacker))
+            }.toByteArray()
+            val any = ProtoWriter().apply { writeBytes(2, value) }.toByteArray()
+            val contract = ProtoWriter().apply {
+                writeVarintField(1, 1L)
+                writeBytes(2, any)
+            }.toByteArray()
+            val rawData = ProtoWriter().apply { writeBytes(11, contract) }.toByteArray()
+            return JSONObject()
+                .put("txID", Numeric.toHexStringNoPrefix(MessageDigest.getInstance("SHA-256").digest(rawData)))
+                .put("raw_data_hex", Numeric.toHexStringNoPrefix(rawData))
+                .toString()
+        }
+
+        TronKeyGenerator.requireMatchingTransfer(transfer(hidden = false), recipient, BigInteger.ONE, null)
+        assertThrows(IllegalArgumentException::class.java) {
+            TronKeyGenerator.requireMatchingTransfer(transfer(hidden = true), recipient, BigInteger.ONE, null)
+        }
+    }
+
     private fun tronTx(
         type: String,
         value: JSONObject,

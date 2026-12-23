@@ -496,7 +496,15 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     } else {
                         rawTx
                     }
-                    if (!isInnerTronTransfer && TronKeyGenerator.isTransactionExpired(unsignedTx)) {
+                    if (isInnerTronTransfer) {
+                        val transferToken = token!!
+                        TronKeyGenerator.requireMatchingTransfer(
+                            transactionJson = unsignedTx,
+                            toAddress = toAddress!!,
+                            rawAmount = BigDecimal(amount!!).movePointRight(transferToken.precision).toBigIntegerExact(),
+                            contractAddress = transferToken.assetKey.takeIf { transferToken.assetId != Constants.ChainId.TRON_CHAIN_ID },
+                        )
+                    } else if (TronKeyGenerator.isTransactionExpired(unsignedTx)) {
                         throw IllegalStateException("Tron transaction has expired")
                     }
                     val signedTransaction = TronKeyGenerator.signTransaction(priv, unsignedTx)
