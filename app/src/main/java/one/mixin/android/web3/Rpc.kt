@@ -1,5 +1,6 @@
 package one.mixin.android.web3
 
+import com.google.gson.JsonElement
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
@@ -147,16 +148,13 @@ class Rpc(
     suspend fun getTronLatestBlockReference(): TronBlockReference? {
         return handleMixinResponse(
             invokeNetwork = {
-                routeService.rpc(
+                routeService.rpcJson(
                     TRON_CHAIN_ID,
                     RpcRequest("eth_getBlockByNumber", listOf("latest", false)),
                 )
             },
             successBlock = {
-                val raw = it.data
-                if (raw.isNullOrBlank() || raw == "null") {
-                    return@handleMixinResponse null
-                }
+                val raw = extractJsonObjectString(it.data) ?: return@handleMixinResponse null
                 parseTronBlockReference(raw)
             },
         )
@@ -212,6 +210,15 @@ class Rpc(
 
     internal companion object {
         val DEFAULT_TRC20_FEE_LIMIT_SUN: BigInteger = BigInteger.valueOf(30_000_000L)
+
+        internal fun extractJsonObjectString(element: JsonElement?): String? {
+            if (element == null || element.isJsonNull) return null
+            if (element.isJsonObject) return element.toString()
+            if (element.isJsonPrimitive && element.asJsonPrimitive.isString) {
+                return element.asString.takeIf { it.isNotBlank() && it != "null" }
+            }
+            return null
+        }
 
         internal fun parseTronBlockReference(rawJson: String): TronBlockReference {
             val block = JSONObject(rawJson)

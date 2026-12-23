@@ -1,5 +1,8 @@
 package one.mixin.android.web3
 
+import com.google.gson.JsonElement
+import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import kotlinx.coroutines.runBlocking
 import one.mixin.android.Constants
 import one.mixin.android.api.MixinResponse
@@ -47,8 +50,11 @@ class RpcTronTransactionTest {
         val routeService = Mockito.mock(RouteService::class.java)
         val dao = Mockito.mock(Web3RawTransactionDao::class.java)
         val expectedRequest = RpcRequest("eth_getBlockByNumber", listOf("latest", false))
-        Mockito.`when`(routeService.rpc(Constants.ChainId.TRON_CHAIN_ID, expectedRequest))
-            .thenReturn(MixinResponse<String>().apply { data = sampleBlockJson })
+        Mockito.`when`(routeService.rpcJson(Constants.ChainId.TRON_CHAIN_ID, expectedRequest))
+            .thenReturn(
+                MixinResponse<JsonElement>().apply { data = JsonParser.parseString(sampleBlockJson) },
+                MixinResponse<JsonElement>().apply { data = JsonPrimitive(sampleBlockJson) },
+            )
 
         val rpc = Rpc(routeService, dao)
 
@@ -78,7 +84,7 @@ class RpcTronTransactionTest {
         assertEquals(45_000_000L, trc20Raw.getLong("fee_limit"))
 
         Mockito.verify(routeService, Mockito.times(2))
-            .rpc(Constants.ChainId.TRON_CHAIN_ID, expectedRequest)
+            .rpcJson(Constants.ChainId.TRON_CHAIN_ID, expectedRequest)
     }
 
     private fun tronToken(assetId: String, assetKey: String): Web3TokenItem =
