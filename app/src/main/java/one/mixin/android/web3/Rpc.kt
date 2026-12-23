@@ -150,7 +150,7 @@ class Rpc(
             invokeNetwork = {
                 routeService.rpcJson(
                     TRON_CHAIN_ID,
-                    RpcRequest("eth_getBlockByNumber", listOf("latest", false)),
+                    RpcRequest("wallet/getblock", listOf(mapOf("detail" to false))),
                 )
             },
             successBlock = {
@@ -222,15 +222,15 @@ class Rpc(
 
         internal fun parseTronBlockReference(rawJson: String): TronBlockReference {
             val block = JSONObject(rawJson)
-            val blockNumber = Numeric.decodeQuantity(block.getString("number")).longValueExact()
-            val hashHex = Numeric.cleanHexPrefix(block.getString("hash"))
+            val rawData = block.getJSONObject("block_header").getJSONObject("raw_data")
+            val blockNumber = rawData.getLong("number")
+            val hashHex = Numeric.cleanHexPrefix(block.getString("blockID"))
             require(hashHex.length == 64 && hashHex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
                 "Invalid Tron block hash"
             }
             val blockHash = Numeric.hexStringToByteArray(hashHex)
-            val rawTimestamp = Numeric.decodeQuantity(block.getString("timestamp")).longValueExact()
-            require(rawTimestamp > 0L) { "Invalid Tron block timestamp" }
-            val timestampMs = if (rawTimestamp < 1_000_000_000_000L) rawTimestamp * 1000L else rawTimestamp
+            val timestampMs = rawData.getLong("timestamp")
+            require(timestampMs > 0L) { "Invalid Tron block timestamp" }
             return TronBlockReference(
                 blockNumber = blockNumber,
                 blockHash = blockHash,

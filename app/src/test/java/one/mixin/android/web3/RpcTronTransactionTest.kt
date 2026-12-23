@@ -23,25 +23,20 @@ class RpcTronTransactionTest {
     private val recipient = "TPY6vUAMVTBGbaDChy4NWEgLfapU1pKh9d"
     private val usdtContract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
     private val sampleBlockJson =
-        """{"number":"0x54fc7c6","hash":"0x00000000054fc7c657f9fad9ef9f023e5d9be74ba955f295b38a23797aec9bc2","timestamp":"0x6b2b9669"}"""
+        """{"blockID":"00000000054fd5cda568cfe36336a8593cc9a401344312efb6527061a812edfa","block_header":{"raw_data":{"number":89118157,"timestamp":1798029447000}}}"""
 
     @Test
-    fun parsesTronBlockReferenceFromJsonRpcBlock() {
+    fun parsesTronBlockReferenceFromWalletGetBlock() {
         val ref = Rpc.parseTronBlockReference(sampleBlockJson)
-        assertEquals(89_114_566L, ref.blockNumber)
-        assertEquals(1_798_018_665_000L, ref.timestampMs)
+        assertEquals(89_118_157L, ref.blockNumber)
+        assertEquals(1_798_029_447_000L, ref.timestampMs)
         assertEquals(32, ref.blockHash.size)
 
-        val msTimestamp = 1_798_018_665_123L
-        val msBlockJson =
-            """{"number":"0x54fc7c6","hash":"0x00000000054fc7c657f9fad9ef9f023e5d9be74ba955f295b38a23797aec9bc2","timestamp":"0x${msTimestamp.toString(16)}"}"""
-        assertEquals(msTimestamp, Rpc.parseTronBlockReference(msBlockJson).timestampMs)
-
         assertThrows(IllegalArgumentException::class.java) {
-            Rpc.parseTronBlockReference("""{"number":"0x1","hash":"0x1234","timestamp":"0x1"}""")
+            Rpc.parseTronBlockReference("""{"blockID":"1234","block_header":{"raw_data":{"number":1,"timestamp":1}}}""")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            Rpc.parseTronBlockReference("""{"number":"0x1","hash":"0x${"00".repeat(32)}","timestamp":"0x0"}""")
+            Rpc.parseTronBlockReference("""{"blockID":"${"00".repeat(32)}","block_header":{"raw_data":{"number":1,"timestamp":0}}}""")
         }
     }
 
@@ -49,7 +44,7 @@ class RpcTronTransactionTest {
     fun createsNativeTrxAndTrc20TransactionsLocallyUsingRouteRpcBlock() = runBlocking<Unit> {
         val routeService = Mockito.mock(RouteService::class.java)
         val dao = Mockito.mock(Web3RawTransactionDao::class.java)
-        val expectedRequest = RpcRequest("eth_getBlockByNumber", listOf("latest", false))
+        val expectedRequest = RpcRequest("wallet/getblock", listOf(mapOf("detail" to false)))
         Mockito.`when`(routeService.rpcJson(Constants.ChainId.TRON_CHAIN_ID, expectedRequest))
             .thenReturn(
                 MixinResponse<JsonElement>().apply { data = JsonParser.parseString(sampleBlockJson) },
@@ -66,9 +61,9 @@ class RpcTronTransactionTest {
         )
         TronKeyGenerator.requireMatchingTransfer(trxTx, recipient, BigInteger.valueOf(1_500_000L), null)
         val trxRaw = JSONObject(trxTx).getJSONObject("raw_data")
-        assertEquals("c7c6", trxRaw.getString("ref_block_bytes"))
-        assertEquals("57f9fad9ef9f023e", trxRaw.getString("ref_block_hash"))
-        assertEquals(1_798_022_265_000L, trxRaw.getLong("expiration"))
+        assertEquals("d5cd", trxRaw.getString("ref_block_bytes"))
+        assertEquals("a568cfe36336a859", trxRaw.getString("ref_block_hash"))
+        assertEquals(1_798_033_047_000L, trxRaw.getLong("expiration"))
 
         val trc20Tx = rpc.createTronTransaction(
             token = tronToken(assetId = "usdt-asset-id", assetKey = usdtContract),
@@ -79,8 +74,8 @@ class RpcTronTransactionTest {
         )
         TronKeyGenerator.requireMatchingTransfer(trc20Tx, recipient, BigInteger.valueOf(2_250_000L), usdtContract)
         val trc20Raw = JSONObject(trc20Tx).getJSONObject("raw_data")
-        assertEquals("c7c6", trc20Raw.getString("ref_block_bytes"))
-        assertEquals("57f9fad9ef9f023e", trc20Raw.getString("ref_block_hash"))
+        assertEquals("d5cd", trc20Raw.getString("ref_block_bytes"))
+        assertEquals("a568cfe36336a859", trc20Raw.getString("ref_block_hash"))
         assertEquals(45_000_000L, trc20Raw.getLong("fee_limit"))
 
         Mockito.verify(routeService, Mockito.times(2))
