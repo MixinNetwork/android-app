@@ -386,6 +386,110 @@ class TronKeyGeneratorTest {
         }
     }
 
+    @Test
+    fun buildsNativeTrxTransactionMatchingTronReferenceEncoding() {
+        val owner = Base58.encodeChecked(0x41, Numeric.hexStringToByteArray("608f8da72479edc7dd921e4c30bb7e7cddbe722e"))
+        val recipient = Base58.encodeChecked(0x41, Numeric.hexStringToByteArray("e9d79cc47518930bc322d9bf7cddd260a0260a8d"))
+        val blockRef = TronBlockReference(
+            blockNumber = 0x5e4bL,
+            blockHash = Numeric.hexStringToByteArray("0000000000005e4b47c9dc89341b300d" + "00".repeat(16)),
+            timestampMs = 1_591_089_567_000L,
+        )
+        val txJson = TronKeyGenerator.buildTransferTransaction(
+            fromAddress = owner,
+            toAddress = recipient,
+            amountSun = 1000L,
+            blockRef = blockRef,
+            timestampMs = 1_591_089_567_635L,
+            expirationMs = 1_591_089_627_000L,
+        )
+        val parsed = JSONObject(txJson)
+        val expectedRawDataHex =
+            "0a025e4b220847c9dc89341b300d40f8fed3a2a72e5a66080112620a2d747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e5472616e73666572436f6e747261637412310a1541608f8da72479edc7dd921e4c30bb7e7cddbe722e121541e9d79cc47518930bc322d9bf7cddd260a0260a8d18e8077093afd0a2a72e"
+        assertEquals(expectedRawDataHex, parsed.getString("raw_data_hex"))
+        assertEquals(
+            Numeric.toHexStringNoPrefix(MessageDigest.getInstance("SHA-256").digest(Numeric.hexStringToByteArray(expectedRawDataHex))),
+            parsed.getString("txID"),
+        )
+        assertTrue(parsed.getBoolean("visible"))
+        TronKeyGenerator.requireMatchingTransfer(txJson, recipient, BigInteger.valueOf(1000L), null)
+        val review = TronKeyGenerator.parseTransactionReview(txJson)!!
+        assertEquals("TransferContract", review.type)
+        assertEquals(owner, review.ownerAddress)
+        assertEquals(recipient, review.toAddress)
+        assertEquals(BigInteger.valueOf(1000L), review.amount)
+        assertEquals(1_591_089_627_000L, review.expiration)
+    }
+
+    @Test
+    fun buildsTrc20TransactionMatchingTronReferenceEncodingAndSignsCleanly() {
+        val priv = TronKeyGenerator.getPrivateKeyFromMnemonic(mnemonic, index = 0)
+        val owner = TronKeyGenerator.privateKeyToAddress(priv)
+        val recipient = Base58.encodeChecked(0x41, Numeric.hexStringToByteArray("95005a8e793e5074795d57175971d297131637e9"))
+        val contract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+        val blockRef = TronBlockReference(
+            blockNumber = 0x054fc7bbL,
+            blockHash = Numeric.hexStringToByteArray("00000000054fc7bb5519d2760299387f" + "00".repeat(16)),
+            timestampMs = 1_798_018_686_000L,
+        )
+        val txJson = TronKeyGenerator.buildTrc20TransferTransaction(
+            fromAddress = owner,
+            contractAddress = contract,
+            toAddress = recipient,
+            rawAmount = BigInteger.valueOf(1_000_000L),
+            feeLimitSun = 30_000_000L,
+            blockRef = blockRef,
+            timestampMs = 1_798_018_686_738L,
+            expirationMs = 1_798_018_746_000L,
+        )
+        val parsed = JSONObject(txJson)
+        val expectedRawDataHex =
+            "0a02c7bb22085519d2760299387f40908d9392aa345aae01081f12a9010a31747970652e676f6f676c65617069732e636f6d2f70726f746f636f6c2e54726967676572536d617274436f6e747261637412740a1541c901705cc4cbfdecf051f779d0de8b22759dd260121541a614f803b6fd780986a42c78ec9c7f77e6ded13c2244a9059cbb00000000000000000000000095005a8e793e5074795d57175971d297131637e900000000000000000000000000000000000000000000000000000000000f42407092be8f92aa3490018087a70e"
+        assertEquals(expectedRawDataHex, parsed.getString("raw_data_hex"))
+        assertEquals("0b598d4a2d03a4f8f309409b2092a1cb48789c20ce683fdc5a360b172d9009c7", parsed.getString("txID"))
+        assertEquals(30_000_000L, parsed.getJSONObject("raw_data").getLong("fee_limit"))
+
+        TronKeyGenerator.requireMatchingTransfer(txJson, recipient, BigInteger.valueOf(1_000_000L), contract)
+        val signed = JSONObject(TronKeyGenerator.signTransaction(priv, txJson))
+        assertEquals(1, signed.getJSONArray("signature").length())
+        assertFalse(TronKeyGenerator.isTransactionExpiringSoon(txJson, nowMs = 1_798_018_686_738L))
+        assertTrue(TronKeyGenerator.isTransactionExpiringSoon(txJson, nowMs = 1_798_018_731_000L))
+    }
+
+    @Test
+    fun rejectsInvalidInputsWhenBuildingLocalTronTransactions() {
+        val owner = "TUJ2YbSDGtCqzRz7quPQidRCMC98jDAPXc"
+        val recipient = "TPY6vUAMVTBGbaDChy4NWEgLfapU1pKh9d"
+        val contract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+        val validRef = TronBlockReference(
+            blockNumber = 100L,
+            blockHash = ByteArray(32) { 1 },
+            timestampMs = 1_700_000_000_000L,
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            TronBlockReference(-1L, ByteArray(32), 1_700_000_000_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TronBlockReference(100L, ByteArray(31), 1_700_000_000_000L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TronKeyGenerator.buildTransferTransaction("invalid", recipient, 1L, validRef)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TronKeyGenerator.buildTransferTransaction(owner, recipient, 0L, validRef)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TronKeyGenerator.buildTrc20TransferTransaction(owner, "invalid", recipient, BigInteger.ONE, 1L, validRef)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TronKeyGenerator.buildTrc20TransferTransaction(owner, contract, recipient, BigInteger.ZERO, 1L, validRef)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TronKeyGenerator.buildTrc20TransferTransaction(owner, contract, recipient, BigInteger.ONE, 0L, validRef)
+        }
+    }
+
     private fun tronTx(
         type: String,
         value: JSONObject,

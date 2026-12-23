@@ -15,9 +15,24 @@ import org.web3j.crypto.Hash
 import org.web3j.crypto.Keys
 import org.web3j.crypto.Sign
 import org.web3j.utils.Numeric
+import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.security.MessageDigest
+
+class TronBlockReference(
+    val blockNumber: Long,
+    blockHash: ByteArray,
+    val timestampMs: Long,
+) {
+    val blockHash: ByteArray = blockHash.copyOf()
+
+    init {
+        require(blockNumber >= 0L) { "Invalid Tron block number: $blockNumber" }
+        require(this.blockHash.size == 32) { "Tron block hash must be 32 bytes" }
+        require(timestampMs > 0L) { "Invalid Tron block timestamp: $timestampMs" }
+    }
+}
 
 data class TronTransactionReview(
     val type: String,
@@ -63,6 +78,9 @@ object TronKeyGenerator {
     private const val MESSAGE_PREFIX = "\u0019TRON Signed Message:\n"
     private const val TRC20_TRANSFER_SELECTOR = "a9059cbb"
     private const val DEFAULT_EXPIRY_BUFFER_MS = 15_000L
+    private const val DEFAULT_TRANSACTION_EXPIRATION_MS = 60 * 60 * 1000L
+    private const val CONTRACT_TYPE_TRANSFER = 1
+    private const val CONTRACT_TYPE_TRIGGER_SMART = 31
     private val hexPrivateKey = Regex("^(?:0[xX])?[0-9a-fA-F]{64}$")
     private val CONTRACT_TYPES = mapOf(
         1 to "TransferContract",
@@ -188,6 +206,155 @@ object TronKeyGenerator {
         val recipientWord = Base58.decodeChecked(toAddress).copyOfRange(1, 21).hexString().padStart(64, '0')
         val amountWord = rawAmount.toString(16).padStart(64, '0')
         return "0x$TRC20_TRANSFER_SELECTOR$recipientWord$amountWord"
+    }
+
+    fun buildTransferTransaction(
+        fromAddress: String,
+        toAddress: String,
+        amountSun: Long,
+        blockRef: TronBlockReference,
+        timestampMs: Long = System.currentTimeMillis(),
+        expirationMs: Long = blockRef.timestampMs + DEFAULT_TRANSACTION_EXPIRATION_MS,
+    ): String {
+        require(amountSun > 0L) { "Invalid Tron transfer amount" }
+        val ownerBytes = decodeTronAddress(fromAddress)
+        val toBytes = decodeTronAddress(toAddress)
+        val contractValueBytes = ProtoWriter().apply {
+            writeBytes(1, ownerBytes)
+            writeBytes(2, toBytes)
+            writeVarintField(3, amountSun)
+        }.toByteArray()
+        val valueJson = JSONObject()
+            .put("amount", amountSun)
+            .put("owner_address", fromAddress)
+            .put("to_address", toAddress)
+        return buildUnsignedTransaction(
+            contractTypeEnum = CONTRACT_TYPE_TRANSFER,
+            contractTypeName = "TransferContract",
+            contractValueBytes = contractValueBytes,
+            valueJson = valueJson,
+            blockRef = blockRef,
+            timestampMs = timestampMs,
+            expirationMs = expirationMs,
+            feeLimitSun = null,
+        )
+    }
+
+    fun buildTrc20TransferTransaction(
+        fromAddress: String,
+        contractAddress: String,
+        toAddress: String,
+        rawAmount: BigInteger,
+        feeLimitSun: Long,
+        blockRef: TronBlockReference,
+        timestampMs: Long = System.currentTimeMillis(),
+        expirationMs: Long = blockRef.timestampMs + DEFAULT_TRANSACTION_EXPIRATION_MS,
+    ): String {
+        require(rawAmount > BigInteger.ZERO) { "Invalid Tron transfer amount" }
+        require(feeLimitSun > 0L) { "Invalid Tron fee limit" }
+        val ownerBytes = decodeTronAddress(fromAddress)
+        val contractBytes = decodeTronAddress(contractAddress)
+        val dataHex = encodeTrc20TransferData(toAddress, rawAmount).removePrefix("0x")
+        val dataBytes = Numeric.hexStringToByteArray(dataHex)
+        val contractValueBytes = ProtoWriter().apply {
+            writeBytes(1, ownerBytes)
+            writeBytes(2, contractBytes)
+            writeBytes(4, dataBytes)
+        }.toByteArray()
+        val valueJson = JSONObject()
+            .put("owner_address", fromAddress)
+            .put("contract_address", contractAddress)
+            .put("data", dataHex)
+        return buildUnsignedTransaction(
+            contractTypeEnum = CONTRACT_TYPE_TRIGGER_SMART,
+            contractTypeName = "TriggerSmartContract",
+            contractValueBytes = contractValueBytes,
+            valueJson = valueJson,
+            blockRef = blockRef,
+            timestampMs = timestampMs,
+            expirationMs = expirationMs,
+            feeLimitSun = feeLimitSun,
+        )
+    }
+
+    private fun buildUnsignedTransaction(
+        contractTypeEnum: Int,
+        contractTypeName: String,
+        contractValueBytes: ByteArray,
+        valueJson: JSONObject,
+        blockRef: TronBlockReference,
+        timestampMs: Long,
+        expirationMs: Long,
+        feeLimitSun: Long?,
+    ): String {
+        require(timestampMs > 0L) { "Invalid Tron transaction timestamp" }
+        require(expirationMs > blockRef.timestampMs) { "Invalid Tron transaction expiration" }
+        val refBlockBytes = byteArrayOf(
+            ((blockRef.blockNumber ushr 8) and 0xFFL).toByte(),
+            (blockRef.blockNumber and 0xFFL).toByte(),
+        )
+        val refBlockHash = blockRef.blockHash.copyOfRange(8, 16)
+        val typeUrl = "type.googleapis.com/protocol.$contractTypeName"
+        val anyBytes = ProtoWriter().apply {
+            writeBytes(1, typeUrl.toByteArray(Charsets.UTF_8))
+            writeBytes(2, contractValueBytes)
+        }.toByteArray()
+        val contractBytes = ProtoWriter().apply {
+            writeVarintField(1, contractTypeEnum.toLong())
+            writeBytes(2, anyBytes)
+        }.toByteArray()
+        val rawDataBytes = ProtoWriter().apply {
+            writeBytes(1, refBlockBytes)
+            writeBytes(4, refBlockHash)
+            writeVarintField(8, expirationMs)
+            writeBytes(11, contractBytes)
+            writeVarintField(14, timestampMs)
+            if (feeLimitSun != null && feeLimitSun > 0L) {
+                writeVarintField(18, feeLimitSun)
+            }
+        }.toByteArray()
+        val txId = MessageDigest.getInstance("SHA-256").digest(rawDataBytes).hexString()
+        val rawDataJson = JSONObject()
+            .put(
+                "contract",
+                JSONArray().put(
+                    JSONObject()
+                        .put(
+                            "parameter",
+                            JSONObject()
+                                .put("value", valueJson)
+                                .put("type_url", typeUrl),
+                        )
+                        .put("type", contractTypeName),
+                ),
+            )
+            .put("ref_block_bytes", refBlockBytes.hexString())
+            .put("ref_block_hash", refBlockHash.hexString())
+            .put("expiration", expirationMs)
+            .put("timestamp", timestampMs)
+            .apply {
+                if (feeLimitSun != null && feeLimitSun > 0L) {
+                    put("fee_limit", feeLimitSun)
+                }
+            }
+        return JSONObject()
+            .put("visible", true)
+            .put("txID", txId)
+            .put("raw_data", rawDataJson)
+            .put("raw_data_hex", rawDataBytes.hexString())
+            .toString()
+    }
+
+    private fun decodeTronAddress(address: String): ByteArray {
+        val decoded = try {
+            Base58.decodeChecked(address)
+        } catch (e: AddressFormatException) {
+            throw IllegalArgumentException("Invalid Tron address: $address", e)
+        }
+        require(decoded.size == 21 && decoded[0].toInt() and 0xff == ADDRESS_PREFIX) {
+            "Invalid Tron address: $address"
+        }
+        return decoded
     }
 
     fun formatTransactionReview(transactionJson: String): String {
@@ -491,6 +658,35 @@ object TronKeyGenerator {
             return String(bytes, Charsets.US_ASCII)
         }
         return bytes.hexString().lowercase()
+    }
+
+    private class ProtoWriter {
+        private val out = ByteArrayOutputStream()
+
+        fun writeVarintField(field: Int, value: Long) {
+            writeVarint((field.toLong() shl 3) or 0L)
+            writeVarint(value)
+        }
+
+        fun writeBytes(field: Int, data: ByteArray) {
+            writeVarint((field.toLong() shl 3) or 2L)
+            writeVarint(data.size.toLong())
+            out.write(data)
+        }
+
+        private fun writeVarint(v: Long) {
+            var remaining = v
+            while (true) {
+                if ((remaining and 0x7FL.inv()) == 0L) {
+                    out.write(remaining.toInt())
+                    return
+                }
+                out.write(((remaining and 0x7FL) or 0x80L).toInt())
+                remaining = remaining ushr 7
+            }
+        }
+
+        fun toByteArray(): ByteArray = out.toByteArray()
     }
 
     private class ProtoReader(private val bytes: ByteArray) {
