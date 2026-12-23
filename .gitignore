@@ -23,4 +23,3 @@ agent.md
 .github/copilot-instructions.md
 .vscode/
 app/libs/nsh/
-app/src/*/assets/nsh-perps/
