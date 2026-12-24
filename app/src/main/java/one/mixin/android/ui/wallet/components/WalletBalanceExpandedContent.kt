@@ -2,7 +2,6 @@ package one.mixin.android.ui.wallet.components
 
 import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -174,12 +173,10 @@ internal fun BalanceChartModeToggle(selectedMode: BalanceChartMode, onModeSelect
     ) {
         BalanceChartMode.entries.forEach { mode ->
             val selected = mode == selectedMode
-            val shape = RoundedCornerShape(6.dp)
             Box(
                 modifier = Modifier
-                    .clip(shape)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(if (selected) MixinAppTheme.colors.background else Color.Transparent)
-                    .then(if (selected) Modifier.border(0.5.dp, MixinAppTheme.colors.borderColor, shape) else Modifier)
                     .clickable(
                         interactionSource = remember(mode) { MutableInteractionSource() },
                         indication = null,
