@@ -92,8 +92,6 @@ class WalletListBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragmen
         requireArguments().getString(ARGS_CHAIN_ID)
     }
 
-    private val allowedIds by lazy { arguments?.getStringArrayList(ARGS_ALLOWED_IDS)?.toSet() }
-
     override fun getTheme() = R.style.AppTheme_Dialog
 
     @Composable
@@ -114,9 +112,8 @@ class WalletListBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragmen
 
             WalletListScreen(
                 chainId = chainId,
-                wallets = allowedIds?.let { ids -> wallets.filter { it.id in ids } } ?: wallets,
-                allWallets = allowedIds?.let { ids -> allWallets.filter { it.id in ids } } ?: allWallets,
-                selectedWalletId = arguments?.getString(ARGS_SELECTED_ID),
+                wallets = wallets,
+                allWallets = allWallets,
                 excludeWalletId = excludeWalletId,
                 query = query,
                 onQueryChanged = { query = it },
@@ -166,15 +163,6 @@ class WalletListBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragmen
         private const val ARGS_EXCLUDE_WALLET_ID = "args_exclude_wallet_id"
         private const val ARGS_CHAIN_ID = "args_chain_id"
 
-        private const val ARGS_ALLOWED_IDS = "args_allowed_ids"
-        private const val ARGS_SELECTED_ID = "args_selected_id"
-
-        fun forWallets(chainId: String, allowedIds: List<String>, selectedWalletId: String) =
-            newInstance(null, chainId).apply {
-                requireArguments().putStringArrayList(ARGS_ALLOWED_IDS, ArrayList(allowedIds))
-                requireArguments().putString(ARGS_SELECTED_ID, selectedWalletId)
-            }
-
         fun newInstance(excludeWalletId: String?, chainId: String? = null): WalletListBottomSheetDialogFragment {
             return WalletListBottomSheetDialogFragment().withArgs {
                 putString(ARGS_EXCLUDE_WALLET_ID, excludeWalletId)
@@ -197,7 +185,6 @@ fun WalletListScreen(
     excludeWalletId: String?,
     query: String,
     onQueryChanged: (String) -> Unit,
-    selectedWalletId: String? = null,
     onWalletClick: (WalletItem?) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -281,7 +268,7 @@ fun WalletListScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
         ) {
-            if (selectedWalletId == null && (hasAll || hasSafe || hasImported || hasWatch || hasCreated)) {
+            if (hasAll || hasSafe || hasImported || hasWatch || hasCreated) {
                 WalletCategoryFilter(
                     selectedCategory = selectedCategory,
                     hasAll = hasAll,
@@ -334,8 +321,6 @@ fun WalletListScreen(
                         } else {
                             val destination = WalletDestination.Classic(wallet.id)
                             WalletCard(
-                                isSelectable = selectedWalletId != null,
-                                isSelected = wallet.id == selectedWalletId,
                                 name = wallet.name,
                                 destination = destination,
                                 onClick = { onWalletClick(wallet) },
@@ -349,7 +334,7 @@ fun WalletListScreen(
             }
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (selectedWalletId == null && (!hidePrivacyWalletInfo.value || !hideCommonWalletInfo.value || !hideSafeWalletInfo.value)) {
+            if (!hidePrivacyWalletInfo.value || !hideCommonWalletInfo.value || !hideSafeWalletInfo.value) {
                 Spacer(modifier = Modifier.weight(1f))
                 WalletInfoCard(
                     hidePrivacyWalletInfo = hidePrivacyWalletInfo.value,

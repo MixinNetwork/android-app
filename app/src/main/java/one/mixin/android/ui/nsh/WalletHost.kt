@@ -7,12 +7,9 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.longbridge.nsh.NshView
 import java.util.UUID
-import kotlin.coroutines.resume
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
 import one.mixin.android.Constants
 import one.mixin.android.db.web3.vo.WalletItem
@@ -20,7 +17,6 @@ import one.mixin.android.db.web3.vo.isClassic
 import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
-import one.mixin.android.ui.wallet.WalletListBottomSheetDialogFragment
 import one.mixin.android.web3.js.Web3Signer
 
 internal const val ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
@@ -44,20 +40,21 @@ internal suspend fun WalletItem.signableEvmAddress(lookup: suspend (String, Stri
     return lookup(id, Constants.ChainId.ETHEREUM_CHAIN_ID)?.takeIf { it.matches(evmAddress) && it != ZERO_ADDRESS }
 }
 
+/** Serves the module for the wallet it was opened from, for as long as the page lives. */
 internal class WalletHost(
     private val activity: NshActivity,
     private val page: NshView,
     private val repository: Web3Repository,
+    private val walletId: String,
 ) : DefaultLifecycleObserver {
+    private val user = Session.getAccountId()
+    private val ref = UUID.randomUUID().toString()
     private var pending: Job? = null
-    private var dirty = false
-    private var ref = UUID.randomUUID().toString()
-    private var owner: Owner? = null
 
     init {
         activity.lifecycle.addObserver(this)
         page.handleRequest<EmptyRequest>("wallet.bootstrap", activity.lifecycleScope) { _ ->
-            withWallet(bootstrap = true) { current, _ ->
+            withWallet { current ->
                 mapOf(
                     "walletRef" to ref,
                     "address" to current?.address,
@@ -65,126 +62,57 @@ internal class WalletHost(
                 )
             }
         }
-        handle<EmptyRequest>("wallet.select") { _, session ->
-            val changed = selectWallet(session.owner, session.start)
-            checkSession(session.start, session.owner)
-            if (changed) {
-                pending = null
-                invalidate()
-                activity.window.decorView.post { if (!activity.isDestroyed) notifyChange() }
-            }
-            mapOf("changed" to changed)
-        }
     }
 
-    override fun onStop(owner: LifecycleOwner) = invalidate()
-    override fun onStart(owner: LifecycleOwner) = notifyChange()
-
-    private fun invalidate() {
+    override fun onStop(owner: LifecycleOwner) {
         pending?.cancel()
         pending = null
-        owner = null
-        dirty = true
-        ref = UUID.randomUUID().toString()
-    }
-
-    private fun notifyChange() {
-        if (!dirty) return
-        dirty = false
-        page.send("wallet.changed", emptyMap<String, Any>())
     }
 
     private suspend fun resolve(): Owner? {
-        val user = Session.getAccountId() ?: return null
-        val wallet = repository.findWalletById(Web3Signer.currentWalletIdSnapshot()) ?: return null
-        return resolveWallet(user, wallet)
-    }
-
-    private suspend fun resolveWallet(user: String, wallet: WalletItem): Owner? {
+        val wallet = repository.findWalletById(walletId) ?: return null
         val address = wallet.signableEvmAddress { id, chain ->
             repository.getAddressesByChainId(id, chain)?.destination
         } ?: return null
-        return Owner(user, wallet.id, address, wallet.name)
+        return Owner(user ?: return null, wallet.id, address, wallet.name)
     }
 
-    private suspend fun eligible(user: String) =
-        repository.getWalletsExcluding("", Constants.ChainId.ETHEREUM_CHAIN_ID, "").mapNotNull { resolveWallet(user, it) }
-
-    private suspend fun selectWallet(current: Owner, start: String): Boolean {
-        val expected = Web3Signer.currentWalletIdSnapshot()
-        val choices = eligible(current.user)
-        checkSession(start, current)
-        val id = suspendCancellableCoroutine<String?> { continuation ->
-            val sheet = WalletListBottomSheetDialogFragment.forWallets(
-                Constants.ChainId.ETHEREUM_CHAIN_ID, choices.map { it.wallet }, current.wallet,
-            )
-            var selected: String? = null
-            sheet.setOnWalletClickListener { selected = it?.id }
-            sheet.setOnDismissListener { if (continuation.isActive) continuation.resume(selected) }
-            continuation.invokeOnCancellation { activity.runOnUiThread { sheet.dismissAllowingStateLoss() } }
-            sheet.show(activity.supportFragmentManager, WalletListBottomSheetDialogFragment.TAG)
-        } ?: return false
-        if (id == current.wallet) return false
-        val choice = choices.singleOrNull { it.wallet == id } ?: fail("STALE_SESSION")
-        val wallet = repository.findWalletById(id) ?: fail("STALE_SESSION")
-        val addresses = repository.getAddresses(id)
-        if (resolveWallet(current.user, wallet) != choice || resolve() != current) fail("STALE_SESSION")
-        checkSession(start, current)
-        return withContext(Dispatchers.IO) {
-            if (!Web3Signer.setWalletIfCurrent(expected, id, wallet.category) { addresses }) fail("STALE_SESSION")
-            true
-        }
-    }
-
-    private fun checkSession(start: String, current: Owner?) {
-        if (ref != start || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
-            activity.getSystemService(KeyguardManager::class.java).isDeviceLocked ||
-            current != null && Session.getAccountId() != current.user
+    private fun checkSession() {
+        if (user == null || Session.getAccountId() != user ||
+            !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+            activity.getSystemService(KeyguardManager::class.java).isDeviceLocked
         ) fail("STALE_SESSION")
     }
 
-    inner class WalletSession(val owner: Owner, val start: String) {
+    inner class WalletSession(val owner: Owner) {
+        /** The signing key comes from the wallet selected in the app, which must still be the module's. */
         suspend fun checkSelected() {
             if (Web3Signer.currentWalletIdSnapshot() != owner.wallet ||
-                !Web3Signer.addressByChainId(Constants.ChainId.ETHEREUM_CHAIN_ID).equals(owner.address, true)
+                !Web3Signer.addressByChainId(Constants.ChainId.ETHEREUM_CHAIN_ID).equals(owner.address, true) ||
+                resolve() != owner
             ) fail("STALE_SESSION")
-            checkCurrent()
-        }
-
-        suspend fun checkCurrent() {
-            checkSession(start, owner)
-            if (resolve() != owner) fail("STALE_SESSION")
-            checkSession(start, owner)
+            checkSession()
         }
     }
 
     inline fun <reified T> handle(name: String, crossinline action: suspend (T, WalletSession) -> Any?) {
         page.handleRequest<WalletRequest<T>>(name, activity.lifecycleScope) { request ->
             val params = request.paramsFor(ref)
-            withWallet { current, start ->
-                action(params, WalletSession(requireNotNull(current), start))
+            withWallet { current ->
+                action(params, WalletSession(current ?: fail("NEEDS_ENABLE")))
             }
         }
     }
 
-    private suspend fun withWallet(bootstrap: Boolean = false, action: suspend (Owner?, String) -> Any?): Any? {
-        val start = ref
+    private suspend fun withWallet(action: suspend (Owner?) -> Any?): Any? {
         if (pending != null) fail("INVALID_REQUEST")
         val job = currentCoroutineContext()[Job]
         pending = job
         try {
-            val current = resolve()
-            if (owner != null && owner != current) {
-                pending = null
-                invalidate()
-                notifyChange()
-                fail("STALE_SESSION")
-            }
-            checkSession(start, current)
-            if (!bootstrap && (current == null || current != owner)) fail("NEEDS_ENABLE")
-            val result = action(current, start)
-            if (pending === job) checkSession(start, current)
-            if (bootstrap) owner = current
+            checkSession()
+            val result = action(resolve())
+            currentCoroutineContext().ensureActive()
+            checkSession()
             return result
         } finally {
             if (pending === job) pending = null

@@ -35,15 +35,16 @@ internal enum class NshModule(val bundle: String) {
 
 internal suspend fun Web3ViewModel.perpsAction(context: Context, wallet: WalletItem?): (() -> Unit)? {
     wallet?.signableEvmAddress { id, chain -> getAddressesByChainId(id, chain)?.destination } ?: return null
-    return { NshActivity.show(context, NshModule.Perps) }
+    return { NshActivity.show(context, NshModule.Perps, wallet.id) }
 }
 
 @AndroidEntryPoint
 class NshActivity : AppCompatActivity() {
     companion object {
         private const val MODULE = "module"
+        private const val WALLET_ID = "wallet_id"
 
-        internal fun show(context: Context, module: NshModule) {
+        internal fun show(context: Context, module: NshModule, walletId: String) {
             if (!BuildConfig.DEBUG) {
                 val assets = context.assets.list(module.bundle).orEmpty().toList()
                 if (!assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
@@ -51,7 +52,11 @@ class NshActivity : AppCompatActivity() {
                     return
                 }
             }
-            context.startActivity(Intent(context, NshActivity::class.java).putExtra(MODULE, module.name))
+            context.startActivity(
+                Intent(context, NshActivity::class.java)
+                    .putExtra(MODULE, module.name)
+                    .putExtra(WALLET_ID, walletId),
+            )
         }
     }
 
@@ -66,7 +71,7 @@ class NshActivity : AppCompatActivity() {
         page = NshView(this)
         page.setErrorListener { Timber.e("NSH %s: %s", module, it) }
         installMixinHost(module)
-        val walletHost = WalletHost(this, page, wallets)
+        val walletHost = WalletHost(this, page, wallets, requireNotNull(intent.getStringExtra(WALLET_ID)))
         walletHost.installSecureStorage(this, module)
         walletHost.installSigning(this)
         if (BuildConfig.DEBUG && BuildConfig.NSH_DEV_SERVER.isNotEmpty()) {
