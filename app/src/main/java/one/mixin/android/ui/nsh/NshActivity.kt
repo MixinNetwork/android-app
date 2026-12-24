@@ -109,8 +109,8 @@ class NshActivity : AppCompatActivity() {
             val log = data as? Map<*, *> ?: return@handle
             val message = log["message"] as? String ?: return@handle
             when (log["level"]) {
-                "error" -> Timber.e("NSH %s: %s", module, message)
-                "warn" -> Timber.w("NSH %s: %s", module, message)
+                // The exported log only keeps errors, and failed host calls are logged as warnings.
+                "error", "warn" -> Timber.e("NSH %s: %s", module, message)
                 else -> Timber.i("NSH %s: %s", module, message)
             }
         }
