@@ -13,6 +13,16 @@ import one.mixin.android.vo.WalletCategory
 
 class PendingMnemonicTipRoutingTest {
     @Test
+    fun tronMnemonicRequiresExactBase58Address() {
+        val mnemonic = pendingMnemonicWords.joinToString(" ")
+        val chainId = Constants.ChainId.TRON_CHAIN_ID
+        val destination = CryptoWalletHelper.mnemonicToAddress(mnemonic, chainId, index = 3)
+        val address = Web3Address("id", "wallet", chainId, destination, "m/44'/195'/0'/0/3", "")
+        assertTrue(matchesMnemonicWalletAddresses(mnemonic, listOf(address)))
+        assertFalse(matchesMnemonicWalletAddresses(mnemonic, listOf(address.copy(destination = destination.lowercase()))))
+    }
+
+    @Test
     fun tipFlowCreatesClassicWalletAfterSafeRegistration() {
         assertTrue(shouldCreateClassicWalletAfterTip(TipType.Create))
     }

@@ -16,7 +16,7 @@ internal suspend fun parseEthereum(
     url: String,
     validateAddress: suspend (String, String, String) -> AddressResponse?,
     getFee: suspend (String, String) -> List<WithdrawalResponse>?,
-    findAssetIdByAssetKey: suspend (String) -> String?,
+    findAssetIdByAssetKey: suspend (String, String) -> String?,
     getAssetPrecisionById: suspend (String) -> AssetPrecision?,
     balanceCheck: suspend (String, BigDecimal, String?, BigDecimal?) -> Unit,
 ): ExternalTransfer? {
@@ -47,13 +47,13 @@ internal suspend fun parseEthereum(
 
     if (reqAsset != null) {
         val assetKey = reqAsset.second.lowercase()
-        assetId = findAssetIdByAssetKey(assetKey) ?: return null
+        assetId = findAssetIdByAssetKey(chain, assetKey) ?: return null
         address = erc681.address
     } else if (erc681.function != "transfer") {
         address = erc681.address
     } else {
         val assetKey = erc681.address?.lowercase() ?: return null
-        assetId = findAssetIdByAssetKey(assetKey) ?: return null
+        assetId = findAssetIdByAssetKey(chain, assetKey) ?: return null
 
         val fp = erc681.functionParams
         run loop@{

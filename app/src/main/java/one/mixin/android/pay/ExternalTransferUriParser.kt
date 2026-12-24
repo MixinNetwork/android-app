@@ -5,6 +5,7 @@ import one.mixin.android.Constants
 import one.mixin.android.api.response.AddressResponse
 import one.mixin.android.api.response.PaymentResponse
 import one.mixin.android.api.response.WithdrawalResponse
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.extension.isLightningUrl
 import one.mixin.android.extension.stripAmountZero
 import one.mixin.android.extension.toUri
@@ -17,10 +18,10 @@ suspend fun parseExternalTransferUri(
     url: String,
     validateAddress: suspend (String, String, String) -> AddressResponse?,
     getFee: suspend (String, String) -> List<WithdrawalResponse>?,
-    findAssetIdByAssetKey: suspend (String) -> String?,
+    findAssetIdByAssetKey: suspend (String, String) -> String?,
     getAssetPrecisionById: suspend (String) -> AssetPrecision?,
     balanceCheck: suspend (String, BigDecimal, String?, BigDecimal?) -> Unit,
-    parseLighting: suspend (String) -> PaymentResponse?
+    parseLighting: suspend (String) -> PaymentResponse?,
 ): ExternalTransfer? {
     if (url.isEthereumURLString()) {
         return parseEthereum(url, validateAddress, getFee, findAssetIdByAssetKey, getAssetPrecisionById, balanceCheck)
@@ -34,7 +35,11 @@ suspend fun parseExternalTransferUri(
         return parseTon(url, validateAddress, getFee, findAssetIdByAssetKey, getAssetPrecisionById, balanceCheck)
     }
 
-    val uri = url.addSlashesIfNeeded().toUri()
+    val uri = if (url.startsWith("tron:", ignoreCase = true)) {
+        ("tron://" + url.substringAfter(':').removePrefix("//")).toUri()
+    } else {
+        url.addSlashesIfNeeded().toUri()
+    }
     val scheme = uri.scheme?.lowercase()
     val chainId = externalTransferAssetIdMap[scheme] ?: return null
 
@@ -43,7 +48,7 @@ suspend fun parseExternalTransferUri(
         if (!splToken.isNullOrEmpty()) {
             try {
                 Base58.decode(splToken)
-                findAssetIdByAssetKey(splToken)
+                findAssetIdByAssetKey(chainId, splToken)
             } catch (e: Exception) {
                 return null
             }
@@ -51,23 +56,42 @@ suspend fun parseExternalTransferUri(
             null
         }
     } else null
-    val assetId = splAssetId ?: chainId
+    var assetId = splAssetId ?: chainId
 
     val destination = uri.host ?: return null
+    var amount = uri.getQueryParameter("amount") ?: uri.getQueryParameter("tx_amount")
+    val isTron = chainId == Constants.ChainId.TRON_CHAIN_ID
+    if (isTron) {
+        if (uri.encodedAuthority != destination || !uri.path.isNullOrEmpty() || uri.fragment != null ||
+            !TronKeyGenerator.isAddressValid(destination)
+        ) return null
+        // A token or contract request must never fall back to a native TRX payment.
+        if (uri.queryParameterNames.any { it !in setOf("amount", "memo", "token") || uri.getQueryParameters(it).size != 1 }) return null
+        if ("token" in uri.queryParameterNames) {
+            val token = uri.getQueryParameter("token")
+            if (token.isNullOrEmpty() || !TronKeyGenerator.isAddressValid(token)) return null
+            val rawAmount = amount
+            if (rawAmount != null && !isTronTokenAmountSyntaxValid(rawAmount)) return null
+            val tronAssetId = findAssetIdByAssetKey(Constants.ChainId.TRON_CHAIN_ID, token) ?: return null
+            if (tronAssetId == Constants.ChainId.TRON_CHAIN_ID) return null
+            if (rawAmount != null) {
+                val assetPrecision = getAssetPrecisionById(tronAssetId) ?: return null
+                if (assetPrecision.chainId != Constants.ChainId.TRON_CHAIN_ID) return null
+                amount = parseTronTokenAmount(rawAmount, assetPrecision.precision)?.toPlainString() ?: return null
+            }
+            assetId = tronAssetId
+        } else {
+            if (amount != null) amount = parseTrxAmount(amount)?.toPlainString() ?: return null
+        }
+    }
     val addressResponse = validateAddress(assetId, chainId, destination) ?: return null
-    if (!addressResponse.destination.equals(destination, true)) {
+    if (!addressResponse.destination.equals(destination, ignoreCase = !isTron)) {
         return null
     }
 
-    var amount = uri.getQueryParameter("amount")
-    if (amount == null) {
-        amount = uri.getQueryParameter("tx_amount")
-    }
-    
+    val memo = uri.getQueryParameter("memo")?.let { if (isTron) it else Uri.decode(it) }
     if (amount.isNullOrEmpty() || amount == "0") {
-        return ExternalTransfer(addressResponse.destination, null, assetId, null, null, uri.getQueryParameter("memo")?.run {
-            Uri.decode(this)
-        })
+        return ExternalTransfer(addressResponse.destination, null, assetId, null, null, memo)
     }
     
     if (amount.amountWithE()) return null
@@ -80,7 +104,8 @@ suspend fun parseExternalTransferUri(
     
     val feeResponse = getFee(assetId, destination) ?: return null
     val fee = feeResponse.firstOrNull() ?: return null
-    
+    if (isTron && (fee.assetId.isNullOrBlank() || fee.amount?.toBigDecimalOrNull() == null)) return null
+
     if (fee.assetId == assetId) {
         val totalAmount = amountBD + (fee.amount?.toBigDecimalOrNull() ?: BigDecimal.ZERO)
         balanceCheck(assetId, totalAmount, null, null)
@@ -88,10 +113,6 @@ suspend fun parseExternalTransferUri(
         balanceCheck(assetId, amountBD, fee.assetId, fee.amount?.toBigDecimalOrNull() ?: BigDecimal.ZERO)
     }
 
-    val memo =
-        uri.getQueryParameter("memo")?.run {
-            Uri.decode(this)
-        }
     return ExternalTransfer(addressResponse.destination, amount, assetId, fee.amount?.toBigDecimalOrNull(), fee.assetId, memo)
 }
 
@@ -99,7 +120,7 @@ private suspend fun parseTon(
     url: String,
     validateAddress: suspend (String, String, String) -> AddressResponse?,
     getFee: suspend (String, String) -> List<WithdrawalResponse>?,
-    findAssetIdByAssetKey: suspend (String) -> String?,
+    findAssetIdByAssetKey: suspend (String, String) -> String?,
     getAssetPrecisionById: suspend (String) -> AssetPrecision?,
     balanceCheck: suspend (String, BigDecimal, String?, BigDecimal?) -> Unit,
 ): ExternalTransfer? {
@@ -112,7 +133,7 @@ private suspend fun parseTon(
         if (jetton.isNullOrBlank()) {
             Constants.ChainId.TON_CHAIN_ID
         } else {
-            findAssetIdByAssetKey(jetton) ?: return null
+            findAssetIdByAssetKey(Constants.ChainId.TON_CHAIN_ID, jetton) ?: return null
         }
     val precision =
         if (assetId == Constants.ChainId.TON_CHAIN_ID) {
@@ -180,6 +201,7 @@ val externalTransferAssetIdMap by lazy {
         "monero" to Constants.ChainId.Monero,
         "solana" to Constants.ChainId.Solana,
         "ton" to Constants.ChainId.TON_CHAIN_ID,
+        "tron" to Constants.ChainId.TRON_CHAIN_ID,
     )
 }
 

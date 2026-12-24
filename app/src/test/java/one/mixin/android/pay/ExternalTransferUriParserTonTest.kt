@@ -76,8 +76,8 @@ class ExternalTransferUriParserTonTest {
             { assetId, _ ->
                 listOf(WithdrawalResponse(assetId, "0"))
             },
-            { assetKey ->
-                mockAssetKeyAssetId[assetKey]
+            { chainId, assetKey ->
+                if (chainId == Constants.ChainId.TON_CHAIN_ID) mockAssetKeyAssetId[assetKey] else null
             },
             { assetId ->
                 AssetPrecision(assetId, Constants.ChainId.TON_CHAIN_ID, mockAssetPrecision[assetId] ?: 9)

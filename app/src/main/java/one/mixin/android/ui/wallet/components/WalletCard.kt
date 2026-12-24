@@ -353,6 +353,8 @@ fun WalletCard(
                                 listOf(R.drawable.ic_chain_lite)
                             } else if (address.any { it.chainId == Constants.ChainId.PEARL_CHAIN_ID }) {
                                 listOf(R.drawable.ic_chain_pearl)
+                            } else if (address.any { it.chainId == Constants.ChainId.TRON_CHAIN_ID }) {
+                                listOf(R.drawable.ic_chain_tron)
                             } else {
                                 evmChain
                             }
@@ -396,6 +398,7 @@ val privacyChain = listOf(
     R.drawable.ic_chain_xmr,
     R.drawable.ic_chain_xrp,
     R.drawable.ic_chain_doge,
+    R.drawable.ic_chain_tron,
     R.drawable.ic_chain_bsc,
     R.drawable.ic_chain_ton,
     R.drawable.ic_chain_base,
@@ -415,8 +418,8 @@ val classicChain = listOf(
     R.drawable.ic_chain_optimism,
     R.drawable.ic_chain_avax,
     R.drawable.ic_chain_sol,
-
-    )
+    R.drawable.ic_chain_tron,
+)
 
 val evmChain = listOf(
     R.drawable.ic_chain_eth,

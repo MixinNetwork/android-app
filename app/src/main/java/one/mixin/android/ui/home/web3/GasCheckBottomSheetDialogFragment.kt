@@ -29,6 +29,7 @@ import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.buildTransaction
 import one.mixin.android.db.web3.vo.getChainFromName
 import one.mixin.android.db.web3.vo.isTransferSupported
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.isNightMode
@@ -201,7 +202,7 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 val web3TokenItem = viewModel.web3TokenItemById(Web3Signer.currentWalletId, fromToken.assetId)
                 val chainTokenItem = viewModel.web3TokenItemById(Web3Signer.currentWalletId, fromToken.chain.chainId)
                 if (web3TokenItem != null) {
-                    if (!web3TokenItem.isTransferSupported()) {
+                    if (!isWeb3SwapSupported(web3TokenItem.chainId)) {
                         showError(getString(R.string.Not_support))
                         return@launch
                     }

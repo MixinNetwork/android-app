@@ -1,6 +1,7 @@
 package one.mixin.android.api.service
 
 import one.mixin.android.BuildConfig
+import com.google.gson.JsonElement
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.request.AddressSearchRequest
 import one.mixin.android.api.request.LimitOrderRequest
@@ -246,6 +247,12 @@ interface RouteService {
         @Query("chain_id") chainId: String,
         @Body request: RpcRequest,
     ): MixinResponse<String>
+
+    @POST("web3/rpc")
+    suspend fun rpcJson(
+        @Query("chain_id") chainId: String,
+        @Body request: RpcRequest,
+    ): MixinResponse<JsonElement>
 
     @POST("wallets")
     suspend fun createWallet(

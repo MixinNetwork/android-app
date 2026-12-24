@@ -87,6 +87,7 @@ data class IndexedWallet(
     val ethereumWallet: CryptoWallet,
     val solanaWallet: CryptoWallet,
     val btcWallet: CryptoWallet,
+    val tronWallet: CryptoWallet,
     val pearlWallet: CryptoWallet? = null,
     val litecoinWallet: CryptoWallet? = null,
     val assets: List<AssetView> = emptyList(),

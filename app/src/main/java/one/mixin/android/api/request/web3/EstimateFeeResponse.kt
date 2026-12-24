@@ -11,4 +11,6 @@ data class EstimateFeeResponse(
     @SerializedName("unit_limit") val unitLimit: String?,
     @SerializedName("fee_rate") val feeRate: String?,
     @SerializedName("min_fee") val minFee: String?,
+    @SerializedName("fee_limit") val feeLimit: String? = null,
+    @SerializedName("estimated_fee") val estimatedFee: String? = null,
 )

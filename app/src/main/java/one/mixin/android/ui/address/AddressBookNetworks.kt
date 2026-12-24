@@ -25,7 +25,7 @@ internal fun addressBookWalletChainIds(
     safeChainId: String? = null,
 ): Set<String> = when (category) {
     WalletCategory.CLASSIC.value, WalletCategory.IMPORTED_MNEMONIC.value ->
-        (Constants.Web3EvmChainIds + ChainId.SOLANA_CHAIN_ID + Constants.Web3UtxoChainIds).toSet()
+        (Constants.Web3EvmChainIds + ChainId.SOLANA_CHAIN_ID + ChainId.TRON_CHAIN_ID + Constants.Web3UtxoChainIds).toSet()
     WalletCategory.IMPORTED_PRIVATE_KEY.value, WalletCategory.WATCH_ADDRESS.value ->
         if (addressChainIds.any { it in Constants.Web3EvmChainIds }) {
             addressChainIds + Constants.Web3EvmChainIds

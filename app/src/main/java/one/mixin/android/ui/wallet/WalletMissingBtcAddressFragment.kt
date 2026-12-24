@@ -30,10 +30,15 @@ class WalletMissingBtcAddressFragment : Fragment(R.layout.fragment_wallet_missin
         requireArguments().getBoolean(ARGS_SHOW_LITECOIN_TITLE)
     }
 
+    private val showTronTitle: Boolean by lazy {
+        requireArguments().getBoolean(ARGS_SHOW_TRON_TITLE)
+    }
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         binding.introImage.setImageResource(
             when {
+                showTronTitle -> R.drawable.bg_missing_tron
                 showLitecoinTitle -> R.drawable.bg_missing_litecoin
                 showPearlTitle -> R.drawable.bg_missing_pearl
                 else -> R.drawable.bg_missing_btc
@@ -42,6 +47,7 @@ class WalletMissingBtcAddressFragment : Fragment(R.layout.fragment_wallet_missin
         binding.introTitle.text = getString(
             R.string.common_wallet_now_supports_chain,
             getString(when {
+                showTronTitle -> R.string.TRON
                 showLitecoinTitle -> R.string.Litecoin
                 showPearlTitle -> R.string.Pearl
                 else -> R.string.Bitcoin
@@ -82,11 +88,13 @@ class WalletMissingBtcAddressFragment : Fragment(R.layout.fragment_wallet_missin
         const val TAG: String = "WalletMissingBtcAddressFragment"
         private const val ARGS_SHOW_PEARL_TITLE = "args_show_pearl_title"
         private const val ARGS_SHOW_LITECOIN_TITLE = "args_show_litecoin_title"
+        private const val ARGS_SHOW_TRON_TITLE = "args_show_tron_title"
 
-        fun newInstance(showPearlTitle: Boolean, showLitecoinTitle: Boolean = false): WalletMissingBtcAddressFragment =
+        fun newInstance(showPearlTitle: Boolean, showLitecoinTitle: Boolean = false, showTronTitle: Boolean = false): WalletMissingBtcAddressFragment =
             WalletMissingBtcAddressFragment().withArgs {
                 putBoolean(ARGS_SHOW_PEARL_TITLE, showPearlTitle)
                 putBoolean(ARGS_SHOW_LITECOIN_TITLE, showLitecoinTitle)
+                putBoolean(ARGS_SHOW_TRON_TITLE, showTronTitle)
             }
     }
 }

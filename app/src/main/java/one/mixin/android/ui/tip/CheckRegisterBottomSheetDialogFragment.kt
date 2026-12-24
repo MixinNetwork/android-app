@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import one.mixin.android.Constants.ChainId.ETHEREUM_CHAIN_ID
 import one.mixin.android.Constants.ChainId.PEARL_CHAIN_ID
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
+import one.mixin.android.Constants.ChainId.TRON_CHAIN_ID
 import one.mixin.android.R
 import one.mixin.android.RxBus
 import one.mixin.android.api.MixinResponse
@@ -235,6 +236,8 @@ class CheckRegisterBottomSheetDialogFragment : BiometricBottomSheetDialogFragmen
         Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Ethereum.name, evmAddress)
         val pearlAddress = bottomViewModel.getTipAddress(requireContext(), pin, PEARL_CHAIN_ID)
         Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Pearl.name, pearlAddress)
+        val tronAddress = bottomViewModel.getTipAddress(requireContext(), pin, TRON_CHAIN_ID)
+        Web3Signer.updateAddress(Web3Signer.JsSignerNetwork.Tron.name, tronAddress)
         dismiss()
         AnalyticsTracker.trackLoginEnd()
         toast(R.string.Successful)
