@@ -87,10 +87,10 @@ data class Token(
     @SerializedName("primitive_asset_id")
     @SerialName("primitive_asset_id")
     val primitiveAssetId: String? = null,
-    @ColumnInfo(name = "level", defaultValue = "11")
+    @ColumnInfo(name = "level", defaultValue = "10")
     @SerializedName("level")
     @SerialName("level")
-    val level: Int? = Constants.AssetLevel.VERIFIED,
+    val level: Int = Constants.AssetLevel.UNKNOWN,
 ) : Parcelable
 
 data class TokenSearchUpdate(
@@ -107,11 +107,24 @@ data class TokenSearchUpdate(
     @ColumnInfo(name = "primitive_asset_id")
     val primitiveAssetId: String?,
     @ColumnInfo(name = "level")
-    val level: Int?,
+    val level: Int,
 )
 
+internal fun resolvedTokenLevel(remoteLevel: Int?, localLevel: Int?): Int? =
+    when {
+        remoteLevel != null && remoteLevel != Constants.AssetLevel.UNKNOWN -> remoteLevel
+        localLevel != null -> localLevel
+        else -> remoteLevel
+    }
+
 fun TokenItem.toSearchUpdate(localPrimitiveAssetId: String?, localLevel: Int? = null) = TokenSearchUpdate(
-    assetId, priceBtc, priceUsd, changeUsd, changeBtc, primitiveAssetId ?: localPrimitiveAssetId, level ?: localLevel,
+    assetId,
+    priceBtc,
+    priceUsd,
+    changeUsd,
+    changeBtc,
+    primitiveAssetId ?: localPrimitiveAssetId,
+    resolvedTokenLevel(level, localLevel) ?: Constants.AssetLevel.UNKNOWN,
 )
 
 fun Token.toAssetItem(chainIconUrl: String? = null): TokenItem =

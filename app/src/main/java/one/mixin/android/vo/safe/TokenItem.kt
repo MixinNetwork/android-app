@@ -147,7 +147,11 @@ internal suspend fun TokenItem.web3PreviewLevel(
     walletId: String,
     walletToken: Web3TokenItem?,
     findTokenLevel: suspend (String, String) -> Int?,
-): Int = walletToken?.level ?: level ?: findTokenLevel(walletId, assetId) ?: Constants.AssetLevel.UNKNOWN
+): Int =
+    walletToken?.level
+        ?: level?.takeIf { it != Constants.AssetLevel.UNKNOWN }
+        ?: findTokenLevel(walletId, assetId)
+        ?: Constants.AssetLevel.UNKNOWN
 
 internal suspend fun TokenItem.toWeb3PreviewToken(
     walletId: String,

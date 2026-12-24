@@ -28,8 +28,12 @@ import one.mixin.android.ui.wallet.toWeb3SearchToken
 import one.mixin.android.vo.Address
 import one.mixin.android.vo.SnapshotItem
 import one.mixin.android.vo.toAddressItem
+import one.mixin.android.vo.safe.OutputState
+import one.mixin.android.vo.safe.RawTransaction
+import one.mixin.android.vo.safe.RawTransactionType
 import one.mixin.android.vo.safe.SafeDeposit
 import one.mixin.android.vo.safe.SafeSnapshot
+import one.mixin.android.vo.safe.SafeSnapshotType
 import one.mixin.android.vo.safe.SafeWithdrawal
 import one.mixin.android.vo.safe.Token
 import one.mixin.android.vo.safe.toAssetItem
@@ -91,6 +95,40 @@ class AddressTransactionsTest {
         assertEquals(listOf("03"), privacy(FilterParams(address = address.copy(tag = "tag"))).map { it.snapshotId })
         assertEquals(listOf("07", "05", "01"), privacy(FilterParams(address = address.copy(tag = ""))).map { it.snapshotId })
         assertTrue(privacy(FilterParams(address = address.copy(destination = "0xABC"))).isEmpty())
+    }
+
+    @Test
+    fun privacyLocalWithdrawalMatchesExactTagViaRawTransactions() = runBlocking {
+        val solana = Constants.ChainId.Solana
+        main.tokenDao().insertSuspend(token("sol-asset", solana))
+        // Local withdrawal snapshots omit the tag in s.withdrawal; raw_transactions stores destination:tag.
+        main.safeSnapshotDao().insertListSuspend(
+            listOf(
+                snapshot("evm-tagged-local", "0xAbCd").copy(type = SafeSnapshotType.withdrawal.name, traceId = "trace-evm-tagged"),
+                snapshot("evm-untagged-local", "0xAbCd").copy(type = SafeSnapshotType.withdrawal.name, traceId = "trace-evm-untagged"),
+                snapshot("evm-fallback-local", "0xAbCd").copy(type = SafeSnapshotType.withdrawal.name, traceId = "trace-missing-raw"),
+                snapshot("sol-tagged-local", "SolDest", "sol-asset").copy(type = SafeSnapshotType.withdrawal.name, traceId = "trace-sol-tagged"),
+            ),
+        )
+        main.rawTransactionDao().insertListSuspend(
+            listOf(
+                RawTransaction("trace-evm-tagged", "raw", "0xAbCd:Tag", RawTransactionType.WITHDRAWAL, OutputState.signed, time, null),
+                RawTransaction("trace-evm-untagged", "raw", "0xAbCd", RawTransactionType.WITHDRAWAL, OutputState.signed, time, null),
+                RawTransaction("trace-sol-tagged", "raw", "SolDest:Memo1", RawTransactionType.WITHDRAWAL, OutputState.signed, time, null),
+            ),
+        )
+
+        val evmTagged = address.copy(tag = "Tag")
+        val evmWrongTagCase = address.copy(tag = "tag")
+        assertEquals(listOf("evm-tagged-local"), privacy(FilterParams(address = evmTagged)).map { it.snapshotId })
+        assertEquals(listOf("evm-tagged-local"), privacy(FilterParams(recipients = listOf(evmTagged.toAddressItem()))).map { it.snapshotId })
+        assertTrue(privacy(FilterParams(address = evmWrongTagCase)).isEmpty())
+        assertEquals(listOf("evm-untagged-local", "evm-fallback-local"), privacy(FilterParams(address = address)).map { it.snapshotId })
+
+        val solTagged = Address("sol-saved", "address", "sol-asset", solana, "SolDest", "Sol", time, "Memo1", null)
+        assertEquals(listOf("sol-tagged-local"), privacy(FilterParams(address = solTagged)).map { it.snapshotId })
+        assertTrue(privacy(FilterParams(address = solTagged.copy(tag = null))).isEmpty())
+        assertTrue(privacy(FilterParams(address = solTagged.copy(destination = "soldest"))).isEmpty())
     }
 
     @Test
@@ -391,7 +429,7 @@ class AddressTransactionsTest {
         tokens.insertSuspend(web3Token("other-wallet", asset.assetId, Constants.AssetLevel.SPAM))
         transactions.insertSuspend(incomingReceipt("flagged", asset.assetId, Constants.AssetLevel.SPAM))
 
-        assertNull(asset.level)
+        assertEquals(Constants.AssetLevel.UNKNOWN, asset.level)
         assertNull(tokens.web3TokenItemById(walletId, asset.assetId))
         val result = asset.toWeb3SearchToken(walletId, tokens::web3TokenItemById, tokens::findTokenLevel)
         assertEquals(Constants.AssetLevel.SPAM, result.level)
@@ -419,7 +457,7 @@ class AddressTransactionsTest {
         )
 
         assertNull(tokens.web3TokenItemById(walletId, asset.assetId))
-        assertNull(asset.level)
+        assertEquals(Constants.AssetLevel.UNKNOWN, asset.level)
         assertEquals(Constants.AssetLevel.UNKNOWN, asset.toWeb3TokenItem(walletId).level)
         val unknown = asset.toWeb3PreviewToken(walletId, tokens::findTokenLevel)
         assertEquals(Constants.AssetLevel.UNKNOWN, unknown.level)
@@ -577,7 +615,7 @@ class AddressTransactionsTest {
         level = level,
     )
 
-    private fun token(id: String, chainId: String = chain, level: Int? = null) = Token(id, id, "SYM", id, "", "0", "0", chainId, "0", "0", 0, "key", "0", null, 18, level = level)
+    private fun token(id: String, chainId: String = chain) = Token(id, id, "SYM", id, "", "0", "0", chainId, "0", "0", 0, "key", "0", null, 18)
 
     private fun snapshot(id: String, receiver: String, assetId: String = "asset") = SafeSnapshot(
         id, "snapshot", assetId, "1", "user", "", "", "hash", time, null, null, null, null,

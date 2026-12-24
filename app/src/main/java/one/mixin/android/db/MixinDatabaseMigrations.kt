@@ -6,6 +6,7 @@ import one.mixin.android.Constants
 import one.mixin.android.Constants.DataBase.MINI_VERSION
 import one.mixin.android.db.datasource.execSQL
 import one.mixin.android.db.datasource.query
+import one.mixin.android.repository.backfillAddressLastUsedAt
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.session.Session
 
@@ -635,7 +636,9 @@ class MixinDatabaseMigrations private constructor() {
         val MIGRATION_73_74: Migration =
             object : Migration(73, 74) {
                 override suspend fun migrate(connection: SQLiteConnection) {
-                    connection.execSQL("ALTER TABLE `tokens` ADD COLUMN `level` INTEGER DEFAULT ${Constants.AssetLevel.VERIFIED}")
+                    connection.execSQL("ALTER TABLE `addresses` ADD COLUMN `last_used_at` TEXT")
+                    connection.execSQL("ALTER TABLE `tokens` ADD COLUMN `level` INTEGER NOT NULL DEFAULT ${Constants.AssetLevel.UNKNOWN}")
+                    backfillAddressLastUsedAt(connection)
                 }
             }
 

@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.mixin.android.BuildConfig
 import one.mixin.android.Constants
+import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.request.web3.GaslessFeeRequest
@@ -759,6 +760,9 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                     isFeeWaived = isFeeWaived,
                                     onTxhash = { _, serializedTx ->
                                     },
+                                    onTransferSuccess = {
+                                        markWeb3AddressUsed(token.chainId, toAddress, addressTag)
+                                    },
                                     onDismiss = { isDone ->
                                         if (isDone) {
                                             handleSuccessfulWeb3Transfer()
@@ -1419,6 +1423,12 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         binding.infoLinearLayout.setOnClickListener { }
         binding.insufficientFeeBalance.text = getString(R.string.insufficient_gas, chainToken?.symbol ?: token.getChainSymbolFromName())
         binding.contentTextView.text = nativeWeb3FeeText(gas, chainToken?.symbol ?: token.getChainSymbolFromName())
+    }
+
+    private fun markWeb3AddressUsed(chainId: String, destination: String, tag: String?) {
+        MixinApplication.get().applicationScope.launch {
+            web3ViewModel.markAddressUsed(chainId, destination, tag)
+        }
     }
 
     private fun handleSuccessfulWeb3Transfer() {
@@ -2590,6 +2600,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
             )
             else -> throw IllegalArgumentException("Gasless is not supported for ${token.chainId}")
         }
+        markWeb3AddressUsed(token.chainId, toAddress, addressTag)
         requireContext().defaultSharedPreferences.putLong(Constants.BIOMETRIC_PIN_CHECK, System.currentTimeMillis())
         requireContext().updatePinCheck()
     }

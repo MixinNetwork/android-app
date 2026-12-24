@@ -143,6 +143,7 @@ import one.mixin.android.vo.safe.SafeSnapshotType
 import one.mixin.android.vo.safe.SafeWithdrawal
 import one.mixin.android.vo.safe.Token
 import one.mixin.android.vo.safe.TokenSearchUpdate
+import one.mixin.android.vo.safe.resolvedTokenLevel
 import one.mixin.android.vo.safe.toSearchUpdate
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.vo.safe.TokensExtra
@@ -151,6 +152,7 @@ import one.mixin.android.vo.safe.toAssetItem
 import one.mixin.android.vo.safe.toPriceAndChange
 import one.mixin.android.vo.sumsub.ProfileResponse
 import one.mixin.android.web3.js.Web3Signer
+import org.threeten.bp.Instant
 import retrofit2.Response
 import timber.log.Timber
 import java.math.BigDecimal
@@ -525,7 +527,15 @@ class TokenRepository
 
         fun observeAddress(addressId: String) = addressDao.observeById(addressId)
 
-        fun saveAddr(addr: Address) = addressDao.insert(addr)
+        suspend fun saveAddr(addr: Address) = addressDao.insertKeepingLastUsed(listOf(addr))
+
+        suspend fun saveAddresses(addresses: List<Address>) = addressDao.insertKeepingLastUsed(addresses)
+
+        suspend fun markAddressUsed(
+            chainId: String,
+            destination: String,
+            tag: String?,
+        ) = addressDao.markUsed(chainId, destination, tag.orEmpty(), chainId in Constants.Web3EvmChainIds, formatAddressLastUsedAt(Instant.now()))
 
         suspend fun syncAddr(addressRequest: AddressRequest) = addressService.addresses(addressRequest)
 
@@ -703,9 +713,9 @@ class TokenRepository
                             chainName = local.chainName,
                             withdrawalMemoPossibility = local.withdrawalMemoPossibility,
                             primitiveAssetId = remote.primitiveAssetId ?: local.primitiveAssetId,
-                            level = remote.level ?: local.level,
+                            level = resolvedTokenLevel(remote.level, local.level),
                         )
-                    } ?: if (web3) remote else remote.copy(level = remote.level ?: Constants.AssetLevel.VERIFIED)
+                    } ?: remote
                 }
                 return if (web3) {
                     (result + localLike
