@@ -19,9 +19,11 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.Constants.AssetId.USDC_ASSET_ARB_ID
+import one.mixin.android.Constants.AssetId.USDC_ASSET_ARC_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_BASE_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_BEP_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_ETH_ID
+import one.mixin.android.Constants.AssetId.USDC_ASSET_HYPEREVM_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_SOL_ID
@@ -163,7 +165,6 @@ class Web3AddressFragment : BaseFragment() {
             binding.addressTitle.setText(R.string.Address)
 
             updateUI()
-            val usdcAssets = Constants.AssetId.usdcAssets + (Constants.ChainId.Arc to "Arc")
             if (!hideNetworkSwitch) {
                 if (Constants.AssetId.usdtAssets.containsKey(web3Token.assetId)) {
                     binding.networkChipGroup.isVisible = true
@@ -186,24 +187,24 @@ class Web3AddressFragment : BaseFragment() {
                             }
                         }
                     )
-                } else if (usdcAssets.containsKey(web3Token.assetId)) {
+                } else if (Constants.AssetId.usdcAssets.containsKey(web3Token.assetId)) {
                     initChips(
-                        if (Web3Signer.evmAddress.isBlank()) {
-                            mapOf(
-                                USDC_ASSET_SOL_ID to "Solana",
-                            )
-                        } else if (Web3Signer.solanaAddress.isBlank()) {
-                            mapOf(
-                                USDC_ASSET_ETH_ID to "Ethereum",
-                                USDC_ASSET_BASE_ID to "Base",
-                                USDC_ASSET_POL_ID to "Polygon",
-                                USDC_ASSET_BEP_ID to "BSC",
-                                USDC_ASSET_OP_ID to "Optimism",
-                                USDC_ASSET_ARB_ID to "Arbitrum",
-                                Constants.ChainId.Arc to "Arc"
-                            )
-                        } else {
-                            usdcAssets
+                        buildMap {
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDC_ASSET_ETH_ID, "Ethereum")
+                            }
+                            if (Web3Signer.solanaAddress.isNotBlank()) {
+                                put(USDC_ASSET_SOL_ID, "Solana")
+                            }
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDC_ASSET_BASE_ID, "Base")
+                                put(USDC_ASSET_POL_ID, "Polygon")
+                                put(USDC_ASSET_BEP_ID, "BSC")
+                                put(USDC_ASSET_OP_ID, "Optimism")
+                                put(USDC_ASSET_ARB_ID, "Arbitrum")
+                                put(USDC_ASSET_HYPEREVM_ID, "HyperEVM")
+                                put(USDC_ASSET_ARC_ID, "Arc")
+                            }
                         }
                     )
                 } else if (Constants.AssetId.ethAssets.containsKey(web3Token.assetId)) {
