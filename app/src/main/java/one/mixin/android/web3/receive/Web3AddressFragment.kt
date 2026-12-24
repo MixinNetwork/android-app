@@ -44,6 +44,7 @@ import one.mixin.android.extension.getTipsByAsset
 import one.mixin.android.extension.heavyClickVibrate
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.toast
+import one.mixin.android.pay.isTronPaymentUriSupported
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.wallet.DepositChooseNetworkBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.DepositFragment
@@ -253,7 +254,11 @@ class Web3AddressFragment : BaseFragment() {
 
     private fun updateUI() {
         val address = this@Web3AddressFragment.address ?: return
-        binding.amount.isVisible = web3Token.chainId != Constants.ChainId.TRON_CHAIN_ID || web3Token.assetId == Constants.ChainId.TRON_CHAIN_ID
+        val supportsAmountInput =
+            web3Token.chainId != Constants.ChainId.TRON_CHAIN_ID ||
+                isTronPaymentUriSupported(web3Token.assetId, web3Token.chainId, web3Token.assetKey)
+        binding.amount.isVisible = supportsAmountInput
+        binding.bottom.weightSum = if (supportsAmountInput) 3f else 2f
         binding.addressView.loadAddress(
             scopeProvider,
             address,

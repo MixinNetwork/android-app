@@ -43,6 +43,7 @@ import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
 import one.mixin.android.extension.withArgs
+import one.mixin.android.pay.isTronPaymentUriSupported
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.BlockConfirmationsBottomSheetDialogFragment
@@ -336,7 +337,7 @@ class DepositFragment : BaseFragment() {
 
             // Check if asset supports amount input (QR code generation)
             val supportsAmountInput = when (asset.chainId) {
-                Constants.ChainId.TRON_CHAIN_ID -> asset.assetId == Constants.ChainId.TRON_CHAIN_ID
+                Constants.ChainId.TRON_CHAIN_ID -> isTronPaymentUriSupported(asset.assetId, asset.chainId, asset.assetKey)
                 Constants.ChainId.BITCOIN_CHAIN_ID,
                 Constants.ChainId.PEARL_CHAIN_ID,
                 Constants.ChainId.ETHEREUM_CHAIN_ID,

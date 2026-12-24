@@ -56,7 +56,7 @@ suspend fun parseExternalTransferUri(
             null
         }
     } else null
-    val assetId = splAssetId ?: chainId
+    var assetId = splAssetId ?: chainId
 
     val destination = uri.host ?: return null
     var amount = uri.getQueryParameter("amount") ?: uri.getQueryParameter("tx_amount")
@@ -66,8 +66,17 @@ suspend fun parseExternalTransferUri(
             !TronKeyGenerator.isAddressValid(destination)
         ) return null
         // A token or contract request must never fall back to a native TRX payment.
-        if (uri.queryParameterNames.any { it !in setOf("amount", "memo") || uri.getQueryParameters(it).size != 1 }) return null
-        if (amount != null) amount = parseTrxAmount(amount)?.toPlainString() ?: return null
+        if (uri.queryParameterNames.any { it !in setOf("amount", "memo", "token") || uri.getQueryParameters(it).size != 1 }) return null
+        if ("token" in uri.queryParameterNames) {
+            val token = uri.getQueryParameter("token")
+            if (token.isNullOrEmpty() || !TronKeyGenerator.isAddressValid(token)) return null
+            if (amount != null) amount = parseTronTokenAmount(amount)?.toPlainString() ?: return null
+            val tronAssetId = findAssetIdByAssetKey(token) ?: return null
+            if (tronAssetId == Constants.ChainId.TRON_CHAIN_ID) return null
+            assetId = tronAssetId
+        } else {
+            if (amount != null) amount = parseTrxAmount(amount)?.toPlainString() ?: return null
+        }
     }
     val addressResponse = validateAddress(assetId, chainId, destination) ?: return null
     if (!addressResponse.destination.equals(destination, ignoreCase = !isTron)) {

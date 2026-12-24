@@ -4,14 +4,33 @@ import one.mixin.android.Constants
 import one.mixin.android.Constants.ChainId
 import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.session.Session
+import one.mixin.android.util.TronTokenType
+import one.mixin.android.util.resolveTronTokenType
 import java.math.BigDecimal
 
 internal const val TRX_PRECISION = 6
+
+private val tronTokenAmountRegex = Regex("[0-9]{1,78}([.][0-9]{1,78})?")
 
 internal fun parseTrxAmount(amount: String): BigDecimal? {
     if (!amount.matches(Regex("[0-9]{1,13}([.][0-9]+)?"))) return null
     val value = amount.toBigDecimalOrNull()?.stripTrailingZeros() ?: return null
     return value.takeIf { it.scale() <= TRX_PRECISION && it.movePointRight(TRX_PRECISION) <= Long.MAX_VALUE.toBigDecimal() }
+}
+
+internal fun parseTronTokenAmount(amount: String): BigDecimal? {
+    if (!amount.matches(tronTokenAmountRegex)) return null
+    return amount.toBigDecimalOrNull()?.stripTrailingZeros()
+}
+
+internal fun isTronPaymentUriSupported(
+    assetId: String?,
+    chainId: String?,
+    assetKey: String?,
+): Boolean {
+    if (assetId.isNullOrBlank()) return false
+    val type = resolveTronTokenType(assetId, chainId, assetKey)
+    return type == TronTokenType.NATIVE_TRX || type == TronTokenType.TRC20
 }
 
 internal fun generateDepositUri(
@@ -28,9 +47,21 @@ internal fun generateDepositUri(
     }
 
     if (chainId == ChainId.TRON_CHAIN_ID) {
-        if (assetId != chainId || !TronKeyGenerator.isAddressValid(address)) return null
-        val trx = parseTrxAmount(amount.removeSuffix("."))?.takeIf { it.signum() > 0 } ?: return null
-        return "tron:$address?amount=${trx.toPlainString()}"
+        if (!TronKeyGenerator.isAddressValid(address)) return null
+        val normalizedAmount = amount.removeSuffix(".")
+        return when (resolveTronTokenType(assetId, chainId, assetKey)) {
+            TronTokenType.NATIVE_TRX -> {
+                val trx = parseTrxAmount(normalizedAmount)?.takeIf { it.signum() > 0 } ?: return null
+                "tron:$address?amount=${trx.toPlainString()}"
+            }
+
+            TronTokenType.TRC20 -> {
+                val tokenAmount = parseTronTokenAmount(normalizedAmount)?.takeIf { it.signum() > 0 } ?: return null
+                "tron:$address?token=$assetKey&amount=${tokenAmount.toPlainString()}"
+            }
+
+            TronTokenType.TRC10, null -> null
+        }
     }
 
     val cleanAmount = amount.replace(Regex("[^0-9.]"), "")
