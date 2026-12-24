@@ -1,17 +1,26 @@
 package one.mixin.android.web3
 
+import com.google.gson.JsonElement
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
+import one.mixin.android.Constants.ChainId.TRON_CHAIN_ID
 import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.request.web3.RpcRequest
 import one.mixin.android.api.service.RouteService
+import one.mixin.android.crypto.TronBlockReference
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.db.web3.Web3RawTransactionDao
+import one.mixin.android.db.web3.vo.Web3TokenItem
+import one.mixin.android.util.TronTokenType
+import one.mixin.android.util.resolveTronTokenType
 import one.mixin.android.web3.js.Web3Signer
+import org.json.JSONObject
 import org.sol4k.PublicKey
 import org.sol4k.api.AccountInfo
 import org.web3j.utils.Numeric
 import timber.log.Timber
+import java.math.BigDecimal
 import java.math.BigInteger
 import java.util.Base64
 
@@ -134,6 +143,100 @@ class Rpc(
                 return@handleMixinResponse jsonParser.decodeFromString<Boolean>(it.data!!)
             }
         )
+    }
+
+    suspend fun getTronLatestBlockReference(): TronBlockReference? {
+        return handleMixinResponse(
+            invokeNetwork = {
+                routeService.rpcJson(
+                    TRON_CHAIN_ID,
+                    RpcRequest("wallet/getblock", listOf(mapOf("detail" to false))),
+                )
+            },
+            successBlock = {
+                val raw = extractJsonObjectString(it.data) ?: return@handleMixinResponse null
+                parseTronBlockReference(raw)
+            },
+        )
+    }
+
+    suspend fun createTronTransaction(
+        token: Web3TokenItem,
+        fromAddress: String,
+        toAddress: String,
+        amount: String,
+        feeLimitSun: BigInteger? = null,
+    ): String {
+        val rawAmount = BigDecimal(amount)
+            .multiply(BigDecimal.TEN.pow(token.precision))
+            .toBigIntegerExact()
+        require(rawAmount > BigInteger.ZERO) { "Invalid Tron transfer amount" }
+        return when (resolveTronTokenType(token.assetId, token.chainId, token.assetKey)) {
+            TronTokenType.NATIVE_TRX -> {
+                val amountSun = rawAmount.longValueExact()
+                val blockRef = requireLatestTronBlockReference()
+                TronKeyGenerator.buildTransferTransaction(
+                    fromAddress = fromAddress,
+                    toAddress = toAddress,
+                    amountSun = amountSun,
+                    blockRef = blockRef,
+                )
+            }
+            TronTokenType.TRC20 -> {
+                val resolvedFeeLimit = (feeLimitSun ?: DEFAULT_TRC20_FEE_LIMIT_SUN).longValueExact()
+                val blockRef = requireLatestTronBlockReference()
+                TronKeyGenerator.buildTrc20TransferTransaction(
+                    fromAddress = fromAddress,
+                    contractAddress = token.assetKey,
+                    toAddress = toAddress,
+                    rawAmount = rawAmount,
+                    feeLimitSun = resolvedFeeLimit,
+                    blockRef = blockRef,
+                )
+            }
+            TronTokenType.TRC10 -> throw Web3Exception(
+                Web3Exception.ErrorCode.InvalidWeb3Token,
+                "TRC-10 transfer is not supported",
+            )
+            null -> throw Web3Exception(
+                Web3Exception.ErrorCode.InvalidWeb3Token,
+                "Unsupported Tron token ${token.assetKey}",
+            )
+        }
+    }
+
+    private suspend fun requireLatestTronBlockReference(): TronBlockReference =
+        getTronLatestBlockReference() ?: throw IllegalStateException("Failed to fetch latest Tron block")
+
+    internal companion object {
+        val DEFAULT_TRC20_FEE_LIMIT_SUN: BigInteger = BigInteger.valueOf(30_000_000L)
+
+        internal fun extractJsonObjectString(element: JsonElement?): String? {
+            if (element == null || element.isJsonNull) return null
+            if (element.isJsonObject) return element.toString()
+            if (element.isJsonPrimitive && element.asJsonPrimitive.isString) {
+                return element.asString.takeIf { it.isNotBlank() && it != "null" }
+            }
+            return null
+        }
+
+        internal fun parseTronBlockReference(rawJson: String): TronBlockReference {
+            val block = JSONObject(rawJson)
+            val rawData = block.getJSONObject("block_header").getJSONObject("raw_data")
+            val blockNumber = rawData.getLong("number")
+            val hashHex = Numeric.cleanHexPrefix(block.getString("blockID"))
+            require(hashHex.length == 64 && hashHex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                "Invalid Tron block hash"
+            }
+            val blockHash = Numeric.hexStringToByteArray(hashHex)
+            val timestampMs = rawData.getLong("timestamp")
+            require(timestampMs > 0L) { "Invalid Tron block timestamp" }
+            return TronBlockReference(
+                blockNumber = blockNumber,
+                blockHash = blockHash,
+                timestampMs = timestampMs,
+            )
+        }
     }
 }
 

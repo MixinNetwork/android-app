@@ -1169,7 +1169,7 @@ fun Fragment.getTipsByAsset(asset: TokenItem) =
         Constants.ChainId.XLayer,
         Constants.ChainId.Robinhood,
         Constants.ChainId.Arc,
-            -> getString(R.string.deposit_tip_chain, asset.symbol, asset.chainName ?: getChainName(asset.chainId, asset.chainName, asset.assetKey ?: ""))
+            -> getString(R.string.deposit_tip_chain, asset.symbol, asset.chainName ?: getChainName(asset.chainId, asset.chainName, asset.assetKey ?: "", asset.assetId))
         else -> getString(R.string.deposit_tip_common, asset.symbol)
     }
 
@@ -1179,7 +1179,7 @@ fun Fragment.getTipsByAsset(asset: Web3TokenItem, chain: Web3Chain?) =
         Constants.ChainId.ETHEREUM_CHAIN_ID -> getString(R.string.deposit_tip_eth)
         Constants.ChainId.PEARL_CHAIN_ID,
         Constants.ChainId.Litecoin -> getString(R.string.deposit_tip_common, asset.symbol)
-        else -> getString(R.string.deposit_tip_chain, asset.symbol, chain?.name ?: getChainName(asset.chainId, asset.chainName, asset.assetKey))
+        else -> getString(R.string.deposit_tip_chain, asset.symbol, chain?.name ?: getChainName(asset.chainId, asset.chainName, asset.assetKey, asset.assetId))
     }
 
 fun Context.showConfirmDialog(

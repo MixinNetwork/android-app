@@ -49,7 +49,8 @@ class TransferErrorContent : LinearLayout {
                     getChainName(
                         fee.chainId,
                         fee.chainName,
-                        fee.assetKey
+                        fee.assetKey,
+                        fee.assetId
                     ) ?: ""
                 )
                 balance.isVisible = true
@@ -71,7 +72,8 @@ class TransferErrorContent : LinearLayout {
                     getChainName(
                         asset.chainId,
                         asset.chainName,
-                        asset.assetKey
+                        asset.assetKey,
+                        asset.assetId
                     ) ?: ""
                 )
                 if (assetBiometricItem is WithdrawBiometricItem && assetBiometricItem.fee?.token != null && asset.assetId == assetBiometricItem.fee?.token?.assetId) {

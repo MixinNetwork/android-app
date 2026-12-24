@@ -1,11 +1,13 @@
 package one.mixin.android.web3
 
+import one.mixin.android.tip.bip44.Bip44Path
 import one.mixin.android.tip.wc.internal.Chain
 
 @Suppress("ConstPropertyName")
 object Web3ChainId {
     // bip44
     const val BtcChainId = 0
+    const val TronChainId = Bip44Path.TRON_COIN_TYPE
     const val SolanaChainId = 501
     const val MixinChainId = 2365
 
@@ -27,6 +29,7 @@ object Web3ChainId {
     fun getChainType(id: Int): ChainType =
         when {
             eip155ChainIds.contains(id) -> ChainType.ethereum
+            TronChainId == id -> ChainType.tron
             SolanaChainId == id -> ChainType.solana
             else -> ChainType.solana
         }
@@ -44,6 +47,7 @@ object Web3ChainId {
             HyperEvmChainId -> Chain.HyperEVM
             RobinhoodChainId -> Chain.Robinhood
             ArcChainId -> Chain.Arc
+            TronChainId -> Chain.Tron
             else -> Chain.Solana
         }
 }

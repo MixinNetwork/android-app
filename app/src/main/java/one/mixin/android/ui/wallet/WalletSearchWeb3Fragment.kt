@@ -39,6 +39,7 @@ import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.vo.safe.toWeb3PreviewToken
 import one.mixin.android.vo.safe.web3PreviewLevel
+import one.mixin.android.web3.receive.shouldIncludeRemoteWeb3Token
 import timber.log.Timber
 
 @AndroidEntryPoint
@@ -131,7 +132,8 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             try {
                 val text = query.trim()
                 val localTokens = viewModel.web3TokensExcludeHiddenRaw(walletId).filter { token ->
-                    token.name.contains(text, ignoreCase = true) ||
+                    (token.chainId == Constants.ChainId.TRON_CHAIN_ID && token.assetKey == text) ||
+                        token.name.contains(text, ignoreCase = true) ||
                         token.symbol.contains(text, ignoreCase = true) ||
                         token.chainName?.contains(text, ignoreCase = true) == true
                 }
@@ -140,9 +142,9 @@ class WalletSearchWeb3Fragment : BaseFragment() {
                 } else {
                     val remoteTokens = walletViewModel.queryAsset(walletId, text, true)
                     val hasLitecoinAddress = viewModel.getAddressesByChainId(walletId, Constants.ChainId.Litecoin) != null
+                    val hasTronAddress = viewModel.getAddressesByChainId(walletId, Constants.ChainId.TRON_CHAIN_ID) != null
                     val filteredTokens = remoteTokens.filter {
-                        (it.chainId in Constants.Web3EvmChainIds || it.chainId == Constants.ChainId.SOLANA_CHAIN_ID || it.chainId in Constants.Web3UtxoChainIds) &&
-                            (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)
+                        shouldIncludeRemoteWeb3Token(it.chainId, it.assetId, it.assetKey, hasLitecoinAddress, hasTronAddress)
                     }
                     filteredTokens.map { tokenItem ->
                         tokenItem.toWeb3SearchToken(walletId, viewModel::web3TokenItemById, viewModel::findTokenLevel)

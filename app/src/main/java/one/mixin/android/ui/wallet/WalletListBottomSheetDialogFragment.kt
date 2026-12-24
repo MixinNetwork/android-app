@@ -210,7 +210,7 @@ fun WalletListScreen(
     val hasAll = remember(allWallets, excludeWalletId) { allWallets.any { it.isMixinSafe().not() && it.id != excludeWalletId } }
     val hasSafe = remember(allWallets, chainId) { allWallets.any { it.safeChainId == chainId } }
     val hasImported = remember(allWallets, excludeWalletId) { allWallets.any { it.isImported() && excludeWalletId != it.id } }
-    val hasCreated = remember(allWallets, chainId, excludeWalletId) { (chainId == Constants.ChainId.SOLANA_CHAIN_ID || chainId in Constants.Web3ChainIds || chainId in Constants.Web3UtxoChainIds) && allWallets.any { it.isClassic() && it.id != excludeWalletId } }
+    val hasCreated = remember(allWallets, chainId, excludeWalletId) { (chainId == Constants.ChainId.SOLANA_CHAIN_ID || chainId == Constants.ChainId.TRON_CHAIN_ID || chainId in Constants.Web3ChainIds || chainId in Constants.Web3UtxoChainIds) && allWallets.any { it.isClassic() && it.id != excludeWalletId } }
     val hasWatch = remember(allWallets) { allWallets.any { it.isWatch() } }
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
     var hasInitializedCategory by rememberSaveable { mutableStateOf(false) }

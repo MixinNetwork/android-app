@@ -58,6 +58,7 @@ import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.crypto.CryptoWalletHelper
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.crypto.UtxoKeyGenerator
 import one.mixin.android.crypto.isEvmAddressValid
 import one.mixin.android.crypto.isEvmPrivateKeyValid
@@ -118,7 +119,8 @@ fun ImportWalletDetailPage(
         "X Layer" to Constants.ChainId.XLayer,
         "Robinhood" to Constants.ChainId.Robinhood,
         "Arc" to Constants.ChainId.Arc,
-        "Solana" to Constants.ChainId.SOLANA_CHAIN_ID
+        "Solana" to Constants.ChainId.SOLANA_CHAIN_ID,
+        "TRON" to Constants.ChainId.TRON_CHAIN_ID,
     )
     val initialNetworkName = remember(chainId) {
         if (chainId == null) null
@@ -150,6 +152,7 @@ fun ImportWalletDetailPage(
     val isPearl: Boolean = selectedNetworkName == "Pearl"
     val isLitecoin: Boolean = selectedNetworkName == "Litecoin"
     val isSolana = selectedNetworkName == "Solana"
+    val isTron = selectedNetworkName == "TRON"
 
     val currentChainId = networks[selectedNetworkName] ?: ""
 
@@ -176,6 +179,8 @@ fun ImportWalletDetailPage(
                         CryptoWalletHelper.privateKeyToAddress(text, currentChainId)
                     } else if (isSolana && isSolanaPrivateKeyValid(text)) {
                         CryptoWalletHelper.privateKeyToAddress(text, currentChainId)
+                    } else if (isTron && isTronPrivateKeyValid(text)) {
+                        CryptoWalletHelper.privateKeyToAddress(text, currentChainId)
                     } else {
                         null
                     }
@@ -183,7 +188,8 @@ fun ImportWalletDetailPage(
                 WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS -> {
                     if ((isEvmNetwork && isEvmAddressValid(text)) ||
                         ((isBitcoin || isPearl || isLitecoin) && UtxoKeyGenerator.isAddressValid(text, currentChainId)) ||
-                        (isSolana && isSolanaAddressValid(text))) {
+                        (isSolana && isSolanaAddressValid(text)) ||
+                        (isTron && TronKeyGenerator.isAddressValid(text))) {
                         text
                     } else {
                         null
@@ -211,7 +217,7 @@ fun ImportWalletDetailPage(
         }
     }
 
-    val isInputValid = remember(mode, text, isEvmNetwork, isBitcoin, isPearl, isLitecoin, isSolana) {
+    val isInputValid = remember(mode, text, isEvmNetwork, isBitcoin, isPearl, isLitecoin, isSolana, isTron) {
         when (mode) {
             WalletSecurityActivity.Mode.IMPORT_PRIVATE_KEY,
             WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY -> {
@@ -223,6 +229,8 @@ fun ImportWalletDetailPage(
                     runCatching { UtxoKeyGenerator.parseLitecoinPrivateKey(text) }.isSuccess
                 } else if (isSolana) {
                     isSolanaPrivateKeyValid(text)
+                } else if (isTron) {
+                    isTronPrivateKeyValid(text)
                 } else {
                     false
                 }
@@ -234,6 +242,8 @@ fun ImportWalletDetailPage(
                     UtxoKeyGenerator.isAddressValid(text, currentChainId)
                 } else if(isSolana) {
                     isSolanaAddressValid(text)
+                } else if (isTron) {
+                    TronKeyGenerator.isAddressValid(text)
                 } else {
                     false
                 }
@@ -263,7 +273,7 @@ fun ImportWalletDetailPage(
         WalletSecurityActivity.Mode.RE_IMPORT_PRIVATE_KEY -> when {
             isSolana -> stringResource(R.string.solana_private_key_hint)
             isBitcoin || isPearl -> stringResource(R.string.bitcoin_private_key_hint)
-            isLitecoin -> stringResource(R.string.private_key_hint)
+            isLitecoin || isTron -> stringResource(R.string.private_key_hint)
             else -> stringResource(R.string.ethereum_private_key_hint)
         }
         WalletSecurityActivity.Mode.ADD_WATCH_ADDRESS -> stringResource(R.string.address_hint)
@@ -616,3 +626,6 @@ private fun normalizeBitcoinPrivateKeyToWif(privateKey: String): String? {
         null
     }
 }
+
+private fun isTronPrivateKeyValid(privateKey: String): Boolean =
+    runCatching { TronKeyGenerator.parsePrivateKey(privateKey) }.isSuccess

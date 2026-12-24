@@ -67,6 +67,7 @@ open class MessageLayout : ViewGroup {
         val firstView = getChildAt(0) as TextView
         val secondView = getChildAt(1)
         val third = getThird()
+        val headerWidth = third?.measuredWidth ?: (minimumWidth - paddingWidth).coerceAtLeast(0)
         initTextParams(firstView)
 
         val layoutHeight: Int
@@ -92,8 +93,8 @@ open class MessageLayout : ViewGroup {
             layoutWidth =
                 (lastLineWidth + offset + secondView.measuredWidth).toInt() + contentPadding * 2
             layoutHeight = firstView.measuredHeight + contentPadding * 2
-        } else if (third != null && lastLineWidth + offset + secondView.measuredWidth <= third.measuredWidth) {
-            layoutWidth = third.measuredWidth + contentPadding * 2
+        } else if (lastLineWidth + offset + secondView.measuredWidth <= headerWidth) {
+            layoutWidth = headerWidth + contentPadding * 2
             layoutHeight = firstView.measuredHeight + contentPadding * 2
         } else {
             layoutWidth = firstView.measuredWidth + contentPadding * 2
@@ -112,7 +113,7 @@ open class MessageLayout : ViewGroup {
                 )
             }
         } else {
-            setMeasuredDimension(layoutWidth + paddingWidth, layoutHeight + paddingHeight)
+            setMeasuredDimension(max(layoutWidth, headerWidth) + paddingWidth, layoutHeight + paddingHeight)
         }
     }
 

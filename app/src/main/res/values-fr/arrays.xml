@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="backup_dialog_list">
+        <item>Jamais</item>
+        <item>Tous les jours</item>
+        <item>Toutes les semaines</item>
+        <item>Tous les mois</item>
+    </string-array>
+
+    <string-array name="setting_night_array">
+        <item>Clair</item>
+        <item>Sombre</item>
+    </string-array>
+
+    <string-array name="setting_night_array_oreo">
+        <item>Clair</item>
+        <item>Sombre</item>
+        <item>Suivre le système</item>
+    </string-array>
+
+    <plurals name="time_interval_unit_second">
+        <item quantity="one">seconde</item>
+        <item quantity="many">secondes</item>
+        <item quantity="other">secondes</item>
+    </plurals>
+    <plurals name="time_interval_unit_minute">
+        <item quantity="one">minute</item>
+        <item quantity="many">minutes</item>
+        <item quantity="other">minutes</item>
+    </plurals>
+    <plurals name="time_interval_unit_hour">
+        <item quantity="one">heure</item>
+        <item quantity="many">heures</item>
+        <item quantity="other">heures</item>
+    </plurals>
+    <plurals name="time_interval_unit_day">
+        <item quantity="one">jour</item>
+        <item quantity="many">jours</item>
+        <item quantity="other">jours</item>
+    </plurals>
+    <plurals name="time_interval_unit_week">
+        <item quantity="one">semaine</item>
+        <item quantity="many">semaines</item>
+        <item quantity="other">semaines</item>
+    </plurals>
+    <plurals name="time_interval_unit_month">
+        <item quantity="one">mois</item>
+        <item quantity="many">mois</item>
+        <item quantity="other">mois</item>
+    </plurals>
+    <plurals name="time_interval_unit_year">
+        <item quantity="one">an</item>
+        <item quantity="many">ans</item>
+        <item quantity="other">ans</item>
+    </plurals>
+    <array name="database">
+        <item>Base de données Mixin</item>
+        <item>Base de données en attente</item>
+        <item>Base de données du portefeuille</item>
+    </array>
+</resources>
