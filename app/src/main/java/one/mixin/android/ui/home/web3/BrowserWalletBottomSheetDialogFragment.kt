@@ -530,6 +530,9 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     }
                     val signedResult = UtxoTransactionSigner.sign(rawHex, priv, chainId, localUtxos)
                     viewModel.postRawTx(signedResult.signedHex, chainId, signedResult.fromAddress, toAddress, token?.assetId, if (isFeeWaived) "free" else null, rate = signMessage.rate)
+                    if (!signMessage.isSpeedUp && !signMessage.isCancelTx) {
+                        onTransferSuccess?.invoke()
+                    }
                     viewModel.markOutputsToSigned(Web3Signer.currentWalletId, signedResult.fromAddress, signedResult.signedHex, signedResult.consumedOutputIds, chainId)
                     settleSuccess("")
                 } else if (signMessage.type == JsSignMessage.TYPE_TRANSACTION) {
@@ -543,6 +546,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     val hex = pair.first
                     val hash = Hash.sha3(hex)
                     viewModel.postRawTx(hex, currentChain.getWeb3ChainId(), pair.second, toAddress, token?.assetId, if (isFeeWaived) "free" else null)
+                    onTransferSuccess?.invoke()
                     settleSuccess(hash)
                 } else if (signMessage.type == JsSignMessage.TYPE_RAW_TRANSACTION) {
                     val priv = viewModel.getWeb3Priv(requireContext(), pin, Web3Signer.currentChain.assetId)
@@ -555,6 +559,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     val rawTx = tx.serialize().base64Encode()
                     if (tx.allSignerSigned() && (signMessage.solanaTxSource != SolanaTxSource.Web || signMessage.broadcast)) {
                         viewModel.postRawTx(rawTx, Constants.ChainId.Solana, Web3Signer.solanaAddress, toAddress, token?.assetId, if (isFeeWaived) "free" else null)
+                        onTransferSuccess?.invoke()
                         onTxhash?.invoke(tx.signatures.first(), rawTx)
                     }
                     settleSuccess(sig)
@@ -708,10 +713,16 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         return this
     }
 
+    fun setOnTransferSuccess(callback: () -> Unit): BrowserWalletBottomSheetDialogFragment {
+        onTransferSuccess = callback
+        return this
+    }
+
     private var onDone: ((String?) -> Unit)? = null
     private var onRejectAction: (() -> Unit)? = null
     private var onDismissAction: ((Boolean) -> Unit)? = null
     private var onTxhash: ((String, String) -> Unit)? = null
+    private var onTransferSuccess: (() -> Unit)? = null
     private var customPinAction: (suspend (String) -> Unit)? = null
 
     fun getBiometricInfo() =
@@ -792,6 +803,7 @@ fun showBrowserBottomSheetDialogFragment(
     onDone: ((String?) -> Unit)? = null,
     onDismiss: ((Boolean) -> Unit)? = null,
     onTxhash: ((String, String) -> Unit)? = null,
+    onTransferSuccess: (() -> Unit)? = null,
     onCustomPinAction: (suspend (String) -> Unit)? = null,
     toUser: User? = null,
     isFeeWaived: Boolean = false,
@@ -808,6 +820,9 @@ fun showBrowserBottomSheetDialogFragment(
     }
     onTxhash?.let {
         wcBottomSheet.setOnTxhash(onTxhash)
+    }
+    onTransferSuccess?.let {
+        wcBottomSheet.setOnTransferSuccess(onTransferSuccess)
     }
     onCustomPinAction?.let {
         wcBottomSheet.setOnCustomPinAction(onCustomPinAction)
