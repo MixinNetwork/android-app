@@ -356,6 +356,7 @@ class DepositFragment : BaseFragment() {
                 Constants.ChainId.HyperEVM,
                 Constants.ChainId.XLayer,
                 Constants.ChainId.Robinhood,
+                Constants.ChainId.Arc,
                 Constants.ChainId.TON_CHAIN_ID -> true
 
                 else -> false

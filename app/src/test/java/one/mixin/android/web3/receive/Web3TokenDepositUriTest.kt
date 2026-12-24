@@ -77,6 +77,18 @@ class Web3TokenDepositUriTest {
                 "42161",
                 "1.25",
             ),
+            Triple(
+                tokenItem(
+                    assetId = Constants.AssetId.USDC_ASSET_HYPEREVM_ID,
+                    chainId = Constants.ChainId.HyperEVM,
+                    symbol = "USDC",
+                    name = "USDC",
+                    assetKey = "0xb88339cb7199b77e23db6e890353e22632ba630f",
+                    precision = 6,
+                ),
+                "999",
+                "1.25",
+            ),
         )
 
         for ((token, evmChainId, amount) in cases) {
@@ -94,6 +106,33 @@ class Web3TokenDepositUriTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun hyperEvmAndArcUsdcAreRegisteredAndArcUsesNativeUri() {
+        assertEquals("HyperEVM", Constants.AssetId.usdcAssets[Constants.AssetId.USDC_ASSET_HYPEREVM_ID])
+        assertEquals("Arc", Constants.AssetId.usdcAssets[Constants.AssetId.USDC_ASSET_ARC_ID])
+
+        val arcUsdc = tokenItem(
+            assetId = Constants.AssetId.USDC_ASSET_ARC_ID,
+            chainId = Constants.ChainId.Arc,
+            symbol = "USDC",
+            name = "USDC",
+            assetKey = "0x0000000000000000000000000000000000000000",
+            precision = 18,
+        ).toWeb3TokenItem(walletId)
+
+        assertEquals(
+            "ethereum:$evmAddress@5042?value=1250000000000000000",
+            generateDepositUri(
+                assetId = arcUsdc.assetId,
+                chainId = arcUsdc.chainId,
+                assetKey = arcUsdc.assetKey,
+                address = evmAddress,
+                amount = "1.25",
+                precision = arcUsdc.precision,
+            ),
+        )
     }
 
     private fun tokenItem(
