@@ -61,7 +61,7 @@ class TransferAssetChangeItem : LinearLayout {
             binding.apply {
                 avatar.loadUrl(token.iconUrl)
                 this.amount.text = "- ${(amount.toBigDecimalOrNull() ?: BigDecimal.ZERO).stripTrailingZeros().toPlainString()} ${token.symbol}"
-                network.text = getChainName(token.chainId, token.chainName, token.assetKey) ?: ""
+                network.text = getChainName(token.chainId, token.chainName, token.assetKey, token.assetId) ?: ""
             }
         }
     }

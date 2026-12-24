@@ -227,7 +227,7 @@ object Constants {
     object DataBase {
         const val DB_NAME = "mixin.db"
         const val MINI_VERSION = 15
-        const val CURRENT_VERSION = 73
+        const val CURRENT_VERSION = 74
 
         const val FTS_DB_NAME = "fts.db"
         const val PENDING_DB_NAME = "pending.db"
@@ -434,6 +434,11 @@ object Constants {
 
         object Korean {
             const val Language = "ko"
+            const val Country = ""
+        }
+
+        object French {
+            const val Language = "fr"
             const val Country = ""
         }
     }

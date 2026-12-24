@@ -10,6 +10,7 @@ import com.google.gson.annotations.SerializedName
 import kotlinx.parcelize.Parcelize
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import one.mixin.android.Constants
 
 @SuppressLint("ParcelCreator")
 @Parcelize
@@ -86,6 +87,10 @@ data class Token(
     @SerializedName("primitive_asset_id")
     @SerialName("primitive_asset_id")
     val primitiveAssetId: String? = null,
+    @ColumnInfo(name = "level", defaultValue = "10")
+    @SerializedName("level")
+    @SerialName("level")
+    val level: Int = Constants.AssetLevel.UNKNOWN,
 ) : Parcelable
 
 data class TokenSearchUpdate(

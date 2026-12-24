@@ -1,6 +1,7 @@
 package one.mixin.android.ui.tip
 
 import android.content.Context
+import one.mixin.android.Constants
 import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.clearPendingImportMnemonic
 import one.mixin.android.db.web3.vo.Web3Address
@@ -96,7 +97,7 @@ private fun matchesMnemonicWalletAddress(
                 mnemonic = mnemonic,
                 chainId = address.chainId,
                 index = index,
-            ).equals(address.destination, ignoreCase = true)
+            ).equals(address.destination, ignoreCase = address.chainId != Constants.ChainId.TRON_CHAIN_ID)
         }.getOrDefault(false)
     }
 }

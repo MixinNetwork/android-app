@@ -1,7 +1,26 @@
 package one.mixin.android.util
 
-import androidx.core.text.isDigitsOnly
 import one.mixin.android.Constants
+import one.mixin.android.crypto.TronKeyGenerator
+
+enum class TronTokenType {
+    NATIVE_TRX,
+    TRC10,
+    TRC20,
+}
+
+fun resolveTronTokenType(
+    assetId: String?,
+    chainId: String?,
+    assetKey: String?,
+): TronTokenType? {
+    if (chainId != Constants.ChainId.TRON_CHAIN_ID) return null
+    if (assetId == Constants.ChainId.TRON_CHAIN_ID) return TronTokenType.NATIVE_TRX
+    if (assetKey.isNullOrBlank()) return null
+    if (assetKey.all { it in '0'..'9' }) return TronTokenType.TRC10
+    if (TronKeyGenerator.isAddressValid(assetKey)) return TronTokenType.TRC20
+    return null
+}
 
 private val chainNetworks by lazy {
     mapOf(
@@ -57,10 +76,10 @@ fun getChainNetwork(
     if (assetId == chainId && !bepChains.contains(chainId) && assetId != Constants.ChainId.LIGHTNING_NETWORK_CHAIN_ID) return null
 
     if (chainId == Constants.ChainId.TRON_CHAIN_ID) {
-        return if (!assetKey.isNullOrBlank() && assetKey.isDigitsOnly()) {
-            "TRC-10"
-        } else {
-            "TRC-20"
+        return when (resolveTronTokenType(assetId, chainId, assetKey)) {
+            TronTokenType.TRC10 -> "TRC-10"
+            TronTokenType.TRC20 -> "TRC-20"
+            TronTokenType.NATIVE_TRX, null -> null
         }
     }
     return chainNetworks[chainId]
@@ -85,12 +104,14 @@ fun getChainName(
     chainId: String?,
     chainName: String?,
     assetKey: String?,
+    assetId: String? = null,
 ): String? {
     if (chainId == Constants.ChainId.TRON_CHAIN_ID) {
-        return if (!assetKey.isNullOrBlank() && assetKey.isDigitsOnly()) {
-            "TRON (TRC-10)"
-        } else {
-            "TRON (TRC-20)"
+        return when (resolveTronTokenType(assetId, chainId, assetKey)) {
+            TronTokenType.NATIVE_TRX -> chainName ?: "TRON"
+            TronTokenType.TRC10 -> "TRON (TRC-10)"
+            TronTokenType.TRC20 -> "TRON (TRC-20)"
+            null -> chainName ?: "TRON"
         }
     }
     return chainNames[chainId] ?: chainName

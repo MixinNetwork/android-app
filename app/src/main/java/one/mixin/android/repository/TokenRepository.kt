@@ -150,6 +150,7 @@ import one.mixin.android.vo.safe.toAssetItem
 import one.mixin.android.vo.safe.toPriceAndChange
 import one.mixin.android.vo.sumsub.ProfileResponse
 import one.mixin.android.web3.js.Web3Signer
+import org.threeten.bp.Instant
 import retrofit2.Response
 import timber.log.Timber
 import java.math.BigDecimal
@@ -524,7 +525,15 @@ class TokenRepository
 
         fun observeAddress(addressId: String) = addressDao.observeById(addressId)
 
-        fun saveAddr(addr: Address) = addressDao.insert(addr)
+        suspend fun saveAddr(addr: Address) = addressDao.insertKeepingLastUsed(listOf(addr))
+
+        suspend fun saveAddresses(addresses: List<Address>) = addressDao.insertKeepingLastUsed(addresses)
+
+        suspend fun markAddressUsed(
+            chainId: String,
+            destination: String,
+            tag: String?,
+        ) = addressDao.markUsed(chainId, destination, tag.orEmpty(), chainId in Constants.Web3EvmChainIds, formatAddressLastUsedAt(Instant.now()))
 
         suspend fun syncAddr(addressRequest: AddressRequest) = addressService.addresses(addressRequest)
 
@@ -846,8 +855,10 @@ class TokenRepository
 
         suspend fun findAllAssetIdSuspend() = tokenDao.findAllAssetIdSuspend()
 
-        suspend fun findAssetIdByAssetKey(assetKey: String): String? =
-            tokenDao.findAssetIdByAssetKey(assetKey)
+        suspend fun findAssetIdByAssetKey(
+            chainId: String,
+            assetKey: String,
+        ): String? = tokenDao.findAssetIdByAssetKey(chainId, assetKey)
 
         suspend fun refreshAsset(assetId: String): Token? =
             handleMixinResponse(

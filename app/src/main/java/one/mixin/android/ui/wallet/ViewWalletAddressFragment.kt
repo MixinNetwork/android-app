@@ -225,6 +225,8 @@ private fun AddressItem(
             listOf(R.drawable.ic_chain_lite)
         } else if (address.chainId == Constants.ChainId.PEARL_CHAIN_ID) {
             listOf(R.drawable.ic_chain_pearl)
+        } else if (address.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+            listOf(R.drawable.ic_chain_tron)
         } else {
             listOf(
                 R.drawable.ic_chain_eth,

@@ -16,6 +16,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.launchIn
@@ -27,6 +28,7 @@ import one.mixin.android.R
 import one.mixin.android.api.request.web3.EstimateFeeRequest
 import one.mixin.android.api.response.web3.ParsedTx
 import one.mixin.android.api.response.web3.WalletOutput
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.getChainFromName
 import one.mixin.android.extension.base64Encode
@@ -171,7 +173,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         TipGas(currentChain.chainId, gasLimit, maxFeePerGas, maxPriorityFeePerGas)
     }
     private val currentChain by lazy {
-        token?.getChainFromName() ?: signMessage.transactionChain ?: typedDataChain ?: Web3Signer.currentChain
+        if (signMessage.isTronMessage()) Chain.Tron else token?.getChainFromName() ?: signMessage.transactionChain ?: typedDataChain ?: Web3Signer.currentChain
     }
     // Typed data is signed for its domain's chain, which the page shows;
     // null for other messages, or typed data that names no supported chain.
@@ -227,6 +229,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         if (address.isBlank()) {
             lifecycleScope.launch {
                 address = when {
+                    signMessage.isTronMessage() -> Web3Signer.tronAddress
                     signMessage.type == JsSignMessage.TYPE_MESSAGE -> Web3Signer.address
                     signMessage.isEvmMessage() -> Web3Signer.evmAddress
                     signMessage.isSolMessage() -> Web3Signer.solanaAddress
@@ -263,7 +266,11 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                 signMessage.solanaTxSource,
                 asset,
                 signMessage.wcEthereumTransaction,
-                solanaSignInInput?.toMessage() ?: signMessage.reviewData,
+                if (signMessage.type == JsSignMessage.TYPE_TRON_TRANSACTION) {
+                    signMessage.data?.let(TronKeyGenerator::formatTransactionReview)
+                } else {
+                    solanaSignInInput?.toMessage() ?: signMessage.reviewData
+                },
                 url,
                 title,
                 errorInfo,
@@ -338,6 +345,29 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     }
 
     private fun refreshEstimatedGasAndAsset(chain: Chain) {
+        if (signMessage.isTronMessage()) {
+            lifecycleScope.launch {
+                if (signMessage.type == JsSignMessage.TYPE_TRON_TRANSACTION && parsedTx == null) {
+                    val rawTx = signMessage.data
+                    if (!rawTx.isNullOrBlank()) {
+                        try {
+                            parsedTx = viewModel.simulateWeb3Tx(
+                                rawTx,
+                                Constants.ChainId.TRON_CHAIN_ID,
+                                Web3Signer.tronAddress,
+                                toAddress,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.e(e)
+                        }
+                    }
+                }
+                asset = viewModel.refreshAsset(Constants.ChainId.TRON_CHAIN_ID)
+            }
+            return
+        }
         if (signMessage.isGaslessTransfer()) {
             lifecycleScope.launch {
                 asset = viewModel.refreshAsset(feeToken?.assetId ?: chain.getWeb3ChainId())
@@ -449,7 +479,46 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     }
                     return@launch
                 }
-                if (signMessage.type == JsSignMessage.TYPE_UTXO_TRANSACTION) {
+                if (signMessage.type == JsSignMessage.TYPE_TRON_TRANSACTION) {
+                    require(signMessage.broadcast) { "Tron dApp signing is not supported" }
+                    val priv = viewModel.getWeb3Priv(requireContext(), pin, Constants.ChainId.TRON_CHAIN_ID)
+                    val rawTx = requireNotNull(signMessage.data)
+                    val isInnerTronTransfer = url == null &&
+                        token != null && !toAddress.isNullOrBlank() && !amount.isNullOrBlank()
+                    val unsignedTx = if (isInnerTronTransfer && TronKeyGenerator.isTransactionExpiringSoon(rawTx)) {
+                        rpc.createTronTransaction(
+                            token = token!!,
+                            fromAddress = Web3Signer.tronAddress,
+                            toAddress = toAddress!!,
+                            amount = amount!!,
+                            feeLimitSun = signMessage.tronFeeLimit?.toBigIntegerOrNull(),
+                        )
+                    } else {
+                        rawTx
+                    }
+                    if (isInnerTronTransfer) {
+                        val transferToken = token!!
+                        TronKeyGenerator.requireMatchingTransfer(
+                            transactionJson = unsignedTx,
+                            toAddress = toAddress!!,
+                            rawAmount = BigDecimal(amount!!).movePointRight(transferToken.precision).toBigIntegerExact(),
+                            contractAddress = transferToken.assetKey.takeIf { transferToken.assetId != Constants.ChainId.TRON_CHAIN_ID },
+                        )
+                    } else if (TronKeyGenerator.isTransactionExpired(unsignedTx)) {
+                        throw IllegalStateException("Tron transaction has expired")
+                    }
+                    val signedTransaction = TronKeyGenerator.signTransaction(priv, unsignedTx)
+                    step = Step.Sending
+                    viewModel.postRawTx(
+                        signedTransaction,
+                        Constants.ChainId.TRON_CHAIN_ID,
+                        Web3Signer.tronAddress,
+                        toAddress,
+                        token?.assetId,
+                        if (isFeeWaived) "free" else null,
+                    )
+                    settleSuccess(JSONObject(signedTransaction).optString("txID"))
+                } else if (signMessage.type == JsSignMessage.TYPE_UTXO_TRANSACTION) {
                     val rawHex = signMessage.data ?: throw IllegalArgumentException("empty UTXO transaction hex")
                     val chainId = utxoChainId
                     val priv = viewModel.getWeb3Priv(requireContext(), pin, chainId)
@@ -461,6 +530,9 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     }
                     val signedResult = UtxoTransactionSigner.sign(rawHex, priv, chainId, localUtxos)
                     viewModel.postRawTx(signedResult.signedHex, chainId, signedResult.fromAddress, toAddress, token?.assetId, if (isFeeWaived) "free" else null, rate = signMessage.rate)
+                    if (!signMessage.isSpeedUp && !signMessage.isCancelTx) {
+                        onTransferSuccess?.invoke()
+                    }
                     viewModel.markOutputsToSigned(Web3Signer.currentWalletId, signedResult.fromAddress, signedResult.signedHex, signedResult.consumedOutputIds, chainId)
                     settleSuccess("")
                 } else if (signMessage.type == JsSignMessage.TYPE_TRANSACTION) {
@@ -474,6 +546,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     val hex = pair.first
                     val hash = Hash.sha3(hex)
                     viewModel.postRawTx(hex, currentChain.getWeb3ChainId(), pair.second, toAddress, token?.assetId, if (isFeeWaived) "free" else null)
+                    onTransferSuccess?.invoke()
                     settleSuccess(hash)
                 } else if (signMessage.type == JsSignMessage.TYPE_RAW_TRANSACTION) {
                     val priv = viewModel.getWeb3Priv(requireContext(), pin, Web3Signer.currentChain.assetId)
@@ -486,6 +559,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
                     val rawTx = tx.serialize().base64Encode()
                     if (tx.allSignerSigned() && (signMessage.solanaTxSource != SolanaTxSource.Web || signMessage.broadcast)) {
                         viewModel.postRawTx(rawTx, Constants.ChainId.Solana, Web3Signer.solanaAddress, toAddress, token?.assetId, if (isFeeWaived) "free" else null)
+                        onTransferSuccess?.invoke()
                         onTxhash?.invoke(tx.signatures.first(), rawTx)
                     }
                     settleSuccess(sig)
@@ -580,6 +654,7 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
 
     private fun isAccountUnavailable(): Boolean =
         when {
+            signMessage.isTronMessage() -> Web3Signer.tronAddress.isBlank()
             signMessage.type == JsSignMessage.TYPE_MESSAGE -> Web3Signer.address.isBlank()
             signMessage.isSolMessage() || (signMessage.isGaslessTransfer() && currentChain == Chain.Solana) -> Web3Signer.solanaAddress.isBlank()
             signMessage.isEvmMessage() || (signMessage.isGaslessTransfer() && currentChain != Chain.Solana) -> Web3Signer.evmAddress.isBlank()
@@ -638,10 +713,16 @@ class BrowserWalletBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
         return this
     }
 
+    fun setOnTransferSuccess(callback: () -> Unit): BrowserWalletBottomSheetDialogFragment {
+        onTransferSuccess = callback
+        return this
+    }
+
     private var onDone: ((String?) -> Unit)? = null
     private var onRejectAction: (() -> Unit)? = null
     private var onDismissAction: ((Boolean) -> Unit)? = null
     private var onTxhash: ((String, String) -> Unit)? = null
+    private var onTransferSuccess: (() -> Unit)? = null
     private var customPinAction: (suspend (String) -> Unit)? = null
 
     fun getBiometricInfo() =
@@ -722,6 +803,7 @@ fun showBrowserBottomSheetDialogFragment(
     onDone: ((String?) -> Unit)? = null,
     onDismiss: ((Boolean) -> Unit)? = null,
     onTxhash: ((String, String) -> Unit)? = null,
+    onTransferSuccess: (() -> Unit)? = null,
     onCustomPinAction: (suspend (String) -> Unit)? = null,
     toUser: User? = null,
     isFeeWaived: Boolean = false,
@@ -738,6 +820,9 @@ fun showBrowserBottomSheetDialogFragment(
     }
     onTxhash?.let {
         wcBottomSheet.setOnTxhash(onTxhash)
+    }
+    onTransferSuccess?.let {
+        wcBottomSheet.setOnTransferSuccess(onTransferSuccess)
     }
     onCustomPinAction?.let {
         wcBottomSheet.setOnCustomPinAction(onCustomPinAction)

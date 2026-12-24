@@ -25,14 +25,14 @@ class PerpsActivityDateGroupTest {
     fun formatsCurrentYearOrdersWithoutTheYear() {
         val currentYear = ZonedDateTime.now(ZoneId.systemDefault()).year
 
-        assertFalse(order("$currentYear-06-04T12:00:00.000Z").createdAtDateLabel(context).contains(currentYear.toString()))
+        assertFalse(order("$currentYear-06-04T12:00:00.000Z").createdAtDateLabel(PerpsActivityDateFormatter(context)).contains(currentYear.toString()))
     }
 
     @Test
     fun formatsPreviousYearOrdersWithTheYear() {
         val previousYear = ZonedDateTime.now(ZoneId.systemDefault()).year - 1
 
-        assertTrue(order("$previousYear-06-04T12:00:00.000Z").createdAtDateLabel(context).contains(previousYear.toString()))
+        assertTrue(order("$previousYear-06-04T12:00:00.000Z").createdAtDateLabel(PerpsActivityDateFormatter(context)).contains(previousYear.toString()))
     }
 
     private fun order(createdAt: String) = PerpsOrderItem(

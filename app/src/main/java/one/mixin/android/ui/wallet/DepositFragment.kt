@@ -43,6 +43,7 @@ import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
 import one.mixin.android.extension.withArgs
+import one.mixin.android.pay.isTronPaymentUriSupported
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.BlockConfirmationsBottomSheetDialogFragment
@@ -135,7 +136,7 @@ class DepositFragment : BaseFragment() {
                 notSupportLl.isVisible = false
                 sv.isVisible = true
                 binding.assetName.text = "${asset.name} (${asset.symbol})"
-                binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey)
+                binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey, asset.assetId)
                 binding.minimumDepositValue.text = "${asset.dust} ${asset.symbol}"
                 binding.blockConfirmationsValue.text = asset.confirmations.toString()
             }
@@ -336,6 +337,7 @@ class DepositFragment : BaseFragment() {
 
             // Check if asset supports amount input (QR code generation)
             val supportsAmountInput = when (asset.chainId) {
+                Constants.ChainId.TRON_CHAIN_ID -> isTronPaymentUriSupported(asset.assetId, asset.chainId, asset.assetKey, asset.precision)
                 Constants.ChainId.BITCOIN_CHAIN_ID,
                 Constants.ChainId.PEARL_CHAIN_ID,
                 Constants.ChainId.ETHEREUM_CHAIN_ID,
@@ -488,7 +490,7 @@ class DepositFragment : BaseFragment() {
         }
         updateChips(asset.assetId)
         binding.assetName.text = "${asset.name} (${asset.symbol})"
-        binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey)
+        binding.networkName.text = getChainName(asset.chainId, asset.chainName, asset.assetKey, asset.assetId)
         binding.minimumDepositValue.text = "${asset.dust} ${asset.symbol}"
         binding.blockConfirmationsValue.text = asset.confirmations.toString()
         binding.blockConfirmationsTitle.setOnClickListener {

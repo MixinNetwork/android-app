@@ -71,9 +71,9 @@
             android:id="@+id/chat_content_layout"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/chat_bubble_post_me"
+            android:background="@drawable/chat_bubble_reply_other"
             android:layout_marginEnd="4dp"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="4dp"
             android:layout_marginTop="1.5dp">
 
             <one.mixin.android.widget.InscriptionView
@@ -98,9 +98,11 @@
             <one.mixin.android.widget.BarcodeView
                 android:id="@+id/chat_barcode"
                 android:layout_width="93dp"
-                android:layout_height="20dp"
+                android:layout_height="16dp"
+                android:alpha="0.6"
                 android:layout_marginStart="10dp"
-                android:layout_marginEnd="10dp"
+                android:layout_marginEnd="12dp"
+                app:layout_constraintTop_toTopOf="@id/chat_inscription_icon"
                 app:layout_constraintBottom_toBottomOf="@id/chat_inscription_icon"
                 app:layout_constraintEnd_toStartOf="@id/chat_inscription_icon"
                 app:layout_constraintStart_toEndOf="@id/chat_inscription_iv" />
@@ -111,19 +113,20 @@
                 android:src="@drawable/ic_inscription_icon"
                 android:layout_width="20dp"
                 android:layout_height="20dp"
-                android:layout_marginEnd="16dp"
-                android:layout_marginBottom="12dp"
-                app:layout_constraintBottom_toBottomOf="@id/chat_inscription_iv"
+                android:layout_marginEnd="8dp"
+                android:layout_marginBottom="4dp"
+                app:layout_constraintBottom_toTopOf="@id/chat_time"
                 app:layout_constraintEnd_toEndOf="parent" />
 
             <TextView
                 android:id="@+id/chat_title_tv"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="14dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginTop="8dp"
                 android:layout_marginStart="10dp"
-                android:maxLines="2"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textSize="14sp"
                 android:textColor="?attr/text_primary"
                 app:layout_constraintTop_toTopOf="parent"
@@ -134,22 +137,29 @@
                 android:id="@+id/chat_number_tv"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="14dp"
+                android:layout_marginEnd="8dp"
                 android:layout_marginTop="4dp"
                 android:layout_marginStart="10dp"
+                android:ellipsize="end"
                 android:maxLines="1"
                 android:textSize="12sp"
-                android:textColor="?attr/text_assist"
+                android:textColor="@color/color_chat_date"
                 app:layout_constraintTop_toBottomOf="@+id/chat_title_tv"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toEndOf="@id/chat_inscription_iv" />
 
-        </androidx.constraintlayout.widget.ConstraintLayout>
+            <one.mixin.android.widget.bubble.TimeBubble
+                android:id="@+id/chat_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginBottom="6dp"
+                app:layout_constraintStart_toEndOf="@id/chat_inscription_iv"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintHorizontal_bias="1" />
 
-        <one.mixin.android.widget.bubble.TimeBubble
-            android:id="@+id/chat_time"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="end|bottom" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
     </LinearLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

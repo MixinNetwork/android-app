@@ -21,6 +21,7 @@ import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.QuoteMessageItem
 import one.mixin.android.vo.absolutePath
+import one.mixin.android.widget.bubble.ChatBubbleStyle
 
 class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) : BaseViewHolder(binding.root), MediaThumbViewHolder {
     private val minWidth by lazy {
@@ -81,6 +82,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) : Bas
                 )
             }
         }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 
     private var onItemListener: ChatHistoryAdapter.OnItemListener? = null
@@ -216,7 +218,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) : Bas
             isWhite = true,
         )
 
-        binding.chatQuote.bind(GsonHelper.customGson.fromJson(messageItem.quoteContent, QuoteMessageItem::class.java))
+        binding.chatQuote.bind(GsonHelper.customGson.fromJson(messageItem.quoteContent, QuoteMessageItem::class.java), isOnBrand = isMe)
 
         binding.chatQuote.setOnClickListener {
             onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

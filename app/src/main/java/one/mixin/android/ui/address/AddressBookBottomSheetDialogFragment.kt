@@ -308,12 +308,14 @@ internal fun AddressBookCard(address: Address, chain: Chain?, onClick: () -> Uni
             AddressBookNetwork(address.chainId, chain)
         }
         Text(address.displayAddress(), color = MixinAppTheme.colors.textAssist, fontSize = 14.sp, lineHeight = 18.sp)
-        Text(
-            stringResource(R.string.Last_Updated_at, address.updatedAt.fullDate()),
-            color = MixinAppTheme.colors.textRemarks,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-        )
+        address.lastUsedAt?.takeIf { it.isNotBlank() }?.let { lastUsedAt ->
+            Text(
+                stringResource(R.string.Last_Used_at, lastUsedAt.fullDate()),
+                color = MixinAppTheme.colors.textRemarks,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+        }
     }
 }
 

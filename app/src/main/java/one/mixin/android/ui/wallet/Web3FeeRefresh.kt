@@ -32,7 +32,7 @@ internal suspend fun refreshWeb3TransferFees(
     }
 
     var nativeReady = false
-    var gaslessReady = chainId in Constants.Web3UtxoChainIds
+    var gaslessReady = chainId in Constants.Web3UtxoChainIds || chainId == Constants.ChainId.TRON_CHAIN_ID
     while (!nativeReady || !gaslessReady) {
         if (!nativeReady) nativeReady = attempt(refreshNativeFee)
         if (!gaslessReady) gaslessReady = attempt(refreshGaslessFee)

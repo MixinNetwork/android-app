@@ -10,7 +10,10 @@ import one.mixin.android.vo.AddressItem
 import one.mixin.android.vo.Recipient
 import one.mixin.android.vo.UserItem
 import one.mixin.android.vo.displayAddress
+import one.mixin.android.vo.safe.RawTransactionType
+import one.mixin.android.vo.safe.SafeSnapshotType
 import one.mixin.android.vo.safe.TokenItem
+import one.mixin.android.vo.safe.formatDestination
 import org.threeten.bp.Instant
 import org.threeten.bp.ZoneId
 import org.threeten.bp.format.DateTimeFormatter
@@ -57,7 +60,7 @@ class FilterParams(
 
         address?.let {
             filters.add("t.chain_id = '${it.chainId.replace("'", "''")}'")
-            filters.add("(${it.jsonAddressPredicate("s.deposit", "sender")} OR ${it.jsonAddressPredicate("s.withdrawal", "receiver")})")
+            filters.add(privacyAddressEndpointPredicate(it.chainId, it.destination, it.tag, addressArgs))
         }
 
         if (type != SnapshotType.all) {
@@ -110,7 +113,7 @@ class FilterParams(
                 addresses.joinToString(" OR ") { item ->
                     if (item.chainId.isNotBlank()) {
                         val chainIdSql = item.chainId.replace("'", "''")
-                        "(t.chain_id = '$chainIdSql' AND (${jsonAddressPredicate(item.chainId, item.destination, item.tag, "s.deposit", "sender")} OR ${jsonAddressPredicate(item.chainId, item.destination, item.tag, "s.withdrawal", "receiver")}))"
+                        "(t.chain_id = '$chainIdSql' AND ${privacyAddressEndpointPredicate(item.chainId, item.destination, item.tag, addressArgs)})"
                     } else {
                         val address = item.displayAddress()
                             .replace("\\", "\\\\")
@@ -178,8 +181,53 @@ class FilterParams(
     }
 }
 
-internal fun Address.jsonAddressPredicate(column: String, field: String): String =
-    jsonAddressPredicate(chainId, destination, tag, column, field)
+private fun privacyAddressEndpointPredicate(
+    chainId: String,
+    destination: String,
+    tag: String?,
+    bindArgs: MutableList<String>,
+): String {
+    val depositMatch = jsonAddressPredicate(chainId, destination, tag, "s.deposit", "sender")
+    val snapshotWithdrawalMatch = jsonAddressPredicate(chainId, destination, tag, "s.withdrawal", "receiver")
+    val rawWithdrawalMatch = plainAddressPredicate(chainId, destination, tag, "r.receiver_id", bindArgs)
+    val localWithdrawalType = SafeSnapshotType.withdrawal.name
+    val rawWithdrawalType = RawTransactionType.WITHDRAWAL.value
+    val withdrawalMatch =
+        "((s.type != '$localWithdrawalType' AND $snapshotWithdrawalMatch) OR " +
+            "(s.type = '$localWithdrawalType' AND (" +
+            "EXISTS (SELECT 1 FROM raw_transactions r WHERE r.request_id = s.trace_id AND r.type = $rawWithdrawalType AND $rawWithdrawalMatch) OR " +
+            "(NOT EXISTS (SELECT 1 FROM raw_transactions r WHERE r.request_id = s.trace_id AND r.type = $rawWithdrawalType) AND $snapshotWithdrawalMatch)" +
+            ")))"
+    return "($depositMatch OR $withdrawalMatch)"
+}
+
+internal fun plainAddressPredicate(
+    chainId: String,
+    destination: String,
+    tag: String?,
+    column: String,
+    bindArgs: MutableList<String>,
+): String {
+    val ignoreCase = chainId in Constants.Web3EvmChainIds
+    if (!ignoreCase) {
+        bindArgs.add(formatDestination(destination, tag))
+        return "$column = ? COLLATE BINARY"
+    }
+    if (tag.isNullOrEmpty()) {
+        bindArgs.add(destination)
+        return "$column = ? COLLATE NOCASE"
+    }
+    val tagSuffix = ":$tag"
+    bindArgs.add(destination)
+    bindArgs.add(tagSuffix)
+    bindArgs.add(destination)
+    bindArgs.add(destination)
+    bindArgs.add(destination)
+    bindArgs.add(tagSuffix)
+    return "(length($column) = length(?) + length(?) AND " +
+        "substr($column, 1, length(?)) = ? COLLATE NOCASE AND " +
+        "substr($column, length(?) + 1) = ? COLLATE BINARY)"
+}
 
 internal fun jsonAddressPredicate(
     chainId: String,
@@ -198,13 +246,17 @@ internal fun jsonAddressPredicate(
             "instr($column, '$needle') > 0"
         }
     }
+    if (!ignoreCase) {
+        val fullAddress = formatDestination(destination, tag)
+        val needle = (marker + GsonHelper.customGson.toJson(fullAddress)).replace("'", "''")
+        return "instr($column, '$needle') > 0"
+    }
 
     // Privacy converters have one endpoint; only its destination may ignore ASCII case.
     val destinationJson = GsonHelper.customGson.toJson(destination).dropLast(1).replace("'", "''")
     val tagJson = GsonHelper.customGson.toJson(":$tag").drop(1).replace("'", "''")
     val start = "instr($column, '$marker') + ${marker.length}"
-    val collation = if (ignoreCase) "NOCASE" else "BINARY"
     return "(instr($column, '$marker') > 0 AND " +
-        "substr($column, $start, length('$destinationJson')) = '$destinationJson' COLLATE $collation AND " +
+        "substr($column, $start, length('$destinationJson')) = '$destinationJson' COLLATE NOCASE AND " +
         "substr($column, $start + length('$destinationJson'), length('$tagJson')) = '$tagJson' COLLATE BINARY)"
 }
