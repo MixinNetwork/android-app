@@ -229,7 +229,7 @@ class ExternalTransferUriParserTest {
             { assetId, destination ->
                 mockGetFeeResponse(assetId, destination)
             },
-            { assetKey ->
+            { _, assetKey ->
                 return@parseExternalTransferUri mockAssetKeyAssetId[assetKey]
             },
             { assetId ->

@@ -69,7 +69,7 @@ class AddressBookNetworksTest {
 
     @Test
     fun commonWalletSupportsAllWeb3ChainsWithoutAddresses() {
-        val expected = (Constants.Web3EvmChainIds + ChainId.SOLANA_CHAIN_ID + Constants.Web3UtxoChainIds).toSet()
+        val expected = (Constants.Web3EvmChainIds + ChainId.SOLANA_CHAIN_ID + ChainId.TRON_CHAIN_ID + Constants.Web3UtxoChainIds).toSet()
         listOf(WalletCategory.CLASSIC, WalletCategory.IMPORTED_MNEMONIC).forEach { category ->
             val supported = addressBookWalletChainIds(category.value, emptySet())
             assertEquals(expected, supported)

@@ -22,6 +22,7 @@ import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.request.web3.WalletRequest
 import one.mixin.android.api.request.web3.Web3AddressRequest
 import one.mixin.android.crypto.CryptoWalletHelper
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.databinding.FragmentLoginVerifyBottomSheetBinding
 import one.mixin.android.databinding.ViewLoginVerifyMoreBottomBinding
 import one.mixin.android.event.TipEvent
@@ -252,7 +253,8 @@ class LoginVerifyBottomSheetDialogFragment : BiometricBottomSheetDialogFragment(
             val hasBtcAddress: Boolean = localAddresses.any { it.chainId == BITCOIN_CHAIN_ID }
             val hasPearlAddress: Boolean = localAddresses.any { it.chainId == PEARL_CHAIN_ID }
             val hasLitecoinAddress: Boolean = localAddresses.any { it.chainId == Constants.ChainId.Litecoin }
-            if (hasBtcAddress && hasPearlAddress && hasLitecoinAddress) {
+            val hasTronAddress: Boolean = localAddresses.any { it.chainId == Constants.ChainId.TRON_CHAIN_ID }
+            if (hasBtcAddress && hasPearlAddress && hasLitecoinAddress && hasTronAddress) {
                 continue
             }
             val now: Instant = Instant.now()
@@ -365,6 +367,40 @@ class LoginVerifyBottomSheetDialogFragment : BiometricBottomSheetDialogFragment(
                     destination = litecoinWallet.first,
                     chainId = Constants.ChainId.Litecoin,
                     path = Bip44Path.litecoinSegwitPathString(derivationIndex),
+                    signature = signature,
+                    timestamp = now.toString(),
+                )
+            }
+            if (!hasTronAddress) {
+                val tronWallet: Pair<String, ByteArray> = if (walletItem.category == WalletCategory.CLASSIC.value) {
+                    val tronAddress: String = bottomViewModel.getTipAddress(
+                        requireContext(),
+                        pin,
+                        Constants.ChainId.TRON_CHAIN_ID,
+                        derivationIndex,
+                    )
+                    val tronPrivateKey: ByteArray = bottomViewModel.getTipPrivateKey(
+                        requireContext(),
+                        pin,
+                        Constants.ChainId.TRON_CHAIN_ID,
+                        derivationIndex,
+                    )
+                    Pair(tronAddress, tronPrivateKey)
+                } else {
+                    val importedMnemonic = requireNotNull(mnemonic)
+                    val derivedWallet = CryptoWalletHelper.mnemonicToTronWallet(importedMnemonic, index = derivationIndex)
+                    Pair(derivedWallet.address, Numeric.hexStringToByteArray(derivedWallet.privateKey))
+                }
+                val message = "${tronWallet.first}\n$userId\n${now.epochSecond}"
+                val signature = try {
+                    TronKeyGenerator.signMessageV2(tronWallet.second, message)
+                } finally {
+                    tronWallet.second.fill(0)
+                }
+                addressRequests += Web3AddressRequest(
+                    destination = tronWallet.first,
+                    chainId = Constants.ChainId.TRON_CHAIN_ID,
+                    path = Bip44Path.tronPathString(derivationIndex),
                     signature = signature,
                     timestamp = now.toString(),
                 )

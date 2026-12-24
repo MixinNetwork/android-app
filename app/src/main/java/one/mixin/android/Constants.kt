@@ -436,6 +436,11 @@ object Constants {
             const val Language = "ko"
             const val Country = ""
         }
+
+        object French {
+            const val Language = "fr"
+            const val Country = ""
+        }
     }
 
     object Debug {

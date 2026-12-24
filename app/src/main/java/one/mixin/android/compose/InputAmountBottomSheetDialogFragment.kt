@@ -28,6 +28,14 @@ import one.mixin.android.vo.safe.TokenItem
 import java.math.BigDecimal
 import java.math.RoundingMode
 
+internal fun resolveInputAmountScale(precision: Int): Int =
+    precision.coerceIn(0, 8)
+
+internal fun isWithinAmountScale(amount: String, amountScale: Int): Boolean {
+    if (!amount.contains('.')) return true
+    return amountScale > 0 && amount.substringAfter('.').length <= amountScale
+}
+
 @AndroidEntryPoint
 class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment() {
     companion object {
@@ -90,6 +98,9 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
         var inputAmount by rememberSaveable { mutableStateOf("0") }
         var isPrimaryMode by rememberSaveable { mutableStateOf(true) }
 
+        val amountScale = resolveInputAmountScale(
+            requireNotNull(token?.precision ?: web3Token?.precision) { "Token precision is required" },
+        )
         val minValue = remember(minimum) { minimum?.toBigDecimalOrNull() }
         val maxValue = remember(maximum) { maximum?.toBigDecimalOrNull() }
 
@@ -101,7 +112,7 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                 val minorValue = inputAmount.toBigDecimalOrNull() ?: BigDecimal.ZERO
                 val priceDecimal = price.toBigDecimal()
                 val primaryValue = if (priceDecimal > BigDecimal.ZERO) {
-                    minorValue.divide(priceDecimal, 8, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+                    minorValue.divide(priceDecimal, amountScale, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
                 } else "0"
                 formatAmount(primaryValue, tokenSymbol)
             }
@@ -134,7 +145,8 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                 maximum = maxValue,
                 onNumberClick = { number ->
                     val currentCurrency = if (isPrimaryMode) null else Fiats.getAccountCurrencyAppearance()
-                    inputAmount = AmountInputHandler.handleNumberInput(inputAmount, number, isPrimaryMode, currentCurrency)
+                    val updated = AmountInputHandler.handleNumberInput(inputAmount, number, isPrimaryMode, currentCurrency)
+                    if (!isPrimaryMode || isWithinAmountScale(updated, amountScale)) inputAmount = updated
                     onAmountChanged?.invoke(formattedPrimaryAmount, formattedMinorAmount)
                     onNumberClick?.invoke(number)
                 },
@@ -150,7 +162,7 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                         val minorValue = inputAmount.toBigDecimalOrNull() ?: BigDecimal.ZERO
                         val priceDecimal = price.toBigDecimal()
                         if (priceDecimal > BigDecimal.ZERO) {
-                            minorValue.divide(priceDecimal, 8, RoundingMode.DOWN)
+                            minorValue.divide(priceDecimal, amountScale, RoundingMode.DOWN)
                         } else {
                             BigDecimal.ZERO
                         }

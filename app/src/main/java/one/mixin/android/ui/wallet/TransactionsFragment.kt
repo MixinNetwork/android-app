@@ -134,7 +134,7 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
         jobManager.addJobInBackground(RefreshPriceJob(asset.assetId))
 
         binding.titleView.apply {
-            val sub = getChainName(asset.chainId, asset.chainName, asset.assetKey)
+            val sub = getChainName(asset.chainId, asset.chainName, asset.assetKey, asset.assetId)
             if (sub != null)
                 setSubTitle(asset.name, sub)
             else

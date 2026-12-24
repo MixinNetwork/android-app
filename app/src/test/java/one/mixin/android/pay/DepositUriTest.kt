@@ -19,6 +19,7 @@ class DepositUriTest {
                 assetKey = null,
                 address = address,
                 amount = "1.25",
+                precision = 8,
             ),
         )
     }
@@ -34,6 +35,7 @@ class DepositUriTest {
                 assetKey = null,
                 address = address,
                 amount = "0.001",
+                precision = 8,
             ),
         )
     }
@@ -47,6 +49,7 @@ class DepositUriTest {
                 assetKey = null,
                 address = "TXYZ",
                 amount = "1",
+                precision = 6,
             ),
         )
     }

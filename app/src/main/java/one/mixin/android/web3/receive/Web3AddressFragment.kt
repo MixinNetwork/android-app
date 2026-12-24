@@ -31,6 +31,7 @@ import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_SOL_ID
+import one.mixin.android.Constants.AssetId.USDT_ASSET_TRC_ID
 import one.mixin.android.R
 import one.mixin.android.compose.InputAmountBottomSheetDialogFragment
 import one.mixin.android.databinding.FragmentWeb3AddressBinding
@@ -43,6 +44,7 @@ import one.mixin.android.extension.getTipsByAsset
 import one.mixin.android.extension.heavyClickVibrate
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.toast
+import one.mixin.android.pay.isTronPaymentUriSupported
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.wallet.DepositChooseNetworkBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.DepositFragment
@@ -166,27 +168,22 @@ class Web3AddressFragment : BaseFragment() {
                 if (Constants.AssetId.usdtAssets.containsKey(web3Token.assetId)) {
                     binding.networkChipGroup.isVisible = true
                     initChips(
-                        if (Web3Signer.evmAddress.isBlank()) {
-                            mapOf(
-                                USDT_ASSET_SOL_ID to "Solana",
-                            )
-                        } else if (Web3Signer.solanaAddress.isBlank()) {
-                            mapOf(
-                                USDT_ASSET_ETH_ID to "Ethereum",
-                                USDT_ASSET_POL_ID to "Polygon",
-                                USDT_ASSET_BEP_ID to "BSC",
-                                USDT_ASSET_OP_ID to "Optimism",
-                                USDT_ASSET_ARB_ID to "Arbitrum",
-                            )
-                        } else {
-                            mapOf(
-                                USDT_ASSET_ETH_ID to "Ethereum",
-                                USDT_ASSET_SOL_ID to "Solana",
-                                USDT_ASSET_POL_ID to "Polygon",
-                                USDT_ASSET_BEP_ID to "BSC",
-                                USDT_ASSET_OP_ID to "Optimism",
-                                USDT_ASSET_ARB_ID to "Arbitrum",
-                            )
+                        buildMap {
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDT_ASSET_ETH_ID, "Ethereum")
+                            }
+                            if (Web3Signer.solanaAddress.isNotBlank()) {
+                                put(USDT_ASSET_SOL_ID, "Solana")
+                            }
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDT_ASSET_POL_ID, "Polygon")
+                                put(USDT_ASSET_BEP_ID, "BSC")
+                                put(USDT_ASSET_OP_ID, "Optimism")
+                                put(USDT_ASSET_ARB_ID, "Arbitrum")
+                            }
+                            if (Web3Signer.tronAddress.isNotBlank()) {
+                                put(USDT_ASSET_TRC_ID, "TRON")
+                            }
                         }
                     )
                 } else if (usdcAssets.containsKey(web3Token.assetId)) {
@@ -257,6 +254,11 @@ class Web3AddressFragment : BaseFragment() {
 
     private fun updateUI() {
         val address = this@Web3AddressFragment.address ?: return
+        val supportsAmountInput =
+            web3Token.chainId != Constants.ChainId.TRON_CHAIN_ID ||
+                isTronPaymentUriSupported(web3Token.assetId, web3Token.chainId, web3Token.assetKey, web3Token.precision)
+        binding.amount.isVisible = supportsAmountInput
+        binding.bottom.weightSum = if (supportsAmountInput) 3f else 2f
         binding.addressView.loadAddress(
             scopeProvider,
             address,

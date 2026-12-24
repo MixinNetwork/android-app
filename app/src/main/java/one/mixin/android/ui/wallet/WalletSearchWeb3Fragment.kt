@@ -40,6 +40,7 @@ import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.vo.safe.toWeb3PreviewToken
 import one.mixin.android.vo.safe.web3PreviewLevel
+import one.mixin.android.web3.receive.shouldIncludeRemoteWeb3Token
 import timber.log.Timber
 
 @AndroidEntryPoint
@@ -131,7 +132,13 @@ class WalletSearchWeb3Fragment : BaseFragment() {
             delay(200)
             try {
                 val text = query.trim()
-                val localTokens = viewModel.fuzzySearchAsset(walletId, text.escapeSql())
+                val fuzzyLocalTokens = viewModel.fuzzySearchAsset(walletId, text.escapeSql())
+                val exactTronTokens = viewModel.web3TokensExcludeHiddenRaw(walletId).filter { token ->
+                    token.chainId == Constants.ChainId.TRON_CHAIN_ID && token.assetKey == text
+                }
+                val localTokens = fuzzyLocalTokens + exactTronTokens.filter { tron ->
+                    fuzzyLocalTokens.none { it.assetId == tron.assetId }
+                }
                 resultTokens = if (text.length < 2) {
                     localTokens
                 } else {
@@ -139,9 +146,9 @@ class WalletSearchWeb3Fragment : BaseFragment() {
                         walletViewModel.queryAsset(walletId, text, true)
                     }
                     val hasLitecoinAddress = viewModel.getAddressesByChainId(walletId, Constants.ChainId.Litecoin) != null
+                    val hasTronAddress = viewModel.getAddressesByChainId(walletId, Constants.ChainId.TRON_CHAIN_ID) != null
                     val filteredTokens = remoteTokens.filter {
-                        (it.chainId in Constants.Web3EvmChainIds || it.chainId == Constants.ChainId.SOLANA_CHAIN_ID || it.chainId in Constants.Web3UtxoChainIds) &&
-                            (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)
+                        shouldIncludeRemoteWeb3Token(it.chainId, it.assetId, it.assetKey, hasLitecoinAddress, hasTronAddress)
                     }
                     val remoteWeb3Tokens = filteredTokens.mapNotNull { tokenItem ->
                         val token = tokenItem.toWeb3SearchToken(walletId, viewModel::web3TokenItemById, viewModel::findTokenLevel)

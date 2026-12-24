@@ -119,10 +119,14 @@ import org.sol4k.Constants.SIGNATURE_LENGTH
 import org.sol4kt.VersionedTransactionCompat
 import timber.log.Timber
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.math.RoundingMode
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.max
+
+internal fun exceedsTronPrecision(chainId: String, precision: Int, amount: String): Boolean =
+    chainId == Constants.ChainId.TRON_CHAIN_ID && amount.substringAfter('.', "").length > precision
 
 @AndroidEntryPoint
 class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionClicker {
@@ -346,6 +350,9 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                     // do nothing
                                     return
                                 } else if (value == "." && v.contains(".")) {
+                                    // do nothing
+                                    return
+                                } else if (exceedsWeb3TronPrecision(v + value)) {
                                     // do nothing
                                     return
                                 } else {
@@ -713,18 +720,34 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                                         return@launch
                                     }
                                 }
-                                val transaction = if (token.chainId in Constants.Web3UtxoChainIds) {
-                                    runCatching {
-                                        token.buildTransaction(rpc, fromAddress, toAddress, amount, web3ViewModel.outputsByAddress(fromAddress, token.chainId), rate, miniFee)
-                                    }.onFailure { e ->
-                                        Timber.e("Build Transaction Error: ${e.message}")
-                                        if (e is EmptyUtxoException) {
+                                val transaction: JsSignMessage = (
+                                    if (token.chainId in Constants.Web3UtxoChainIds) {
+                                        runCatching {
+                                            token.buildTransaction(rpc, fromAddress, toAddress, amount, web3ViewModel.outputsByAddress(fromAddress, token.chainId), rate, miniFee)
+                                        }.onFailure { e ->
+                                            Timber.e("Build Transaction Error: ${e.message}")
+                                            if (e is EmptyUtxoException) {
+                                                ErrorHandler.handleError(e)
+                                            }
+                                        }.getOrNull()
+                                    } else if (token.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+                                        runCatching {
+                                            token.buildTransaction(
+                                                rpc,
+                                                fromAddress,
+                                                toAddress,
+                                                amount,
+                                                tronFeeLimit = tronFeeLimitSun,
+                                                tronFee = gas,
+                                            )
+                                        }.onFailure { e ->
+                                            Timber.e(e, "Build Tron Transaction Error")
                                             ErrorHandler.handleError(e)
-                                        }
-                                    }.getOrNull()
-                                } else {
-                                    token.buildTransaction(rpc, fromAddress, toAddress, amount)
-                                } ?: return@launch
+                                        }.getOrNull()
+                                    } else {
+                                        token.buildTransaction(rpc, fromAddress, toAddress, amount)
+                                    }
+                                ) ?: return@launch
                                 showBrowserBottomSheetDialogFragment(
                                     requireActivity(),
                                     transaction,
@@ -784,7 +807,8 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                             if (tokenPrice <= BigDecimal.ZERO) {
                                 tokenBalance
                             } else {
-                                BigDecimal(v).divide(tokenPrice, 8, RoundingMode.DOWN).stripTrailingZeros().toString()
+                                val maxScale = web3Token?.precision?.coerceIn(0, 8) ?: 8
+                                BigDecimal(v).divide(tokenPrice, maxScale, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
                             }
                         }
                     updateUI()
@@ -958,9 +982,16 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         val normalizedText: String = rawText.trim().replace(",", "")
         val pastedValue: String = normalizedText.filter { it.isDigit() || it == '.' }
         if (pastedValue.isBlank()) return
+        val significantValue = if (pastedValue.contains('.')) pastedValue.trimEnd('0') else pastedValue
+        if (exceedsWeb3TronPrecision(significantValue)) return
         pendingWeb3ShortcutPercentage = null
         v = pastedValue
         updateUI()
+    }
+
+    private fun exceedsWeb3TronPrecision(amount: String): Boolean {
+        val transferToken = web3Token ?: return false
+        return !isReverse && exceedsTronPrecision(transferToken.chainId, transferToken.precision, amount)
     }
 
     private fun currentInputAmount(): String {
@@ -1500,7 +1531,13 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
                         if (tokenPrice <= BigDecimal.ZERO) {
                             "≈ 0 $tokenSymbol"
                         } else {
-                            "≈ ${(value.toBigDecimal().divide(tokenPrice, 8, RoundingMode.UP))} $tokenSymbol"
+                            val tokenPrecision = web3Token?.precision?.takeIf { it in 0..8 }
+                            val converted = if (tokenPrecision != null) {
+                                value.toBigDecimal().divide(tokenPrice, tokenPrecision, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+                            } else {
+                                value.toBigDecimal().divide(tokenPrice, 8, RoundingMode.UP).toString()
+                            }
+                            "≈ $converted $tokenSymbol"
                         }
                 }
             } else {
@@ -1916,8 +1953,13 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
             if (!isReverse && isWeb3Max) {
                 targetValue.stripTrailingZeros().toPlainString()
             } else {
+                val maxScale = if (!isReverse && transferType == TransferType.WEB3) {
+                    web3Token?.precision?.coerceIn(0, 8) ?: 8
+                } else {
+                    8
+                }
                 targetValue
-                    .setScale(8, RoundingMode.DOWN)
+                    .setScale(maxScale, RoundingMode.DOWN)
                     .stripTrailingZeros()
                     .toPlainString()
             }
@@ -2014,6 +2056,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     private var gas: BigDecimal? = null
     private var rate: BigDecimal? = null
     private var miniFee: String? = null
+    private var tronFeeLimitSun: BigInteger? = null
 
     private var btcFeeRecalculateJob: Job? = null
     private var web3FeeRefreshJob: Job? = null
@@ -2335,6 +2378,43 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         val binding = bindingOrNull() ?: return false
         val toAddress = toAddress ?: return false
         val fromAddress = fromAddress ?: return false
+        if (t.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+            val estimate = web3ViewModel.calcTronFee(t, fromAddress, toAddress, tokenBalance)
+            if (!isAdded) return false
+            gas = estimate.fee
+            tronFeeLimitSun = estimate.feeLimitSun
+            if (gas == null) {
+                if (dialog.isShowing) {
+                    dialog.dismiss()
+                }
+                return false
+            }
+            if (chainToken?.assetId == t.assetId) {
+                val balance = runCatching {
+                    tokenBalance.toBigDecimalOrNull()?.subtract(gas ?: BigDecimal.ZERO)
+                        ?.max(BigDecimal.ZERO)?.numberFormat12()
+                }.getOrDefault("0")
+                binding.balanceTv.text = getString(R.string.available_balance, "$balance $tokenSymbol")
+            } else {
+                binding.balanceTv.text = getString(R.string.available_balance, "${tokenBalance.numberFormat12()} $tokenSymbol")
+            }
+            updateUI()
+            if (dialog.isShowing) {
+                dialog.dismiss()
+                val available = if (chainToken?.assetId == t.assetId) {
+                    BigDecimal(tokenBalance).subtract(gas ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+                } else {
+                    BigDecimal(tokenBalance)
+                }
+                v = if (isReverse) {
+                    available.multiply(tokenPrice).setScale(2, RoundingMode.DOWN).toPlainString()
+                } else {
+                    available.toPlainString()
+                }
+                updateUI()
+            }
+            return true
+        }
         if (t.chainId in Constants.Web3UtxoChainIds) {
             jobManager.addJobInBackground(RefreshWeb3UtxoJob(t.walletId, t.chainId))
         }

@@ -184,7 +184,7 @@ class HomeNavigationLayoutTest {
             Screen("foldable", 600, 900, 420),
         )
         val FONT_SCALES = listOf(1f, 1.3f, 2f)
-        val LOCALES = listOf("en", "zh-CN", "zh-TW", "zh-HK", "ja", "ko", "ru", "es", "in", "ms").map(Locale::forLanguageTag)
+        val LOCALES = listOf("en", "zh-CN", "zh-TW", "zh-HK", "ja", "ko", "ru", "es", "fr", "in", "ms").map(Locale::forLanguageTag)
         val CAPTURE_LOCALES = setOf("en", "zh-CN")
     }
 }

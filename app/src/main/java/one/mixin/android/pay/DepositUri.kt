@@ -2,8 +2,54 @@ package one.mixin.android.pay
 
 import one.mixin.android.Constants
 import one.mixin.android.Constants.ChainId
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.session.Session
+import one.mixin.android.util.TronTokenType
+import one.mixin.android.util.resolveTronTokenType
 import java.math.BigDecimal
+import java.math.BigInteger
+
+internal const val TRX_PRECISION = 6
+
+private const val MAX_TRON_TOKEN_PRECISION = 78
+private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+private val tronTokenAmountRegex = Regex("[0-9]{1,78}([.][0-9]{1,78})?")
+
+internal fun parseTrxAmount(amount: String, precision: Int = TRX_PRECISION): BigDecimal? {
+    if (precision !in 0..MAX_TRON_TOKEN_PRECISION) return null
+    if (!amount.matches(Regex("[0-9]{1,13}([.][0-9]+)?"))) return null
+    val value = amount.toBigDecimalOrNull()?.stripTrailingZeros() ?: return null
+    return value.takeIf {
+        it.scale() <= precision &&
+            runCatching { it.movePointRight(precision).toBigIntegerExact() <= Long.MAX_VALUE.toBigInteger() }.getOrDefault(false)
+    }
+}
+
+internal fun isTronTokenAmountSyntaxValid(amount: String): Boolean = amount.matches(tronTokenAmountRegex)
+
+internal fun parseTronTokenAmount(amount: String, precision: Int): BigDecimal? {
+    if (precision !in 0..MAX_TRON_TOKEN_PRECISION) return null
+    if (!isTronTokenAmountSyntaxValid(amount)) return null
+    val value = amount.toBigDecimalOrNull()?.stripTrailingZeros() ?: return null
+    if (value.scale() > precision) return null
+    val rawAmount = runCatching { value.movePointRight(precision).toBigIntegerExact() }.getOrNull() ?: return null
+    return value.takeIf { rawAmount <= MAX_UINT256 }
+}
+
+internal fun isTronPaymentUriSupported(
+    assetId: String?,
+    chainId: String?,
+    assetKey: String?,
+    precision: Int,
+): Boolean {
+    if (assetId.isNullOrBlank()) return false
+    return when (resolveTronTokenType(assetId, chainId, assetKey)) {
+        TronTokenType.NATIVE_TRX,
+        TronTokenType.TRC20,
+        -> precision in 0..MAX_TRON_TOKEN_PRECISION
+        TronTokenType.TRC10, null -> false
+    }
+}
 
 internal fun generateDepositUri(
     assetId: String?,
@@ -11,11 +57,29 @@ internal fun generateDepositUri(
     assetKey: String?,
     address: String?,
     amount: String,
-    precision: Int? = null,
+    precision: Int,
 ): String? {
     if (assetId.isNullOrEmpty() || amount == "0") return null
     if (address == null) {
         return "${Constants.Scheme.HTTPS_PAY}/${Session.getAccountId()}?asset=${assetId}&amount=$amount"
+    }
+
+    if (chainId == ChainId.TRON_CHAIN_ID) {
+        if (!TronKeyGenerator.isAddressValid(address)) return null
+        val normalizedAmount = amount.removeSuffix(".")
+        return when (resolveTronTokenType(assetId, chainId, assetKey)) {
+            TronTokenType.NATIVE_TRX -> {
+                val trx = parseTrxAmount(normalizedAmount, precision)?.takeIf { it.signum() > 0 } ?: return null
+                "tron:$address?amount=${trx.toPlainString()}"
+            }
+
+            TronTokenType.TRC20 -> {
+                val tokenAmount = parseTronTokenAmount(normalizedAmount, precision)?.takeIf { it.signum() > 0 } ?: return null
+                "tron:$address?token=$assetKey&amount=${tokenAmount.toPlainString()}"
+            }
+
+            TronTokenType.TRC10, null -> null
+        }
     }
 
     val cleanAmount = amount.replace(Regex("[^0-9.]"), "")
@@ -171,11 +235,7 @@ internal fun generateDepositUri(
             } else {
                 val jettonAmount = try {
                     val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: when (assetId) {
-                        Constants.AssetId.USDT_ASSET_TON_ID -> 6
-                        else -> 9
-                    }
-                    tokenAmount.multiply(BigDecimal.TEN.pow(decimals)).toBigInteger().toString()
+                    tokenAmount.multiply(BigDecimal.TEN.pow(precision)).toBigInteger().toString()
                 } catch (_: Exception) {
                     cleanAmount
                 }
@@ -187,11 +247,10 @@ internal fun generateDepositUri(
     }
 }
 
-private fun erc20Amount(cleanAmount: String, precision: Int?): String {
+private fun erc20Amount(cleanAmount: String, precision: Int): String {
     return try {
         val tokenAmount = BigDecimal(cleanAmount)
-        val decimals = precision ?: 18
-        tokenAmount.multiply(BigDecimal.TEN.pow(decimals)).toBigInteger().toString()
+        tokenAmount.multiply(BigDecimal.TEN.pow(precision)).toBigInteger().toString()
     } catch (_: Exception) {
         cleanAmount
     }

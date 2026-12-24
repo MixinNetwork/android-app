@@ -210,8 +210,8 @@ interface TokenDao : BaseDao<Token> {
     @Query("SELECT SUM(balance * price_usd) FROM tokens a1 LEFT JOIN tokens_extra ae ON ae.asset_id = a1.asset_id")
     suspend fun findTotalUSDBalance(): Int?
 
-    @Query("SELECT asset_id FROM tokens WHERE asset_key = :assetKey COLLATE NOCASE")
-    suspend fun findAssetIdByAssetKey(assetKey: String): String?
+    @Query("SELECT asset_id FROM tokens WHERE chain_id = :chainId AND asset_key = :assetKey COLLATE BINARY LIMIT 1")
+    suspend fun findAssetIdByAssetKey(chainId: String, assetKey: String): String?
 
     @Query("SELECT change_usd FROM tokens WHERE asset_id = :assetId")
     suspend fun findChangeUsdByAssetId(assetId: String): String?

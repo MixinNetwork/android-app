@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.RadioButton
 import androidx.compose.material.RadioButtonDefaults
 import androidx.compose.material.Scaffold
@@ -235,7 +237,7 @@ private fun LanguageItem() {
                 showLanguageDialog.value = false
             },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Box(modifier = Modifier.height(8.dp))
 
                     listOf(
@@ -249,6 +251,7 @@ private fun LanguageItem() {
                         AppearanceFragment.POS_Malay,
                         AppearanceFragment.POS_Spanish,
                         AppearanceFragment.POS_KOREAN,
+                        AppearanceFragment.POS_FRENCH,
                     ).forEach { index ->
                         LanguageRadioItem(
                             name = languageNames[index],
@@ -281,6 +284,7 @@ private fun LanguageItem() {
                                 AppearanceFragment.POS_Malay -> Constants.Locale.Malay.Language
                                 AppearanceFragment.POS_Spanish -> Constants.Locale.Spanish.Language
                                 AppearanceFragment.POS_KOREAN -> Constants.Locale.Korean.Language
+                                AppearanceFragment.POS_FRENCH -> Constants.Locale.French.Language
                                 else -> Locale.US.language
                             }
                         val selectedCountry =
@@ -293,6 +297,7 @@ private fun LanguageItem() {
                                 AppearanceFragment.POS_Malay -> Constants.Locale.Malay.Country
                                 AppearanceFragment.POS_Spanish -> Constants.Locale.Spanish.Country
                                 AppearanceFragment.POS_KOREAN -> Constants.Locale.Korean.Country
+                                AppearanceFragment.POS_FRENCH -> Constants.Locale.French.Country
                                 else -> Locale.US.country
                             }
                         val newLocale = Locale(selectedLang, selectedCountry)

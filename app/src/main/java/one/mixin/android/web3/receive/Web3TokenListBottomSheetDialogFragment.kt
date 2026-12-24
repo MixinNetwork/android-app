@@ -33,6 +33,7 @@ import one.mixin.android.Constants.ChainId.Polygon
 import one.mixin.android.Constants.ChainId.Robinhood
 import one.mixin.android.Constants.ChainId.SOLANA_CHAIN_ID
 import one.mixin.android.Constants.ChainId.TON_CHAIN_ID
+import one.mixin.android.Constants.ChainId.TRON_CHAIN_ID
 import one.mixin.android.Constants.ChainId.XLayer
 import one.mixin.android.R
 import one.mixin.android.databinding.FragmentAssetListBottomSheetBinding
@@ -50,7 +51,9 @@ import one.mixin.android.extension.scrollToCenterCheckedRadio
 import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.MixinBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.components.RecentTokens
+import one.mixin.android.util.TronTokenType
 import one.mixin.android.util.assetListComparator
+import one.mixin.android.util.resolveTronTokenType
 import one.mixin.android.util.viewBinding
 import one.mixin.android.widget.BottomSheet
 import timber.log.Timber
@@ -60,6 +63,23 @@ import java.util.concurrent.TimeUnit
 internal fun shouldHandleRecentTokenClick(type: Int, chainId: String): Boolean =
     type != Web3TokenListBottomSheetDialogFragment.TYPE_FROM_SEND ||
         isWeb3TransferSupported(chainId)
+
+internal fun shouldIncludeRemoteWeb3Token(
+    chainId: String,
+    assetId: String,
+    assetKey: String?,
+    hasLitecoinAddress: Boolean,
+    hasTronAddress: Boolean,
+): Boolean {
+    if (!isWeb3TransferSupported(chainId)) return false
+    if (chainId == Constants.ChainId.Litecoin && !hasLitecoinAddress) return false
+    if (chainId == TRON_CHAIN_ID) {
+        if (!hasTronAddress) return false
+        val tronType = resolveTronTokenType(assetId, chainId, assetKey)
+        if (tronType != TronTokenType.NATIVE_TRX && tronType != TronTokenType.TRC20) return false
+    }
+    return true
+}
 
 @AndroidEntryPoint
 class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
@@ -112,7 +132,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
             radioAll.isVisible = true
             radioBtc.isVisible = true
             radioEth.isVisible = true
-            radioTron.isVisible = false
+            radioTron.isVisible = true
             radioToncoin.isVisible = false
             radioBase.isVisible = true
             radioBsc.isVisible = true
@@ -132,6 +152,10 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
 
                     R.id.radio_solana -> {
                         SOLANA_CHAIN_ID
+                    }
+
+                    R.id.radio_tron -> {
+                        TRON_CHAIN_ID
                     }
 
                     R.id.radio_base -> {
@@ -285,7 +309,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                                 if (shouldHandleRecentTokenClick(type, tokenItem.chainId)) {
                                     requireContext().defaultSharedPreferences.addToList(key, tokenItem.assetId)
                                     this@Web3TokenListBottomSheetDialogFragment.lifecycleScope.launch {
-                                        if (tokenItem.chainId == Constants.ChainId.Litecoin &&
+                                        if ((tokenItem.chainId == Constants.ChainId.Litecoin || tokenItem.chainId == TRON_CHAIN_ID) &&
                                             bottomViewModel.getWeb3Address(walletId.orEmpty(), tokenItem.chainId) == null
                                         ) return@launch
                                         var web3Token = defaultAssets.find { it.assetId == tokenItem.assetId }
@@ -313,6 +337,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                                             }
                                         }
                                         web3Token?.let {
+                                            if (it.chainId == TRON_CHAIN_ID && !it.isTransferSupported()) return@launch
                                             if (asyncOnAsset != null) {
                                                 asyncClick(it)
                                             } else {
@@ -400,7 +425,8 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
     ): List<Web3TokenItem> {
         if (query.isBlank()) return localTokens
         val filteredLocal = localTokens.filter {
-            it.name.containsIgnoreCase(query) ||
+            (it.chainId == TRON_CHAIN_ID && it.assetKey == query) ||
+                it.name.containsIgnoreCase(query) ||
                 it.symbol.containsIgnoreCase(query)
         }
         if (TYPE_FROM_SEND == type) return filteredLocal
@@ -409,9 +435,17 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         val hasLitecoinAddress = walletId?.let {
             bottomViewModel.getWeb3Address(it, Constants.ChainId.Litecoin)
         } != null
+        val hasTronAddress = walletId?.let {
+            bottomViewModel.getWeb3Address(it, TRON_CHAIN_ID)
+        } != null
         val remoteAssets = fuzzyResults.filter {
-            isWeb3TransferSupported(it.chainId) &&
-                (it.chainId != Constants.ChainId.Litecoin || hasLitecoinAddress)
+            shouldIncludeRemoteWeb3Token(
+                chainId = it.chainId,
+                assetId = it.assetId,
+                assetKey = it.assetKey,
+                hasLitecoinAddress = hasLitecoinAddress,
+                hasTronAddress = hasTronAddress,
+            )
         }.mapNotNull { item ->
             bottomViewModel.web3TokenItemById(walletId ?: "", item.assetId).let { local ->
                 if (local != null && local.hidden == true && local.level < Constants.AssetLevel.UNKNOWN) {

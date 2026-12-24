@@ -6,12 +6,14 @@ import android.widget.FrameLayout
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatSnapshotBinding
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.messageAreaWidth
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.vo.MessageItem
+import one.mixin.android.widget.bubble.ChatBubbleStyle
 
 class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseViewHolder(binding.root) {
     init {
@@ -31,6 +33,14 @@ class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseVie
         this.onItemListener = onItemListener
         val isMe = meId == messageItem.userId
         chatLayout(isMe, isLast)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.billTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.billSymbolTv,
+            onBrand = isMe,
+            defaultColorRes = R.color.gray_50,
+        )
+        binding.billIv.borderColor = Color.WHITE
+        binding.billIv.borderWidth = 1.dp
         binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder)
         val amount = messageItem.snapshotAmount
         if (!amount.isNullOrBlank()) {
@@ -52,6 +62,7 @@ class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseVie
         }
 
         binding.chatTime.load(messageItem.createdAt)
+        ChatBubbleStyle.applySecondaryTextColor(binding.chatTime.chatTime, isMe, R.color.color_chat_date)
 
         if (hasSelect && isSelect) {
             itemView.setBackgroundColor(SELECT_COLOR)
@@ -117,5 +128,6 @@ class SnapshotHolder constructor(val binding: ItemChatSnapshotBinding) : BaseVie
                 )
             }
         }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 }

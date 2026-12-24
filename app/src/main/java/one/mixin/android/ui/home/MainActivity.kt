@@ -1558,6 +1558,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                 MissingUtxoAddress.PEARL in missingUtxoAddresses -> MissingUtxoAddress.PEARL
                 MissingUtxoAddress.BITCOIN in missingUtxoAddresses -> MissingUtxoAddress.BITCOIN
                 MissingUtxoAddress.LITECOIN in missingUtxoAddresses -> MissingUtxoAddress.LITECOIN
+                MissingUtxoAddress.TRON in missingUtxoAddresses -> MissingUtxoAddress.TRON
                 else -> null
             }
         }
@@ -1570,6 +1571,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             .newInstance(
                 showPearlTitle = missingUtxoAddress == MissingUtxoAddress.PEARL,
                 showLitecoinTitle = missingUtxoAddress == MissingUtxoAddress.LITECOIN,
+                showTronTitle = missingUtxoAddress == MissingUtxoAddress.TRON,
             )
         supportFragmentManager
             .beginTransaction()

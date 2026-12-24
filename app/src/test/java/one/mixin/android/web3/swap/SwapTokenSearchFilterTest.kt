@@ -95,6 +95,13 @@ class SwapTokenSearchFilterTest {
     }
 
     @Test
+    fun tronTokensAreExcludedFromWeb3SwapEvenWithTronAddress() {
+        val tokens = listOf(token("trx", Constants.ChainId.TRON_CHAIN_ID))
+        assertEquals(emptyList<SwapToken>(), filterSwapTokensByWalletChains(tokens, setOf(Constants.ChainId.TRON_CHAIN_ID), false))
+        assertEquals(tokens, filterSwapTokensByWalletChains(tokens, null, true))
+    }
+
+    @Test
     fun privacyWalletDoesNotApplyWeb3AddressChainFiltering() {
         val tokens = listOf(
             token("xlayer", Constants.ChainId.XLayer),
