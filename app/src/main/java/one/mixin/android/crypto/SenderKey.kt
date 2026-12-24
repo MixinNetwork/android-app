@@ -16,7 +16,7 @@ import one.mixin.android.crypto.vo.RatchetStatus
 import one.mixin.android.db.MessageHistoryDao
 import one.mixin.android.db.ParticipantDao
 import one.mixin.android.db.ParticipantSessionDao
-import one.mixin.android.extension.base64Encode
+import one.mixin.android.extension.base64RawURLEncode
 import one.mixin.android.extension.fromJson
 import one.mixin.android.extension.getDeviceId
 import one.mixin.android.extension.networkConnected
@@ -331,7 +331,7 @@ internal fun requestResendKey(
                 messageId = messageId,
             ),
         )
-    val encoded = plainText.toByteArray().base64Encode()
+    val encoded = plainText.toByteArray().base64RawURLEncode()
     val bm = createParamBlazeMessage(createPlainJsonParam(conversationId, recipientId, encoded, sessionId))
     jobManager.addJobInBackground(SendPlaintextJob(bm))
 

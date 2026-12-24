@@ -410,7 +410,7 @@ class Web3TransactionFragment : BaseFragment(R.layout.fragment_web3_transaction)
                 titleView.setSubTitle(getString(R.string.Transaction), getString(R.string.Common_Wallet))
             }
             titleView.setWalletNameSubTitleStyle()
-            spamLl.isVisible = transaction.isNotVerified()
+            spamLl.isVisible = transaction.isSpam()
             transactionHashTv.text = transactionHash
             bindMainValue(transactionDetailState.value)
 

@@ -12,7 +12,7 @@ import one.mixin.android.crypto.clearPendingImportMnemonic
 import one.mixin.android.crypto.removeValueFromEncryptedPreferences
 import one.mixin.android.extension.base64Encode
 import one.mixin.android.extension.clear
-import one.mixin.android.extension.decodeBase64
+import one.mixin.android.extension.decodeBase64UrlOrStd
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.getStringDeviceId
 import one.mixin.android.extension.putString
@@ -29,7 +29,7 @@ suspend fun initializeAccountSession(
 
     // Store session data first
     val privateKey = sessionKey.privateKey
-    val pinToken = decryptPinToken(account.pinToken.decodeBase64(), privateKey)
+    val pinToken = decryptPinToken(account.pinTokenBase64.decodeBase64UrlOrStd(), privateKey)
     Session.storeEd25519Seed(privateKey.base64Encode())
     Session.storePinToken(pinToken.base64Encode())
     Session.storeAccount(account)

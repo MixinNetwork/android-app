@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -39,6 +39,7 @@ import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.defaultSharedPreferences
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 private val MarketPerpsButtonOverlap = 16.dp
 private val MarketPerpsButtonSlant = 27.dp
@@ -60,32 +61,37 @@ fun MarketPerpsAction(
     val longBackgroundColor = if (quoteColorReversed) MarketPerpsButtonRedBackground else MarketPerpsButtonGreenBackground
     val shortBackgroundColor = if (quoteColorReversed) MarketPerpsButtonGreenBackground else MarketPerpsButtonRedBackground
 
-    BoxWithConstraints(
+    Layout(
+        content = {
+            MarketPerpsButton(
+                text = stringResource(R.string.Long),
+                color = longColor,
+                backgroundColor = longBackgroundColor,
+                side = MarketPerpsButtonSide.LONG,
+                onClick = onLongClick,
+            )
+            MarketPerpsButton(
+                text = stringResource(R.string.Short),
+                color = shortColor,
+                backgroundColor = shortBackgroundColor,
+                side = MarketPerpsButtonSide.SHORT,
+                onClick = onShortClick,
+            )
+        },
         modifier = modifier
             .fillMaxWidth()
             .wrapContentHeight(),
-    ) {
-        val buttonWidth = (maxWidth + MarketPerpsButtonOverlap) / 2f
-        MarketPerpsButton(
-            text = stringResource(R.string.Long),
-            color = longColor,
-            backgroundColor = longBackgroundColor,
-            side = MarketPerpsButtonSide.LONG,
-            onClick = onLongClick,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .width(buttonWidth),
-        )
-        MarketPerpsButton(
-            text = stringResource(R.string.Short),
-            color = shortColor,
-            backgroundColor = shortBackgroundColor,
-            side = MarketPerpsButtonSide.SHORT,
-            onClick = onShortClick,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .width(buttonWidth),
-        )
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val buttonWidth = ((width + MarketPerpsButtonOverlap.toPx()) / 2f).roundToInt().coerceAtMost(width)
+        val buttonConstraints = constraints.copy(minWidth = buttonWidth, maxWidth = buttonWidth, minHeight = 0)
+        val long = measurables[0].measure(buttonConstraints)
+        val short = measurables[1].measure(buttonConstraints)
+        val height = maxOf(long.height, short.height, constraints.minHeight)
+        layout(width, height) {
+            long.placeRelative(0, (height - long.height) / 2)
+            short.placeRelative(width - short.width, (height - short.height) / 2)
+        }
     }
 }
 

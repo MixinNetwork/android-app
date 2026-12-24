@@ -18,9 +18,11 @@ buildscript {
 }
 
 plugins {
-    id("com.bugsnag.gradle") version "1.2.1" apply false
+    id("com.bugsnag.gradle") version "1.2.2" apply false
     id("com.android.application") apply false
     id("com.android.library") apply false
+    id("com.android.test") apply false
+    id("androidx.baselineprofile") apply false
     id("org.jetbrains.kotlin.plugin.parcelize") apply false
     id("de.undercouch.download") apply false
     id("com.google.android.libraries.mapsplatform.secrets-gradle-plugin") apply false
@@ -44,7 +46,7 @@ extra.set("alphabetIndexVersion", "1.0.95")
 extra.set("web3jVersion", "4.12.3-android")
 extra.set("entityExtractionVersion", "16.0.0-beta6")
 extra.set("bitcoinVersion", "0.17.1")
-extra.set("fragmentVersion", "1.9.1")
+extra.set("fragmentVersion", "1.9.2")
 extra.set("activityVersion", "1.13.0")
 extra.set("lifecycleVersion", "2.11.0")
 extra.set("appcompatVersion", "1.8.0")
@@ -65,10 +67,10 @@ extra.set("exifinterfaceVersion", "1.4.2")
 extra.set("preferenceVersion", "1.2.1")
 extra.set("hiltVersion", "2.61")
 extra.set("hiltAndroidxVersion", "1.4.0")
-extra.set("androidxVersion", "1.19.1")
+extra.set("androidxVersion", "1.20.0")
 extra.set("viewpagerVersion", "1.1.0")
 extra.set("sharetargetVersion", "1.2.0")
-extra.set("coordinatorVersion", "1.3.0")
+extra.set("coordinatorVersion", "1.4.0")
 extra.set("espressoVersion", "3.7.0")
 extra.set("cameraxVersion", "1.7.0")
 extra.set("glideVersion", "5.0.10")
@@ -79,7 +81,7 @@ extra.set("rxAndroidVersion", "2.1.1")
 extra.set("rxbindingVersion", "3.1.0")
 extra.set("retrofitVersion", "3.0.0")
 extra.set("coroutineAdapterVersion", "0.9.2")
-extra.set("libphonenumberVersion", "9.0.45")
+extra.set("libphonenumberVersion", "9.0.46")
 extra.set("coroutinesVersion", "1.11.0")
 extra.set("mlkitBarcodeVersion", "17.3.0")
 extra.set("zxingVersion", "3.5.4")
@@ -120,7 +122,7 @@ extra.set("dnsVersion", "2.1.9")
 extra.set("balloonVersion", "1.7.6")
 extra.set("markdownVersion", "0.7.18")
 extra.set("bcVersion", "1.70")
-extra.set("jsonVersion", "20251224")
+extra.set("jsonVersion", "20261213")
 extra.set("sol4kVersion", "0.9.0")
 extra.set("kotsonVersion", "2.5.0")
 extra.set("lottieComposeVersion", "6.7.1")
@@ -133,10 +135,13 @@ extra.set("webpDecoderVersion", "2.8.5.0.10")
 extra.set("tweetnaclVersion", "0.1.6")
 extra.set("sol4kUtilitiesVersion", "0.1.0")
 extra.set("desugarJdkLibsVersion", "2.1.5")
-extra.set("bugsnagVersion", "6.28.1")
+extra.set("bugsnagVersion", "6.29.0")
 extra.set("appsFlyerVersion", "7.0.4")
 extra.set("installReferrerVersion", "2.2")
-extra.set("billingVersion", "8.3.0")
+extra.set("billingVersion", "9.2.1")
+extra.set("profileinstallerVersion", "1.4.1")
+extra.set("benchmarkMacroVersion", "1.5.0")
+extra.set("uiautomatorVersion", "2.4.1")
 
 allprojects {
     repositories {

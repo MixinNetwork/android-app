@@ -25,6 +25,8 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.media3.common.util.UnstableApi
 import androidx.work.Configuration
+import androidx.work.WorkManager
+import okhttp3.OkHttpClient
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -61,12 +63,14 @@ import one.mixin.android.crypto.PrivacyPreference.clearPrivacyPreferences
 import one.mixin.android.crypto.db.SignalDatabase
 import one.mixin.android.crypto.removeValueFromEncryptedPreferences
 import one.mixin.android.db.MixinDatabase
+import one.mixin.android.di.NetworkDispatcherRegistry
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.enableWideColorGamutIfSupported
 import one.mixin.android.extension.getStackTraceInfo
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.notificationManager
 import one.mixin.android.extension.putBoolean
+import one.mixin.android.extension.putInt
 import one.mixin.android.extension.remove
 import one.mixin.android.job.BlazeMessageService
 import one.mixin.android.job.MixinJobManager
@@ -105,6 +109,7 @@ import one.mixin.android.vo.CallStateLiveData
 import one.mixin.android.webrtc.GroupCallService
 import one.mixin.android.webrtc.VoiceCallService
 import one.mixin.android.webrtc.disconnect
+import one.mixin.android.websocket.ChatWebSocket
 import org.bitcoinj.crypto.MnemonicCode
 import org.whispersystems.libsignal.logging.SignalProtocolLoggerProvider
 import timber.log.Timber
@@ -133,6 +138,14 @@ open class MixinApplication :
 
     @EntryPoint
     @InstallIn(SingletonComponent::class)
+    interface NetworkRuntimeEntryPoint {
+        fun getChatWebSocket(): ChatWebSocket
+        fun getOkHttpClient(): OkHttpClient
+        fun getNetworkDispatcherRegistry(): NetworkDispatcherRegistry
+    }
+
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
     interface HiltWorkerFactoryEntryPoint {
         fun getHiltWorkerFactory(): HiltWorkerFactory
     }
@@ -148,6 +161,8 @@ open class MixinApplication :
     private fun getJobManager() = EntryPointAccessors.fromApplication(this, MixinJobManagerEntryPoint::class.java).getMixinJobManager()
 
     private fun getCallState() = EntryPointAccessors.fromApplication(this, CallStateLiveDataEntryPoint::class.java).getCallStateLiveData()
+
+    private fun getNetworkRuntime() = EntryPointAccessors.fromApplication(this, NetworkRuntimeEntryPoint::class.java)
 
     companion object {
         lateinit var appContext: Context
@@ -179,7 +194,9 @@ open class MixinApplication :
         private const val CLOSE_SCOPE_TIMEOUT_MILLIS = 3_000L
     }
 
-    internal val appAuth by lazy { AppAuthManager(defaultSharedPreferences) }
+    internal val appAuth by lazy {
+        AppAuthManager(defaultSharedPreferences, isOldVersionAlert = { isOldVersionAlert(it) && isOldVersion() })
+    }
 
     @Volatile
     private var isUserUnlockedInitialized = false
@@ -344,6 +361,7 @@ open class MixinApplication :
     }
 
     private fun initCredentialProtectedComponentsOnMain(): Boolean {
+        syncOldVersionState()
         ensureFirebaseInitialized(this)
         if (!isFileLogTreePlanted) {
             runCatching {
@@ -538,6 +556,30 @@ open class MixinApplication :
     override fun getCameraXConfig() = Camera2Config.defaultConfig()
 
     var isOnline = AtomicBoolean(false)
+    private val oldVersionBlocked = AtomicBoolean(false)
+
+    private fun syncOldVersionState() {
+        val blockedCode = defaultSharedPreferences.getInt(Constants.Account.PREF_OLD_VERSION_CODE, 0)
+        if (blockedCode >= BuildConfig.VERSION_CODE) {
+            oldVersionBlocked.set(true)
+        } else if (blockedCode > 0) {
+            defaultSharedPreferences.remove(Constants.Account.PREF_OLD_VERSION_CODE)
+        }
+    }
+
+    fun isOldVersion(): Boolean {
+        if (oldVersionBlocked.get()) return true
+        if (!isUserUnlockedInitialized && !isUserUnlocked()) return false
+        val blockedCode = defaultSharedPreferences.getInt(Constants.Account.PREF_OLD_VERSION_CODE, 0)
+        if (blockedCode >= BuildConfig.VERSION_CODE) {
+            oldVersionBlocked.set(true)
+            return true
+        }
+        return false
+    }
+
+    internal fun isMessagingBlocked(): Boolean =
+        (!isUserUnlockedInitialized && !isUserUnlocked()) || isOldVersion()
 
     fun gotoTimeWrong(serverTime: Long) {
         if (isOnline.compareAndSet(true, false)) {
@@ -558,17 +600,39 @@ open class MixinApplication :
     }
 
     fun gotoOldVersionAlert() {
-        if (isOnline.compareAndSet(true, false)) {
-            BlazeMessageService.stopService(this)
-            val callState = getCallState()
-            if (callState.isGroupCall()) {
-                disconnect<GroupCallService>(this)
-            } else if (callState.isVoiceCall()) {
-                disconnect<VoiceCallService>(this)
-            }
-            notificationManager.cancelAll()
+        val firstTrigger = oldVersionBlocked.compareAndSet(false, true)
+        isOnline.set(false)
+        defaultSharedPreferences.putInt(Constants.Account.PREF_OLD_VERSION_CODE, BuildConfig.VERSION_CODE)
+        if (firstTrigger) {
+            stopNetworkWorkForOldVersion()
             InitializeActivity.showOldVersionAlert(this)
         }
+    }
+
+    private fun stopNetworkWorkForOldVersion() {
+        BlazeMessageService.stopService(this)
+        val _ = runCatching {
+            val networkRuntime = getNetworkRuntime()
+            networkRuntime.getChatWebSocket().disconnect()
+            networkRuntime.getOkHttpClient().dispatcher.cancelAll()
+            networkRuntime.getNetworkDispatcherRegistry().cancelAll()
+        }
+        val _ = runCatching {
+            getJobManager().stop()
+        }
+        val _ = runCatching {
+            WorkManager.getInstance(this).apply {
+                cancelUniqueWork("Reconnect")
+                cancelUniqueWork("SessionWorker")
+            }
+        }
+        val callState = getCallState()
+        if (callState.isGroupCall()) {
+            disconnect<GroupCallService>(this)
+        } else if (callState.isVoiceCall()) {
+            disconnect<VoiceCallService>(this)
+        }
+        notificationManager.cancelAll()
     }
 
 
@@ -703,7 +767,15 @@ open class MixinApplication :
         appAuth.onActivityCreated(activity)
     }
 
+    private fun isOldVersionAlert(activity: Activity): Boolean =
+        activity is InitializeActivity && activity.intent?.getBooleanExtra(InitializeActivity.OLD_VERSION, false) == true
+
     override fun onActivityStarted(activity: Activity) {
+        if (isOldVersion() && !isOldVersionAlert(activity)) {
+            InitializeActivity.showOldVersionAlert(activity)
+            activity.finish()
+            return
+        }
         appAuth.onActivityStarted(activity)
     }
 

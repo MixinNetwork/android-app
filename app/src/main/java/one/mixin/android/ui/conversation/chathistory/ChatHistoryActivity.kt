@@ -86,6 +86,7 @@ import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageCategory
 import one.mixin.android.vo.ParticipantRole
 import one.mixin.android.vo.TranscriptMessage
+import one.mixin.android.vo.absolutePath
 import one.mixin.android.vo.copy
 import one.mixin.android.vo.generateForwardMessage
 import one.mixin.android.vo.isAppButtonGroup
@@ -605,7 +606,10 @@ class ChatHistoryActivity : BaseActivity() {
             }
 
             override fun onFileClick(messageItem: ChatHistoryMessageItem) {
-                showBottomSheet(messageItem)
+                val handled = MarkdownActivity.showFileIfMarkdown(this@ChatHistoryActivity, messageItem.mediaName, conversationId) {
+                    messageItem.absolutePath()
+                }
+                if (!handled) showBottomSheet(messageItem)
             }
 
             override fun onUserClick(userId: String?) {

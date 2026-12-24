@@ -8,6 +8,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,7 +34,7 @@ fun AccountPrivacyPage() {
         val viewModel = hiltViewModel<SettingViewModel>()
         val navController = LocalSettingNav.current
 
-        val blockedUsers by viewModel.countBlockingUsers().observeAsState()
+        val blockedUsers by remember(viewModel) { viewModel.countBlockingUsers() }.observeAsState()
 
         SettingTile(
             title = stringResource(R.string.Blocked),

@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -96,7 +97,7 @@ fun MemberUpgradePaymentButton(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .offset(x = buttonOffset.dp),
+                    .offset { IntOffset(buttonOffset.dp.roundToPx(), 0) },
                 shape = RoundedCornerShape(24.dp),
                 onClick = {},
                 interactionSource = interactionSource,

@@ -11,7 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material.Text
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -106,26 +107,35 @@ fun RollingNumberText(
         }
     }
 
-    val baseStyle = TextStyle(
-        fontSize = fontSize,
-        fontWeight = fontWeight,
-        fontFeatureSettings = "tnum",
-    )
+    val baseStyle = remember(fontSize, fontWeight) {
+        TextStyle(
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            fontFeatureSettings = "tnum",
+        )
+    }
 
     Row(
         modifier = modifier.clipToBounds(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val changedSuffixStart = transition.changedSuffixStart
         text.forEachIndexed { index, ch ->
             val slotKey = text.length - 1 - index
-            val isHighlighted = activeFlashColor != null && index >= transition.changedSuffixStart && flashProgress.value > 0f
-            val charColor = if (isHighlighted) {
-                lerp(color, activeFlashColor!!, flashProgress.value)
-            } else {
-                color
-            }
 
             key(slotKey) {
+                // Read flash state only in the draw phase so the fade animation does not recompose.
+                val charColor = remember(index, changedSuffixStart, color) {
+                    ColorProducer {
+                        val flashColor = activeFlashColor
+                        val progress = flashProgress.value
+                        if (flashColor != null && index >= changedSuffixStart && progress > 0f) {
+                            lerp(color, flashColor, progress)
+                        } else {
+                            color
+                        }
+                    }
+                }
                 if (ch.isDigit()) {
                     AnimatedContent(
                         targetState = ch,
@@ -134,7 +144,7 @@ fun RollingNumberText(
                         },
                         label = "rolling_digit_$slotKey",
                     ) { targetChar ->
-                        Text(
+                        BasicText(
                             text = targetChar.toString(),
                             style = baseStyle,
                             color = charColor,
@@ -143,7 +153,7 @@ fun RollingNumberText(
                         )
                     }
                 } else {
-                    Text(
+                    BasicText(
                         text = ch.toString(),
                         style = baseStyle,
                         color = charColor,

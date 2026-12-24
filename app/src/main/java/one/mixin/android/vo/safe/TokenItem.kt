@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.os.Parcelable
 import androidx.recyclerview.widget.DiffUtil
 import kotlinx.parcelize.Parcelize
+import one.mixin.android.Constants
 import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.Swappable
@@ -129,7 +130,7 @@ fun TokenItem.toWeb3TokenItem(walletId: String): Web3TokenItem {
         assetKey = assetKey ?: "",
         symbol = symbol,
         iconUrl = iconUrl,
-        precision = 18,
+        precision = precision,
         kernelAssetId = "",
         balance = balance,
         priceUsd = priceUsd,
@@ -138,6 +139,21 @@ fun TokenItem.toWeb3TokenItem(walletId: String): Web3TokenItem {
         chainName = chainName,
         chainSymbol = chainSymbol,
         hidden = hidden,
-        level = 0
+        level = level ?: Constants.AssetLevel.UNKNOWN,
     )
 }
+
+internal suspend fun TokenItem.web3PreviewLevel(
+    walletId: String,
+    walletToken: Web3TokenItem?,
+    findTokenLevel: suspend (String, String) -> Int?,
+): Int = walletToken?.level ?: level ?: findTokenLevel(walletId, assetId) ?: Constants.AssetLevel.UNKNOWN
+
+internal suspend fun TokenItem.toWeb3PreviewToken(
+    walletId: String,
+    findTokenLevel: suspend (String, String) -> Int?,
+    walletToken: Web3TokenItem? = null,
+): Web3TokenItem = toWeb3TokenItem(walletId).copy(
+    balance = "0",
+    level = web3PreviewLevel(walletId, walletToken, findTokenLevel),
+)

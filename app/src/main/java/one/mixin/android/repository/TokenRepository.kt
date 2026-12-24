@@ -705,7 +705,7 @@ class TokenRepository
                             primitiveAssetId = remote.primitiveAssetId ?: local.primitiveAssetId,
                             level = remote.level ?: local.level,
                         )
-                    } ?: remote.copy(level = remote.level ?: Constants.AssetLevel.VERIFIED)
+                    } ?: if (web3) remote else remote.copy(level = remote.level ?: Constants.AssetLevel.VERIFIED)
                 }
                 return if (web3) {
                     (result + localLike

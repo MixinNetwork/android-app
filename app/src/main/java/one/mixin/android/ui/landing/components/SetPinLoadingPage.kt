@@ -15,7 +15,7 @@ import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,13 +58,13 @@ fun SetPinLoadingPage(
     val tipStep by viewModel.tipStep.observeAsState(TryConnecting)
     val context = LocalContext.current
 
-    LaunchedEffect(pin) {
+    SideEffect(pin) {
         if (pin.isNotBlank()) {
             viewModel.executeCreatePin(context, pin)
         }
     }
 
-    LaunchedEffect(setupState) {
+    SideEffect(setupState) {
         if (setupState == SetupState.Success) {
             next()
         }
@@ -197,7 +197,7 @@ fun SetPinLoadingPage(
                     )
                 }
                 else -> {
-                    // Success state is handled by LaunchedEffect above
+                    // Success state is handled by SideEffect above
                 }
             }
 
