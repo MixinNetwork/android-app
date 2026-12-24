@@ -70,6 +70,8 @@ open class SnapshotHolder(
         snapshot: SnapshotItem,
         listener: OnSnapshotListener?,
     ) {
+        binding.avatar.setOnClickListener(null)
+        binding.avatar.isClickable = false
         val isPositive = snapshot.amount.toFloat() > 0
         when (val type = snapshot.simulateType()) {
             SafeSnapshotType.snapshot -> {
