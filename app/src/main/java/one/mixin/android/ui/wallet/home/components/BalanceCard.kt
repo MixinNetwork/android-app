@@ -231,7 +231,7 @@ internal fun BalanceCard(
                 onClick = callbacks::onSwapClicked,
             ),
             callbacks.perpsAction?.let {
-                WalletHomeAction(R.drawable.ic_wallet_perps, R.string.Perp, showBadge = false, onClick = it)
+                WalletHomeAction(R.drawable.ic_wallet_perps, R.string.Perpetual, showBadge = false, onClick = it)
             },
         )
         val showActions = state.importKeyAction == null &&
