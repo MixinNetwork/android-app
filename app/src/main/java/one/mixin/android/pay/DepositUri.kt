@@ -7,9 +7,12 @@ import one.mixin.android.session.Session
 import one.mixin.android.util.TronTokenType
 import one.mixin.android.util.resolveTronTokenType
 import java.math.BigDecimal
+import java.math.BigInteger
 
 internal const val TRX_PRECISION = 6
 
+private const val MAX_TRON_TOKEN_PRECISION = 78
+private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
 private val tronTokenAmountRegex = Regex("[0-9]{1,78}([.][0-9]{1,78})?")
 
 internal fun parseTrxAmount(amount: String): BigDecimal? {
@@ -18,19 +21,29 @@ internal fun parseTrxAmount(amount: String): BigDecimal? {
     return value.takeIf { it.scale() <= TRX_PRECISION && it.movePointRight(TRX_PRECISION) <= Long.MAX_VALUE.toBigDecimal() }
 }
 
-internal fun parseTronTokenAmount(amount: String): BigDecimal? {
-    if (!amount.matches(tronTokenAmountRegex)) return null
-    return amount.toBigDecimalOrNull()?.stripTrailingZeros()
+internal fun isTronTokenAmountSyntaxValid(amount: String): Boolean = amount.matches(tronTokenAmountRegex)
+
+internal fun parseTronTokenAmount(amount: String, precision: Int): BigDecimal? {
+    if (precision !in 0..MAX_TRON_TOKEN_PRECISION) return null
+    if (!isTronTokenAmountSyntaxValid(amount)) return null
+    val value = amount.toBigDecimalOrNull()?.stripTrailingZeros() ?: return null
+    if (value.scale() > precision) return null
+    val rawAmount = runCatching { value.movePointRight(precision).toBigIntegerExact() }.getOrNull() ?: return null
+    return value.takeIf { rawAmount <= MAX_UINT256 }
 }
 
 internal fun isTronPaymentUriSupported(
     assetId: String?,
     chainId: String?,
     assetKey: String?,
+    precision: Int? = null,
 ): Boolean {
     if (assetId.isNullOrBlank()) return false
-    val type = resolveTronTokenType(assetId, chainId, assetKey)
-    return type == TronTokenType.NATIVE_TRX || type == TronTokenType.TRC20
+    return when (resolveTronTokenType(assetId, chainId, assetKey)) {
+        TronTokenType.NATIVE_TRX -> true
+        TronTokenType.TRC20 -> precision != null && precision in 0..MAX_TRON_TOKEN_PRECISION
+        TronTokenType.TRC10, null -> false
+    }
 }
 
 internal fun generateDepositUri(
@@ -56,7 +69,8 @@ internal fun generateDepositUri(
             }
 
             TronTokenType.TRC20 -> {
-                val tokenAmount = parseTronTokenAmount(normalizedAmount)?.takeIf { it.signum() > 0 } ?: return null
+                val tokenPrecision = precision ?: return null
+                val tokenAmount = parseTronTokenAmount(normalizedAmount, tokenPrecision)?.takeIf { it.signum() > 0 } ?: return null
                 "tron:$address?token=$assetKey&amount=${tokenAmount.toPlainString()}"
             }
 

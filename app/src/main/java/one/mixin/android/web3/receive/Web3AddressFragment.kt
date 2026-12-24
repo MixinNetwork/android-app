@@ -256,7 +256,7 @@ class Web3AddressFragment : BaseFragment() {
         val address = this@Web3AddressFragment.address ?: return
         val supportsAmountInput =
             web3Token.chainId != Constants.ChainId.TRON_CHAIN_ID ||
-                isTronPaymentUriSupported(web3Token.assetId, web3Token.chainId, web3Token.assetKey)
+                isTronPaymentUriSupported(web3Token.assetId, web3Token.chainId, web3Token.assetKey, web3Token.precision)
         binding.amount.isVisible = supportsAmountInput
         binding.bottom.weightSum = if (supportsAmountInput) 3f else 2f
         binding.addressView.loadAddress(

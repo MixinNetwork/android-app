@@ -70,9 +70,14 @@ suspend fun parseExternalTransferUri(
         if ("token" in uri.queryParameterNames) {
             val token = uri.getQueryParameter("token")
             if (token.isNullOrEmpty() || !TronKeyGenerator.isAddressValid(token)) return null
-            if (amount != null) amount = parseTronTokenAmount(amount)?.toPlainString() ?: return null
+            val rawAmount = amount
+            if (rawAmount != null && !isTronTokenAmountSyntaxValid(rawAmount)) return null
             val tronAssetId = findAssetIdByAssetKey(token) ?: return null
             if (tronAssetId == Constants.ChainId.TRON_CHAIN_ID) return null
+            if (rawAmount != null) {
+                val precision = getAssetPrecisionById(tronAssetId)?.precision ?: return null
+                amount = parseTronTokenAmount(rawAmount, precision)?.toPlainString() ?: return null
+            }
             assetId = tronAssetId
         } else {
             if (amount != null) amount = parseTrxAmount(amount)?.toPlainString() ?: return null

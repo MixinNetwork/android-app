@@ -30,6 +30,21 @@ import one.mixin.android.vo.safe.TokenItem
 import java.math.BigDecimal
 import java.math.RoundingMode
 
+internal fun resolveInputAmountScale(
+    assetId: String?,
+    chainId: String?,
+    precision: Int?,
+): Int {
+    if (chainId != ChainId.TRON_CHAIN_ID) return 8
+    if (assetId == ChainId.TRON_CHAIN_ID) return TRX_PRECISION
+    return precision?.takeIf { it >= 0 }?.coerceAtMost(8) ?: TRX_PRECISION
+}
+
+internal fun isWithinAmountScale(amount: String, amountScale: Int): Boolean {
+    if (!amount.contains('.')) return true
+    return amountScale > 0 && amount.substringAfter('.').length <= amountScale
+}
+
 @AndroidEntryPoint
 class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment() {
     companion object {
@@ -92,7 +107,11 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
         var inputAmount by rememberSaveable { mutableStateOf("0") }
         var isPrimaryMode by rememberSaveable { mutableStateOf(true) }
 
-        val amountScale = if ((token?.assetId ?: web3Token?.assetId) == ChainId.TRON_CHAIN_ID) TRX_PRECISION else 8
+        val amountScale = resolveInputAmountScale(
+            assetId = token?.assetId ?: web3Token?.assetId,
+            chainId = token?.chainId ?: web3Token?.chainId,
+            precision = token?.precision ?: web3Token?.precision,
+        )
         val minValue = remember(minimum) { minimum?.toBigDecimalOrNull() }
         val maxValue = remember(maximum) { maximum?.toBigDecimalOrNull() }
 
@@ -138,7 +157,7 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                 onNumberClick = { number ->
                     val currentCurrency = if (isPrimaryMode) null else Fiats.getAccountCurrencyAppearance()
                     val updated = AmountInputHandler.handleNumberInput(inputAmount, number, isPrimaryMode, currentCurrency)
-                    if (!isPrimaryMode || updated.substringAfter('.', "").length <= amountScale) inputAmount = updated
+                    if (!isPrimaryMode || isWithinAmountScale(updated, amountScale)) inputAmount = updated
                     onAmountChanged?.invoke(formattedPrimaryAmount, formattedMinorAmount)
                     onNumberClick?.invoke(number)
                 },
