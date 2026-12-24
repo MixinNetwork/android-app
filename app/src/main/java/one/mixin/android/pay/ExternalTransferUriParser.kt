@@ -18,11 +18,10 @@ suspend fun parseExternalTransferUri(
     url: String,
     validateAddress: suspend (String, String, String) -> AddressResponse?,
     getFee: suspend (String, String) -> List<WithdrawalResponse>?,
-    findAssetIdByAssetKey: suspend (String) -> String?,
+    findAssetIdByAssetKey: suspend (String, String) -> String?,
     getAssetPrecisionById: suspend (String) -> AssetPrecision?,
     balanceCheck: suspend (String, BigDecimal, String?, BigDecimal?) -> Unit,
     parseLighting: suspend (String) -> PaymentResponse?,
-    findAssetIdByChainIdAndAssetKey: suspend (String, String) -> String? = { _, _ -> null },
 ): ExternalTransfer? {
     if (url.isEthereumURLString()) {
         return parseEthereum(url, validateAddress, getFee, findAssetIdByAssetKey, getAssetPrecisionById, balanceCheck)
@@ -49,7 +48,7 @@ suspend fun parseExternalTransferUri(
         if (!splToken.isNullOrEmpty()) {
             try {
                 Base58.decode(splToken)
-                findAssetIdByAssetKey(splToken)
+                findAssetIdByAssetKey(chainId, splToken)
             } catch (e: Exception) {
                 return null
             }
@@ -73,7 +72,7 @@ suspend fun parseExternalTransferUri(
             if (token.isNullOrEmpty() || !TronKeyGenerator.isAddressValid(token)) return null
             val rawAmount = amount
             if (rawAmount != null && !isTronTokenAmountSyntaxValid(rawAmount)) return null
-            val tronAssetId = findAssetIdByChainIdAndAssetKey(Constants.ChainId.TRON_CHAIN_ID, token) ?: return null
+            val tronAssetId = findAssetIdByAssetKey(Constants.ChainId.TRON_CHAIN_ID, token) ?: return null
             if (tronAssetId == Constants.ChainId.TRON_CHAIN_ID) return null
             if (rawAmount != null) {
                 val assetPrecision = getAssetPrecisionById(tronAssetId) ?: return null
@@ -121,7 +120,7 @@ private suspend fun parseTon(
     url: String,
     validateAddress: suspend (String, String, String) -> AddressResponse?,
     getFee: suspend (String, String) -> List<WithdrawalResponse>?,
-    findAssetIdByAssetKey: suspend (String) -> String?,
+    findAssetIdByAssetKey: suspend (String, String) -> String?,
     getAssetPrecisionById: suspend (String) -> AssetPrecision?,
     balanceCheck: suspend (String, BigDecimal, String?, BigDecimal?) -> Unit,
 ): ExternalTransfer? {
@@ -134,7 +133,7 @@ private suspend fun parseTon(
         if (jetton.isNullOrBlank()) {
             Constants.ChainId.TON_CHAIN_ID
         } else {
-            findAssetIdByAssetKey(jetton) ?: return null
+            findAssetIdByAssetKey(Constants.ChainId.TON_CHAIN_ID, jetton) ?: return null
         }
     val precision =
         if (assetId == Constants.ChainId.TON_CHAIN_ID) {

@@ -322,31 +322,16 @@ class TronPaymentUriTest {
                 ),
             )
 
-            assertEquals(wrongChainAssetId, tokenDao.findAssetIdByAssetKey(usdtContract))
-            assertNull(tokenDao.findAssetIdByChainIdAndAssetKey(tron, usdtContract))
+            assertNull(tokenDao.findAssetIdByAssetKey(tron, usdtContract))
 
             assertNull(
                 parseExternalTransferUri(
                     url = "tron:$trc20Recipient?token=$usdtContract&amount=1",
                     validateAddress = { assetId, _, destination -> AddressResponse(destination, null, assetId) },
                     getFee = { _, _ -> listOf(WithdrawalResponse(tron, "0.1")) },
-                    findAssetIdByAssetKey = { key -> tokenDao.findAssetIdByAssetKey(key) },
-                    getAssetPrecisionById = { assetId -> AssetPrecision(assetId, tron, 6) },
-                    balanceCheck = { _, _, _, _ -> },
-                    parseLighting = { null },
-                    findAssetIdByChainIdAndAssetKey = { chainId, assetKey ->
-                        tokenDao.findAssetIdByChainIdAndAssetKey(chainId, assetKey)
+                    findAssetIdByAssetKey = { chainId, assetKey ->
+                        tokenDao.findAssetIdByAssetKey(chainId, assetKey)
                     },
-                ),
-            )
-
-            // Omitting findAssetIdByChainIdAndAssetKey fails closed instead of falling back to findAssetIdByAssetKey.
-            assertNull(
-                parseExternalTransferUri(
-                    url = "tron:$trc20Recipient?token=$usdtContract&amount=1",
-                    validateAddress = { assetId, _, destination -> AddressResponse(destination, null, assetId) },
-                    getFee = { _, _ -> listOf(WithdrawalResponse(tron, "0.1")) },
-                    findAssetIdByAssetKey = { usdtTrc20AssetId },
                     getAssetPrecisionById = { assetId -> AssetPrecision(assetId, tron, 6) },
                     balanceCheck = { _, _, _, _ -> },
                     parseLighting = { null },
@@ -359,13 +344,25 @@ class TronPaymentUriTest {
                     url = "tron:$trc20Recipient?token=$usdtContract&amount=1",
                     validateAddress = { assetId, _, destination -> AddressResponse(destination, null, assetId) },
                     getFee = { _, _ -> listOf(WithdrawalResponse(tron, "0.1")) },
-                    findAssetIdByAssetKey = { null },
+                    findAssetIdByAssetKey = { _, _ -> usdtTrc20AssetId },
                     getAssetPrecisionById = { assetId -> AssetPrecision(assetId, Constants.ChainId.ETHEREUM_CHAIN_ID, 6) },
                     balanceCheck = { _, _, _, _ -> },
                     parseLighting = { null },
-                    findAssetIdByChainIdAndAssetKey = { _, _ -> usdtTrc20AssetId },
                 ),
             )
+
+            // ERC-20 contracts are stored lowercase and matched case-sensitively after lowercasing in parseEthereum.
+            val erc20AssetId = "erc20-usdt"
+            val erc20Checksummed = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+            tokenDao.upsertSuspend(
+                testToken(
+                    assetId = erc20AssetId,
+                    chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+                    assetKey = erc20Checksummed.lowercase(),
+                ),
+            )
+            assertEquals(erc20AssetId, tokenDao.findAssetIdByAssetKey(Constants.ChainId.ETHEREUM_CHAIN_ID, erc20Checksummed.lowercase()))
+            assertNull(tokenDao.findAssetIdByAssetKey(Constants.ChainId.ETHEREUM_CHAIN_ID, erc20Checksummed))
 
             // Once the exact TRON contract exists, lookup resolves to the TRON asset and ignores wrong-chain/case rows.
             tokenDao.upsertSuspend(
@@ -375,21 +372,20 @@ class TronPaymentUriTest {
                     assetKey = usdtContract,
                 ),
             )
-            assertEquals(usdtTrc20AssetId, tokenDao.findAssetIdByChainIdAndAssetKey(tron, usdtContract))
-            assertEquals(wrongCaseAssetId, tokenDao.findAssetIdByChainIdAndAssetKey(tron, usdtContract.lowercase()))
+            assertEquals(usdtTrc20AssetId, tokenDao.findAssetIdByAssetKey(tron, usdtContract))
+            assertEquals(wrongCaseAssetId, tokenDao.findAssetIdByAssetKey(tron, usdtContract.lowercase()))
 
             val transfer = requireNotNull(
                 parseExternalTransferUri(
                     url = "tron:$trc20Recipient?token=$usdtContract&amount=1.25",
                     validateAddress = { assetId, _, destination -> AddressResponse(destination, null, assetId) },
                     getFee = { _, _ -> listOf(WithdrawalResponse(tron, "0.1")) },
-                    findAssetIdByAssetKey = { null },
+                    findAssetIdByAssetKey = { chainId, assetKey ->
+                        tokenDao.findAssetIdByAssetKey(chainId, assetKey)
+                    },
                     getAssetPrecisionById = { assetId -> AssetPrecision(assetId, tron, 6) },
                     balanceCheck = { _, _, _, _ -> },
                     parseLighting = { null },
-                    findAssetIdByChainIdAndAssetKey = { chainId, assetKey ->
-                        tokenDao.findAssetIdByChainIdAndAssetKey(chainId, assetKey)
-                    },
                 ),
             )
             assertEquals(usdtTrc20AssetId, transfer.assetId)
@@ -451,7 +447,9 @@ class TronPaymentUriTest {
                 AddressResponse(returnedAddress, null, assetId)
             },
             getFee = { _, _ -> listOf(WithdrawalResponse(feeAssetId, "0.1")) },
-            findAssetIdByAssetKey = { null },
+            findAssetIdByAssetKey = { chainId, key ->
+                if (chainId == tron) tokenMap[key] else null
+            },
             getAssetPrecisionById = { assetId -> assetPrecisions[assetId]?.let { AssetPrecision(assetId, tron, it) } },
             balanceCheck = { assetId, amount, feeId, fee ->
                 checkedAssetId = assetId
@@ -460,8 +458,5 @@ class TronPaymentUriTest {
                 checkedFeeAmount = fee
             },
             parseLighting = { null },
-            findAssetIdByChainIdAndAssetKey = { chainId, key ->
-                if (chainId == tron) tokenMap[key] else null
-            },
         )
 }

@@ -1708,13 +1708,10 @@ class BottomSheetViewModel
         ) =
             accountRepository.validateExternalAddress(assetId,  chain, destination, tag)
 
-        suspend fun findAssetIdByAssetKey(assetKey: String): String? =
-            tokenRepository.findAssetIdByAssetKey(assetKey)
-
-        suspend fun findAssetIdByChainIdAndAssetKey(
+        suspend fun findAssetIdByAssetKey(
             chainId: String,
             assetKey: String,
-        ): String? = tokenRepository.findAssetIdByChainIdAndAssetKey(chainId, assetKey)
+        ): String? = tokenRepository.findAssetIdByAssetKey(chainId, assetKey)
 
         suspend fun getAssetPrecisionById(assetId: String): MixinResponse<AssetPrecision> =
             tokenRepository.getAssetPrecisionById(assetId)
