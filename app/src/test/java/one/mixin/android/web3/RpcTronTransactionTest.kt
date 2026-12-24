@@ -11,11 +11,15 @@ import one.mixin.android.api.service.RouteService
 import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.db.web3.Web3RawTransactionDao
 import one.mixin.android.db.web3.vo.Web3TokenItem
+import one.mixin.android.db.web3.vo.buildTransaction
+import one.mixin.android.web3.js.JsSignMessage
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito
+import java.math.BigDecimal
 import java.math.BigInteger
 
 class RpcTronTransactionTest {
@@ -80,6 +84,34 @@ class RpcTronTransactionTest {
 
         Mockito.verify(routeService, Mockito.times(2))
             .rpcJson(Constants.ChainId.TRON_CHAIN_ID, expectedRequest)
+    }
+
+    @Test
+    fun buildTransactionForTronDoesNotMutateGlobalWeb3Signer() = runBlocking<Unit> {
+        val routeService = Mockito.mock(RouteService::class.java)
+        val dao = Mockito.mock(Web3RawTransactionDao::class.java)
+        val expectedRequest = RpcRequest("wallet/getblock", listOf(mapOf("detail" to false)))
+        Mockito.`when`(routeService.rpcJson(Constants.ChainId.TRON_CHAIN_ID, expectedRequest))
+            .thenReturn(MixinResponse<JsonElement>().apply { data = JsonParser.parseString(sampleBlockJson) })
+
+        val rpc = Rpc(routeService, dao)
+        val token = tronToken(assetId = "usdt-asset-id", assetKey = usdtContract)
+        val feeLimit = BigInteger.valueOf(45_000_000L)
+        val fee = BigDecimal("13.5")
+        val message = token.buildTransaction(
+            rpc = rpc,
+            fromAddress = owner,
+            toAddress = recipient,
+            v = "2.25",
+            tronFeeLimit = feeLimit,
+            tronFee = fee,
+        )
+
+        assertEquals(JsSignMessage.TYPE_TRON_TRANSACTION, message.type)
+        assertTrue(message.broadcast)
+        assertEquals(fee, message.fee)
+        assertEquals(feeLimit.toString(), message.tronFeeLimit)
+        TronKeyGenerator.requireMatchingTransfer(requireNotNull(message.data), recipient, BigInteger.valueOf(2_250_000L), usdtContract)
     }
 
     private fun tronToken(assetId: String, assetKey: String): Web3TokenItem =

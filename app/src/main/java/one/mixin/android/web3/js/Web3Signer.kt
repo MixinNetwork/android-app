@@ -74,7 +74,6 @@ internal fun findChainByHexReference(hex: String?): Chain? =
         Chain.Robinhood,
         Chain.Arc,
         Chain.Solana,
-        Chain.Tron,
     ).firstOrNull { it.hexReference == hex }
 
 // The EVM chain a dapp is on after a Solana request: Solana is not an EVM
@@ -172,11 +171,7 @@ object Web3Signer {
         currentChain = findChainByHexReference(sp.getString(Keys.CURRENT_CHAIN, Chain.Ethereum.hexReference))
             ?: Chain.Ethereum
         lastEvmChain = evmChainAfter(currentChain, findChainByHexReference(sp.getString(Keys.LAST_EVM_CHAIN, null)))
-        currentNetwork = when (currentChain) {
-            Chain.Solana -> JsSignerNetwork.Solana.name
-            Chain.Tron -> JsSignerNetwork.Tron.name
-            else -> JsSignerNetwork.Ethereum.name
-        }
+        currentNetwork = if (currentChain == Chain.Solana) JsSignerNetwork.Solana.name else JsSignerNetwork.Ethereum.name
     }
 
     private fun persist() {
@@ -232,13 +227,6 @@ object Web3Signer {
         address = solanaAddress
         currentChain = Chain.Solana
         currentNetwork = JsSignerNetwork.Solana.name
-        persist()
-    }
-
-    fun useTron() {
-        address = tronAddress
-        currentChain = Chain.Tron
-        currentNetwork = JsSignerNetwork.Tron.name
         persist()
     }
 

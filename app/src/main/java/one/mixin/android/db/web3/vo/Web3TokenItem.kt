@@ -409,7 +409,6 @@ suspend fun Web3TokenItem.buildTransaction(
             throw EmptyUtxoException
         }
     } else if (chainId == Constants.ChainId.TRON_CHAIN_ID) {
-        Web3Signer.useTron()
         val unsignedTxJson = rpc.createTronTransaction(this, fromAddress, toAddress, v, tronFeeLimit)
         return JsSignMessage(
             callbackId = 0L,
