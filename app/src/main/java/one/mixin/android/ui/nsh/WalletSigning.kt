@@ -15,6 +15,7 @@ import org.web3j.crypto.Keys
 import org.web3j.crypto.Sign
 import org.web3j.utils.Numeric
 
+private const val SEND_ASSET = "HyperliquidTransaction:SendAsset"
 private val signingJson = Json { prettyPrint = true }
 
 @Serializable
@@ -22,6 +23,16 @@ internal class SignRequest(val typedData: TypedData)
 
 @Serializable
 internal class ApprovalRequest(val typedData: List<TypedData>) {
+    /** What the PIN sheet says: a transfer's amount and receiver as signed, or the approving account. */
+    fun title(address: String): String {
+        val message = typedData.first().message
+        if (typedData.first().primaryType != SEND_ASSET) return "Hyperliquid · ${address.shortened()}"
+        fun field(name: String) = message.getValue(name).jsonPrimitive.content
+        return "${field("amount")} ${field("token").substringBefore(':')} → ${field("destination").shortened()}"
+    }
+
+    private fun String.shortened() = "${take(6)}…${takeLast(4)}"
+
     fun prepare(address: String): List<WalletSignature> {
         require(typedData.size in 1..2 && typedData.distinctBy { it.primaryType }.size == typedData.size)
         val network = typedData.map { it.message["hyperliquidChain"]?.jsonPrimitive?.content }.distinct().singleOrNull()
@@ -29,7 +40,10 @@ internal class ApprovalRequest(val typedData: List<TypedData>) {
         return typedData.map {
             require(it.domain["name"]?.jsonPrimitive?.content == "HyperliquidSignTransaction")
             require(it.domain["chainId"]?.jsonPrimitive?.content == "421614")
-            require(it.primaryType == "HyperliquidTransaction:ApproveAgent" || it.primaryType == "HyperliquidTransaction:ApproveBuilderFee")
+            require(
+                it.primaryType == "HyperliquidTransaction:ApproveAgent" || it.primaryType == "HyperliquidTransaction:ApproveBuilderFee" ||
+                    it.primaryType == SEND_ASSET && typedData.size == 1,
+            )
             it.prepare(address)
         }
     }
@@ -95,7 +109,6 @@ internal fun WalletHost.installSigning(activity: NshActivity) {
         val address = session.owner.address
         val actions = withContext(Dispatchers.Default) { request.prepare(address) }
         session.checkSelected()
-        val title = "Hyperliquid · ${address.take(6)}…${address.takeLast(4)}"
-        sign(session, actions, activity.requestPin(address, title))
+        sign(session, actions, activity.requestPin(address, request.title(address)))
     }
 }
