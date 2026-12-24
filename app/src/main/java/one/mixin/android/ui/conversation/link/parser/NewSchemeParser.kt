@@ -452,6 +452,12 @@ class NewSchemeParser(
                     errorMsg = MixinApplication.appContext.getMixinErrorStringByCode(it.code, it.description)
                 }
                 response.data
+            }, { chainId, assetKey ->
+                val assetId = linkViewModel.findAssetIdByChainIdAndAssetKey(chainId, assetKey)
+                if (assetId == null) {
+                    errorMsg = bottomSheet.getString(R.string.external_pay_no_asset_found)
+                }
+                assetId
             })
 
         if (insufficientId == null) {

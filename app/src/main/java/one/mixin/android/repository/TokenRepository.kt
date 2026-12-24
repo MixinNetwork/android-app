@@ -849,6 +849,11 @@ class TokenRepository
         suspend fun findAssetIdByAssetKey(assetKey: String): String? =
             tokenDao.findAssetIdByAssetKey(assetKey)
 
+        suspend fun findAssetIdByChainIdAndAssetKey(
+            chainId: String,
+            assetKey: String,
+        ): String? = tokenDao.findAssetIdByChainIdAndAssetKey(chainId, assetKey)
+
         suspend fun refreshAsset(assetId: String): Token? =
             handleMixinResponse(
                 invokeNetwork = { tokenService.getAssetByIdSuspend(assetId) },

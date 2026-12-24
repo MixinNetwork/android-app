@@ -21,7 +21,8 @@ suspend fun parseExternalTransferUri(
     findAssetIdByAssetKey: suspend (String) -> String?,
     getAssetPrecisionById: suspend (String) -> AssetPrecision?,
     balanceCheck: suspend (String, BigDecimal, String?, BigDecimal?) -> Unit,
-    parseLighting: suspend (String) -> PaymentResponse?
+    parseLighting: suspend (String) -> PaymentResponse?,
+    findAssetIdByChainIdAndAssetKey: suspend (String, String) -> String? = { _, _ -> null },
 ): ExternalTransfer? {
     if (url.isEthereumURLString()) {
         return parseEthereum(url, validateAddress, getFee, findAssetIdByAssetKey, getAssetPrecisionById, balanceCheck)
@@ -72,11 +73,12 @@ suspend fun parseExternalTransferUri(
             if (token.isNullOrEmpty() || !TronKeyGenerator.isAddressValid(token)) return null
             val rawAmount = amount
             if (rawAmount != null && !isTronTokenAmountSyntaxValid(rawAmount)) return null
-            val tronAssetId = findAssetIdByAssetKey(token) ?: return null
+            val tronAssetId = findAssetIdByChainIdAndAssetKey(Constants.ChainId.TRON_CHAIN_ID, token) ?: return null
             if (tronAssetId == Constants.ChainId.TRON_CHAIN_ID) return null
             if (rawAmount != null) {
-                val precision = getAssetPrecisionById(tronAssetId)?.precision ?: return null
-                amount = parseTronTokenAmount(rawAmount, precision)?.toPlainString() ?: return null
+                val assetPrecision = getAssetPrecisionById(tronAssetId) ?: return null
+                if (assetPrecision.chainId != Constants.ChainId.TRON_CHAIN_ID) return null
+                amount = parseTronTokenAmount(rawAmount, assetPrecision.precision)?.toPlainString() ?: return null
             }
             assetId = tronAssetId
         } else {

@@ -1711,6 +1711,11 @@ class BottomSheetViewModel
         suspend fun findAssetIdByAssetKey(assetKey: String): String? =
             tokenRepository.findAssetIdByAssetKey(assetKey)
 
+        suspend fun findAssetIdByChainIdAndAssetKey(
+            chainId: String,
+            assetKey: String,
+        ): String? = tokenRepository.findAssetIdByChainIdAndAssetKey(chainId, assetKey)
+
         suspend fun getAssetPrecisionById(assetId: String): MixinResponse<AssetPrecision> =
             tokenRepository.getAssetPrecisionById(assetId)
 

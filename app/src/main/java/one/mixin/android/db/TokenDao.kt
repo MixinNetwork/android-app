@@ -215,6 +215,9 @@ interface TokenDao : BaseDao<Token> {
     @Query("SELECT asset_id FROM tokens WHERE asset_key = :assetKey COLLATE NOCASE")
     suspend fun findAssetIdByAssetKey(assetKey: String): String?
 
+    @Query("SELECT asset_id FROM tokens WHERE chain_id = :chainId AND asset_key = :assetKey COLLATE BINARY LIMIT 1")
+    suspend fun findAssetIdByChainIdAndAssetKey(chainId: String, assetKey: String): String?
+
     @Query("SELECT change_usd FROM tokens WHERE asset_id = :assetId")
     suspend fun findChangeUsdByAssetId(assetId: String): String?
 

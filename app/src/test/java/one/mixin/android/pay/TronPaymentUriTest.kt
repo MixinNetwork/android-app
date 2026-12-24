@@ -1,13 +1,18 @@
 package one.mixin.android.pay
 
+import android.content.Context
+import androidx.room3.Room
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import one.mixin.android.Constants
 import one.mixin.android.api.response.AddressResponse
 import one.mixin.android.api.response.WithdrawalResponse
 import one.mixin.android.compose.isWithinAmountScale
 import one.mixin.android.compose.resolveInputAmountScale
+import one.mixin.android.db.MixinDatabase
 import one.mixin.android.extension.isExternalTransferUrl
 import one.mixin.android.vo.AssetPrecision
+import one.mixin.android.vo.safe.Token
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -289,6 +294,133 @@ class TronPaymentUriTest {
         assertNull(checkedAmount)
     }
 
+    @Test
+    fun trc20LookupRequiresExactCaseAndTronChain() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database =
+            Room.inMemoryDatabaseBuilder(context, MixinDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val tokenDao = database.tokenDao()
+            val wrongChainAssetId = "wrong-chain-asset"
+            val wrongCaseAssetId = "wrong-case-tron-asset"
+            // Same Base58 contract string stored on a non-TRON chain must never match a tron: URI.
+            tokenDao.upsertSuspend(
+                testToken(
+                    assetId = wrongChainAssetId,
+                    chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+                    assetKey = usdtContract,
+                ),
+            )
+            // Different-case asset_key on TRON must not match via NOCASE lookup.
+            tokenDao.upsertSuspend(
+                testToken(
+                    assetId = wrongCaseAssetId,
+                    chainId = tron,
+                    assetKey = usdtContract.lowercase(),
+                ),
+            )
+
+            assertEquals(wrongChainAssetId, tokenDao.findAssetIdByAssetKey(usdtContract))
+            assertNull(tokenDao.findAssetIdByChainIdAndAssetKey(tron, usdtContract))
+
+            assertNull(
+                parseExternalTransferUri(
+                    url = "tron:$trc20Recipient?token=$usdtContract&amount=1",
+                    validateAddress = { assetId, _, destination -> AddressResponse(destination, null, assetId) },
+                    getFee = { _, _ -> listOf(WithdrawalResponse(tron, "0.1")) },
+                    findAssetIdByAssetKey = { key -> tokenDao.findAssetIdByAssetKey(key) },
+                    getAssetPrecisionById = { assetId -> AssetPrecision(assetId, tron, 6) },
+                    balanceCheck = { _, _, _, _ -> },
+                    parseLighting = { null },
+                    findAssetIdByChainIdAndAssetKey = { chainId, assetKey ->
+                        tokenDao.findAssetIdByChainIdAndAssetKey(chainId, assetKey)
+                    },
+                ),
+            )
+
+            // Omitting findAssetIdByChainIdAndAssetKey fails closed instead of falling back to findAssetIdByAssetKey.
+            assertNull(
+                parseExternalTransferUri(
+                    url = "tron:$trc20Recipient?token=$usdtContract&amount=1",
+                    validateAddress = { assetId, _, destination -> AddressResponse(destination, null, assetId) },
+                    getFee = { _, _ -> listOf(WithdrawalResponse(tron, "0.1")) },
+                    findAssetIdByAssetKey = { usdtTrc20AssetId },
+                    getAssetPrecisionById = { assetId -> AssetPrecision(assetId, tron, 6) },
+                    balanceCheck = { _, _, _, _ -> },
+                    parseLighting = { null },
+                ),
+            )
+
+            // Non-TRON precision metadata is also rejected even if lookup returned an ID.
+            assertNull(
+                parseExternalTransferUri(
+                    url = "tron:$trc20Recipient?token=$usdtContract&amount=1",
+                    validateAddress = { assetId, _, destination -> AddressResponse(destination, null, assetId) },
+                    getFee = { _, _ -> listOf(WithdrawalResponse(tron, "0.1")) },
+                    findAssetIdByAssetKey = { null },
+                    getAssetPrecisionById = { assetId -> AssetPrecision(assetId, Constants.ChainId.ETHEREUM_CHAIN_ID, 6) },
+                    balanceCheck = { _, _, _, _ -> },
+                    parseLighting = { null },
+                    findAssetIdByChainIdAndAssetKey = { _, _ -> usdtTrc20AssetId },
+                ),
+            )
+
+            // Once the exact TRON contract exists, lookup resolves to the TRON asset and ignores wrong-chain/case rows.
+            tokenDao.upsertSuspend(
+                testToken(
+                    assetId = usdtTrc20AssetId,
+                    chainId = tron,
+                    assetKey = usdtContract,
+                ),
+            )
+            assertEquals(usdtTrc20AssetId, tokenDao.findAssetIdByChainIdAndAssetKey(tron, usdtContract))
+            assertEquals(wrongCaseAssetId, tokenDao.findAssetIdByChainIdAndAssetKey(tron, usdtContract.lowercase()))
+
+            val transfer = requireNotNull(
+                parseExternalTransferUri(
+                    url = "tron:$trc20Recipient?token=$usdtContract&amount=1.25",
+                    validateAddress = { assetId, _, destination -> AddressResponse(destination, null, assetId) },
+                    getFee = { _, _ -> listOf(WithdrawalResponse(tron, "0.1")) },
+                    findAssetIdByAssetKey = { null },
+                    getAssetPrecisionById = { assetId -> AssetPrecision(assetId, tron, 6) },
+                    balanceCheck = { _, _, _, _ -> },
+                    parseLighting = { null },
+                    findAssetIdByChainIdAndAssetKey = { chainId, assetKey ->
+                        tokenDao.findAssetIdByChainIdAndAssetKey(chainId, assetKey)
+                    },
+                ),
+            )
+            assertEquals(usdtTrc20AssetId, transfer.assetId)
+            assertEquals("1.25", transfer.amount)
+        } finally {
+            database.close()
+        }
+    }
+
+    private fun testToken(
+        assetId: String,
+        chainId: String,
+        assetKey: String,
+    ) = Token(
+        assetId = assetId,
+        asset = "kernel-$assetId",
+        symbol = "USDT",
+        name = "Tether USD",
+        iconUrl = "",
+        priceBtc = "0",
+        priceUsd = "1",
+        chainId = chainId,
+        changeUsd = "0",
+        changeBtc = "0",
+        confirmations = 1,
+        assetKey = assetKey,
+        dust = "0",
+        collectionHash = null,
+        precision = 6,
+    )
+
     private var checkedAssetId: String? = null
     private var checkedAmount: BigDecimal? = null
     private var checkedFeeAssetId: String? = null
@@ -319,7 +451,7 @@ class TronPaymentUriTest {
                 AddressResponse(returnedAddress, null, assetId)
             },
             getFee = { _, _ -> listOf(WithdrawalResponse(feeAssetId, "0.1")) },
-            findAssetIdByAssetKey = { key -> tokenMap[key] },
+            findAssetIdByAssetKey = { null },
             getAssetPrecisionById = { assetId -> assetPrecisions[assetId]?.let { AssetPrecision(assetId, tron, it) } },
             balanceCheck = { assetId, amount, feeId, fee ->
                 checkedAssetId = assetId
@@ -328,5 +460,8 @@ class TronPaymentUriTest {
                 checkedFeeAmount = fee
             },
             parseLighting = { null },
+            findAssetIdByChainIdAndAssetKey = { chainId, key ->
+                if (chainId == tron) tokenMap[key] else null
+            },
         )
 }
