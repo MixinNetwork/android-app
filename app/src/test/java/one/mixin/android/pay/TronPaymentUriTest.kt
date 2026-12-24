@@ -28,9 +28,9 @@ class TronPaymentUriTest {
 
     @Test
     fun trxUsesDisplayUnitsAndIncludesFeeInBalanceCheck() = runBlocking {
-        assertTrue(isTronPaymentUriSupported(tron, tron, tron))
-        assertTrue(isTronPaymentUriSupported(tron, tron, null))
-        val uri = requireNotNull(generateDepositUri(tron, tron, tron, address, "1.000001"))
+        assertTrue(isTronPaymentUriSupported(tron, tron, tron, precision = 6))
+        assertTrue(isTronPaymentUriSupported(tron, tron, null, precision = 6))
+        val uri = requireNotNull(generateDepositUri(tron, tron, tron, address, "1.000001", precision = 6))
         assertEquals("tron:$address?amount=1.000001", uri)
         assertTrue(uri.isExternalTransferUrl())
         val transfer = requireNotNull(parse("$uri&memo=test%3A1"))
@@ -197,9 +197,9 @@ class TronPaymentUriTest {
             ),
         )
 
-        assertFalse(isTronPaymentUriSupported(usdtTrc20AssetId, tron, usdtContract, precision = null))
+        assertFalse(isTronPaymentUriSupported(tron, tron, tron, precision = -1))
         assertFalse(isTronPaymentUriSupported(usdtTrc20AssetId, tron, usdtContract, precision = -1))
-        assertNull(generateDepositUri(usdtTrc20AssetId, tron, usdtContract, trc20Recipient, "1", precision = null))
+        assertNull(generateDepositUri(tron, tron, tron, address, "1", precision = -1))
         assertNull(generateDepositUri(usdtTrc20AssetId, tron, usdtContract, trc20Recipient, "1", precision = -1))
         assertNull(
             parse(
@@ -223,15 +223,13 @@ class TronPaymentUriTest {
     }
 
     @Test
-    fun resolvesInputAmountScaleByTokenPrecisionForAllTronTokens() {
-        assertEquals(6, resolveInputAmountScale(tron, tron, 8))
-        assertEquals(6, resolveInputAmountScale(tron, tron, -1))
-        assertEquals(6, resolveInputAmountScale(usdtTrc20AssetId, tron, 6))
-        assertEquals(2, resolveInputAmountScale(usdtTrc20AssetId, tron, 2))
-        assertEquals(0, resolveInputAmountScale(usdtTrc20AssetId, tron, 0))
-        assertEquals(8, resolveInputAmountScale(usdtTrc20AssetId, tron, 18))
-        assertEquals(6, resolveInputAmountScale(usdtTrc20AssetId, tron, -1))
-        assertEquals(8, resolveInputAmountScale(Constants.ChainId.ETHEREUM_CHAIN_ID, Constants.ChainId.ETHEREUM_CHAIN_ID, 6))
+    fun resolvesInputAmountScaleByTokenPrecision() {
+        assertEquals(6, resolveInputAmountScale(6))
+        assertEquals(2, resolveInputAmountScale(2))
+        assertEquals(0, resolveInputAmountScale(0))
+        assertEquals(8, resolveInputAmountScale(18))
+        assertEquals(0, resolveInputAmountScale(-1))
+        assertEquals(8, resolveInputAmountScale(8))
 
         assertTrue(isWithinAmountScale("9.990012", 6))
         assertFalse(isWithinAmountScale("9.9900123", 6))
@@ -251,7 +249,7 @@ class TronPaymentUriTest {
     @Test
     fun rejectsInvalidOrAmbiguousPayments() = runBlocking {
         for (amount in listOf("-1", "1e5", "0.0000001", "1.2.3", "9223372036854.775808")) {
-            assertNull(generateDepositUri(tron, tron, tron, address, amount))
+            assertNull(generateDepositUri(tron, tron, tron, address, amount, precision = 6))
             assertNull(parse("tron:$address?amount=$amount"))
         }
         for (amount in listOf("-1", "1e5", "1.2.3", "0", "0.0")) {

@@ -8,7 +8,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import dagger.hilt.android.AndroidEntryPoint
-import one.mixin.android.Constants.ChainId
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
@@ -17,7 +16,6 @@ import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.extension.withArgs
-import one.mixin.android.pay.TRX_PRECISION
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
 import one.mixin.android.util.GsonHelper
@@ -30,15 +28,8 @@ import one.mixin.android.vo.safe.TokenItem
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-internal fun resolveInputAmountScale(
-    assetId: String?,
-    chainId: String?,
-    precision: Int?,
-): Int {
-    if (chainId != ChainId.TRON_CHAIN_ID) return 8
-    if (assetId == ChainId.TRON_CHAIN_ID) return TRX_PRECISION
-    return precision?.takeIf { it >= 0 }?.coerceAtMost(8) ?: TRX_PRECISION
-}
+internal fun resolveInputAmountScale(precision: Int): Int =
+    precision.coerceIn(0, 8)
 
 internal fun isWithinAmountScale(amount: String, amountScale: Int): Boolean {
     if (!amount.contains('.')) return true
@@ -108,9 +99,7 @@ class InputAmountBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
         var isPrimaryMode by rememberSaveable { mutableStateOf(true) }
 
         val amountScale = resolveInputAmountScale(
-            assetId = token?.assetId ?: web3Token?.assetId,
-            chainId = token?.chainId ?: web3Token?.chainId,
-            precision = token?.precision ?: web3Token?.precision,
+            requireNotNull(token?.precision ?: web3Token?.precision) { "Token precision is required" },
         )
         val minValue = remember(minimum) { minimum?.toBigDecimalOrNull() }
         val maxValue = remember(maximum) { maximum?.toBigDecimalOrNull() }

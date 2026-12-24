@@ -101,7 +101,7 @@ fun InputAmountFlow(
     val tokenAssetId = token?.assetId ?: web3Token?.assetId ?: ""
     val tokenAssetKey = token?.assetKey ?: web3Token?.assetKey
     val tokenChainId = token?.chainId ?: web3Token?.chainId ?: ""
-    val tokenPrecision = token?.precision ?: web3Token?.precision
+    val tokenPrecision = requireNotNull(token?.precision ?: web3Token?.precision) { "Token precision is required" }
 
     val walletViewModel: WalletViewModel = hiltViewModel()
     val scope = rememberCoroutineScope()
@@ -370,6 +370,7 @@ private fun String.generateInputAmountQrCode(isLightning: Boolean): Bitmap {
 @Composable
 fun InputAmountPreviewScreen(
     primaryAmount: String,
+    tokenPrecision: Int,
     onBackClick: () -> Unit,
     onCloseClick: () -> Unit,
     onShareClick: (String) -> Unit,
@@ -383,7 +384,6 @@ fun InputAmountPreviewScreen(
     tokenAssetId: String = "",
     tokenAssetKey: String? = null,
     tokenChainId: String = "",
-    tokenPrecision: Int? = null,
     address: String? = null,
     invoiceUri: String? = null
 ) {

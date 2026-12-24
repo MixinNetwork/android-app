@@ -36,6 +36,7 @@ import one.mixin.android.ui.wallet.transfer.TransferInvoiceBottomSheetDialogFrag
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.getMixinErrorStringByCode
 import one.mixin.android.vo.Address
+import one.mixin.android.vo.AssetPrecision
 import one.mixin.android.vo.InscriptionCollection
 import one.mixin.android.vo.InscriptionItem
 import one.mixin.android.vo.safe.TokenItem
@@ -410,7 +411,9 @@ class NewSchemeParser(
                 }
                 return@parseExternalTransferUri assetId
             }, { assetId ->
-                handleMixinResponse(
+                linkViewModel.simpleAssetItem(assetId)?.let {
+                    AssetPrecision(it.assetId, it.chainId, it.precision)
+                } ?: handleMixinResponse(
                     invokeNetwork = {
                         linkViewModel.getAssetPrecisionById(assetId)
                     },

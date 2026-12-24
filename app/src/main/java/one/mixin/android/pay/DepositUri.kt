@@ -15,10 +15,14 @@ private const val MAX_TRON_TOKEN_PRECISION = 78
 private val MAX_UINT256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
 private val tronTokenAmountRegex = Regex("[0-9]{1,78}([.][0-9]{1,78})?")
 
-internal fun parseTrxAmount(amount: String): BigDecimal? {
+internal fun parseTrxAmount(amount: String, precision: Int = TRX_PRECISION): BigDecimal? {
+    if (precision !in 0..MAX_TRON_TOKEN_PRECISION) return null
     if (!amount.matches(Regex("[0-9]{1,13}([.][0-9]+)?"))) return null
     val value = amount.toBigDecimalOrNull()?.stripTrailingZeros() ?: return null
-    return value.takeIf { it.scale() <= TRX_PRECISION && it.movePointRight(TRX_PRECISION) <= Long.MAX_VALUE.toBigDecimal() }
+    return value.takeIf {
+        it.scale() <= precision &&
+            runCatching { it.movePointRight(precision).toBigIntegerExact() <= Long.MAX_VALUE.toBigInteger() }.getOrDefault(false)
+    }
 }
 
 internal fun isTronTokenAmountSyntaxValid(amount: String): Boolean = amount.matches(tronTokenAmountRegex)
@@ -36,12 +40,13 @@ internal fun isTronPaymentUriSupported(
     assetId: String?,
     chainId: String?,
     assetKey: String?,
-    precision: Int? = null,
+    precision: Int,
 ): Boolean {
     if (assetId.isNullOrBlank()) return false
     return when (resolveTronTokenType(assetId, chainId, assetKey)) {
-        TronTokenType.NATIVE_TRX -> true
-        TronTokenType.TRC20 -> precision != null && precision in 0..MAX_TRON_TOKEN_PRECISION
+        TronTokenType.NATIVE_TRX,
+        TronTokenType.TRC20,
+        -> precision in 0..MAX_TRON_TOKEN_PRECISION
         TronTokenType.TRC10, null -> false
     }
 }
@@ -52,7 +57,7 @@ internal fun generateDepositUri(
     assetKey: String?,
     address: String?,
     amount: String,
-    precision: Int? = null,
+    precision: Int,
 ): String? {
     if (assetId.isNullOrEmpty() || amount == "0") return null
     if (address == null) {
@@ -64,13 +69,12 @@ internal fun generateDepositUri(
         val normalizedAmount = amount.removeSuffix(".")
         return when (resolveTronTokenType(assetId, chainId, assetKey)) {
             TronTokenType.NATIVE_TRX -> {
-                val trx = parseTrxAmount(normalizedAmount)?.takeIf { it.signum() > 0 } ?: return null
+                val trx = parseTrxAmount(normalizedAmount, precision)?.takeIf { it.signum() > 0 } ?: return null
                 "tron:$address?amount=${trx.toPlainString()}"
             }
 
             TronTokenType.TRC20 -> {
-                val tokenPrecision = precision ?: return null
-                val tokenAmount = parseTronTokenAmount(normalizedAmount, tokenPrecision)?.takeIf { it.signum() > 0 } ?: return null
+                val tokenAmount = parseTronTokenAmount(normalizedAmount, precision)?.takeIf { it.signum() > 0 } ?: return null
                 "tron:$address?token=$assetKey&amount=${tokenAmount.toPlainString()}"
             }
 
@@ -231,11 +235,7 @@ internal fun generateDepositUri(
             } else {
                 val jettonAmount = try {
                     val tokenAmount = BigDecimal(cleanAmount)
-                    val decimals = precision ?: when (assetId) {
-                        Constants.AssetId.USDT_ASSET_TON_ID -> 6
-                        else -> 9
-                    }
-                    tokenAmount.multiply(BigDecimal.TEN.pow(decimals)).toBigInteger().toString()
+                    tokenAmount.multiply(BigDecimal.TEN.pow(precision)).toBigInteger().toString()
                 } catch (_: Exception) {
                     cleanAmount
                 }
@@ -247,11 +247,10 @@ internal fun generateDepositUri(
     }
 }
 
-private fun erc20Amount(cleanAmount: String, precision: Int?): String {
+private fun erc20Amount(cleanAmount: String, precision: Int): String {
     return try {
         val tokenAmount = BigDecimal(cleanAmount)
-        val decimals = precision ?: 18
-        tokenAmount.multiply(BigDecimal.TEN.pow(decimals)).toBigInteger().toString()
+        tokenAmount.multiply(BigDecimal.TEN.pow(precision)).toBigInteger().toString()
     } catch (_: Exception) {
         cleanAmount
     }
