@@ -23,16 +23,6 @@ internal class SignRequest(val typedData: TypedData)
 
 @Serializable
 internal class ApprovalRequest(val typedData: List<TypedData>) {
-    /** What the PIN sheet says: a transfer's amount and receiver as signed, or the approving account. */
-    fun title(address: String): String {
-        val message = typedData.first().message
-        if (typedData.first().primaryType != SEND_ASSET) return "Hyperliquid · ${address.shortened()}"
-        fun field(name: String) = message.getValue(name).jsonPrimitive.content
-        return "${field("amount")} ${field("token").substringBefore(':')} → ${field("destination").shortened()}"
-    }
-
-    private fun String.shortened() = "${take(6)}…${takeLast(4)}"
-
     fun prepare(address: String): List<WalletSignature> {
         require(typedData.size in 1..2 && typedData.distinctBy { it.primaryType }.size == typedData.size)
         val network = typedData.map { it.message["hyperliquidChain"]?.jsonPrimitive?.content }.distinct().singleOrNull()
@@ -103,12 +93,11 @@ internal fun WalletHost.installSigning(activity: NshActivity) {
         val action = withContext(Dispatchers.Default) { request.typedData.prepare(session.owner.address) }
         session.checkSelected()
         activity.confirm(action.summary)
-        sign(session, listOf(action), activity.requestPin(action.summary)).single()
+        sign(session, listOf(action), activity.requestPin()).single()
     }
     handle<ApprovalRequest>("wallet.signTypedDataBatch") { request, session ->
-        val address = session.owner.address
-        val actions = withContext(Dispatchers.Default) { request.prepare(address) }
+        val actions = withContext(Dispatchers.Default) { request.prepare(session.owner.address) }
         session.checkSelected()
-        sign(session, actions, activity.requestPin(address, request.title(address)))
+        sign(session, actions, activity.requestPin())
     }
 }

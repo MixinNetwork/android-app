@@ -23,10 +23,10 @@ internal suspend fun NshActivity.confirm(summary: String) {
     if (!accepted) fail("USER_REJECTED")
 }
 
-internal suspend fun NshActivity.requestPin(summary: String, title: String = getString(R.string.signature_request)): String {
+internal suspend fun NshActivity.requestPin(): String {
     return suspendCancellableCoroutine<String?> { continuation ->
         val manager = supportFragmentManager
-        val sheet = PinInputBottomSheetDialogFragment.newInstance(title, BiometricInfo(title, "EIP-712", summary))
+        val sheet = PinInputBottomSheetDialogFragment.newInstance(biometricInfo = BiometricInfo(getString(R.string.Verify_by_Biometric), "", ""), from = 1)
             .setOnPinComplete { if (continuation.isActive) continuation.resume(it) }
         val callback = object : FragmentManager.FragmentLifecycleCallbacks() {
             override fun onFragmentDetached(fm: FragmentManager, f: Fragment) {

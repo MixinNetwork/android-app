@@ -54,13 +54,11 @@ class WalletSigningTest {
     }
 
     @Test
-    fun aTransferSignsAloneAndTheSheetSaysItsAmountAndReceiver() {
+    fun aTransferSignsAlone() {
         val send = typed("SendAsset", "destination:string sourceDex:string destinationDex:string token:string amount:string fromSubAccount:string nonce:uint64",
             """"destination":"$agent","sourceDex":"","destinationDex":"spot","token":"USDC:0xeb62","amount":"1.5","fromSubAccount":"","nonce":$now""")
         fun request(vararg json: String) = ApprovalRequest(json.map { Json.decodeFromString<TypedData>(it) })
         assertEquals(1, request(send).prepare(owner).size)
-        assertEquals("1.5 USDC → 0x1479…9325", request(send).title(owner))
-        assertEquals("Hyperliquid · 0x7e5f…5bdf", request(approval).title(owner))
         assertThrows(IllegalArgumentException::class.java) { request(send, approval).prepare(owner) }
     }
 
