@@ -76,6 +76,7 @@ import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_70_71
 import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_71_72
 import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_72_73
 import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_73_74
+import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_74_75
 import one.mixin.android.db.converter.DepositEntryListConverter
 import one.mixin.android.db.converter.FiatOrderConverter
 import one.mixin.android.db.datasource.RoomDatabaseCompat
@@ -101,6 +102,7 @@ import one.mixin.android.vo.Account
 import one.mixin.android.vo.Address
 import one.mixin.android.vo.App
 import one.mixin.android.vo.Asset
+import one.mixin.android.vo.AssetPriceHistory
 import one.mixin.android.vo.AssetsExtra
 import one.mixin.android.vo.Chain
 import one.mixin.android.vo.Circle
@@ -122,6 +124,7 @@ import one.mixin.android.vo.Offset
 import one.mixin.android.vo.Participant
 import one.mixin.android.vo.ParticipantSession
 import one.mixin.android.vo.PinMessage
+import one.mixin.android.vo.PrivacyBalanceHourlyDelta
 import one.mixin.android.vo.Property
 import one.mixin.android.vo.RemoteMessageStatus
 import one.mixin.android.vo.ResendMessage
@@ -206,7 +209,9 @@ import kotlin.math.min
         (Alert::class),
         (MarketCapRank::class),
         (MarketCategoryRelation::class),
-        (MembershipOrder::class)
+        (MembershipOrder::class),
+        (AssetPriceHistory::class),
+        (PrivacyBalanceHourlyDelta::class),
     ],
     version = CURRENT_VERSION,
 )
@@ -321,6 +326,10 @@ abstract class MixinDatabase : RoomDatabase() {
     abstract fun marketCategoryDao(): MarketCategoryDao
 
     abstract fun memberOrderDao(): MembershipOrderDao
+
+    abstract fun assetPriceHistoryDao(): AssetPriceHistoryDao
+
+    abstract fun privacyBalanceHistoryDao(): PrivacyBalanceHistoryDao
     companion object {
         private var INSTANCE: MixinDatabase? = null
 
@@ -431,6 +440,7 @@ abstract class MixinDatabase : RoomDatabase() {
                                 MIGRATION_71_72,
                                 MIGRATION_72_73,
                                 MIGRATION_73_74,
+                                MIGRATION_74_75,
                             )
                             .enableMultiInstanceInvalidation()
                             .setQueryCoroutineContext(

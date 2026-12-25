@@ -624,6 +624,7 @@
     <string name="days_count_long">%1$d Days</string>
     <string name="weeks_count_short">%1$dW</string>
     <string name="months_count_short">%1$dM</string>
+    <string name="years_count_short">%1$dY</string>
     <string name="ytd">1Y</string>
     <string name="how_are_you">Hi, how are you?</string>
     <string name="i_am_good">I’m good.</string>
@@ -2790,4 +2791,7 @@
     <string name="sentiment_neutral">Neutral</string>
     <string name="sentiment_greed">Greed</string>
     <string name="sentiment_extreme_greed">Extreme Greed</string>
+    <string name="wallet_balance_no_data">No balance history available</string>
+    <string name="Today_PnL">Today\'s PnL</string>
+    <string name="today_pnl_desc">The change in your asset value compared to 00:00 today in your local time zone, including transfers in and out.\n\nNote: Cash Account, Earn Account, Positions, and Collectibles are not included in Today\'s PnL.</string>
 </resources>

@@ -143,6 +143,8 @@ object Constants {
         const val PREF_HAS_USED_ADD_WALLET = "pref_has_used_add_wallet"
 
         const val PREF_WALLET_CATEGORY_FILTER = "pref_wallet_category_filter"
+        const val PREF_WALLET_BALANCE_CHART_MODE = "pref_wallet_balance_chart_mode"
+        const val PREF_WALLET_BALANCE_CHART_EXPANDED = "pref_wallet_balance_chart_expanded"
 
         const val PREF_TO_SWAP = "pref_to_swap"
         const val PREF_FROM_SWAP = "pref_from_swap"
@@ -227,7 +229,7 @@ object Constants {
     object DataBase {
         const val DB_NAME = "mixin.db"
         const val MINI_VERSION = 15
-        const val CURRENT_VERSION = 74
+        const val CURRENT_VERSION = 75
 
         const val FTS_DB_NAME = "fts.db"
         const val PENDING_DB_NAME = "pending.db"

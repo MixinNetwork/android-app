@@ -61,6 +61,7 @@ import one.mixin.android.db.OutputDao
 import one.mixin.android.db.ParticipantDao
 import one.mixin.android.db.ParticipantSessionDao
 import one.mixin.android.db.PinMessageDao
+import one.mixin.android.db.PrivacyBalanceHistoryDao
 import one.mixin.android.db.PropertyDao
 import one.mixin.android.db.RawTransactionDao
 import one.mixin.android.db.RemoteMessageStatusDao
@@ -92,6 +93,7 @@ import one.mixin.android.repository.ConversationRepository
 import one.mixin.android.repository.PerpsMarketRepository
 import one.mixin.android.repository.TokenRepository
 import one.mixin.android.repository.UserRepository
+import one.mixin.android.repository.WalletBalanceHistoryRepository
 import one.mixin.android.session.MissingAccountScopeException
 import one.mixin.android.tip.Tip
 import one.mixin.android.util.reportException
@@ -248,6 +250,10 @@ abstract class BaseJob(params: Params) : Job(params) {
 
     @Inject
     @Transient
+    lateinit var walletBalanceHistoryRepositoryProvider: Provider<WalletBalanceHistoryRepository>
+
+    @Inject
+    @Transient
     lateinit var stickerDao: StickerDao
 
     @Inject
@@ -397,6 +403,10 @@ abstract class BaseJob(params: Params) : Job(params) {
     @Inject
     @Transient
     lateinit var web3RawTransactionDao: Web3RawTransactionDao
+
+    @Inject
+    @Transient
+    lateinit var privacyBalanceHistoryDao: PrivacyBalanceHistoryDao
 
     @Inject
     @Transient

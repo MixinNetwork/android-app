@@ -44,6 +44,7 @@ import one.mixin.android.databinding.FragmentPrivacyWalletBinding
 import one.mixin.android.databinding.ViewWalletFragmentHeaderBinding
 import one.mixin.android.event.BadgeEvent
 import one.mixin.android.event.QuoteColorEvent
+import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.extension.addFragment
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.dp
@@ -165,6 +166,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     private var walletHomeBannerRefreshJob: Job? = null
     private var walletHomeCacheJob: Job? = null
     private var perpsPositionsRefreshJob: Job? = null
+    private var balanceHistoryRefreshJob: Job? = null
     private var cachedCashAccountLoaded = false
     private var cachedCashAccountJob: Job? = null
     private var cashAccount: WalletHomeCashAccount? = null
@@ -218,6 +220,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             WalletHomePage(
                 state = homeState,
                 callbacks = walletHomeCallbacks,
+                balanceChart = walletViewModel.balanceChart,
             )
         }
         return binding.root
@@ -230,9 +233,12 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     ) {
         super.onViewCreated(view, savedInstanceState)
         Timber.e("onViewCreated called in WalletHomePrivacyFragment")
+        walletViewModel.balanceChart.bindPrivacy(Session.getAccountId())
+        refreshPrivacyBalanceHistory()
         walletViewModel.collectibles().observe(viewLifecycleOwner) {
             collectibles = it
             renderHome()
+            refreshPrivacyBalanceHistory()
         }
         _walletId.value = Session.getAccountId().orEmpty()
         loadCachedCashAccount()
@@ -348,6 +354,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             walletHomeDataState = WalletHomeDataState.DATABASE
             isLoading = false
             renderHome()
+            refreshPrivacyBalanceHistory()
         }
 
         walletViewModel.recentSnapshotsLimit().observe(viewLifecycleOwner) {
@@ -389,6 +396,16 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             .autoDispose(destroyScope)
             .subscribe { _ ->
                 assetsAdapter.notifyDataSetChanged()
+                renderHome()
+            }
+
+        RxBus.listen(WalletRefreshedEvent::class.java)
+            .observeOn(AndroidSchedulers.mainThread())
+            .autoDispose(destroyScope)
+            .subscribe { event ->
+                if (event.walletId.isEmpty()) {
+                    refreshPrivacyBalanceHistory()
+                }
             }
 
         val swap = defaultSharedPreferences.getBoolean(PREF_HAS_USED_SWAP, true)
@@ -956,6 +973,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
         super.onResume()
         renderHome()
         _walletId.value = Session.getAccountId().orEmpty()
+        refreshPrivacyBalanceHistory()
         startPerpsPositionsRefresh()
         jobManager.addJobInBackground(RefreshTokensJob())
         jobManager.addJobInBackground(RefreshSnapshotsJob())
@@ -985,6 +1003,7 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
                 refreshEarnAccounts()
             }
             refreshWalletHomeBanners()
+            refreshPrivacyBalanceHistory()
         } else {
             stopPerpsPositionsRefresh()
         }
@@ -1017,6 +1036,14 @@ class WalletHomePrivacyFragment : BaseFragment(R.layout.fragment_privacy_wallet)
     private fun stopPerpsPositionsRefresh() {
         perpsPositionsRefreshJob?.cancel()
         perpsPositionsRefreshJob = null
+    }
+
+    private fun refreshPrivacyBalanceHistory() {
+        if (_binding == null) return
+        balanceHistoryRefreshJob?.cancel()
+        balanceHistoryRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            walletViewModel.refreshPrivacyBalanceHistory()
+        }
     }
 
     private fun refreshAllPendingDeposit() =

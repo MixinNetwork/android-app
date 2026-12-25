@@ -918,7 +918,7 @@ class TokenRepository
         }
 
         fun updateUtxoToSigned(ids: List<String>) {
-            val changed = outputDao.updateUtxoToSigned(ids)
+            val changed = outputDao.updateUtxoToSigned(ids, nowInUtc())
             if (changed != ids.size) {
                 Timber.e("Update failed, ${ids.joinToString(", ")}")
                 throw RuntimeException("Update failed, please try again")

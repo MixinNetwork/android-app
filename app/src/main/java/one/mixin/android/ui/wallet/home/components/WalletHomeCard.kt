@@ -37,6 +37,7 @@ import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.ui.home.web3.trade.perps.TopMoversCard
 import one.mixin.android.ui.landing.components.HighlightedTextWithClick
 import one.mixin.android.ui.wallet.alert.components.cardBackground
+import one.mixin.android.ui.wallet.components.WalletBalanceChartController
 import one.mixin.android.ui.wallet.home.PositionRecycler
 import one.mixin.android.ui.wallet.home.PrivacyTokenRecycler
 import one.mixin.android.ui.wallet.home.PrivacyTransactionRecycler
@@ -61,6 +62,8 @@ internal fun WalletHomeCard(
     card: WalletHomeCardType,
     state: WalletHomeState,
     callbacks: WalletHomeCallbacks,
+    balanceChart: WalletBalanceChartController? = null,
+    showCategoryBreakdown: Boolean = true,
 ) {
     state.importKeyAction?.let { importKeyAction ->
         if (card == WalletHomeCardType.BALANCE) {
@@ -98,6 +101,8 @@ internal fun WalletHomeCard(
                 contentHorizontalPadding = 16.dp,
                 contentTopPadding = 16.dp,
                 contentBottomPadding = 12.dp,
+                balanceChart = balanceChart,
+                showCategoryBreakdown = showCategoryBreakdown,
             )
             WalletHomeCardType.BANNER -> Unit
             WalletHomeCardType.CASH -> CashAccountCard(

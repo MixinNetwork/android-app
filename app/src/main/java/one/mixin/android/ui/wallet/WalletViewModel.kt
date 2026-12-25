@@ -40,22 +40,30 @@ import one.mixin.android.db.web3.vo.Web3TokenItem
 import one.mixin.android.db.web3.vo.Web3TransactionItem
 import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
+import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.escapeSql
+import one.mixin.android.extension.putBoolean
 import one.mixin.android.extension.putString
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshTokensJob
 import one.mixin.android.job.RefreshTopAssetsJob
 import one.mixin.android.job.RefreshUserJob
+import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
 import one.mixin.android.repository.AccountRepository
+import one.mixin.android.repository.BalanceChartMode
+import one.mixin.android.repository.BalanceHistoryRange
 import one.mixin.android.repository.CashRepository
 import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.TokenRepository
 import one.mixin.android.repository.UserRepository
+import one.mixin.android.repository.WalletBalanceHistoryRepository
 import one.mixin.android.repository.Web3Repository
+import one.mixin.android.session.Session
 import one.mixin.android.tip.TipBody
 import one.mixin.android.tip.wc.SortOrder
 import one.mixin.android.ui.home.web3.widget.MarketSort
 import one.mixin.android.ui.oldwallet.AssetRepository
+import one.mixin.android.ui.wallet.components.WalletBalanceChartController
 import one.mixin.android.util.SINGLE_DB_THREAD
 import one.mixin.android.vo.SnapshotItem
 import one.mixin.android.vo.User
@@ -79,9 +87,48 @@ internal constructor(
     private val tokenRepository: TokenRepository,
     private val referralRepository: ReferralRepository,
     private val assetRepository: AssetRepository,
+    private val walletBalanceHistoryRepository: WalletBalanceHistoryRepository,
     private val jobManager: MixinJobManager,
     private val pinCipher: PinCipher,
 ) : ViewModel() {
+
+    val balanceChart = WalletBalanceChartController(
+        scope = viewModelScope,
+        historyRepository = walletBalanceHistoryRepository,
+        onScheduleHistorySync = { jobManager.addJobInBackground(SyncPrivacyBalanceHistoryJob()) },
+        initialRange = {
+            Session.getAccountId()?.let(WalletBalanceHistoryRepository::selectedRange)
+                ?: BalanceHistoryRange.W1
+        },
+        onRangeChanged = { range ->
+            Session.getAccountId()?.let { userId ->
+                WalletBalanceHistoryRepository.setSelectedRange(userId, range)
+            }
+        },
+        initialChartMode = {
+            runCatching {
+                MixinApplication.appContext.defaultSharedPreferences
+                    .getString(Constants.Account.PREF_WALLET_BALANCE_CHART_MODE, null)
+                    ?.let(BalanceChartMode::valueOf)
+            }.getOrNull() ?: BalanceChartMode.VALUE
+        },
+        onChartModeChanged = { mode ->
+            MixinApplication.appContext.defaultSharedPreferences.putString(Constants.Account.PREF_WALLET_BALANCE_CHART_MODE, mode.name)
+        },
+        initialExpanded = {
+            MixinApplication.appContext.defaultSharedPreferences
+                .getBoolean(Constants.Account.PREF_WALLET_BALANCE_CHART_EXPANDED, false)
+        },
+        onExpandedChanged = { expanded ->
+            MixinApplication.appContext.defaultSharedPreferences
+                .putBoolean(Constants.Account.PREF_WALLET_BALANCE_CHART_EXPANDED, expanded)
+        },
+    )
+
+    suspend fun refreshPrivacyBalanceHistory(): List<Float> {
+        balanceChart.bindPrivacy(Session.getAccountId())
+        return balanceChart.refreshSummary()
+    }
 
     private val _walletsFlow = MutableStateFlow<List<WalletItem>>(emptyList())
     val walletsFlow: StateFlow<List<WalletItem>> = _walletsFlow
