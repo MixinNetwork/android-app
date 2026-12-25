@@ -85,7 +85,7 @@ abstract class MixinScrollableBottomSheetDialogFragment : BottomSheetDialogFragm
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (requireContext().isExpandedSheetScreen()) schedulePeekHeightUpdate()
+        schedulePeekHeightUpdate()
     }
 
     override fun onStart() {

@@ -43,7 +43,6 @@ import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.viewBinding
 import one.mixin.android.widget.AdaptiveBottomSheetDialog
-import one.mixin.android.widget.isExpandedSheetScreen
 import one.mixin.android.web3.Rpc
 import one.mixin.android.web3.SOLANA_RENT_EXEMPTION
 import one.mixin.android.web3.SOLANA_TOKEN_ACCOUNT_RENT_EXEMPTION
@@ -164,11 +163,7 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
-        if (requireContext().isExpandedSheetScreen()) {
-            AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen = true)
-        } else {
-            super.onCreateDialog(savedInstanceState)
-        }
+        AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen = true)
 
     @Inject
     lateinit var rpc: Rpc

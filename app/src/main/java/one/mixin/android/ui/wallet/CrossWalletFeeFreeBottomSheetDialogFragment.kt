@@ -40,7 +40,6 @@ import one.mixin.android.ui.landing.components.HighlightedTextWithClick
 import one.mixin.android.ui.landing.components.NumberedText
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.widget.AdaptiveBottomSheetDialog
-import one.mixin.android.widget.isExpandedSheetScreen
 import one.mixin.android.widget.components.MixinButton
 import one.mixin.android.extension.dp as dip
 
@@ -65,11 +64,7 @@ class CrossWalletFeeFreeBottomSheetDialogFragment : BottomSheetDialogFragment() 
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
-        if (requireContext().isExpandedSheetScreen()) {
-            AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen = true)
-        } else {
-            super.onCreateDialog(savedInstanceState)
-        }
+        AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen = true)
 
     override fun onCreateView(
         inflater: LayoutInflater,

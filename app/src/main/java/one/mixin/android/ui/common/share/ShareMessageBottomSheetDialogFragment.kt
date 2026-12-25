@@ -28,6 +28,7 @@ import one.mixin.android.extension.margin
 import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.extension.toast
+import one.mixin.android.extension.windowHeight
 import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.BottomSheetViewModel
 import one.mixin.android.ui.common.MixinBottomSheetDialogFragment
@@ -345,7 +346,7 @@ class ShareMessageBottomSheetDialogFragment : MixinBottomSheetDialogFragment() {
     }
 
     private fun appCardContentMaxHeight(): Int {
-        val maxSheetHeight = resources.displayMetrics.heightPixels - requireContext().statusBarHeight()
+        val maxSheetHeight = requireContext().windowHeight() - requireContext().statusBarHeight()
         val contentVerticalMargin = (binding.contentLayout.layoutParams as? MarginLayoutParams)?.let {
             it.topMargin + it.bottomMargin
         } ?: 0

@@ -12,6 +12,7 @@ import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.booleanFromAttribute
 import one.mixin.android.extension.defaultSharedPreferences
+import one.mixin.android.extension.getSafeAreaInsetsBottom
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.putBoolean
@@ -89,7 +90,7 @@ class PerpetualGuideBottomSheetDialogFragment : MixinComposeBottomSheetDialogFra
     }
 
     override fun getBottomSheetHeight(view: View): Int {
-        return requireContext().bottomSheetHeight() - view.getSafeAreaInsetsTop()
+        return (requireContext().bottomSheetHeight() - view.getSafeAreaInsetsTop() - view.getSafeAreaInsetsBottom()).coerceAtLeast(0)
     }
 
     override fun showError(error: String) {
