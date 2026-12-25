@@ -56,6 +56,7 @@ import one.mixin.android.session.initializeAccountSession
 import one.mixin.android.session.resolveCurrentUserScopeManager
 import one.mixin.android.tip.Tip
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.home.web3.widget.MarketWidgetUpdater
 import one.mixin.android.ui.landing.components.MnemonicPhrasePage
 import one.mixin.android.ui.landing.vo.MnemonicPhraseState
 import one.mixin.android.ui.logs.LogViewerBottomSheet
@@ -176,6 +177,7 @@ class MnemonicPhraseFragment : BaseFragment(R.layout.fragment_compose) {
 
     private fun rollbackAccountSession() {
         Session.clearAccount()
+        MarketWidgetUpdater.invalidateAllWidgets(requireContext().applicationContext)
         resolveCurrentUserScopeManager(requireContext().applicationContext).exit("mnemonicStoreFailed")
     }
 

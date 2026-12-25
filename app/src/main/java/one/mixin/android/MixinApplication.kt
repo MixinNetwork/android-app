@@ -82,6 +82,7 @@ import one.mixin.android.ui.auth.AppAuthActivity
 import one.mixin.android.ui.auth.AppAuthManager
 import one.mixin.android.ui.call.CallActivity
 import one.mixin.android.ui.conversation.location.useOpenStreetMap
+import one.mixin.android.ui.home.web3.widget.MarketWidgetUpdater
 import one.mixin.android.ui.landing.InitializeActivity
 import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.media.pager.MediaPagerActivity
@@ -697,6 +698,7 @@ open class MixinApplication :
         appAuth.reset()
         // Remove the in-memory and persisted account session, including session id and account profile.
         Session.clearAccount()
+        MarketWidgetUpdater.invalidateAllWidgets(this)
         // Remove locally cached mnemonic from encrypted storage during logout.
         removeValueFromEncryptedPreferences(this, Constants.Tip.MNEMONIC)
         clearPendingImportMnemonic(this)

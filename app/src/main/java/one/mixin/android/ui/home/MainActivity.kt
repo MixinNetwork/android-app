@@ -158,6 +158,7 @@ import one.mixin.android.job.SyncOutputJob
 import one.mixin.android.job.TranscriptAttachmentMigrationJob
 import one.mixin.android.repository.AccountRepository
 import one.mixin.android.repository.ReferralRepository
+import one.mixin.android.repository.TokenRepository
 import one.mixin.android.repository.UserRepository
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
@@ -207,6 +208,7 @@ import one.mixin.android.ui.tip.wc.WalletConnectActivity
 import one.mixin.android.ui.wallet.TokenListBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.TokenListBottomSheetDialogFragment.Companion.ASSET_PREFERENCE
 import one.mixin.android.ui.wallet.TokenListBottomSheetDialogFragment.Companion.TYPE_FROM_TRANSFER
+import one.mixin.android.ui.home.web3.widget.resolveMarketItemForWidgetClick
 import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.wallet.WalletActivity.Companion.BUY
 import one.mixin.android.ui.wallet.WalletFragment
@@ -275,6 +277,9 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
     @Inject
     lateinit var web3RepositoryProvider: Provider<Web3Repository>
 
+    @Inject
+    lateinit var tokenRepoProvider: Provider<TokenRepository>
+
     // Compose reads this, so the rail follows restores, reverts, and tab changes.
     private val currentSectionId = mutableIntStateOf(R.id.nav_chat)
     private val walletBadgeVisible = mutableStateOf(false)
@@ -309,6 +314,9 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
 
     private val web3Repository: Web3Repository
         get() = web3RepositoryProvider.get()
+
+    private val tokenRepo: TokenRepository
+        get() = tokenRepoProvider.get()
 
     private val participantDao: ParticipantDao
         get() = participantDaoProvider.get()
@@ -1146,7 +1154,17 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             binding.bottomNav.selectedItemId = R.id.nav_chat
             return
         }
-        if (intent.hasExtra(SCAN)) {
+        if (intent.hasExtra(EXTRA_MARKET_COIN_ID)) {
+            val coinId = intent.getStringExtra(EXTRA_MARKET_COIN_ID)?.takeIf { it.isNotBlank() }
+            clearCodeAfterConsume(intent, EXTRA_MARKET_COIN_ID)
+            if (coinId != null) {
+                openMarketDetailsByCoinId(coinId)
+            }
+        } else if (intent.hasExtra(EXTRA_NAV_ITEM_ID)) {
+            val selectedItemId: Int = intent.getIntExtra(EXTRA_NAV_ITEM_ID, R.id.nav_chat)
+            binding.bottomNav.selectedItemId = selectedItemId
+            clearCodeAfterConsume(intent, EXTRA_NAV_ITEM_ID)
+        } else if (intent.hasExtra(SCAN)) {
             val scan = intent.getStringExtra(SCAN)!!
             bottomSheet?.dismiss()
             showScanBottom(scan)
@@ -1323,6 +1341,31 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         } else if (intent.hasExtra(WALLET_CONNECT)) {
             val wcUrl = requireNotNull(intent.getStringExtra(WALLET_CONNECT))
             WalletConnect.connect(wcUrl)
+        }
+    }
+
+    private fun openMarketDetailsByCoinId(coinId: String) {
+        lifecycleScope.launch {
+            val marketItem =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        resolveMarketItemForWidgetClick(
+                            coinId = coinId,
+                            findLocalByCoinId = tokenRepo::findMarketItemByCoinId,
+                            fetchByCoinId = tokenRepo::checkMarketById,
+                        )
+                    }.getOrNull()
+                }
+            if (isFinishing || isDestroyed) return@launch
+            if (marketItem != null) {
+                WalletActivity.showWithMarket(
+                    this@MainActivity,
+                    marketItem,
+                    WalletActivity.Destination.Market,
+                )
+            } else {
+                binding.bottomNav.selectedItemId = R.id.nav_market
+            }
         }
     }
 
@@ -1894,6 +1937,8 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
         private const val WALLET = "wallet"
         private const val WALLET_DESTINATION = "wallet_destination"
         const val WALLET_CONNECT = "wallet_connect"
+        const val EXTRA_NAV_ITEM_ID: String = "NAV_ITEM_ID"
+        const val EXTRA_MARKET_COIN_ID: String = "extra_market_coin_id"
         private const val KEY_LAST_BOTTOM_NAV = "last_bottom_nav_item_id"
         private const val EXTRA_EMBEDDING_RELAYOUT = "embedding_relayout"
 

@@ -102,6 +102,7 @@ import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.SyncInscriptionMessageJob
 import one.mixin.android.tip.wc.SortOrder
 import one.mixin.android.ui.home.web3.widget.MarketSort
+import one.mixin.android.ui.home.web3.widget.MarketWatchlistAppWidgetProvider
 import one.mixin.android.ui.wallet.FilterParams
 import one.mixin.android.ui.wallet.adapter.SnapshotsMediator
 import one.mixin.android.ui.wallet.alert.vo.Alert
@@ -1299,6 +1300,8 @@ class TokenRepository
 
     fun getFavoredWeb3Markets(sort: MarketSort): PagingSource<Int, MarketItem> = marketDao.getFavoredWeb3Markets(sort.value)
 
+    suspend fun getFavoredWeb3MarketsList(limit: Int, sort: MarketSort): List<MarketItem> = marketDao.getFavoredWeb3MarketsList(limit, sort.value)
+
     fun observeFavoredMarkets(): Flow<List<MarketItem>> = marketDao.observeFavoredMarkets()
 
     fun observeAllMarkets(): Flow<List<MarketItem>> = marketDao.observeAllMarkets()
@@ -1335,6 +1338,12 @@ class TokenRepository
         persist: Boolean = true,
     ): MarketRefreshResult {
         var failure = MarketRefreshResult.Failure()
+        val favoriteSnapshotToken =
+            if (persist && category == CATEGORY_FAVORITE) {
+                MarketFavoriteSyncGuard.captureSnapshotToken()
+            } else {
+                null
+            }
         val result: MarketRefreshResult? =
             requestRouteAPI(
                 invokeNetwork = {
@@ -1348,41 +1357,51 @@ class TokenRepository
                     val markets = response.data.orEmpty()
                     if (persist) {
                         val now = nowInUtc()
-                        appDatabase.withRoomTransaction {
-                            marketDao.upsertList(markets)
-                            when (category) {
-                                CATEGORY_ALL ->
-                                    marketCapRankDao.replaceAll(
-                                        markets.map { market ->
-                                            MarketCapRank(
-                                                coinId = market.coinId,
-                                                marketCapRank = market.marketCapRank,
-                                                updatedAt = market.updatedAt,
-                                            )
-                                        },
-                                    )
-
-                                CATEGORY_FAVORITE ->
-                                    marketFavoredDao.replaceAll(
-                                        markets.map { market ->
-                                            MarketFavored(
-                                                coinId = market.coinId,
-                                                isFavored = true,
-                                                createdAt = now,
-                                            )
-                                        },
-                                    )
-
-                                else ->
-                                    MarketCategory.fromApiValue(category)?.let { marketCategory ->
-                                        marketCategoryDao.replaceCategory(
-                                            category = marketCategory.value,
-                                            coinIds = markets.map(Market::coinId),
+                        if (favoriteSnapshotToken != null) {
+                            val reconciled =
+                                MarketFavoriteSyncGuard.reconcileSnapshot(favoriteSnapshotToken) {
+                                    appDatabase.withRoomTransaction {
+                                        marketDao.upsertList(markets)
+                                        marketFavoredDao.replaceAll(
+                                            markets.map { market ->
+                                                MarketFavored(
+                                                    coinId = market.coinId,
+                                                    isFavored = true,
+                                                    createdAt = now,
+                                                )
+                                            },
                                         )
                                     }
+                                }
+                            if (!reconciled) {
+                                marketDao.upsertList(markets)
                             }
-                            if (category == CATEGORY_ALL) {
-                                syncMarketCoins(markets, now)
+                        } else {
+                            appDatabase.withRoomTransaction {
+                                marketDao.upsertList(markets)
+                                when (category) {
+                                    CATEGORY_ALL ->
+                                        marketCapRankDao.replaceAll(
+                                            markets.map { market ->
+                                                MarketCapRank(
+                                                    coinId = market.coinId,
+                                                    marketCapRank = market.marketCapRank,
+                                                    updatedAt = market.updatedAt,
+                                                )
+                                            },
+                                        )
+
+                                    else ->
+                                        MarketCategory.fromApiValue(category)?.let { marketCategory ->
+                                            marketCategoryDao.replaceCategory(
+                                                category = marketCategory.value,
+                                                coinIds = markets.map(Market::coinId),
+                                            )
+                                        }
+                                }
+                                if (category == CATEGORY_ALL) {
+                                    syncMarketCoins(markets, now)
+                                }
                             }
                         }
                     }
@@ -1480,13 +1499,16 @@ class TokenRepository
             requestRouteAPI(
                 invokeNetwork = { routeService.unfavorite(coinId) },
                 successBlock = { _ ->
-                    marketFavoredDao.insert(
-                        MarketFavored(
-                            coinId = coinId,
-                            isFavored = false,
-                            now
+                    MarketFavoriteSyncGuard.commitLocalMutation {
+                        marketFavoredDao.insert(
+                            MarketFavored(
+                                coinId = coinId,
+                                isFavored = false,
+                                now
+                            )
                         )
-                    )
+                    }
+                    MarketWatchlistAppWidgetProvider.refreshBoundWidgets(MixinApplication.appContext)
                     withContext(Dispatchers.Main) {
                         toast(MixinApplication.appContext.getString(R.string.watchlist_remove_desc, symbol))
                     }
@@ -1500,13 +1522,16 @@ class TokenRepository
             requestRouteAPI(
                 invokeNetwork = { routeService.favorite(coinId) },
                 successBlock = { _ ->
-                    marketFavoredDao.insert(
-                        MarketFavored(
-                            coinId = coinId,
-                            isFavored = true,
-                            now
+                    MarketFavoriteSyncGuard.commitLocalMutation {
+                        marketFavoredDao.insert(
+                            MarketFavored(
+                                coinId = coinId,
+                                isFavored = true,
+                                now
+                            )
                         )
-                    )
+                    }
+                    MarketWatchlistAppWidgetProvider.refreshBoundWidgets(MixinApplication.appContext)
                     withContext(Dispatchers.Main) {
                         toast(MixinApplication.appContext.getString(R.string.watchlist_add_desc, symbol))
                     }
@@ -1529,15 +1554,18 @@ class TokenRepository
             },
             successBlock = {
                 val createdAt = nowInUtc()
-                marketFavoredDao.insertListSuspend(
-                    addedMarketIds.map { coinId ->
-                        MarketFavored(
-                            coinId = coinId,
-                            isFavored = true,
-                            createdAt = createdAt,
-                        )
-                    },
-                )
+                MarketFavoriteSyncGuard.commitLocalMutation {
+                    marketFavoredDao.insertListSuspend(
+                        addedMarketIds.map { coinId ->
+                            MarketFavored(
+                                coinId = coinId,
+                                isFavored = true,
+                                createdAt = createdAt,
+                            )
+                        },
+                    )
+                }
+                MarketWatchlistAppWidgetProvider.refreshBoundWidgets(MixinApplication.appContext)
                 addedMarketIds
             },
             failureBlock = { true },
