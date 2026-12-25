@@ -147,7 +147,7 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
         jobManager.addJobInBackground(RefreshPriceJob(token.assetId))
         refreshToken(token.assetId)
         binding.titleView.apply {
-            val sub = getChainName(token.chainId, token.chainName, token.assetKey)
+            val sub = getChainName(token.chainId, token.chainName, token.assetKey, token.assetId)
             if (sub != null)
                 setSubTitle(token.name, sub)
             else

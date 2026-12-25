@@ -12,13 +12,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.activityViewModels
 import one.mixin.android.R
+import one.mixin.android.extension.toast
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.common.QrBottomSheetDialogFragment
 import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.ui.wallet.components.DisplayWalletSecurityContent
 import one.mixin.android.ui.wallet.viewmodel.FetchWalletViewModel
-import timber.log.Timber
 
 class DisplayWalletSecurityFragment : BaseFragment(R.layout.fragment_compose) {
 
@@ -53,16 +53,19 @@ class DisplayWalletSecurityFragment : BaseFragment(R.layout.fragment_compose) {
             setContent {
                 var securityContent by remember { mutableStateOf<String?>(null) }
 
-                LaunchedEffect(mode, chainId) {
-                    securityContent = when (mode) {
-                        WalletSecurityActivity.Mode.VIEW_MNEMONIC -> {
-                            viewModel.getWeb3Mnemonic(requireContext()) ?: throw IllegalArgumentException("Mnemonic not found")
+                LaunchedEffect(mode, chainId, walletId) {
+                    securityContent = try {
+                        when (mode) {
+                            WalletSecurityActivity.Mode.VIEW_MNEMONIC -> viewModel.getWeb3Mnemonic(requireContext())
+                            WalletSecurityActivity.Mode.VIEW_PRIVATE_KEY -> viewModel.getWeb3Priva(requireContext(), chainId, walletId)
+                            else -> null
                         }
-                        WalletSecurityActivity.Mode.VIEW_PRIVATE_KEY -> {
-                            Timber.e("chainId = $chainId, walletId = $walletId")
-                            viewModel.getWeb3Priva(requireContext(), chainId, walletId) ?: throw IllegalArgumentException("Private key not found")
-                        }
-                        else -> throw IllegalArgumentException("Unsupported mode: $mode")
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (securityContent.isNullOrBlank()) {
+                        toast(R.string.Data_error)
+                        activity?.finish()
                     }
                 }
 

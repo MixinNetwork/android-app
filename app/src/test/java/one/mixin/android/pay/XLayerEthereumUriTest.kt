@@ -20,7 +20,7 @@ class XLayerEthereumUriTest {
                 AddressResponse(address, assetId = assetId)
             },
             getFee = { _, _ -> emptyList() },
-            findAssetIdByAssetKey = { null },
+            findAssetIdByAssetKey = { _, _ -> null },
             getAssetPrecisionById = { null },
             balanceCheck = { _, _, _, _ -> },
         )

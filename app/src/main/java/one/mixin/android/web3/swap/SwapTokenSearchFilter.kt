@@ -2,7 +2,7 @@ package one.mixin.android.web3.swap
 
 import one.mixin.android.Constants
 import one.mixin.android.api.response.web3.SwapToken
-import one.mixin.android.db.web3.vo.isWeb3TransferSupported
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 
 internal fun isSwapSearchChainAvailable(
     chainId: String,
@@ -19,7 +19,7 @@ internal fun filterSwapTokensByWalletChains(
 ): List<SwapToken> =
     tokens.filter { token ->
         inMixin ||
-            (isWeb3TransferSupported(token.chain.chainId) &&
+            (isWeb3SwapSupported(token.chain.chainId) &&
                 (addressChainIds == null || isSwapSearchChainAvailable(token.chain.chainId, addressChainIds)))
     }
 

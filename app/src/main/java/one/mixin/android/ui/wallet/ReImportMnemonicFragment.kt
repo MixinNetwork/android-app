@@ -57,6 +57,7 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
     private var btcAddressInfo: Web3Address? = null
     private var pearlAddressInfo: Web3Address? = null
     private var litecoinAddressInfo: Web3Address? = null
+    private var tronAddressInfo: Web3Address? = null
 
     @Inject
     lateinit var web3RepositoryProvider: Provider<Web3Repository>
@@ -100,6 +101,7 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
                 btcAddressInfo = viewModel.getAddressesByChainId(it, Constants.ChainId.BITCOIN_CHAIN_ID)
                 pearlAddressInfo = viewModel.getAddressesByChainId(it, Constants.ChainId.PEARL_CHAIN_ID)
                 litecoinAddressInfo = viewModel.getAddressesByChainId(it, Constants.ChainId.Litecoin)
+                tronAddressInfo = viewModel.getAddressesByChainId(it, Constants.ChainId.TRON_CHAIN_ID)
             }
         }
 
@@ -121,6 +123,9 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
                             toast(R.string.Save_failure)
                             return@launch
                         }
+                        if (!ensureTronAddress(walletId, words)) {
+                            Timber.w("Deferred Tron address backfill after mnemonic re-import walletId=$walletId")
+                        }
                         validateMnemonicForOtherWallets(words)
                         toast(R.string.Success)
                         RxBus.publish(WalletRefreshedEvent(walletId, WalletOperationType.CREATE))
@@ -136,6 +141,7 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
     private fun validateMnemonic(mnemonic: List<String>): String? {
         val mnemonicPhrase = mnemonic.joinToString(" ")
         val index: Int? = resolveDerivationIndex()
+        if (tronAddressInfo != null && index == null) return getString(R.string.reimport_mnemonic_phrase_error)
         evmAddressInfo?.let {
             val derivedAddress = CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.ETHEREUM_CHAIN_ID, "", requireNotNull(index))
             if (!derivedAddress.equals(it.destination, ignoreCase = true)) {
@@ -168,12 +174,18 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
                 return getString(R.string.reimport_mnemonic_phrase_error)
             }
         }
+        tronAddressInfo?.let {
+            val derivedAddress = CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.TRON_CHAIN_ID, "", requireNotNull(index))
+            if (derivedAddress != it.destination) {
+                return getString(R.string.reimport_mnemonic_phrase_error)
+            }
+        }
         return null
     }
 
     private fun resolveDerivationIndex(): Int? {
         return CryptoWalletHelper.extractIndexFromPaths(
-            listOf(evmAddressInfo?.path, solAddressInfo?.path, btcAddressInfo?.path, pearlAddressInfo?.path, litecoinAddressInfo?.path)
+            listOf(evmAddressInfo?.path, solAddressInfo?.path, btcAddressInfo?.path, pearlAddressInfo?.path, litecoinAddressInfo?.path, tronAddressInfo?.path)
         )
     }
 
@@ -188,9 +200,10 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
         }
         val evmAddress: Web3Address? = viewModel.getAddressesByChainId(walletId, Constants.ChainId.ETHEREUM_CHAIN_ID)
         val solAddress: Web3Address? = viewModel.getAddressesByChainId(walletId, Constants.ChainId.SOLANA_CHAIN_ID)
+        val tronAddress: Web3Address? = viewModel.getAddressesByChainId(walletId, Constants.ChainId.TRON_CHAIN_ID)
         val derivationIndex = requireNotNull(
             CryptoWalletHelper.extractIndexFromPaths(
-                listOf(evmAddress?.path, solAddress?.path, btcAddress?.path, pearlAddress?.path)
+                listOf(evmAddress?.path, solAddress?.path, btcAddress?.path, pearlAddress?.path, tronAddress?.path)
             )
         )
         val mnemonicPhrase: String = mnemonic.joinToString(" ")
@@ -240,6 +253,14 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
         return true
     }
 
+    private suspend fun ensureTronAddress(walletId: String, mnemonic: List<String>): Boolean {
+        val updated = web3Repository.backfillTronAddress(walletId) { index ->
+            Numeric.hexStringToByteArray(CryptoWalletHelper.mnemonicToTronWallet(mnemonic.joinToString(" "), index = index).privateKey)
+        }
+        if (updated) jobManager.addJobInBackground(RefreshSingleWalletJob(walletId))
+        return updated
+    }
+
     private suspend fun validateMnemonicForOtherWallets(mnemonic: List<String>) {
         val mnemonicPhrase: String = mnemonic.joinToString(" ")
         val currentSpendKey: ByteArray? = viewModel.getSpendKey()
@@ -252,6 +273,7 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
                 val btcAddress: Web3Address? = viewModel.getAddressesByChainId(wallet.id, Constants.ChainId.BITCOIN_CHAIN_ID)
                 val pearlAddress: Web3Address? = viewModel.getAddressesByChainId(wallet.id, Constants.ChainId.PEARL_CHAIN_ID)
                 val litecoinAddress: Web3Address? = viewModel.getAddressesByChainId(wallet.id, Constants.ChainId.Litecoin)
+                val tronAddress: Web3Address? = viewModel.getAddressesByChainId(wallet.id, Constants.ChainId.TRON_CHAIN_ID)
                 val isEvmMatch: Boolean = evmAddress?.let { address: Web3Address ->
                     val index: Int = requireNotNull(CryptoWalletHelper.extractIndexFromPath(address.path!!))
                     val derivedAddress: String = CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.ETHEREUM_CHAIN_ID, "", index)
@@ -277,13 +299,18 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
                     val derivedAddress: String = CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.Litecoin, "", index)
                     derivedAddress.equals(address.destination, ignoreCase = true)
                 } ?: false
+                val isTronMatch: Boolean = tronAddress?.let { address: Web3Address ->
+                    val index = address.path?.let(CryptoWalletHelper::extractIndexFromPath) ?: return@let false
+                    CryptoWalletHelper.mnemonicToAddress(mnemonicPhrase, Constants.ChainId.TRON_CHAIN_ID, "", index) == address.destination
+                } ?: false
                 val isWalletMatch: Boolean =
                     (evmAddress == null || isEvmMatch) &&
                         (solAddress == null || isSolanaMatch) &&
                         (btcAddress == null || isBtcMatch) &&
                         (pearlAddress == null || isPearlMatch) &&
                         (litecoinAddress == null || isLitecoinMatch) &&
-                        (isEvmMatch || isSolanaMatch || isBtcMatch || isPearlMatch || isLitecoinMatch)
+                        (tronAddress == null || isTronMatch) &&
+                        (isEvmMatch || isSolanaMatch || isBtcMatch || isPearlMatch || isLitecoinMatch || isTronMatch)
                 if (!isWalletMatch) {
                     return@forEach
                 }
@@ -299,6 +326,12 @@ class ReImportMnemonicFragment : BaseFragment(R.layout.fragment_compose) {
                     .onFailure { Timber.e(it, "Failed to update reimported wallet ${wallet.id}") }
                     .getOrDefault(false)
                 if (!updated) {
+                    return@forEach
+                }
+                val tronUpdated = runCatching { ensureTronAddress(wallet.id, mnemonic) }
+                    .onFailure { Timber.e(it, "Failed to update Tron address for reimported wallet ${wallet.id}") }
+                    .getOrDefault(false)
+                if (!tronUpdated) {
                     return@forEach
                 }
                 RxBus.publish(WalletRefreshedEvent(wallet.id, WalletOperationType.CREATE))

@@ -42,7 +42,7 @@ import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
 import one.mixin.android.databinding.FragmentAssetListBottomSheetBinding
-import one.mixin.android.db.web3.vo.isWeb3TransferSupported
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.extension.appCompatActionBarHeight
 import one.mixin.android.extension.containsIgnoreCase
 import one.mixin.android.extension.getSafeAreaInsetsTop
@@ -334,7 +334,7 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                         id = View.generateViewId()
                         setContent {
                             RecentSwapTokens(key) {
-                                if (inMixin() || isWeb3TransferSupported(it.chain.chainId)) {
+                                if (inMixin() || isWeb3SwapSupported(it.chain.chainId)) {
                                     AnalyticsTracker.trackTradeTokenSelect(AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK)
                                     AnalyticsTracker.trackSpotTokenSelect(
                                         method = AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK,
@@ -451,7 +451,7 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         if (s.isBlank()) return localTokens
         binding.pb.isVisible = true
         val filterLocal = localTokens.filter { token ->
-            (inMixin() || isWeb3TransferSupported(token.chain.chainId)) &&
+            (inMixin() || isWeb3SwapSupported(token.chain.chainId)) &&
                 (token.name.containsIgnoreCase(s) ||
                     token.symbol.containsIgnoreCase(s) ||
                     token.chain.name.containsIgnoreCase(s))
@@ -515,7 +515,7 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
     private var onDepositListener: (() -> Unit)? = null
 
     private fun supportedTokens(tokens: List<SwapToken>): List<SwapToken> =
-        if (inMixin()) tokens else tokens.filter { isWeb3TransferSupported(it.chain.chainId) }
+        if (inMixin()) tokens else tokens.filter { isWeb3SwapSupported(it.chain.chainId) }
 
     private fun defaultTokens(tokens: List<SwapToken>): List<SwapToken> {
         val visibleTokens = supportedTokens(tokens)

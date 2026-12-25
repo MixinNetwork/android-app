@@ -311,7 +311,7 @@ fun BrowserPage(
                 } else if (chain == Chain.Solana) {
                     ParsedTxPreview(parsedTx = parsedTx, asset = asset, solanaTxSource = solanaTxSource)
                     Box(modifier = Modifier.height(10.dp))
-                } else if (type == JsSignMessage.TYPE_TRANSACTION) {
+                } else if (type == JsSignMessage.TYPE_TRANSACTION || type == JsSignMessage.TYPE_TRON_TRANSACTION) {
                     ParsedTxPreview(parsedTx = parsedTx, asset = asset)
                     Box(modifier = Modifier.height(10.dp))
                 } else if (token != null && amount != null) {

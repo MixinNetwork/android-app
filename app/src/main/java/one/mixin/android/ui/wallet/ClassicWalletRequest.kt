@@ -8,6 +8,7 @@ import one.mixin.android.R
 import one.mixin.android.api.request.web3.WalletRequest
 import one.mixin.android.api.request.web3.Web3AddressRequest
 import one.mixin.android.crypto.CryptoWalletHelper
+import one.mixin.android.crypto.TronKeyGenerator
 import one.mixin.android.crypto.UtxoKeyGenerator
 import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.db.web3.vo.Web3Wallet
@@ -81,6 +82,7 @@ suspend fun buildClassicWalletRequest(
                 privateKey = tipPrivToPrivateKey(spendKey, Constants.ChainId.SOLANA_CHAIN_ID, classicIndex),
                 category = WalletCategory.CLASSIC.value,
             ))
+            add(buildClassicTronAddressRequest(spendKey, classicIndex))
         }
     )
 }
@@ -117,6 +119,18 @@ fun buildClassicUtxoAddressRequests(
         )
     )
 }
+
+fun buildClassicTronAddressRequest(
+    spendKey: ByteArray,
+    classicIndex: Int,
+): Web3AddressRequest =
+    createSignedWeb3AddressRequest(
+        destination = privateKeyToAddress(spendKey, Constants.ChainId.TRON_CHAIN_ID, classicIndex),
+        chainId = Constants.ChainId.TRON_CHAIN_ID,
+        path = Bip44Path.tronPathString(classicIndex),
+        privateKey = tipPrivToPrivateKey(spendKey, Constants.ChainId.TRON_CHAIN_ID, classicIndex),
+        category = WalletCategory.CLASSIC.value,
+    )
 
 internal fun validateWalletAddressUpdateResponse(
     walletId: String,
@@ -210,6 +224,9 @@ fun createSignedWeb3AddressRequest(
             chainId in Constants.Web3UtxoChainIds -> {
                 signUtxoAddressMessage(privateKey, message, chainId)
             }
+            chainId == Constants.ChainId.TRON_CHAIN_ID -> {
+                TronKeyGenerator.signMessageV2(privateKey, message)
+            }
             else -> null
         }
     } else {
@@ -257,18 +274,43 @@ fun signUtxoAddressMessage(
 suspend fun Web3Repository.backfillLitecoinAddress(
     walletId: String,
     derivePrivateKey: suspend (Int) -> ByteArray,
+): Boolean = backfillAddress(
+    walletId = walletId,
+    chainId = Constants.ChainId.Litecoin,
+    derivePrivateKey = derivePrivateKey,
+    toAddress = { UtxoKeyGenerator.privateKeyToAddress(it, Constants.ChainId.Litecoin) },
+    toPath = Bip44Path::litecoinSegwitPathString,
+)
+
+suspend fun Web3Repository.backfillTronAddress(
+    walletId: String,
+    derivePrivateKey: suspend (Int) -> ByteArray,
+): Boolean = backfillAddress(
+    walletId = walletId,
+    chainId = Constants.ChainId.TRON_CHAIN_ID,
+    derivePrivateKey = derivePrivateKey,
+    toAddress = TronKeyGenerator::privateKeyToAddress,
+    toPath = Bip44Path::tronPathString,
+)
+
+private suspend fun Web3Repository.backfillAddress(
+    walletId: String,
+    chainId: String,
+    derivePrivateKey: suspend (Int) -> ByteArray,
+    toAddress: (ByteArray) -> String,
+    toPath: (Int) -> String,
 ): Boolean {
     return try {
         val addresses = getAddresses(walletId)
-        if (addresses.any { it.chainId == Constants.ChainId.Litecoin }) return true
+        if (addresses.any { it.chainId == chainId }) return true
         val index = addresses.mapNotNull { it.path?.let(CryptoWalletHelper::extractIndexFromPath) }
             .distinct().singleOrNull() ?: return false
         val privateKey = derivePrivateKey(index)
         val request = try {
             createSignedWeb3AddressRequest(
-                destination = UtxoKeyGenerator.privateKeyToAddress(privateKey, Constants.ChainId.Litecoin),
-                chainId = Constants.ChainId.Litecoin,
-                path = Bip44Path.litecoinSegwitPathString(index),
+                destination = toAddress(privateKey),
+                chainId = chainId,
+                path = toPath(index),
                 privateKey = privateKey,
                 category = WalletCategory.IMPORTED_MNEMONIC.value,
             )
@@ -284,7 +326,7 @@ suspend fun Web3Repository.backfillLitecoinAddress(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Timber.e(e, "Failed to backfill Litecoin address")
+        Timber.e(e, "Failed to backfill address chainId=$chainId")
         false
     }
 }

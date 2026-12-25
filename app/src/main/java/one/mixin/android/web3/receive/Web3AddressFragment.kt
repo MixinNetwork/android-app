@@ -19,9 +19,11 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.Constants.AssetId.USDC_ASSET_ARB_ID
+import one.mixin.android.Constants.AssetId.USDC_ASSET_ARC_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_BASE_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_BEP_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_ETH_ID
+import one.mixin.android.Constants.AssetId.USDC_ASSET_HYPEREVM_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDC_ASSET_SOL_ID
@@ -31,6 +33,7 @@ import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_OP_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_POL_ID
 import one.mixin.android.Constants.AssetId.USDT_ASSET_SOL_ID
+import one.mixin.android.Constants.AssetId.USDT_ASSET_TRC_ID
 import one.mixin.android.R
 import one.mixin.android.compose.InputAmountBottomSheetDialogFragment
 import one.mixin.android.databinding.FragmentWeb3AddressBinding
@@ -43,6 +46,7 @@ import one.mixin.android.extension.getTipsByAsset
 import one.mixin.android.extension.heavyClickVibrate
 import one.mixin.android.extension.openUrl
 import one.mixin.android.extension.toast
+import one.mixin.android.pay.isTronPaymentUriSupported
 import one.mixin.android.ui.common.BaseFragment
 import one.mixin.android.ui.wallet.DepositChooseNetworkBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.DepositFragment
@@ -161,52 +165,46 @@ class Web3AddressFragment : BaseFragment() {
             binding.addressTitle.setText(R.string.Address)
 
             updateUI()
-            val usdcAssets = Constants.AssetId.usdcAssets + (Constants.ChainId.Arc to "Arc")
             if (!hideNetworkSwitch) {
                 if (Constants.AssetId.usdtAssets.containsKey(web3Token.assetId)) {
                     binding.networkChipGroup.isVisible = true
                     initChips(
-                        if (Web3Signer.evmAddress.isBlank()) {
-                            mapOf(
-                                USDT_ASSET_SOL_ID to "Solana",
-                            )
-                        } else if (Web3Signer.solanaAddress.isBlank()) {
-                            mapOf(
-                                USDT_ASSET_ETH_ID to "Ethereum",
-                                USDT_ASSET_POL_ID to "Polygon",
-                                USDT_ASSET_BEP_ID to "BSC",
-                                USDT_ASSET_OP_ID to "Optimism",
-                                USDT_ASSET_ARB_ID to "Arbitrum",
-                            )
-                        } else {
-                            mapOf(
-                                USDT_ASSET_ETH_ID to "Ethereum",
-                                USDT_ASSET_SOL_ID to "Solana",
-                                USDT_ASSET_POL_ID to "Polygon",
-                                USDT_ASSET_BEP_ID to "BSC",
-                                USDT_ASSET_OP_ID to "Optimism",
-                                USDT_ASSET_ARB_ID to "Arbitrum",
-                            )
+                        buildMap {
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDT_ASSET_ETH_ID, "Ethereum")
+                            }
+                            if (Web3Signer.solanaAddress.isNotBlank()) {
+                                put(USDT_ASSET_SOL_ID, "Solana")
+                            }
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDT_ASSET_POL_ID, "Polygon")
+                                put(USDT_ASSET_BEP_ID, "BSC")
+                                put(USDT_ASSET_OP_ID, "Optimism")
+                                put(USDT_ASSET_ARB_ID, "Arbitrum")
+                            }
+                            if (Web3Signer.tronAddress.isNotBlank()) {
+                                put(USDT_ASSET_TRC_ID, "TRON")
+                            }
                         }
                     )
-                } else if (usdcAssets.containsKey(web3Token.assetId)) {
+                } else if (Constants.AssetId.usdcAssets.containsKey(web3Token.assetId)) {
                     initChips(
-                        if (Web3Signer.evmAddress.isBlank()) {
-                            mapOf(
-                                USDC_ASSET_SOL_ID to "Solana",
-                            )
-                        } else if (Web3Signer.solanaAddress.isBlank()) {
-                            mapOf(
-                                USDC_ASSET_ETH_ID to "Ethereum",
-                                USDC_ASSET_BASE_ID to "Base",
-                                USDC_ASSET_POL_ID to "Polygon",
-                                USDC_ASSET_BEP_ID to "BSC",
-                                USDC_ASSET_OP_ID to "Optimism",
-                                USDC_ASSET_ARB_ID to "Arbitrum",
-                                Constants.ChainId.Arc to "Arc"
-                            )
-                        } else {
-                            usdcAssets
+                        buildMap {
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDC_ASSET_ETH_ID, "Ethereum")
+                            }
+                            if (Web3Signer.solanaAddress.isNotBlank()) {
+                                put(USDC_ASSET_SOL_ID, "Solana")
+                            }
+                            if (Web3Signer.evmAddress.isNotBlank()) {
+                                put(USDC_ASSET_BASE_ID, "Base")
+                                put(USDC_ASSET_POL_ID, "Polygon")
+                                put(USDC_ASSET_BEP_ID, "BSC")
+                                put(USDC_ASSET_OP_ID, "Optimism")
+                                put(USDC_ASSET_ARB_ID, "Arbitrum")
+                                put(USDC_ASSET_HYPEREVM_ID, "HyperEVM")
+                                put(USDC_ASSET_ARC_ID, "Arc")
+                            }
                         }
                     )
                 } else if (Constants.AssetId.ethAssets.containsKey(web3Token.assetId)) {
@@ -257,6 +255,11 @@ class Web3AddressFragment : BaseFragment() {
 
     private fun updateUI() {
         val address = this@Web3AddressFragment.address ?: return
+        val supportsAmountInput =
+            web3Token.chainId != Constants.ChainId.TRON_CHAIN_ID ||
+                isTronPaymentUriSupported(web3Token.assetId, web3Token.chainId, web3Token.assetKey, web3Token.precision)
+        binding.amount.isVisible = supportsAmountInput
+        binding.bottom.weightSum = if (supportsAmountInput) 3f else 2f
         binding.addressView.loadAddress(
             scopeProvider,
             address,

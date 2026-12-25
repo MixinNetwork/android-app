@@ -2,6 +2,7 @@ package one.mixin.android.web3.js
 
 import one.mixin.android.tip.wc.internal.Chain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class Web3SignerNetworkTest {
@@ -13,6 +14,12 @@ class Web3SignerNetworkTest {
     @Test
     fun xLayerHexReferenceResolvesForPersistedChainState() {
         assertEquals(Chain.XLayer, findChainByHexReference("0xc4"))
+    }
+
+    @Test
+    fun tronIsNotRestoredAsGlobalDappSignerChain() {
+        assertEquals("tron", Web3Signer.JsSignerNetwork.Tron.name)
+        assertNull(findChainByHexReference(Chain.Tron.hexReference))
     }
 
     @Test

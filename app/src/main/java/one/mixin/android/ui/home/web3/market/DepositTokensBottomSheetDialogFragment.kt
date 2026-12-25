@@ -112,7 +112,7 @@ class DepositTokensBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
             callback: ((TokenItem) -> Unit)? = null,
         ) {
             binding.assetIcon.loadToken(tokenItem)
-            binding.chain.text = getChainName(tokenItem.chainId, tokenItem.chainName, tokenItem.assetKey)
+            binding.chain.text = getChainName(tokenItem.chainId, tokenItem.chainName, tokenItem.assetKey, tokenItem.assetId)
             binding.value.text = "${tokenItem.balance.numberFormat8()} ${tokenItem.symbol}"
             binding.root.setOnClickListener {
                 callback?.invoke(tokenItem)

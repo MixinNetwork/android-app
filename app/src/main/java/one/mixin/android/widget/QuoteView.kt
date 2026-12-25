@@ -3,6 +3,7 @@
 package one.mixin.android.widget
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -16,6 +17,7 @@ import androidx.core.widget.TextViewCompat
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.databinding.ViewQuoteBinding
+import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.dp
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.formatMillis
@@ -48,6 +50,8 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
 
         private var iconSize = context.dpToPx(10f)
 
+        private var onBrand = false
+
         fun changeSize(size: Float) {
             binding.replyNameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size)
             binding.replyContentTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size - 2f)
@@ -57,11 +61,26 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
             iconSize = context.dpToPx(size - 4f)
         }
 
-        fun bind(quoteMessageItem: QuoteMessageItem?) {
+        fun bind(
+            quoteMessageItem: QuoteMessageItem?,
+            isOnBrand: Boolean = false,
+        ) {
+            onBrand = isOnBrand
+            if (isOnBrand) {
+                binding.replyContentTv.setTextColor(context.getColor(R.color.chat_bubble_on_brand_quote_summary))
+            } else {
+                binding.replyContentTv.setTextColor(context.colorFromAttribute(R.attr.text_assist))
+            }
             if (quoteMessageItem == null) {
-                setBackgroundColor(context.getColor(R.color.colorAccent))
-                background.alpha = 0x0D
-                binding.startView.setBackgroundColor(context.getColor(R.color.colorAccent))
+                if (isOnBrand) {
+                    setBackgroundColor(context.getColor(R.color.chat_bubble_on_brand_quote_bg))
+                    background?.alpha = 0xFF
+                    binding.startView.setBackgroundColor(Color.WHITE)
+                } else {
+                    setBackgroundColor(context.getColor(R.color.colorAccent))
+                    background?.alpha = 0x0D
+                    binding.startView.setBackgroundColor(context.getColor(R.color.colorAccent))
+                }
                 binding.replyNameTv.visibility = View.GONE
                 binding.replyIv.visibility = View.GONE
                 binding.replyAvatar.visibility = View.GONE
@@ -72,11 +91,20 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
             }
             binding.replyContentTv.setTypeface(null, Typeface.NORMAL)
             binding.replyNameTv.visibility = View.VISIBLE
-            binding.replyNameTv.setTextColor(BaseViewHolder.getColorById(quoteMessageItem.userId))
+            binding.replyNameTv.setOnBrandBadge(isOnBrand)
             binding.replyNameTv.setName(quoteMessageItem)
-            setBackgroundColor(BaseViewHolder.getColorById(quoteMessageItem.userId))
-            background.alpha = 0x0D
-            binding.startView.setBackgroundColor(BaseViewHolder.getColorById(quoteMessageItem.userId))
+            if (isOnBrand) {
+                binding.replyNameTv.setTextColor(Color.WHITE)
+                setBackgroundColor(context.getColor(R.color.chat_bubble_on_brand_quote_bg))
+                background?.alpha = 0xFF
+                binding.startView.setBackgroundColor(Color.WHITE)
+            } else {
+                val userColor = BaseViewHolder.getColorById(quoteMessageItem.userId)
+                binding.replyNameTv.setTextColor(userColor)
+                setBackgroundColor(userColor)
+                background?.alpha = 0x0D
+                binding.startView.setBackgroundColor(userColor)
+            }
             when {
                 quoteMessageItem.type.endsWith("_TEXT") -> {
                     if (quoteMessageItem.mentions != null) {
@@ -276,26 +304,20 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
         private fun setIcon(
             @DrawableRes icon: Int? = null,
         ) {
-            if (icon != null) {
-                AppCompatResources.getDrawable(context, icon).let {
-                    it?.setBounds(0, 0, iconSize, iconSize)
-                    TextViewCompat.setCompoundDrawablesRelative(
-                        binding.replyContentTv,
-                        it,
-                        null,
-                        null,
-                        null,
-                    )
+            // Tint a private mutated copy only on brand fill; otherwise keep the drawable's own XML tint.
+            val drawable = icon?.let { AppCompatResources.getDrawable(context, it)?.mutate() }?.apply {
+                setBounds(0, 0, iconSize, iconSize)
+                if (onBrand) {
+                    setTint(context.getColor(R.color.chat_bubble_on_brand_quote_summary))
                 }
-            } else {
-                TextViewCompat.setCompoundDrawablesRelative(
-                    binding.replyContentTv,
-                    null,
-                    null,
-                    null,
-                    null,
-                )
             }
+            TextViewCompat.setCompoundDrawablesRelative(
+                binding.replyContentTv,
+                drawable,
+                null,
+                null,
+                null,
+            )
         }
 
         fun absolutePath(

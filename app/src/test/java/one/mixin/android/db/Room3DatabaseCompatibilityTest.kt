@@ -57,8 +57,65 @@ class Room3DatabaseCompatibilityTest {
             migrations = arrayOf(
                 MixinDatabaseMigrations.MIGRATION_72_73,
                 MixinDatabaseMigrations.MIGRATION_73_74,
+                MixinDatabaseMigrations.MIGRATION_74_75,
             ),
         )
+    }
+
+    @Test
+    fun addressLastUsedMigrationPreservesExistingAddresses() {
+        verifyLegacyDatabase(
+            MixinDatabase::class.java,
+            "INSERT INTO addresses(address_id, type, asset_id, chain_id, destination, label, updated_at, tag, dust) VALUES('address', 'address', 'asset', 'chain', 'dest', 'Label', '2026-01-01T00:00:00Z', NULL, NULL)",
+            "SELECT address_id || ':' || COALESCE(last_used_at, 'missing') FROM addresses",
+            "address:missing",
+            schemaVersion = 73,
+            migrations = arrayOf(
+                MixinDatabaseMigrations.MIGRATION_73_74,
+                MixinDatabaseMigrations.MIGRATION_74_75,
+            ),
+        )
+    }
+
+    @Test
+    fun tokenLevelMigrationPreservesExistingTokens() {
+        verifyLegacyDatabase(
+            MixinDatabase::class.java,
+            "INSERT INTO tokens(asset_id, kernel_asset_id, symbol, name, icon_url, price_btc, price_usd, chain_id, change_usd, change_btc, confirmations, asset_key, dust, precision) VALUES('asset', 'kernel', 'BTC', 'Bitcoin', '', '1', '100', 'asset', '0', '0', 1, '', '0', 8)",
+            "SELECT asset_id || ':' || level FROM tokens",
+            "asset:10",
+            schemaVersion = 73,
+            migrations = arrayOf(
+                MixinDatabaseMigrations.MIGRATION_73_74,
+                MixinDatabaseMigrations.MIGRATION_74_75,
+            ),
+        )
+    }
+
+    @Test
+    fun mainDatabaseMigration73To75UpgradesSchemaAndCreatesBalanceHistoryTables() {
+        verifyLegacyDatabase(
+            MixinDatabase::class.java,
+            "INSERT INTO tokens(asset_id, kernel_asset_id, symbol, name, icon_url, price_btc, price_usd, chain_id, change_usd, change_btc, confirmations, asset_key, dust, precision) VALUES('asset', 'kernel', 'BTC', 'Bitcoin', '', '1', '100', 'asset', '0', '0', 1, '', '0', 8)",
+            "SELECT asset_id || ':' || level FROM tokens",
+            "asset:10",
+            schemaVersion = 73,
+            migrations = arrayOf(
+                MixinDatabaseMigrations.MIGRATION_73_74,
+                MixinDatabaseMigrations.MIGRATION_74_75,
+            ),
+        ) { database ->
+            assertScalar(
+                database,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('asset_price_histories', 'privacy_balance_hourly_deltas')",
+                "2",
+            )
+            assertScalar(
+                database,
+                "SELECT COUNT(*) FROM pragma_table_info('addresses') WHERE name = 'last_used_at'",
+                "1",
+            )
+        }
     }
 
     @Test
@@ -72,14 +129,14 @@ class Room3DatabaseCompatibilityTest {
     }
 
     @Test
-    fun mainDatabaseMigration73To74CreatesAssetPriceTables() {
+    fun mainDatabaseMigration74To75CreatesAssetPriceTables() {
         verifyLegacyDatabase(
             MixinDatabase::class.java,
             "INSERT INTO raw_transactions(request_id, raw_transaction, receiver_id, type, state, created_at) VALUES('request', 'signed-main', 'receiver', 1, 'pending', '2026-09-08T00:00:00Z')",
             "SELECT request_id || ':' || raw_transaction FROM raw_transactions",
             "request:signed-main",
-            schemaVersion = 73,
-            migrations = arrayOf(MixinDatabaseMigrations.MIGRATION_73_74),
+            schemaVersion = 74,
+            migrations = arrayOf(MixinDatabaseMigrations.MIGRATION_74_75),
         ) { database ->
             assertScalar(
                 database,

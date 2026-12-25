@@ -76,6 +76,7 @@ import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_70_71
 import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_71_72
 import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_72_73
 import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_73_74
+import one.mixin.android.db.MixinDatabaseMigrations.Companion.MIGRATION_74_75
 import one.mixin.android.db.converter.DepositEntryListConverter
 import one.mixin.android.db.converter.FiatOrderConverter
 import one.mixin.android.db.datasource.RoomDatabaseCompat
@@ -439,6 +440,7 @@ abstract class MixinDatabase : RoomDatabase() {
                                 MIGRATION_71_72,
                                 MIGRATION_72_73,
                                 MIGRATION_73_74,
+                                MIGRATION_74_75,
                             )
                             .enableMultiInstanceInvalidation()
                             .setQueryCoroutineContext(
