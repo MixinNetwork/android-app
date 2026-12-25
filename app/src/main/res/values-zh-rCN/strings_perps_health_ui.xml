@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="perps_position_health">仓位健康度</string>
+    <string name="perps_health_healthy">健康</string>
+    <string name="perps_health_moderate">中等</string>
+    <string name="perps_health_critical">危险</string>
+    <string name="perps_health_score_title">健康度评分</string>
+    <string name="perps_health_score_description">健康度评分范围为 0 到 100，基于标记价格与强平价格之间的距离计算。</string>
+    <string name="perps_health_tier_healthy_description">距离强平价格相对较远。</string>
+    <string name="perps_health_tier_moderate_description">强平风险正在上升。</string>
+    <string name="perps_health_tier_critical_description">小幅不利价格波动即可能触发强平。</string>
+    <string name="perps_health_score_disclaimer">高健康度评分并不保证免于被强平。</string>
+</resources>
