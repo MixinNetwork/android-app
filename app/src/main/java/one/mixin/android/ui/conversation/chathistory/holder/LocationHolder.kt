@@ -24,6 +24,8 @@ import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.websocket.LocationPayload
 import one.mixin.android.websocket.toLocationData
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
@@ -171,6 +173,7 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
                 }
                 (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp3
             }
+            ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         }
 
         private var location: LocationPayload? = null
@@ -192,7 +195,8 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
                 binding.locationTitle.text = location?.name
                 binding.locationSubTitle.text = location?.address
             }
-            if (location?.name == null && location?.address == null) {
+            val isMapOnly = location?.name == null && location?.address == null
+            if (isMapOnly) {
                 (binding.locationBottom.layoutParams as ViewGroup.MarginLayoutParams).topMargin = -dp36
                 binding.chatTime.setBackgroundResource(R.drawable.bg_bubble_shadow)
                 binding.chatTime.translationY = dp4
@@ -204,6 +208,8 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
             setMapLocation()
 
             val isMe = messageItem.userId == Session.getAccountId()
+            ChatBubbleStyle.applyPrimaryTextColor(binding.locationTitle, onBrand = isMe)
+            ChatBubbleStyle.applySecondaryTextColor(binding.locationSubTitle, onBrand = isMe)
 
             binding.chatTime.load(
                 isMe,
@@ -212,7 +218,11 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
                 false,
                 isRepresentative = false,
                 isSecret = false,
-                isWhite = location?.name == null && location?.address == null,
+                style = when {
+                    isMapOnly -> TimeStyle.ON_MEDIA
+                    isMe -> TimeStyle.ON_BRAND
+                    else -> TimeStyle.DEFAULT
+                },
             )
 
             if (isFirst && !isMe) {

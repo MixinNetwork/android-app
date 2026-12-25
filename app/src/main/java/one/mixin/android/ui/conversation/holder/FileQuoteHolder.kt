@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.SeekBar
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -22,6 +23,8 @@ import one.mixin.android.util.MusicPlayer
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : MediaHolder(binding.root), Terminable {
     override fun chatLayout(
@@ -61,6 +64,7 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
                 )
             }
         }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 
     fun bind(
@@ -81,6 +85,15 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
         }
         val isMe = meId == messageItem.userId
         chatLayout(isMe, isLast)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.fileNameTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.bottomLayout.fileSizeTv,
+            onBrand = isMe,
+            defaultColorRes = R.color.gray_50,
+        )
+        ChatBubbleStyle.applyCircleProgressStyle(binding.fileProgress, onBrand = isMe)
+        ChatBubbleStyle.applySeekBarStyle(binding.bottomLayout.seekBar, onBrand = isMe)
+        ChatBubbleStyle.applyIconTint(binding.fileExpired, onBrand = isMe)
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -97,6 +110,7 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
             messageItem.isPin ?: false,
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         if (keyword != null) {
@@ -110,6 +124,14 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
                         start + keyword.length,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                     )
+                    if (isMe) {
+                        sp.setSpan(
+                            ForegroundColorSpan(Color.BLACK),
+                            start,
+                            start + keyword.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                        )
+                    }
                     binding.fileNameTv.text = sp
                 } else {
                     binding.fileNameTv.text = messageItem.mediaName
@@ -242,7 +264,7 @@ class FileQuoteHolder constructor(val binding: ItemChatFileQuoteBinding) : Media
                 true
             }
         }
-        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent))
+        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
         binding.chatQuote.setOnClickListener {
             if (!hasSelect) {
                 onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)
