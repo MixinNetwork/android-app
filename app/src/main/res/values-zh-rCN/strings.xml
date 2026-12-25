@@ -609,6 +609,7 @@
     <string name="days_count_long">%1$d 天</string>
     <string name="weeks_count_short">%1$d周</string>
     <string name="months_count_short">%1$d月</string>
+    <string name="years_count_short">%1$d年</string>
     <string name="ytd">一年</string>
     <string name="how_are_you">嗨，你好吗？</string>
     <string name="i_am_good">我很好。</string>
@@ -2706,7 +2707,6 @@
     <string name="sentiment_neutral">中性</string>
     <string name="sentiment_greed">贪婪</string>
     <string name="sentiment_extreme_greed">极度贪婪</string>
-    <string name="wallet_balance_1y">近一年</string>
     <string name="wallet_balance_no_data">暂无余额历史数据</string>
     <string name="Today_PnL">今日盈亏</string>
     <string name="today_pnl_desc">您的资产价值相较于所在时区当日 00:00 的变化，包含转入与转出。\n\n注：现金账户、理财账户、仓位和藏品未纳入今日盈亏的统计。</string>

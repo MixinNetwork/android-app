@@ -1,6 +1,5 @@
 package one.mixin.android.ui.wallet.home.components
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -85,13 +84,6 @@ internal fun WalletHomeCard(
             .padding(horizontal = 10.dp)
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-            .then(
-                if (card == WalletHomeCardType.BALANCE && balanceChart != null) {
-                    Modifier.animateContentSize()
-                } else {
-                    Modifier
-                },
-            )
             .then(
                 if (card == WalletHomeCardType.CASH && state.cashAccount != null) {
                     Modifier.clickable { callbacks.onCashClicked() }

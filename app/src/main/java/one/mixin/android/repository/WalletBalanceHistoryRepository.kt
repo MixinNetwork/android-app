@@ -155,13 +155,24 @@ class WalletBalanceHistoryRepository internal constructor(
                 .toInstant()
                 .toEpochMilli()
             val startBucket = bucketStart(localDayStart, HOUR_MILLIS)
-            if (startBucket in incompletePriceTimestamps || end.timestamp in incompletePriceTimestamps) return null
             val start = if (startBucket == values.first().timestamp - HOUR_MILLIS) {
                 leadInValueUsd
             } else {
                 values.firstOrNull { it.timestamp == startBucket }?.valueUsd
             } ?: return null
-            return balanceChangeWithPercentage(end.valueUsd - start, start)
+            if (start.signum() <= 0) return null
+            var adjustedEnd = end.valueUsd
+            missingPricesByTimestamp[startBucket]?.let { missing ->
+                val denominator = end.valueUsd.max(start + missing.missingAtTimestampUsd)
+                val missingImpact = missing.missingAtTimestampUsd.max(missing.excludedEndValueUsd)
+                // Hide Today's PnL only when unpriced midnight holdings represent >= 5% of portfolio value;
+                // otherwise exclude those unquoted long-tail assets from the today delta.
+                if (denominator.signum() <= 0 || missingImpact.multiply(BigDecimal.valueOf(20)) >= denominator) {
+                    return null
+                }
+                adjustedEnd = (end.valueUsd - missing.excludedEndValueUsd).coerceAtLeast(BigDecimal.ZERO)
+            }
+            return balanceChangeWithPercentage(adjustedEnd - start, start)
         }
     }
 
@@ -211,7 +222,7 @@ class WalletBalanceHistoryRepository internal constructor(
         val values: List<BalanceHistoryPoint> = emptyList(),
         val pnlPoints: List<BalanceHistoryPoint> = emptyList(),
         val leadInValueUsd: BigDecimal? = null,
-        val incompletePriceTimestamps: Set<Long> = emptySet(),
+        val missingPricesByTimestamp: Map<Long, BalanceHistorySeries.MissingPriceSummary> = emptyMap(),
     )
 
     private data class AllWindowContext(
@@ -580,7 +591,7 @@ class WalletBalanceHistoryRepository internal constructor(
             values = series.valuePoints,
             pnlPoints = series.pnlPoints,
             leadInValueUsd = series.leadInValueUsd,
-            incompletePriceTimestamps = series.incompletePriceTimestamps,
+            missingPricesByTimestamp = series.missingPricesByTimestamp,
         )
     }
 

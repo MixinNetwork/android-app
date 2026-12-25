@@ -871,7 +871,7 @@
     <string name="sentiment_neutral">Netral</string>
     <string name="sentiment_greed">Serakah</string>
     <string name="sentiment_extreme_greed">Sangat Serakah</string>
-    <string name="wallet_balance_1y">1Y</string>
+    <string name="years_count_short">%1$dY</string>
     <string name="wallet_balance_no_data">Riwayat saldo tidak tersedia</string>
     <string name="Today_PnL">PnL Hari Ini</string>
     <string name="today_pnl_desc">Perubahan nilai aset Anda dibandingkan pukul 00:00 hari ini di zona waktu lokal Anda, termasuk transfer masuk dan keluar.\n\nCatatan: Rekening Tunai, Akun Earn, Posisi, dan Barang koleksi tidak termasuk dalam perhitungan PnL Hari Ini.</string>

@@ -2448,6 +2448,146 @@ class WalletBalanceCalculatorTest {
         val boughtLaterDetail = boughtLaterRepo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
         assertNotNull(boughtLaterDetail.todayChange)
         assertAmount("510", boughtLaterDetail.todayChange.first)
+        assertAmount("510.00", boughtLaterDetail.todayChange.second)
+    }
+
+    @Test
+    fun todayPnlExcludesSmallUnpricedLongTailAndHidesAtFivePercentOrZeroStart() = runBlocking {
+        val localMidnight = base - 8 * hour
+        val now = base + 2 * hour + 30 * MINUTE
+
+        // 1. Unquoted long-tail asset (< 5% of portfolio) is excluded from today's delta instead of hiding Today's PnL.
+        val longTailRepo = createRepository(
+            privacyMetas = listOf(
+                PrivacyAssetMeta("btc", "k-btc", "1", "1100", "0.10", false),
+                PrivacyAssetMeta("tail", "k-tail", "1", "20", "0", false),
+            ),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-btc", BASELINE_BUCKET, "1"),
+                PrivacyBalanceHourlyDelta("k-tail", BASELINE_BUCKET, "1"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-btc", "1"), OutputAmount("k-tail", "1")),
+            tickers = { req ->
+                MixinResponse<List<Ticker>>().apply {
+                    data = req.assetIds.map { id ->
+                        Ticker(if (id == "btc") "1000" else "0", "0")
+                    }
+                }
+            },
+            clock = { now },
+            zoneId = ZoneId.of("Asia/Shanghai"),
+        )
+        assertTrue(longTailRepo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val longTailDetail = longTailRepo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        assertNotNull(longTailDetail.todayChange)
+        assertAmount("100", longTailDetail.todayChange.first)
+        assertAmount("10.00", longTailDetail.todayChange.second)
+
+        // 2. Boundary: 4.9% unpriced share keeps Today's PnL visible; 5.0% hides it.
+        val belowThresholdRepo = createRepository(
+            privacyMetas = listOf(
+                PrivacyAssetMeta("btc", "k-btc", "1", "951", "0", false),
+                PrivacyAssetMeta("tail", "k-tail", "1", "49", "0", false),
+            ),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-btc", BASELINE_BUCKET, "1"),
+                PrivacyBalanceHourlyDelta("k-tail", BASELINE_BUCKET, "1"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-btc", "1"), OutputAmount("k-tail", "1")),
+            tickers = { req ->
+                MixinResponse<List<Ticker>>().apply {
+                    data = req.assetIds.map { id ->
+                        Ticker(if (id == "btc") "951" else "0", "0")
+                    }
+                }
+            },
+            clock = { now },
+            zoneId = ZoneId.of("Asia/Shanghai"),
+        )
+        assertTrue(belowThresholdRepo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val belowThresholdDetail = belowThresholdRepo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        assertNotNull(belowThresholdDetail.todayChange)
+        assertAmount("0", belowThresholdDetail.todayChange.first)
+        assertAmount("0.00", belowThresholdDetail.todayChange.second)
+
+        val atThresholdRepo = createRepository(
+            privacyMetas = listOf(
+                PrivacyAssetMeta("btc", "k-btc", "1", "950", "0", false),
+                PrivacyAssetMeta("tail", "k-tail", "1", "50", "0", false),
+            ),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-btc", BASELINE_BUCKET, "1"),
+                PrivacyBalanceHourlyDelta("k-tail", BASELINE_BUCKET, "1"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-btc", "1"), OutputAmount("k-tail", "1")),
+            tickers = { req ->
+                MixinResponse<List<Ticker>>().apply {
+                    data = req.assetIds.map { id ->
+                        Ticker(if (id == "btc") "950" else "0", "0")
+                    }
+                }
+            },
+            clock = { now },
+            zoneId = ZoneId.of("Asia/Shanghai"),
+        )
+        assertTrue(atThresholdRepo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val atThresholdDetail = atThresholdRepo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        assertNull(atThresholdDetail.todayChange)
+
+        // 3. Selling an unpriced >= 5% holding intraday still hides Today's PnL based on midnight unpriced exposure.
+        val soldIntradayRepo = createRepository(
+            privacyMetas = listOf(
+                PrivacyAssetMeta("btc", "k-btc", "1", "950", "0", false),
+                PrivacyAssetMeta("tail", "k-tail", "0", "50", "0", false),
+            ),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-btc", BASELINE_BUCKET, "1"),
+                PrivacyBalanceHourlyDelta("k-tail", BASELINE_BUCKET, "1"),
+                PrivacyBalanceHourlyDelta("k-tail", localMidnight + hour, "-1"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-btc", "1")),
+            tickers = { req ->
+                MixinResponse<List<Ticker>>().apply {
+                    data = req.assetIds.map { id ->
+                        Ticker(if (id == "btc") "950" else "0", "0")
+                    }
+                }
+            },
+            clock = { now },
+            zoneId = ZoneId.of("Asia/Shanghai"),
+        )
+        assertTrue(soldIntradayRepo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val soldIntradayDetail = soldIntradayRepo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        assertNull(soldIntradayDetail.todayChange)
+
+        // 4. Holding only an asset with future quotes (> local midnight) leaves startValue == 0 and hides Today's PnL.
+        val zeroStartFutureQuoteRepo = createRepository(
+            privacyMetas = listOf(
+                PrivacyAssetMeta("new", "k-new", "10", "50", "0", false),
+            ),
+            privacyDeltas = listOf(
+                PrivacyBalanceHourlyDelta("k-new", BASELINE_BUCKET, "10"),
+            ),
+            privacySyncState = completedState,
+            unspentOutputs = listOf(OutputAmount("k-new", "10")),
+            tickers = { req ->
+                MixinResponse<List<Ticker>>().apply {
+                    data = req.assetIds.map {
+                        Ticker(if (req.bucket <= localMidnight) "0" else "40", "0")
+                    }
+                }
+            },
+            clock = { now },
+            zoneId = ZoneId.of("Asia/Shanghai"),
+        )
+        assertTrue(zeroStartFutureQuoteRepo.syncMissingPrivacyPricesIfNeeded(userId, BalanceHistoryRange.D1))
+        val zeroStartDetail = zeroStartFutureQuoteRepo.loadLocalPrivacyBalanceDetail(userId, BalanceHistoryRange.D1)
+        assertNull(zeroStartDetail.todayChange)
+        assertAmount("0", zeroStartDetail.valuePoints.first { it.timestamp == localMidnight }.valueUsd)
     }
 
     @Test

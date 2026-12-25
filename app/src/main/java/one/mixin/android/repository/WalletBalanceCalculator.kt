@@ -65,8 +65,13 @@ data class BalanceHistorySeries(
     val valuePoints: List<BalanceHistoryPoint> = emptyList(),
     val pnlPoints: List<BalanceHistoryPoint> = emptyList(),
     val leadInValueUsd: BigDecimal? = null,
-    val incompletePriceTimestamps: Set<Long> = emptySet(),
-)
+    val missingPricesByTimestamp: Map<Long, MissingPriceSummary> = emptyMap(),
+) {
+    data class MissingPriceSummary(
+        val missingAtTimestampUsd: BigDecimal,
+        val excludedEndValueUsd: BigDecimal,
+    )
+}
 
 data class WalletBalanceDetailData(
     val currentTotalUsd: BigDecimal,
@@ -321,7 +326,8 @@ object WalletBalanceCalculator {
      * Computes historical portfolio values (including transfers) and periodic PnL (excluding net inflows,
      * with transfers priced at their own interpolated time using [finerPricesByAsset] when available).
      * Historical samples (t_k < endTime) strictly require quotes at or before t_k; missing prices are never
-     * backfilled from future or live quotes, and tracked assets held without a quote mark [BalanceHistorySeries.incompletePriceTimestamps].
+     * backfilled from future or live quotes, and tracked assets held without a quote are summarized in
+     * [BalanceHistorySeries.missingPricesByTimestamp].
      */
     fun computeValueAndPnlSeries(
         assets: List<AssetBalanceSeries>,
@@ -338,7 +344,7 @@ object WalletBalanceCalculator {
 
         val values = Array(timestamps.size) { ZERO }
         val intervalPnLs = Array(timestamps.size) { ZERO }
-        val incompletePriceTimestamps = linkedSetOf<Long>()
+        val missingPricesByTimestamp = linkedMapOf<Long, BalanceHistorySeries.MissingPriceSummary>()
 
         for (asset in assets) {
             val history = sortedValidPrices(storedPricesByAsset[asset.assetId].orEmpty())
@@ -346,6 +352,11 @@ object WalletBalanceCalculator {
             val isTracked = asset.assetId in trackedAssetIds
             if (history.isEmpty() && livePrice == null && !isTracked) continue
 
+            val liveEndValueUsd = if (livePrice != null) {
+                asset.liveAmount.coerceAtLeast(ZERO) * livePrice
+            } else {
+                ZERO
+            }
             val deltas = asset.sortedDeltas
             val finerHistory = if (deltas.isEmpty()) emptyList() else sortedValidPrices(finerPricesByAsset[asset.assetId].orEmpty())
             var deltaIdx = 0
@@ -380,8 +391,12 @@ object WalletBalanceCalculator {
                     else -> null
                 }
 
-                if (isTracked && amountAtTime.signum() > 0 && priceAtTime == null) {
-                    incompletePriceTimestamps.add(time)
+                if (isTracked && amountAtTime.signum() > 0 && priceAtTime == null && livePrice != null) {
+                    val existing = missingPricesByTimestamp[time]
+                    missingPricesByTimestamp[time] = BalanceHistorySeries.MissingPriceSummary(
+                        missingAtTimestampUsd = (existing?.missingAtTimestampUsd ?: ZERO) + amountAtTime * livePrice,
+                        excludedEndValueUsd = (existing?.excludedEndValueUsd ?: ZERO) + liveEndValueUsd,
+                    )
                 }
 
                 if (priceAtTime != null && amountAtTime.signum() > 0) {
@@ -446,7 +461,7 @@ object WalletBalanceCalculator {
                 valuePoints = valuePoints,
                 pnlPoints = pnlPoints,
                 leadInValueUsd = leadInValueUsd,
-                incompletePriceTimestamps = incompletePriceTimestamps,
+                missingPricesByTimestamp = missingPricesByTimestamp,
             )
         }
 
@@ -456,7 +471,7 @@ object WalletBalanceCalculator {
             0
         }
         if (startIndex < 0 || timestamps.size - startIndex < 2) {
-            return BalanceHistorySeries(incompletePriceTimestamps = incompletePriceTimestamps)
+            return BalanceHistorySeries(missingPricesByTimestamp = missingPricesByTimestamp)
         }
 
         val valuePoints = (startIndex until timestamps.size).map { BalanceHistoryPoint(timestamps[it], values[it]) }
@@ -465,7 +480,7 @@ object WalletBalanceCalculator {
             valuePoints = valuePoints,
             pnlPoints = pnlPoints,
             leadInValueUsd = null,
-            incompletePriceTimestamps = incompletePriceTimestamps,
+            missingPricesByTimestamp = missingPricesByTimestamp,
         )
     }
 

@@ -936,7 +936,7 @@
     <string name="sentiment_neutral">Neutral</string>
     <string name="sentiment_greed">Tamak</string>
     <string name="sentiment_extreme_greed">Sangat Tamak</string>
-    <string name="wallet_balance_1y">1Y</string>
+    <string name="years_count_short">%1$dY</string>
     <string name="wallet_balance_no_data">Tiada sejarah baki tersedia</string>
     <string name="Today_PnL">PnL Hari Ini</string>
     <string name="today_pnl_desc">Perubahan nilai aset anda berbanding 00:00 hari ini mengikut zon waktu tempatan anda, termasuk pemindahan masuk dan keluar.\n\nNota: Akaun Tunai, Akaun Earn, Kedudukan dan Koleksi tidak termasuk dalam pengiraan PnL Hari Ini.</string>

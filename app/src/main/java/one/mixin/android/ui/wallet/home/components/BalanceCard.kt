@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -22,10 +23,12 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
@@ -194,15 +197,15 @@ internal fun BalanceCard(
         }
     }
     val headerInfo = chartState?.let { balanceHeaderInfo(it, highlightedIndex) }
-    val expandAnimationSpec = remember { tween<Float>(durationMillis = 280, easing = FastOutSlowInEasing) }
+    val accessoryFadeInSpec = remember { tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing) }
     val toggleAlpha by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = expandAnimationSpec,
+        animationSpec = if (expanded) accessoryFadeInSpec else snap(),
         label = "balance_chart_toggle_alpha",
     )
     val sparklineAlpha by animateFloatAsState(
         targetValue = if (!expanded && hasSparkline) 1f else 0f,
-        animationSpec = expandAnimationSpec,
+        animationSpec = if (!expanded && hasSparkline) accessoryFadeInSpec else snap(),
         label = "balance_chart_sparkline_alpha",
     )
     val actionTopSpacing by animateDpAsState(
@@ -240,7 +243,11 @@ internal fun BalanceCard(
                         ),
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = if (hasSparkline) 56.dp else 0.dp),
+                    ) {
                         Text(
                             text = stringResource(R.string.Total_Balance),
                             color = MixinAppTheme.colors.textMinor,
@@ -276,10 +283,13 @@ internal fun BalanceCard(
                             onTodayClick = { showTodayPnlInfo(context) },
                         )
                     }
-                    if (expanded || hasSparkline || toggleAlpha > 0f || sparklineAlpha > 0f) {
+                    if (expanded || hasSparkline) {
                         Spacer(modifier = Modifier.width(8.dp))
-                        Box(contentAlignment = Alignment.BottomEnd) {
-                            if (hasSparkline && sparklineAlpha > 0f) {
+                        Box(
+                            modifier = Modifier.widthIn(min = if (hasSparkline) 102.dp else 0.dp),
+                            contentAlignment = Alignment.BottomEnd,
+                        ) {
+                            if (!expanded && hasSparkline) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -305,7 +315,7 @@ internal fun BalanceCard(
                                     )
                                 }
                             }
-                            if (expanded || toggleAlpha > 0f) {
+                            if (expanded) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)

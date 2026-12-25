@@ -76,8 +76,8 @@ private fun rangeLabel(range: BalanceHistoryRange): String = when (range) {
     BalanceHistoryRange.D1 -> stringResource(R.string.days_count_short, 1).uppercase()
     BalanceHistoryRange.W1 -> stringResource(R.string.weeks_count_short, 1).uppercase()
     BalanceHistoryRange.M1 -> stringResource(R.string.months_count_short, 1).uppercase()
-    BalanceHistoryRange.Y1 -> stringResource(R.string.wallet_balance_1y).uppercase()
-    BalanceHistoryRange.ALL -> stringResource(R.string.All).uppercase()
+    BalanceHistoryRange.Y1 -> stringResource(R.string.years_count_short, 1)
+    BalanceHistoryRange.ALL -> stringResource(R.string.All)
 }
 
 @Composable
@@ -131,7 +131,7 @@ internal fun BalanceChangeLine(
     val change = info.change
     val today = stringResource(R.string.Today)
     val isToday = info.label == today
-    if (change != null || isToday || reserveSpace) {
+    if (change != null || reserveSpace) {
         Spacer(modifier = Modifier.height(4.dp))
         if (change != null) {
             TodayChangeText(
@@ -142,8 +142,6 @@ internal fun BalanceChangeLine(
                 underlineLabel = isToday,
                 onLabelClick = if (isToday) onTodayClick else null,
             )
-        } else if (isToday) {
-            BalanceChangeLabel(today, underline = true, onClick = onTodayClick)
         } else {
             TodayChangeText(
                 change = BigDecimal.ZERO,
