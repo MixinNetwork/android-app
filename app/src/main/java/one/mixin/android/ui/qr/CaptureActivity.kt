@@ -65,6 +65,26 @@ class CaptureActivity : BlazeBaseActivity() {
         }
     }
 
+    private var pausedCameraForMultiWindow = false
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity && isInMultiWindowMode) {
+            pausedCameraForMultiWindow = true
+            dispatchCameraMultiWindowFocus(false)
+        } else if (isTopResumedActivity && pausedCameraForMultiWindow) {
+            pausedCameraForMultiWindow = false
+            dispatchCameraMultiWindowFocus(true)
+        }
+    }
+
+    private fun dispatchCameraMultiWindowFocus(hasTopFocus: Boolean) {
+        (supportFragmentManager.findFragmentByTag(CaptureFragment.TAG) as? BaseCameraxFragment)
+            ?.onMultiWindowFocusChanged(hasTopFocus)
+        (supportFragmentManager.findFragmentByTag(ScanFragment.TAG) as? ScanFragment)
+            ?.onMultiWindowFocusChanged(hasTopFocus)
+    }
+
     override fun finish() {
         super.finish()
         overridePendingTransition(0, R.anim.slide_out_bottom)

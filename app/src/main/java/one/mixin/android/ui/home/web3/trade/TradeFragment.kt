@@ -83,6 +83,7 @@ import one.mixin.android.session.Session
 import one.mixin.android.tip.wc.internal.TipGas
 import one.mixin.android.tip.wc.internal.buildTipGas
 import one.mixin.android.ui.common.BaseFragment
+import one.mixin.android.ui.common.showOnTask
 import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.home.web3.trade.perps.AllPositionsFragment
 import one.mixin.android.ui.home.web3.trade.perps.PerpetualGuideBottomSheetDialogFragment
@@ -479,7 +480,7 @@ class TradeFragment : BaseFragment() {
                                                 defaultSharedPreferences.putBoolean(perpetualBadgePrefKey, true)
                                                 AnalyticsTracker.trackPerpsGuide(AnalyticsTracker.PerpsSource.FIRST_GUIDE)
                                                 PerpetualGuideBottomSheetDialogFragment.newInstance()
-                                                    .show(parentFragmentManager, PerpetualGuideBottomSheetDialogFragment.TAG)
+                                                    .showOnTask(parentFragmentManager, PerpetualGuideBottomSheetDialogFragment.TAG)
                                             }
                                         }
                                         tabIndex == 1 || tabIndex == 0 -> {
@@ -494,7 +495,7 @@ class TradeFragment : BaseFragment() {
                                                     SpotTradeGuideBottomSheetDialogFragment.TAB_SWAP
                                                 }
                                                 SpotTradeGuideBottomSheetDialogFragment.newInstance(initialGuideTab)
-                                                    .show(parentFragmentManager, SpotTradeGuideBottomSheetDialogFragment.TAG)
+                                                    .showOnTask(parentFragmentManager, SpotTradeGuideBottomSheetDialogFragment.TAG)
                                             }
                                         }
                                     }
@@ -505,7 +506,7 @@ class TradeFragment : BaseFragment() {
                                         walletId == null && tabIndex >= SpotTradeGuideBottomSheetDialogFragment.TAB_LIMIT -> {
                                             AnalyticsTracker.trackPerpsGuide(AnalyticsTracker.PerpsSource.PERPS_HOME_MENU)
                                             PerpetualGuideBottomSheetDialogFragment.newInstance()
-                                                .show(parentFragmentManager, PerpetualGuideBottomSheetDialogFragment.TAG)
+                                                .showOnTask(parentFragmentManager, PerpetualGuideBottomSheetDialogFragment.TAG)
                                         }
                                         tabIndex == 1 -> {
                                             AnalyticsTracker.trackSpotGuide(
@@ -514,7 +515,7 @@ class TradeFragment : BaseFragment() {
                                             )
                                             SpotTradeGuideBottomSheetDialogFragment.newInstance(
                                                 SpotTradeGuideBottomSheetDialogFragment.TAB_LIMIT
-                                            ).show(parentFragmentManager, SpotTradeGuideBottomSheetDialogFragment.TAG)
+                                            ).showOnTask(parentFragmentManager, SpotTradeGuideBottomSheetDialogFragment.TAG)
                                         }
                                         tabIndex == 0 -> {
                                             AnalyticsTracker.trackSpotGuide(
@@ -523,13 +524,13 @@ class TradeFragment : BaseFragment() {
                                             )
                                             SpotTradeGuideBottomSheetDialogFragment.newInstance(
                                                 SpotTradeGuideBottomSheetDialogFragment.TAB_SWAP
-                                            ).show(parentFragmentManager, SpotTradeGuideBottomSheetDialogFragment.TAG)
+                                            ).showOnTask(parentFragmentManager, SpotTradeGuideBottomSheetDialogFragment.TAG)
                                         }
                                         else -> {
                                             SpotTradeGuideBottomSheetDialogFragment.newInstance(
                                                 SpotTradeGuideBottomSheetDialogFragment.TAB_OVERVIEW
                                             )
-                                                .show(parentFragmentManager, SpotTradeGuideBottomSheetDialogFragment.TAG)
+                                                .showOnTask(parentFragmentManager, SpotTradeGuideBottomSheetDialogFragment.TAG)
                                         }
                                     }
                                 },
@@ -538,7 +539,7 @@ class TradeFragment : BaseFragment() {
                                     TradeMoreBottomSheetDialogFragment.newInstance(walletId, walletName).apply {
                                         onTradingGuideClick = openGuide
                                         onContactSupportClick = openSupport
-                                    }.show(parentFragmentManager, TradeMoreBottomSheetDialogFragment.TAG)
+                                    }.showOnTask(parentFragmentManager, TradeMoreBottomSheetDialogFragment.TAG)
                                 },
                             pop = {
                                 navigateUp(navController)

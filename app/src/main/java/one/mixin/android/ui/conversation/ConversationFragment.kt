@@ -1351,12 +1351,8 @@ class ConversationFragment() :
         }
     }
 
-    override fun onStop() {
-        markRead()
-        val draftText = binding.chatControl.chatEt.text?.toString() ?: ""
-        chatRoomHelper.saveDraft(conversationId, draftText)
-        saveQuoteDraft()
-
+    internal fun stopRecordingOnFocusLoss() {
+        if (viewDestroyed()) return
         if (OpusAudioRecorder.state != STATE_NOT_INIT) {
             OpusAudioRecorder.get(conversationId).stopRecording(AudioEndStatus.PREVIEW, vibrate = false, false)
         }
@@ -1369,6 +1365,15 @@ class ConversationFragment() :
         if (aodWakeLock.isHeld) {
             aodWakeLock.release()
         }
+    }
+
+    override fun onStop() {
+        markRead()
+        val draftText = binding.chatControl.chatEt.text?.toString() ?: ""
+        chatRoomHelper.saveDraft(conversationId, draftText)
+        saveQuoteDraft()
+
+        stopRecordingOnFocusLoss()
         activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         snackBar?.dismiss()
         binding.messageRv.let { rv ->

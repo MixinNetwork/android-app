@@ -20,7 +20,6 @@ import one.mixin.android.extension.withArgs
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.viewBinding
 import one.mixin.android.widget.AdaptiveBottomSheetDialog
-import one.mixin.android.widget.isExpandedSheetScreen
 import timber.log.Timber
 
 @AndroidEntryPoint
@@ -48,11 +47,7 @@ class ErrorFragment : BottomSheetDialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
-        if (requireContext().isExpandedSheetScreen()) {
-            AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen = true)
-        } else {
-            super.onCreateDialog(savedInstanceState)
-        }
+        AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen = true)
 
     private val binding by viewBinding(FragmentErrorBinding::inflate)
 

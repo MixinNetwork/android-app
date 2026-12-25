@@ -53,11 +53,14 @@ fun TradeMoreBottomSheet(
     onContactSupport: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val topInset = with(LocalDensity.current) { WindowInsets.safeDrawing.getTop(this).toDp() }
+    val density = LocalDensity.current
+    val topInset = with(density) { WindowInsets.safeDrawing.getTop(this).toDp() }
+    val bottomInset = with(density) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp.dp - topInset - bottomInset - 56.dp).coerceAtLeast(0.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(LocalConfiguration.current.screenHeightDp.dp - topInset - 56.dp)
+            .heightIn(max = maxSheetHeight)
             .background(MixinAppTheme.colors.background),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

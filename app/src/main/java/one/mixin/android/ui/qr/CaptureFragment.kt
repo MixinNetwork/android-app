@@ -11,7 +11,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.Size
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -31,6 +30,8 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.net.toUri
 import androidx.core.util.Consumer
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.marginTop
 import androidx.core.view.updateLayoutParams
@@ -46,9 +47,7 @@ import one.mixin.android.extension.fadeIn
 import one.mixin.android.extension.fadeOut
 import one.mixin.android.extension.getImageCachePath
 import one.mixin.android.extension.getVideoPath
-import one.mixin.android.extension.hasNavigationBar
 import one.mixin.android.extension.mainThreadDelayed
-import one.mixin.android.extension.navigationBarHeight
 import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
@@ -121,23 +120,23 @@ class CaptureFragment() : BaseCameraxFragment() {
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
-        binding.op.post {
-            if (viewDestroyed()) return@post
-
-            val hasNavigationBar = requireContext().hasNavigationBar()
-            if (hasNavigationBar) {
-                val navigationBarHeight = requireContext().navigationBarHeight()
+        val initialChronometerTopMargin = binding.chronometerLayout.marginTop
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
+            if (!viewDestroyed()) {
+                val navigationBarHeight = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
                 binding.bottomLl.translationY = -navigationBarHeight.toFloat()
-            }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val insetTop = requireActivity().window.decorView.rootWindowInsets?.displayCutout?.safeInsetTop ?: 0
-                val top = binding.chronometerLayout.marginTop
+                val insetTop = max(
+                    windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout()).top,
+                    windowInsets.getInsets(WindowInsetsCompat.Type.statusBars()).top,
+                )
                 binding.chronometerLayout.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                    topMargin = max(insetTop + 8.dp, top)
+                    topMargin = max(insetTop + 8.dp, initialChronometerTopMargin)
                 }
             }
+            windowInsets
         }
+        ViewCompat.requestApplyInsets(binding.root)
         binding.switchCamera.setOnClickListener {
             onSwitchClick()
             checkFlash()
@@ -166,10 +165,23 @@ class CaptureFragment() : BaseCameraxFragment() {
         imageCapture =
             ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setTargetResolution(Size(metrics.widthPixels, metrics.heightPixels))
+                .setResolutionSelector(buildCameraResolutionSelector())
                 .setTargetRotation(rotation)
                 .build()
         useCases.add(imageCapture!!)
+    }
+
+    override fun onPauseForMultiWindow() {
+        val recording = currentRecording ?: return
+        recording.stop()
+        currentRecording = null
+        if (!viewDestroyed()) {
+            binding.close.fadeIn()
+            binding.flash.fadeIn()
+            binding.switchCamera.fadeIn()
+            binding.chronometerLayout.fadeOut()
+            binding.chronometer.stop()
+        }
     }
 
     @SuppressLint("RestrictedApi")
