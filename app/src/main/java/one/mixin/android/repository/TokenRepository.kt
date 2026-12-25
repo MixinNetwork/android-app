@@ -63,6 +63,7 @@ import one.mixin.android.db.MarketFavoredDao
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.OrderDao
 import one.mixin.android.db.OutputDao
+import one.mixin.android.extension.escapeSql
 import one.mixin.android.db.RawTransactionDao
 import one.mixin.android.db.SafeSnapshotDao
 import one.mixin.android.db.TokenDao
@@ -142,6 +143,7 @@ import one.mixin.android.vo.safe.SafeSnapshotType
 import one.mixin.android.vo.safe.SafeWithdrawal
 import one.mixin.android.vo.safe.Token
 import one.mixin.android.vo.safe.TokenSearchUpdate
+import one.mixin.android.vo.safe.resolvedTokenLevel
 import one.mixin.android.vo.safe.toSearchUpdate
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.vo.safe.TokensExtra
@@ -552,11 +554,7 @@ class TokenRepository
         fun walletHomeTokenSummary() = tokenDao.walletHomeTokenSummary()
 
         fun assetItemsNotHiddenRaw() = tokenDao.assetItemsNotHiddenRaw(
-            RoomRawQuery(
-            "$PREFIX_ASSET_ITEM $POSTFIX_ASSET_ITEM_NOT_HIDDEN", onBindStatement = {
-                    it.bindText(1, Constants.DEFAULT_ICON_URL)
-                }
-        ))
+            RoomRawQuery("$PREFIX_ASSET_ITEM $POSTFIX_ASSET_ITEM_NOT_HIDDEN"))
 
         fun assetItems() = tokenDao.assetItems()
 
@@ -670,7 +668,7 @@ class TokenRepository
 
         suspend fun queryAsset(walletId: String?, query: String, web3: Boolean = false): List<TokenItem> {
             val localLike = if (web3) {
-                web3TokenDao.fuzzySearchAsset(walletId ?: "", query).map { t -> t.toTokenItem() }
+                web3TokenDao.fuzzySearchAsset(walletId ?: "", query.escapeSql()).map { t -> t.toTokenItem() }
             } else emptyList()
 
             val response =
@@ -694,22 +692,30 @@ class TokenRepository
                     asset.toAssetItem(chainIconUrl)
                 }
                 val localTokens = if (web3) emptyMap() else tokenDao.suspendFindAssetsByIds(assetList.map { it.assetId }).associateBy { it.assetId }
-                val onlyRemoteItems = arrayListOf<TokenItem>()
                 val updates = arrayListOf<TokenSearchUpdate>()
                 tokenItemList.forEach {
                     val exists = localTokens[it.assetId]
                     if (exists != null) {
-                        updates.add(it.toSearchUpdate(exists.primitiveAssetId))
-                    } else {
-                        onlyRemoteItems.add(it)
+                        updates.add(it.toSearchUpdate(exists.primitiveAssetId, exists.level))
                     }
                 }
 
-                val result = if (updates.isNotEmpty()) {
+                if (updates.isNotEmpty()) {
                     tokenDao.updateSearchResults(updates)
-                    onlyRemoteItems + tokenDao.suspendFindAssetsByIds(localTokens.keys.toList())
-                } else {
-                    tokenItemList
+                }
+                val result = tokenItemList.map { remote ->
+                    localTokens[remote.assetId]?.let { local ->
+                        remote.copy(
+                            balance = local.balance,
+                            hidden = local.hidden,
+                            chainIconUrl = remote.chainIconUrl ?: local.chainIconUrl,
+                            chainSymbol = local.chainSymbol,
+                            chainName = local.chainName,
+                            withdrawalMemoPossibility = local.withdrawalMemoPossibility,
+                            primitiveAssetId = remote.primitiveAssetId ?: local.primitiveAssetId,
+                            level = resolvedTokenLevel(remote.level, local.level),
+                        )
+                    } ?: remote
                 }
                 return if (web3) {
                     (result + localLike

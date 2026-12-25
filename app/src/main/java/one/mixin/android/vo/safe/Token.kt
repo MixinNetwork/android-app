@@ -106,10 +106,25 @@ data class TokenSearchUpdate(
     val changeBtc: String,
     @ColumnInfo(name = "primitive_asset_id")
     val primitiveAssetId: String?,
+    @ColumnInfo(name = "level")
+    val level: Int,
 )
 
-fun TokenItem.toSearchUpdate(localPrimitiveAssetId: String?) = TokenSearchUpdate(
-    assetId, priceBtc, priceUsd, changeUsd, changeBtc, primitiveAssetId ?: localPrimitiveAssetId,
+internal fun resolvedTokenLevel(remoteLevel: Int?, localLevel: Int?): Int? =
+    when {
+        remoteLevel != null && remoteLevel != Constants.AssetLevel.UNKNOWN -> remoteLevel
+        localLevel != null -> localLevel
+        else -> remoteLevel
+    }
+
+fun TokenItem.toSearchUpdate(localPrimitiveAssetId: String?, localLevel: Int? = null) = TokenSearchUpdate(
+    assetId,
+    priceBtc,
+    priceUsd,
+    changeUsd,
+    changeBtc,
+    primitiveAssetId ?: localPrimitiveAssetId,
+    resolvedTokenLevel(level, localLevel) ?: Constants.AssetLevel.UNKNOWN,
 )
 
 fun Token.toAssetItem(chainIconUrl: String? = null): TokenItem =
@@ -133,7 +148,7 @@ fun Token.toAssetItem(chainIconUrl: String? = null): TokenItem =
         dust,
         null,
         collectionHash,
-        null,
+        level,
         precision,
         primitiveAssetId,
     )

@@ -429,7 +429,7 @@ class AddressTransactionsTest {
         tokens.insertSuspend(web3Token("other-wallet", asset.assetId, Constants.AssetLevel.SPAM))
         transactions.insertSuspend(incomingReceipt("flagged", asset.assetId, Constants.AssetLevel.SPAM))
 
-        assertNull(asset.level)
+        assertEquals(Constants.AssetLevel.UNKNOWN, asset.level)
         assertNull(tokens.web3TokenItemById(walletId, asset.assetId))
         val result = asset.toWeb3SearchToken(walletId, tokens::web3TokenItemById, tokens::findTokenLevel)
         assertEquals(Constants.AssetLevel.SPAM, result.level)
@@ -457,7 +457,7 @@ class AddressTransactionsTest {
         )
 
         assertNull(tokens.web3TokenItemById(walletId, asset.assetId))
-        assertNull(asset.level)
+        assertEquals(Constants.AssetLevel.UNKNOWN, asset.level)
         assertEquals(Constants.AssetLevel.UNKNOWN, asset.toWeb3TokenItem(walletId).level)
         val unknown = asset.toWeb3PreviewToken(walletId, tokens::findTokenLevel)
         assertEquals(Constants.AssetLevel.UNKNOWN, unknown.level)
