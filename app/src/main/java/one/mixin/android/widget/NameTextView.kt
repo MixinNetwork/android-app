@@ -12,6 +12,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.ViewGroup
 import androidx.annotation.StringRes
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.appcompat.widget.LinearLayoutCompat
@@ -595,6 +596,7 @@ class NameTextView : LinearLayoutCompat {
     fun setName(conversationItem: ConversationItem) {
         this.textView.text = conversationItem.getConversationName()
         if (conversationItem.isProsperity()) {
+            iconContainer.isVisible = true
             iconView.isVisible = true
             iconView.setImageDrawable(
                 RLottieDrawable(
@@ -610,10 +612,11 @@ class NameTextView : LinearLayoutCompat {
                 },
             )
         } else {
+            iconContainer.isVisible = false
             iconView.isVisible = false
             iconView.stopAnimation()
         }
-        this.textView.setCompoundDrawables(null, null, getBadge(conversationItem), null)
+        this.textView.setCompoundDrawablesRelative(null, null, getBadge(conversationItem), null)
     }
 
     fun setName(message: SearchMessageItem) {
@@ -1006,6 +1009,46 @@ class NameTextView : LinearLayoutCompat {
     fun setOnIconClickListener(listener: OnClickListener) {
         this.iconContainer.apply {
             setOnClickListener(listener)
+        }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        if (widthMode == MeasureSpec.UNSPECIFIED) return
+        val textLp = textView.layoutParams as? LayoutParams ?: return
+        if (textLp.weight > 0f || textLp.width != ViewGroup.LayoutParams.WRAP_CONTENT) return
+
+        val availableWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+        var trailingWidth = 0
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child === textView || !child.isVisible) continue
+            if (child === iconContainer && !iconView.isVisible) continue
+            val lp = child.layoutParams as MarginLayoutParams
+            trailingWidth += child.measuredWidth + lp.marginStart + lp.marginEnd
+        }
+        val textMargins = textLp.marginStart + textLp.marginEnd
+        if (trailingWidth == 0 || textView.measuredWidth + textMargins + trailingWidth <= availableWidth) {
+            return
+        }
+
+        val maxTextWidth = (availableWidth - trailingWidth - textMargins).coerceAtLeast(0)
+        val textHeightSpec = getChildMeasureSpec(
+            heightMeasureSpec,
+            paddingTop + paddingBottom + textLp.topMargin + textLp.bottomMargin,
+            textLp.height,
+        )
+        textView.measure(
+            MeasureSpec.makeMeasureSpec(maxTextWidth, MeasureSpec.AT_MOST),
+            textHeightSpec,
+        )
+        val originalWidth = textLp.width
+        textLp.width = textView.measuredWidth.coerceAtMost(maxTextWidth)
+        try {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        } finally {
+            textLp.width = originalWidth
         }
     }
 
