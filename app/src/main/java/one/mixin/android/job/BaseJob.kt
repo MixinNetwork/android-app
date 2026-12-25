@@ -31,6 +31,7 @@ import one.mixin.android.api.service.UtxoService
 import one.mixin.android.crypto.EncryptedProtocol
 import one.mixin.android.crypto.JobSenderKey
 import one.mixin.android.crypto.SignalProtocol
+import one.mixin.android.crypto.db.RatchetSenderKeyDao
 import one.mixin.android.db.AddressDao
 import one.mixin.android.db.AlertDao
 import one.mixin.android.db.AppDao
@@ -434,6 +435,10 @@ abstract class BaseJob(params: Params) : Job(params) {
     @Transient
     @Inject
     lateinit var jobSenderKey: JobSenderKey
+
+    @Inject
+    @Transient
+    lateinit var ratchetSenderKeyDao: RatchetSenderKeyDao
 
     open fun shouldRetry(throwable: Throwable): Boolean {
         if (throwable is MissingAccountScopeException) {
