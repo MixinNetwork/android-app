@@ -14,8 +14,6 @@ import one.mixin.android.ui.conversation.holder.base.MediaHolder
 import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 class ContactCardQuoteHolder constructor(val binding: ItemChatContactCardQuoteBinding) :
     MediaHolder(binding.root),
@@ -62,7 +60,6 @@ class ContactCardQuoteHolder constructor(val binding: ItemChatContactCardQuoteBi
                     )
                 }
             }
-            ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         }
 
         fun bind(
@@ -87,16 +84,9 @@ class ContactCardQuoteHolder constructor(val binding: ItemChatContactCardQuoteBi
                     ?: "0",
             )
             binding.idTv.text = messageItem.sharedUserIdentityNumber
-            val isMe = Session.getAccountId() == messageItem.userId
-            binding.nameTv.setOnBrandBadge(isMe)
             binding.nameTv.setName(messageItem)
 
-            ChatBubbleStyle.applyPrimaryTextColor(binding.nameTv.textView, onBrand = isMe)
-            ChatBubbleStyle.applySecondaryTextColor(
-                binding.idTv,
-                onBrand = isMe,
-                defaultColorRes = R.color.gray_50,
-            )
+            val isMe = Session.getAccountId() == messageItem.userId
             if (isFirst && !isMe) {
                 binding.chatName.visibility = View.VISIBLE
                 binding.chatName.setMessageName(messageItem)
@@ -136,7 +126,7 @@ class ContactCardQuoteHolder constructor(val binding: ItemChatContactCardQuoteBi
                     true
                 }
             }
-            binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
+            binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent))
             binding.chatQuote.setOnClickListener {
                 if (!hasSelect) {
                     onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)
@@ -151,7 +141,6 @@ class ContactCardQuoteHolder constructor(val binding: ItemChatContactCardQuoteBi
                 messageItem.isPin ?: false,
                 isRepresentative = isRepresentative,
                 isSecret = messageItem.isSecret(),
-                style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
             )
             chatJumpLayout(binding.chatJump, isMe, messageItem.expireIn, messageItem.expireAt, R.id.chat_msg_layout)
         }

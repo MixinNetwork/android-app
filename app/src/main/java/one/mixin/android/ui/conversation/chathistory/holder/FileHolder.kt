@@ -15,8 +15,6 @@ import one.mixin.android.util.MusicPlayer
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageStatus
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(binding.root) {
     @SuppressLint("SetTextI18n")
@@ -29,15 +27,6 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
         super.bind(messageItem)
         val isMe = messageItem.userId == Session.getAccountId()
         chatLayout(isMe, isLast)
-        ChatBubbleStyle.applyPrimaryTextColor(binding.fileNameTv, onBrand = isMe)
-        ChatBubbleStyle.applySecondaryTextColor(
-            binding.bottomLayout.fileSizeTv,
-            onBrand = isMe,
-            defaultColorRes = R.color.gray_50,
-        )
-        ChatBubbleStyle.applyCircleProgressStyle(binding.fileProgress, onBrand = isMe)
-        ChatBubbleStyle.applySeekBarStyle(binding.bottomLayout.seekBar, onBrand = isMe)
-        ChatBubbleStyle.applyIconTint(binding.fileExpired, onBrand = isMe)
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -70,7 +59,6 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
             false,
             isRepresentative = false,
             isSecret = false,
-            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
         binding.bottomLayout.seekBar.setOnSeekBarChangeListener(
             object : SeekBar.OnSeekBarChangeListener {
@@ -220,6 +208,5 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 }

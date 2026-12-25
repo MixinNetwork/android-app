@@ -16,8 +16,6 @@ import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
 
 class HyperlinkHolder constructor(val binding: ItemChatHyperlinkBinding) : BaseViewHolder(binding.root), Terminable {
@@ -65,8 +63,6 @@ class HyperlinkHolder constructor(val binding: ItemChatHyperlinkBinding) : BaseV
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
-        ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatLayout)
     }
 
     private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -147,17 +143,6 @@ class HyperlinkHolder constructor(val binding: ItemChatHyperlinkBinding) : BaseV
             }
         }
 
-        val isMe = meId == messageItem.userId
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
-        ChatBubbleStyle.applyPrimaryTextColor(binding.chatNameTv, onBrand = isMe)
-        ChatBubbleStyle.applySecondaryTextColor(binding.chatDescriptionTv, onBrand = isMe)
-        binding.line.setBackgroundColor(
-            if (isMe) {
-                Color.WHITE
-            } else {
-                itemView.context.getColor(R.color.colorBlue)
-            },
-        )
         if (messageItem.mentions?.isNotBlank() == true) {
             val mentionRenderContext =
                 MentionRenderCache.singleton.getMentionRenderContext(
@@ -168,6 +153,7 @@ class HyperlinkHolder constructor(val binding: ItemChatHyperlinkBinding) : BaseV
             binding.chatTv.renderMessage(messageItem.content, keyword)
         }
 
+        val isMe = meId == messageItem.userId
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -184,7 +170,6 @@ class HyperlinkHolder constructor(val binding: ItemChatHyperlinkBinding) : BaseV
             messageItem.isPin ?: false,
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
-            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         itemView.setOnClickListener {

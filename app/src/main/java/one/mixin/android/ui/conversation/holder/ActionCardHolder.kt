@@ -2,6 +2,7 @@ package one.mixin.android.ui.conversation.holder
 
 import android.graphics.Color
 import android.view.View
+import android.view.ViewGroup
 import androidx.constraintlayout.widget.ConstraintLayout
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
@@ -17,8 +18,6 @@ import one.mixin.android.util.mention.rendMentionContent
 import one.mixin.android.vo.AppCardData
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 class ActionCardHolder(val binding: ItemChatActionCardBinding) :
     BaseViewHolder(binding.root),
@@ -39,12 +38,6 @@ class ActionCardHolder(val binding: ItemChatActionCardBinding) :
             super.bind(messageItem)
             val isMe = meId == messageItem.userId
             chatLayout(isMe, isLast)
-            ChatBubbleStyle.applyPrimaryTextColor(binding.chatTitle, onBrand = isMe)
-            ChatBubbleStyle.applySecondaryTextColor(
-                binding.chatDescription,
-                onBrand = isMe,
-                defaultColorRes = R.color.gray_50,
-            )
             if (hasSelect && isSelect) {
                 itemView.setBackgroundColor(SELECT_COLOR)
             } else {
@@ -69,7 +62,6 @@ class ActionCardHolder(val binding: ItemChatActionCardBinding) :
                 messageItem.isPin ?: false,
                 isRepresentative = isRepresentative,
                 isSecret = messageItem.isSecret(),
-                style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
             )
 
             if (isFirst && !isMe) {
@@ -124,8 +116,10 @@ class ActionCardHolder(val binding: ItemChatActionCardBinding) :
                     )
                 }
                 (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 16.dp
             } else {
                 (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
+                (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 8.dp
                 if (isLast) {
                     setItemBackgroundResource(
                         binding.chatContentLayout,
@@ -140,6 +134,5 @@ class ActionCardHolder(val binding: ItemChatActionCardBinding) :
                     )
                 }
             }
-            ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe)
         }
     }

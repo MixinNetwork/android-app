@@ -24,8 +24,6 @@ import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
 
 class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHolder(binding.root), Terminable {
@@ -81,8 +79,6 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHold
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
-        ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatLayout)
     }
 
     private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -172,8 +168,6 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHold
         }
         binding.chatLayout.listener = textGestureListener
 
-        val isMe = meId == messageItem.userId
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
         if (messageItem.mentions?.isNotBlank() == true) {
             val mentionRenderContext =
                 MentionRenderCache.singleton.getMentionRenderContext(
@@ -184,6 +178,7 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHold
             binding.chatTv.renderMessage(messageItem.content, keyword)
         }
 
+        val isMe = meId == messageItem.userId
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -200,7 +195,6 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseMentionHold
             messageItem.isPin ?: false,
             isRepresentative,
             messageItem.isSecret(),
-            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         chatJumpLayout(binding.chatJump, isMe, messageItem.expireIn, messageItem.expireAt, R.id.chat_layout)

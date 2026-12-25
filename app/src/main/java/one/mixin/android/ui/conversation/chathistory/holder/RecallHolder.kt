@@ -7,8 +7,6 @@ import one.mixin.android.databinding.ItemChatRecallBinding
 import one.mixin.android.ui.conversation.chathistory.ChatHistoryAdapter
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.recalledMessageText
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 class RecallHolder constructor(val binding: ItemChatRecallBinding) : BaseViewHolder(binding.root) {
     fun bind(
@@ -33,17 +31,7 @@ class RecallHolder constructor(val binding: ItemChatRecallBinding) : BaseViewHol
         }
 
         chatLayout(isMe, isLast)
-        ChatBubbleStyle.applyPrimaryTextColor(binding.recallTv, onBrand = isMe)
-        ChatBubbleStyle.applyCompoundDrawableTint(binding.recallTv, onBrand = isMe)
-        binding.chatTime.load(
-            isMe = false,
-            createdAt = messageItem.createdAt,
-            status = null,
-            isPin = false,
-            isRepresentative = false,
-            isSecret = false,
-            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
-        )
+        binding.chatTime.load(messageItem.createdAt)
         binding.recallTv.text = recalledMessageText(
             ctx,
             meId,
@@ -91,7 +79,5 @@ class RecallHolder constructor(val binding: ItemChatRecallBinding) : BaseViewHol
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatMsgLayout, isMe)
-        ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatMsgLayout)
     }
 }

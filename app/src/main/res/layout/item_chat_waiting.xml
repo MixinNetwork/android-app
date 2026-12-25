@@ -1,26 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical">
-
-    <one.mixin.android.widget.NameTextView
-        android:id="@+id/chat_name"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="start"
-        android:layout_marginStart="4dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="4dp"
-        android:textColor="#19BEF1"
-        android:visibility="gone"
-        app:ellipsize="end"
-        app:lines="1"
-        app:maxWidth="280dp"
-        app:minWidth="30dp"
-        app:textSize="15sp"/>
+    xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <RelativeLayout
         android:id="@+id/chat_layout"
@@ -32,9 +15,22 @@
         android:layout_marginTop="1.5dp"
         tools:ignore="UselessParent">
 
+        <one.mixin.android.widget.NameTextView
+            android:id="@+id/chat_name"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="#19BEF1"
+            android:visibility="gone"
+            app:ellipsize="end"
+            app:lines="1"
+            app:maxWidth="280dp"
+            app:minWidth="30dp"
+            app:textSize="15sp"/>
+
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_below="@id/chat_name"
             android:orientation="vertical">
 
             <TextView
@@ -56,4 +52,4 @@
                 tools:ignore="SmallSp" />
         </LinearLayout>
     </RelativeLayout>
-</LinearLayout>
+</FrameLayout>

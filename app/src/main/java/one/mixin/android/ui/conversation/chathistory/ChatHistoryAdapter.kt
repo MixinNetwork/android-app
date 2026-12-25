@@ -279,10 +279,6 @@ class ChatHistoryAdapter(
         MarkwonUtil.getMiniMarkwon(context)
     }
 
-    private val miniMarkwonOnBrand by lazy {
-        MarkwonUtil.getMiniMarkwonOnBrand(context)
-    }
-
     override fun onBindViewHolder(
         holder: BaseViewHolder,
         position: Int,
@@ -415,7 +411,6 @@ class ChatHistoryAdapter(
                     isFirst = isFirst(position),
                     onItemListener,
                     miniMarkwon,
-                    miniMarkwonOnBrand,
                 )
             13 ->
                 (holder as TranscriptHolder).bind(

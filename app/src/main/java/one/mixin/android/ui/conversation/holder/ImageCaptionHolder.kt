@@ -28,8 +28,6 @@ import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.QuoteMessageItem
 import one.mixin.android.vo.absolutePath
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
 import kotlin.math.min
 
@@ -99,7 +97,6 @@ class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 
     private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -185,8 +182,6 @@ class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
             }
         }
 
-        val isMe = meId == messageItem.userId
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
         if (messageItem.mentions?.isNotBlank() == true) {
             val mentionRenderContext = MentionRenderCache.singleton.getMentionRenderContext(
                 messageItem.mentions
@@ -306,6 +301,7 @@ class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
         }
         binding.chatImage.loadImage(messageItem.absolutePath(), null, base64Holder = messageItem.thumbImage)
 
+        val isMe = meId == messageItem.userId
         binding.chatTime.load(
             isMe,
             messageItem.createdAt,
@@ -313,7 +309,6 @@ class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
             isPin = messageItem.isPin ?: false,
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
-            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
@@ -334,7 +329,7 @@ class ImageCaptionHolder(val binding: ItemChatImageCaptionBinding) :
                 messageItem.quoteContent,
                 QuoteMessageItem::class.java
             )
-            binding.chatQuote.bind(quoteMessage, isOnBrand = isMe)
+            binding.chatQuote.bind(quoteMessage)
             binding.chatQuote.setOnClickListener {
                 if (!hasSelect) {
                     onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

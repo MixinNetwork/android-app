@@ -40,26 +40,13 @@ class WaveformView : View {
     private var waveformBytes: ByteArray? = null
     private var center: Boolean = false
 
-    private var innerColor = DEFAULT_INNER_COLOR
-    private var outerColor = DEFAULT_OUTER_COLOR
+    private var innerColor = Color.parseColor("#DDDDDD")
+    private var outerColor = Color.parseColor("#9B9B9B")
     private var freshColor = context.getColor(R.color.colorBlue)
     private var paintInner: Paint = Paint()
     private var paintOuter: Paint = Paint()
     private var thumbX = 0
     var isFresh = false
-
-    fun setColors(
-        innerColor: Int,
-        outerColor: Int,
-        freshColor: Int,
-    ) {
-        if (this.innerColor != innerColor || this.outerColor != outerColor || this.freshColor != freshColor) {
-            this.innerColor = innerColor
-            this.outerColor = outerColor
-            this.freshColor = freshColor
-            invalidate()
-        }
-    }
 
     fun setProgress(progress: Float) {
         if (progress < 0) {
@@ -201,10 +188,5 @@ class WaveformView : View {
                 barNum++
             }
         }
-    }
-
-    companion object {
-        val DEFAULT_INNER_COLOR: Int = Color.parseColor("#DDDDDD")
-        val DEFAULT_OUTER_COLOR: Int = Color.parseColor("#9B9B9B")
     }
 }
