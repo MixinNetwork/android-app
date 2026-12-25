@@ -283,6 +283,23 @@ class PerpsMigrationTest {
         }
     }
 
+    @Test
+    fun migrate_13_14_preservesPositionsAndAddsMarginReductionLimit() {
+        migrationTestHelper.createDatabase(Constants.DataBase.PERPS_DB_NAME, 13).apply {
+            insertPositionV2()
+            close()
+        }
+        val db = migrationTestHelper.runMigrationsAndValidate(
+            Constants.DataBase.PERPS_DB_NAME, 14, true, PerpsDatabase.MIGRATION_13_14,
+        )
+        db.query("SELECT margin, leader_position_id, max_decrease_margin FROM positions WHERE position_id = 'position-1'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("100", cursor.getString(0))
+            assertEquals("", cursor.getString(1))
+            assertEquals("", cursor.getString(2))
+        }
+    }
+
     private fun assertColumn(
         db: SQLiteConnection,
         table: String,

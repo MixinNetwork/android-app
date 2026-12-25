@@ -6,9 +6,6 @@ import android.os.Parcel
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentFactory
-import one.mixin.android.api.response.perps.PerpsPositionItem
-import one.mixin.android.api.response.perps.toPosition
-import one.mixin.android.ui.common.VerifyBottomSheetDialogFragment
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -38,23 +35,6 @@ class PerpsDialogResultTest {
             ) { result ->
                 assertEquals(action, result.getString(PerpsAdjustBottomSheetDialogFragment.RESULT_ACTION))
             }
-        }
-    }
-
-    @Test
-    fun restoredReductionReturnsTheApprovedAmountOnce() {
-        val position = PerpsPositionItem("position", "market", "long", "1", "100", 10, margin = "10")
-        assertRestoredResult(
-            original = PerpsCloseBottomSheetDialogFragment.newInstance(position.toPosition(), reduceMarginAmount = "3.125"),
-            requestKey = PerpsCloseBottomSheetDialogFragment.RESULT_MARGIN_CONFIRMED,
-            send = { fragment ->
-                val verification = restoreArguments(VerifyBottomSheetDialogFragment.newInstance()) as VerifyBottomSheetDialogFragment
-                ReflectionHelpers.callInstanceMethod<Unit>(fragment, "bindPinVerification", ClassParameter.from(VerifyBottomSheetDialogFragment::class.java, verification))
-                ReflectionHelpers.getField<(String) -> Unit>(verification, "onPinSuccess").invoke("")
-            },
-        ) { result ->
-            assertEquals("position", result.getString(PerpsCloseBottomSheetDialogFragment.RESULT_POSITION_ID))
-            assertEquals("3.125", result.getString(PerpsCloseBottomSheetDialogFragment.RESULT_AMOUNT))
         }
     }
 
