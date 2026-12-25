@@ -64,6 +64,7 @@ import one.mixin.android.extension.appCompatActionBarHeight
 import one.mixin.android.extension.isTablet
 import one.mixin.android.extension.notNullWithElse
 import one.mixin.android.extension.windowHeight
+import one.mixin.android.extension.windowWidth
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.avoidBottomSheetFolds
@@ -495,6 +496,21 @@ class BottomSheet(
         }
     }
 
+    private fun initialSheetWidth(): Int {
+        val width = context.windowWidth().takeIf { it > 0 } ?: context.displayMetrics.widthPixels
+        val height = context.windowHeight().takeIf { it > 0 } ?: context.displayMetrics.heightPixels
+        return when {
+            context.isPhoneLandscape() ->
+                max((width * 0.6f).toInt(), min(dp(480f), width))
+            context.isExpandedSheetScreen() ->
+                min(width, context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width))
+            context.isTablet() ->
+                (minOf(context.displayMetrics.widthPixels, context.displayMetrics.heightPixels) * 0.8f).toInt()
+            width < height -> width
+            else -> max((width * 0.6f).toInt(), min(dp(480f), width))
+        }
+    }
+
     override fun show() {
         try {
             super.show()
@@ -504,12 +520,15 @@ class BottomSheet(
             window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         isDismissed = false
-        cancelSheetAnimation()
-        sheetContainer.measure(
-            View.MeasureSpec.makeMeasureSpec(context.displayMetrics.widthPixels, AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(context.displayMetrics.heightPixels, AT_MOST),
-        )
         if (isShown) return
+        cancelSheetAnimation()
+        if (!isCentered && sheetContainer.measuredHeight == 0) {
+            val height = context.windowHeight().takeIf { it > 0 } ?: context.displayMetrics.heightPixels
+            sheetContainer.measure(
+                View.MeasureSpec.makeMeasureSpec(initialSheetWidth(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, AT_MOST),
+            )
+        }
         backDrawable.alpha = 0
         sheetContainer.translationY = if (isCentered) 0f else sheetContainer.measuredHeight.toFloat()
         startAnimationRunnable =
