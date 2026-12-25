@@ -61,9 +61,12 @@ class WalletBalanceChartController(
     private val onRangeChanged: (BalanceHistoryRange) -> Unit = {},
     private val initialChartMode: () -> BalanceChartMode = { BalanceChartMode.VALUE },
     private val onChartModeChanged: (BalanceChartMode) -> Unit = {},
+    private val initialExpanded: (() -> Boolean)? = null,
+    private val onExpandedChanged: (Boolean) -> Unit = {},
 ) {
     private val mutableState = MutableStateFlow(
         WalletBalanceChartState(
+            expanded = initialExpanded?.invoke() ?: false,
             selectedRange = initialRange(),
             chartMode = initialChartMode(),
         ),
@@ -75,6 +78,9 @@ class WalletBalanceChartController(
     private var detailJob: Job? = null
     private var sparklineJob: Job? = null
     private var sparklineRange: BalanceHistoryRange? = null
+    private var isScrubbing: Boolean = false
+    private var pendingRefreshAfterScrub: Boolean = false
+    private var pendingDetailRangeAfterScrub: BalanceHistoryRange? = null
 
     fun bindPrivacy(userId: String?) {
         if (boundUserId == userId) {
@@ -87,22 +93,35 @@ class WalletBalanceChartController(
             val targetRange = initialRange()
             val targetMode = initialChartMode()
             val current = state.value
+            val targetExpanded = initialExpanded?.invoke() ?: current.expanded
             val rangeChanged = current.selectedRange != targetRange
-            if (rangeChanged || current.chartMode != targetMode) {
-                if (rangeChanged) {
+            val expandedChanged = current.expanded != targetExpanded
+            if (rangeChanged || current.chartMode != targetMode || expandedChanged) {
+                isScrubbing = false
+                pendingRefreshAfterScrub = false
+                pendingDetailRangeAfterScrub = null
+                if (rangeChanged || !targetExpanded) {
                     detailJob?.cancel()
                     detailJob = null
+                }
+                if (rangeChanged) {
                     sparklineJob?.cancel()
                     sparklineJob = null
                     sparklineRange = null
                 }
                 mutableState.update {
                     it.copy(
+                        expanded = targetExpanded,
                         selectedRange = targetRange,
                         chartMode = targetMode,
-                        isChartLoading = if (rangeChanged) false else it.isChartLoading,
+                        isChartLoading = if (rangeChanged || !targetExpanded) false else it.isChartLoading,
                         data = if (rangeChanged) null else it.data,
                     )
+                }
+                if (targetExpanded && current.expandable && (rangeChanged || current.data == null)) {
+                    loadDetail(targetRange)
+                } else if (!targetExpanded && sparklineRange != targetRange) {
+                    refreshSparklineForSelectedRange(targetRange)
                 }
             }
             return
@@ -115,18 +134,44 @@ class WalletBalanceChartController(
         detailJob = null
         sparklineJob = null
         sparklineRange = null
+        isScrubbing = false
+        pendingRefreshAfterScrub = false
+        pendingDetailRangeAfterScrub = null
         mutableState.value = WalletBalanceChartState(
+            expanded = initialExpanded?.invoke() ?: false,
             selectedRange = initialRange(),
             chartMode = initialChartMode(),
         )
     }
 
+    fun setScrubbing(scrubbing: Boolean) {
+        if (isScrubbing == scrubbing) return
+        isScrubbing = scrubbing
+        if (!scrubbing) {
+            if (pendingRefreshAfterScrub) {
+                pendingRefreshAfterScrub = false
+                pendingDetailRangeAfterScrub = null
+                scope.launch { refreshSummary() }
+            } else {
+                val pendingRange = pendingDetailRangeAfterScrub
+                pendingDetailRangeAfterScrub = null
+                if (pendingRange != null && state.value.expanded && state.value.selectedRange == pendingRange) {
+                    loadDetail(pendingRange)
+                }
+            }
+        }
+    }
+
     fun toggleExpanded() {
+        isScrubbing = false
+        pendingRefreshAfterScrub = false
+        pendingDetailRangeAfterScrub = null
         val current = state.value
         if (current.expanded) {
             val hadPendingDetail = detailJob?.isActive == true
             detailJob?.cancel()
             detailJob = null
+            onExpandedChanged(false)
             mutableState.update { it.copy(expanded = false, isChartLoading = false) }
             if (hadPendingDetail || sparklineRange != current.selectedRange) {
                 refreshSparklineForSelectedRange(current.selectedRange)
@@ -134,11 +179,14 @@ class WalletBalanceChartController(
             return
         }
         if (!current.expandable) return
+        onExpandedChanged(true)
         mutableState.update { it.copy(expanded = true) }
         loadDetail(current.selectedRange)
     }
 
     fun selectRange(range: BalanceHistoryRange) {
+        isScrubbing = false
+        pendingDetailRangeAfterScrub = null
         val changed = state.value.selectedRange != range
         if (changed) {
             onRangeChanged(range)
@@ -147,6 +195,7 @@ class WalletBalanceChartController(
     }
 
     fun selectChartMode(mode: BalanceChartMode) {
+        isScrubbing = false
         if (state.value.chartMode == mode) return
         mutableState.update { it.copy(chartMode = mode) }
         onChartModeChanged(mode)
@@ -159,6 +208,10 @@ class WalletBalanceChartController(
      * if initialization or hourly/balance updates are needed, and pre-syncs missing prices in background.
      */
     suspend fun refreshSummary(): List<Float> {
+        if (isScrubbing) {
+            pendingRefreshAfterScrub = true
+            return state.value.sparkline
+        }
         val privacyUserId = boundUserId?.takeIf { it.isNotBlank() }
         if (privacyUserId == null) {
             mutableState.update {
@@ -193,7 +246,12 @@ class WalletBalanceChartController(
         }
         val (todayChange, totalUsd) = summaryPair
         if (boundUserId != privacyUserId) return sparkline
+        if (isScrubbing) {
+            pendingRefreshAfterScrub = true
+            return state.value.sparkline
+        }
         val canExpand = totalUsd.signum() > 0 || sparkline.isNotEmpty() || hasAnyHistory
+        val persistedExpanded = initialExpanded?.invoke() ?: false
         mutableState.update {
             if (canExpand) {
                 if (it.selectedRange == initialRange) {
@@ -201,6 +259,7 @@ class WalletBalanceChartController(
                 }
                 it.copy(
                     expandable = true,
+                    expanded = it.expanded || persistedExpanded,
                     todayChange = todayChange,
                     sparkline = if (it.selectedRange == initialRange) sparkline else it.sparkline,
                 )
@@ -238,6 +297,10 @@ class WalletBalanceChartController(
                 val shouldRefreshSparkline = range == state.value.selectedRange && (cacheUpdated || state.value.sparkline.isEmpty())
                 val shouldRefreshTodayChange = range == BalanceHistoryRange.D1 && (cacheUpdated || state.value.todayChange == null)
                 if (shouldRefreshSparkline || shouldRefreshTodayChange) {
+                    if (isScrubbing) {
+                        pendingRefreshAfterScrub = true
+                        continue
+                    }
                     val freshSparkline = if (shouldRefreshSparkline) {
                         withContext(Dispatchers.IO) { historyRepository.privacySparkline(privacyUserId, range) }
                     } else {
@@ -249,6 +312,10 @@ class WalletBalanceChartController(
                         null
                     }
                     if (boundUserId == privacyUserId) {
+                        if (isScrubbing) {
+                            pendingRefreshAfterScrub = true
+                            continue
+                        }
                         mutableState.update { current ->
                             val updateSparkline = freshSparkline != null && current.selectedRange == range
                             if (updateSparkline) {
@@ -304,6 +371,10 @@ class WalletBalanceChartController(
                         historyRepository.hasAnyPrivacyBalanceHistory(privacyUserId, excludeRange = range)
                     }
                 if (boundUserId != privacyUserId || state.value.selectedRange != range) return@launch
+                if (isScrubbing) {
+                    pendingDetailRangeAfterScrub = range
+                    return@launch
+                }
                 if (!canExpand) {
                     sparklineRange = range
                     mutableState.update {
@@ -344,6 +415,10 @@ class WalletBalanceChartController(
                         historyRepository.loadLocalPrivacyBalanceDetail(privacyUserId, range)
                     }
                     if (boundUserId != privacyUserId || state.value.selectedRange != range) return@launch
+                    if (isScrubbing) {
+                        pendingDetailRangeAfterScrub = range
+                        return@launch
+                    }
                     val freshSparkline = fresh.valuePoints.toSparkline()
                     sparklineRange = range
                     mutableState.update {

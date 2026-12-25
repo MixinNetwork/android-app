@@ -10,6 +10,8 @@ import one.mixin.android.vo.market.Price
 import java.math.BigDecimal
 import java.math.BigDecimal.ZERO
 import java.math.RoundingMode
+import java.time.Instant
+import java.time.ZoneOffset
 
 enum class BalanceHistoryRange(val label: String, val granularity: Int) {
     D1("1D", GRANULARITY_HOURLY),
@@ -49,9 +51,21 @@ data class AssetBalanceSeries(
     val sortedDeltas: List<Pair<Long, BigDecimal>>,
 )
 
+enum class CalendarUnit {
+    MONTH,
+    YEAR,
+}
+
 data class BalanceHistoryPoint(
     val timestamp: Long,
     val valueUsd: BigDecimal,
+)
+
+data class BalanceHistorySeries(
+    val valuePoints: List<BalanceHistoryPoint> = emptyList(),
+    val pnlPoints: List<BalanceHistoryPoint> = emptyList(),
+    val leadInValueUsd: BigDecimal? = null,
+    val incompletePriceTimestamps: Set<Long> = emptySet(),
 )
 
 data class WalletBalanceDetailData(
@@ -61,19 +75,24 @@ data class WalletBalanceDetailData(
     val categoryBreakdown: List<WalletAssetCategorySummary> = emptyList(),
     // Value of the sample right before the window, one full range before the latest bucket. Null for ALL.
     val leadInValueUsd: BigDecimal? = null,
+    val computedPnlPoints: List<BalanceHistoryPoint>? = null,
 ) {
     val baselineValueUsd: BigDecimal?
         get() = leadInValueUsd?.takeIf { it.signum() > 0 }
             ?: valuePoints.firstOrNull { it.valueUsd.signum() > 0 }?.valueUsd
 
-    // Periodic PnL against the previous sample. Without a lead-in the first sample is only a baseline and has no bar.
-    // A sample that follows a zero balance has no meaningful return and stays at zero.
-    val pnlPoints: List<BalanceHistoryPoint> =
-        (listOfNotNull(leadInValueUsd) + valuePoints.map { it.valueUsd })
-            .zip(if (leadInValueUsd == null) valuePoints.drop(1) else valuePoints) { previous, point ->
-                point.copy(valueUsd = if (previous.signum() > 0) point.valueUsd - previous else ZERO)
-            }
+    val pnlPoints: List<BalanceHistoryPoint>
+        get() = computedPnlPoints ?: defaultPeriodicPnlPoints(valuePoints, leadInValueUsd)
 }
+
+private fun defaultPeriodicPnlPoints(
+    valuePoints: List<BalanceHistoryPoint>,
+    leadInValueUsd: BigDecimal?,
+): List<BalanceHistoryPoint> =
+    (listOfNotNull(leadInValueUsd) + valuePoints.map { it.valueUsd })
+        .zip(if (leadInValueUsd == null) valuePoints.drop(1) else valuePoints) { previous, point ->
+            point.copy(valueUsd = if (previous.signum() > 0) point.valueUsd - previous else ZERO)
+        }
 
 internal fun balanceChangeWithPercentage(change: BigDecimal, openingValue: BigDecimal?): Pair<BigDecimal, BigDecimal>? =
     openingValue?.takeIf { it.signum() > 0 }?.let {
@@ -81,6 +100,72 @@ internal fun balanceChangeWithPercentage(change: BigDecimal, openingValue: BigDe
     }
 
 object WalletBalanceCalculator {
+    const val HOUR_MILLIS = 60 * 60 * 1000L
+    const val HOUR_6_MILLIS = 6 * HOUR_MILLIS
+    const val DAY_MILLIS = 24 * HOUR_MILLIS
+    const val WEEK_MILLIS = 7 * DAY_MILLIS
+    const val MONTH_MILLIS = 30 * DAY_MILLIS
+
+    fun floorToBucket(timeMillis: Long, bucketMillis: Long): Long =
+        Math.floorDiv(timeMillis, bucketMillis) * bucketMillis
+
+    // The same UTC date one month or one year before `dayBucket`, clamped to the end of shorter months.
+    fun calendarBucketBefore(dayBucket: Long, unit: CalendarUnit): Long {
+        val dateTime = Instant.ofEpochMilli(dayBucket).atOffset(ZoneOffset.UTC)
+        val start = when (unit) {
+            CalendarUnit.MONTH -> dateTime.minusMonths(1)
+            CalendarUnit.YEAR -> dateTime.minusYears(1)
+        }
+        return start.toInstant().toEpochMilli()
+    }
+
+    // Samples for the last calendar year, `dayBucket` being today at 00:00 UTC: the baseline one day before the window,
+    // the same date one year ago, then every regular weekly bucket up to today.
+    fun lastYearBuckets(dayBucket: Long): List<Long> {
+        val start = calendarBucketBefore(dayBucket, CalendarUnit.YEAR)
+        val firstWeek = floorToBucket(start, WEEK_MILLIS) + WEEK_MILLIS
+        val result = mutableListOf(start - DAY_MILLIS, start)
+        var week = firstWeek
+        while (week <= dayBucket) {
+            result.add(week)
+            week += WEEK_MILLIS
+        }
+        return result
+    }
+
+    // Samples for ALL starting at the first UTC hour boundary that includes `firstPositiveHour`.
+    // Adapts step size for short histories (<=1D hourly, <=1W 6-hour, <=1M daily, >1M weekly)
+    // and downsamples uniformly to `maxBuckets` so price sync and display share one grid.
+    fun allBuckets(
+        firstPositiveHour: Long,
+        now: Long,
+        maxBuckets: Int,
+    ): List<Long> {
+        val firstSample = firstPositiveHour + HOUR_MILLIS
+        if (firstSample >= now || maxBuckets < 2) return emptyList()
+        val span = now - firstSample
+        val step = when {
+            span <= DAY_MILLIS -> HOUR_MILLIS
+            span <= WEEK_MILLIS -> HOUR_6_MILLIS
+            span <= MONTH_MILLIS -> DAY_MILLIS
+            else -> WEEK_MILLIS
+        }
+        val lastBucket = maxOf(firstSample, floorToBucket(now, step))
+        val firstAligned = floorToBucket(firstSample, step) + step
+        val fullGrid = buildList {
+            add(firstSample)
+            var bucket = firstAligned
+            while (bucket <= lastBucket) {
+                add(bucket)
+                bucket += step
+            }
+        }
+        if (fullGrid.size <= maxBuckets) return fullGrid
+        return List(maxBuckets) { index ->
+            fullGrid[index * (fullGrid.size - 1) / (maxBuckets - 1)]
+        }.distinct()
+    }
+
     fun totalValueUsd(holdings: List<WalletAssetHolding>): BigDecimal {
         var total = ZERO
         for (holding in holdings) {
@@ -209,7 +294,7 @@ object WalletBalanceCalculator {
      * Computes historical portfolio values from hourly UTXO deltas
      * and historical asset prices without adjusting for deposits or withdrawals:
      *   value(t_k) = Σ_i amount_i(t_k) * price_i(t_k)
-     * An hourly delta covers transfers within [hour, hour + 1h), so a sample on the hour excludes that hour's delta.
+     * Historical samples (t_k < endTime) only use quotes at or before t_k; future or live prices are never backfilled.
      */
     fun computeValueSeries(
         assets: List<AssetBalanceSeries>,
@@ -219,25 +304,61 @@ object WalletBalanceCalculator {
         trackedAssetIds: Set<String> = emptySet(),
         trimLeadingZeroValues: Boolean = false,
     ): List<BalanceHistoryPoint> {
-        if (assets.isEmpty() || timestamps.size < 2) return emptyList()
+        val series = computeValueAndPnlSeries(
+            assets = assets,
+            storedPricesByAsset = storedPricesByAsset,
+            finerPricesByAsset = emptyMap(),
+            timestamps = timestamps,
+            endTime = endTime,
+            trackedAssetIds = trackedAssetIds,
+            hasLeadIn = false,
+            trimLeadingZeroValues = trimLeadingZeroValues,
+        )
+        return series.valuePoints
+    }
+
+    /**
+     * Computes historical portfolio values (including transfers) and periodic PnL (excluding net inflows,
+     * with transfers priced at their own interpolated time using [finerPricesByAsset] when available).
+     * Historical samples (t_k < endTime) strictly require quotes at or before t_k; missing prices are never
+     * backfilled from future or live quotes, and tracked assets held without a quote mark [BalanceHistorySeries.incompletePriceTimestamps].
+     */
+    fun computeValueAndPnlSeries(
+        assets: List<AssetBalanceSeries>,
+        storedPricesByAsset: Map<String, List<AssetPriceHistory>>,
+        finerPricesByAsset: Map<String, List<AssetPriceHistory>> = emptyMap(),
+        timestamps: List<Long>,
+        endTime: Long,
+        trackedAssetIds: Set<String> = emptySet(),
+        hasLeadIn: Boolean = false,
+        trimLeadingZeroValues: Boolean = !hasLeadIn,
+    ): BalanceHistorySeries {
+        if (assets.isEmpty() || timestamps.size < 2) return BalanceHistorySeries()
         require(timestamps.last() == endTime && (1..timestamps.lastIndex).all { timestamps[it - 1] < timestamps[it] })
 
         val values = Array(timestamps.size) { ZERO }
+        val intervalPnLs = Array(timestamps.size) { ZERO }
+        val incompletePriceTimestamps = linkedSetOf<Long>()
 
         for (asset in assets) {
-            val history = storedPricesByAsset[asset.assetId].orEmpty().mapNotNull { row ->
-                row.priceUsd.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }?.let { row.bucketAt to it }
-            }.sortedBy { it.first }
+            val history = sortedValidPrices(storedPricesByAsset[asset.assetId].orEmpty())
             val livePrice = asset.livePriceUsd.takeIf { it.signum() > 0 }
-            if (history.isEmpty() && livePrice == null) continue
+            val isTracked = asset.assetId in trackedAssetIds
+            if (history.isEmpty() && livePrice == null && !isTracked) continue
 
             val deltas = asset.sortedDeltas
+            val finerHistory = if (deltas.isEmpty()) emptyList() else sortedValidPrices(finerPricesByAsset[asset.assetId].orEmpty())
             var deltaIdx = 0
             var runningAmount = ZERO
             var priceIdx = 0
+            var finerPriceIdx = 0
+            var previousAmount = ZERO
+            var previousPrice: BigDecimal? = null
 
             for (index in timestamps.indices) {
                 val time = timestamps[index]
+                val intervalStartAmount = runningAmount
+                val intervalDeltaStart = deltaIdx
                 while (deltaIdx < deltas.size && deltas[deltaIdx].first < time) {
                     runningAmount += deltas[deltaIdx].second
                     deltaIdx++
@@ -248,26 +369,85 @@ object WalletBalanceCalculator {
                     runningAmount.coerceAtLeast(ZERO)
                 }
 
-                val priceAtTime = when {
+                val priceAtTime: BigDecimal? = when {
                     time == endTime && livePrice != null -> livePrice
-                    history.isNotEmpty() -> {
-                        if (trimLeadingZeroValues && time < endTime && history[0].first > time) {
-                            null
-                        } else {
-                            while (priceIdx < history.lastIndex && history[priceIdx + 1].first <= time) {
-                                priceIdx++
-                            }
-                            history[priceIdx].second
+                    history.isNotEmpty() && history[0].first <= time -> {
+                        while (priceIdx < history.lastIndex && history[priceIdx + 1].first <= time) {
+                            priceIdx++
                         }
+                        history[priceIdx].second
                     }
-                    trimLeadingZeroValues && time < endTime && asset.assetId in trackedAssetIds -> null
-                    else -> livePrice
+                    else -> null
+                }
+
+                if (isTracked && amountAtTime.signum() > 0 && priceAtTime == null) {
+                    incompletePriceTimestamps.add(time)
                 }
 
                 if (priceAtTime != null && amountAtTime.signum() > 0) {
                     values[index] += amountAtTime * priceAtTime
                 }
+
+                val prevPrice = previousPrice
+                if (index > 0 && prevPrice != null && priceAtTime != null) {
+                    val previousTime = timestamps[index - 1]
+                    var heldAmount = previousAmount
+                    var accumulatedAmount = intervalStartAmount
+                    var segmentPrice: BigDecimal = prevPrice
+                    for (i in intervalDeltaStart until deltaIdx) {
+                        val delta = deltas[i]
+                        // The exact minute is unknown, so a transfer is placed in the middle of its hour.
+                        val transferTime = (delta.first + HOUR_MILLIS / 2).coerceIn(previousTime, time)
+                        var lowerTime = previousTime
+                        var lowerPrice: BigDecimal = prevPrice
+                        var upperTime = time
+                        var upperPrice = priceAtTime
+                        while (finerPriceIdx < finerHistory.size && finerHistory[finerPriceIdx].first <= transferTime) {
+                            finerPriceIdx++
+                        }
+                        if (finerPriceIdx > 0 && finerHistory[finerPriceIdx - 1].first > previousTime) {
+                            lowerTime = finerHistory[finerPriceIdx - 1].first
+                            lowerPrice = finerHistory[finerPriceIdx - 1].second
+                        }
+                        if (finerPriceIdx < finerHistory.size && finerHistory[finerPriceIdx].first < time) {
+                            upperTime = finerHistory[finerPriceIdx].first
+                            upperPrice = finerHistory[finerPriceIdx].second
+                        }
+                        val transferPrice = if (upperTime > lowerTime) {
+                            val weight = BigDecimal.valueOf(transferTime - lowerTime)
+                            val span = BigDecimal.valueOf(upperTime - lowerTime)
+                            lowerPrice + (upperPrice - lowerPrice).multiply(weight).divide(span, 18, RoundingMode.HALF_UP)
+                        } else {
+                            upperPrice
+                        }
+                        accumulatedAmount += delta.second
+                        val nextAmount = accumulatedAmount.coerceAtLeast(ZERO)
+                        if (heldAmount.signum() > 0) {
+                            intervalPnLs[index] += heldAmount * (transferPrice - segmentPrice)
+                        }
+                        heldAmount = nextAmount
+                        segmentPrice = transferPrice
+                    }
+                    if (heldAmount.signum() > 0) {
+                        intervalPnLs[index] += heldAmount * (priceAtTime - segmentPrice)
+                    }
+                }
+
+                previousAmount = amountAtTime
+                previousPrice = priceAtTime
             }
+        }
+
+        if (hasLeadIn) {
+            val leadInValueUsd = values[0]
+            val valuePoints = (1 until timestamps.size).map { BalanceHistoryPoint(timestamps[it], values[it]) }
+            val pnlPoints = (1 until timestamps.size).map { BalanceHistoryPoint(timestamps[it], intervalPnLs[it]) }
+            return BalanceHistorySeries(
+                valuePoints = valuePoints,
+                pnlPoints = pnlPoints,
+                leadInValueUsd = leadInValueUsd,
+                incompletePriceTimestamps = incompletePriceTimestamps,
+            )
         }
 
         val startIndex = if (trimLeadingZeroValues) {
@@ -276,9 +456,21 @@ object WalletBalanceCalculator {
             0
         }
         if (startIndex < 0 || timestamps.size - startIndex < 2) {
-            return emptyList()
+            return BalanceHistorySeries(incompletePriceTimestamps = incompletePriceTimestamps)
         }
 
-        return (startIndex until timestamps.size).map { BalanceHistoryPoint(timestamps[it], values[it]) }
+        val valuePoints = (startIndex until timestamps.size).map { BalanceHistoryPoint(timestamps[it], values[it]) }
+        val pnlPoints = ((startIndex + 1) until timestamps.size).map { BalanceHistoryPoint(timestamps[it], intervalPnLs[it]) }
+        return BalanceHistorySeries(
+            valuePoints = valuePoints,
+            pnlPoints = pnlPoints,
+            leadInValueUsd = null,
+            incompletePriceTimestamps = incompletePriceTimestamps,
+        )
     }
+
+    private fun sortedValidPrices(rows: List<AssetPriceHistory>): List<Pair<Long, BigDecimal>> =
+        rows.mapNotNull { row ->
+            row.priceUsd.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }?.let { row.bucketAt to it }
+        }.sortedBy { it.first }
 }

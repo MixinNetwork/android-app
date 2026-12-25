@@ -1263,11 +1263,8 @@
     <string name="sentiment_neutral">中立</string>
     <string name="sentiment_greed">強欲</string>
     <string name="sentiment_extreme_greed">極度の強欲</string>
+    <string name="wallet_balance_1y">1Y</string>
     <string name="wallet_balance_no_data">残高履歴がありません</string>
-    <string name="Last_1W">過去 1 週間</string>
-    <string name="Last_1M">過去 1 か月</string>
-    <string name="Last_1Y">過去 1 年</string>
-    <string name="Cash">現金</string>
     <string name="Today_PnL">本日の損益</string>
     <string name="today_pnl_desc">現地時間の当日 00:00 と比較した資産価値の変動です（入出金を含みます）。\n\n注：現金口座、Earnアカウント、ポジション、収集品は本日の損益の集計に含まれません。</string>
 </resources>

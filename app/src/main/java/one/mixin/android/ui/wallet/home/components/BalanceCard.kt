@@ -30,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -182,6 +184,14 @@ internal fun BalanceCard(
     val hasSparkline = (chartState?.sparkline?.size ?: 0) > 1
     var highlightedIndex by remember(chartState?.selectedRange, chartState?.chartMode, expanded, chartState?.hasRenderableChart) {
         mutableIntStateOf(-1)
+    }
+    LaunchedEffect(activeChart, highlightedIndex >= 0) {
+        activeChart?.setScrubbing(highlightedIndex >= 0)
+    }
+    DisposableEffect(activeChart) {
+        onDispose {
+            activeChart?.setScrubbing(false)
+        }
     }
     val headerInfo = chartState?.let { balanceHeaderInfo(it, highlightedIndex) }
     val expandAnimationSpec = remember { tween<Float>(durationMillis = 280, easing = FastOutSlowInEasing) }

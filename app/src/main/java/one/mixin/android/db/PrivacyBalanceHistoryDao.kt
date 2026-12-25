@@ -10,6 +10,7 @@ import one.mixin.android.vo.PrivacyBalanceHourlyDelta
 import one.mixin.android.vo.PrivacyBalanceHourlyDelta.Companion.BASELINE_BUCKET
 import one.mixin.android.vo.PrivacyBalanceSyncState
 import one.mixin.android.vo.Property
+import one.mixin.android.vo.ReplaceAssetDeltasResult
 import java.math.BigDecimal
 
 @Dao
@@ -19,6 +20,23 @@ interface PrivacyBalanceHistoryDao : BaseDao<PrivacyBalanceHourlyDelta> {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProperty(property: Property)
+
+    suspend fun needsHistoryVersionReset(): Boolean =
+        findPropertyValue(HISTORY_VERSION_KEY) != HISTORY_VERSION
+
+    @Transaction
+    suspend fun ensureHistoryVersion() {
+        if (!needsHistoryVersionReset()) return
+        clearDeltas()
+        clearSyncStates()
+        upsertProperty(
+            Property(
+                key = HISTORY_VERSION_KEY,
+                value = HISTORY_VERSION,
+                updatedAt = nowInUtc(),
+            ),
+        )
+    }
 
     suspend fun getSyncState(userId: String): PrivacyBalanceSyncState? {
         val raw = findPropertyValue(syncStateKey(userId)) ?: return null
@@ -46,6 +64,9 @@ interface PrivacyBalanceHistoryDao : BaseDao<PrivacyBalanceHourlyDelta> {
 
     @Query("DELETE FROM privacy_balance_hourly_deltas WHERE kernel_asset_id = :kernelAssetId AND bucket_hour = :bucketHour")
     suspend fun deleteDelta(kernelAssetId: String, bucketHour: Long)
+
+    @Query("DELETE FROM privacy_balance_hourly_deltas WHERE kernel_asset_id = :kernelAssetId")
+    suspend fun deleteDeltasByKernelAsset(kernelAssetId: String)
 
     @Query("DELETE FROM privacy_balance_hourly_deltas WHERE bucket_hour > 0 AND bucket_hour < :cutoffHour")
     suspend fun deletePositiveBucketsBefore(cutoffHour: Long)
@@ -75,78 +96,106 @@ interface PrivacyBalanceHistoryDao : BaseDao<PrivacyBalanceHourlyDelta> {
     @Transaction
     suspend fun applyPageDeltas(
         pageDeltas: Map<Pair<String, Long>, BigDecimal>,
+        expectedLastSequence: Long,
         state: PrivacyBalanceSyncState,
-    ) {
+    ): Boolean {
+        val stored = getSyncState(state.userId)
+        val currentLastSequence = stored?.lastSequence ?: -1L
+        if (currentLastSequence != expectedLastSequence || state.lastSequence < currentLastSequence) {
+            return false
+        }
+        if (stored == null) {
+            clearDeltas()
+        }
         if (pageDeltas.isNotEmpty()) {
-            val existingByKey = mutableMapOf<Pair<String, Long>, BigDecimal>()
-            val kernelIds = pageDeltas.keys.map { it.first }.distinct()
-            for (chunk in kernelIds.chunked(SQLITE_BIND_CHUNK_SIZE)) {
-                for (row in deltasByKernelAssets(chunk)) {
-                    existingByKey[row.kernelAssetId to row.bucketHour] =
-                        row.deltaAmount.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                }
+            if (state.lastSequence <= currentLastSequence) {
+                return false
             }
-            val toUpsert = mutableListOf<PrivacyBalanceHourlyDelta>()
-            for ((key, delta) in pageDeltas) {
-                if (delta.signum() == 0) continue
-                val merged = (existingByKey[key] ?: BigDecimal.ZERO) + delta
-                if (merged.signum() == 0) {
-                    deleteDelta(key.first, key.second)
-                } else {
-                    toUpsert.add(
-                        PrivacyBalanceHourlyDelta(
-                            kernelAssetId = key.first,
-                            bucketHour = key.second,
-                            deltaAmount = merged.stripTrailingZeros().toPlainString(),
-                        ),
-                    )
-                }
-            }
-            if (toUpsert.isNotEmpty()) {
-                insertListSuspend(toUpsert)
-            }
+            mergeDeltas(pageDeltas)
         }
         upsertSyncState(state)
+        return true
     }
 
     @Transaction
-    suspend fun applyReconcileDeltas(
-        diffs: Map<String, BigDecimal>,
-        bucketHour: Long,
+    suspend fun replaceAssetDeltas(
+        kernelAssetId: String,
+        deltas: Map<Pair<String, Long>, BigDecimal>,
+        syncedToHour: Long,
         userId: String,
-    ) {
-        if (diffs.isNotEmpty()) {
-            val existingByKey = mutableMapOf<Pair<String, Long>, BigDecimal>()
-            val kernelIds = diffs.keys.toList()
-            for (chunk in kernelIds.chunked(SQLITE_BIND_CHUNK_SIZE)) {
-                for (row in deltasByKernelAssets(chunk)) {
-                    if (row.bucketHour == bucketHour) {
-                        existingByKey[row.kernelAssetId to bucketHour] =
-                            row.deltaAmount.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                    }
-                }
+        expectedLastSequence: Long,
+    ): ReplaceAssetDeltasResult {
+        val current = getSyncState(userId)
+        if (current == null || current.lastSequence != expectedLastSequence) {
+            return ReplaceAssetDeltasResult.ABORTED
+        }
+        val existingByBucket = linkedMapOf<Long, BigDecimal>()
+        for (row in deltasByKernelAssets(listOf(kernelAssetId))) {
+            val amount = row.deltaAmount.toBigDecimalOrNull()?.takeIf { it.signum() != 0 } ?: continue
+            existingByBucket[row.bucketHour] = amount
+        }
+        val targetByBucket = linkedMapOf<Long, BigDecimal>()
+        for ((key, delta) in deltas) {
+            if (key.first != kernelAssetId || delta.signum() == 0) continue
+            targetByBucket[key.second] = (targetByBucket[key.second] ?: BigDecimal.ZERO) + delta
+        }
+        targetByBucket.entries.removeAll { it.value.signum() == 0 }
+
+        val nextSyncedToHour = maxOf(current.syncedToHour, syncedToHour)
+        val sameDeltas = existingByBucket.size == targetByBucket.size &&
+            existingByBucket.all { (hour, amount) -> targetByBucket[hour]?.compareTo(amount) == 0 }
+        if (sameDeltas) {
+            if (nextSyncedToHour != current.syncedToHour) {
+                upsertSyncState(current.copy(syncedToHour = nextSyncedToHour))
             }
-            val toUpsert = mutableListOf<PrivacyBalanceHourlyDelta>()
-            for ((kernelAssetId, diff) in diffs) {
-                if (diff.signum() == 0) continue
-                val merged = (existingByKey[kernelAssetId to bucketHour] ?: BigDecimal.ZERO) + diff
-                if (merged.signum() == 0) {
-                    deleteDelta(kernelAssetId, bucketHour)
-                } else {
-                    toUpsert.add(
-                        PrivacyBalanceHourlyDelta(
-                            kernelAssetId = kernelAssetId,
-                            bucketHour = bucketHour,
-                            deltaAmount = merged.stripTrailingZeros().toPlainString(),
-                        ),
-                    )
-                }
+            return ReplaceAssetDeltasResult.UNCHANGED
+        }
+        deleteDeltasByKernelAsset(kernelAssetId)
+        val rows = targetByBucket.entries
+            .sortedBy { it.key }
+            .map { (bucketHour, amount) ->
+                PrivacyBalanceHourlyDelta(
+                    kernelAssetId = kernelAssetId,
+                    bucketHour = bucketHour,
+                    deltaAmount = amount.stripTrailingZeros().toPlainString(),
+                )
             }
-            if (toUpsert.isNotEmpty()) {
-                insertListSuspend(toUpsert)
+        if (rows.isNotEmpty()) {
+            insertListSuspend(rows)
+        }
+        upsertSyncState(current.copy(syncedToHour = nextSyncedToHour))
+        return ReplaceAssetDeltasResult.UPDATED
+    }
+
+    private suspend fun mergeDeltas(deltas: Map<Pair<String, Long>, BigDecimal>) {
+        if (deltas.isEmpty()) return
+        val existingByKey = mutableMapOf<Pair<String, Long>, BigDecimal>()
+        val kernelIds = deltas.keys.map { it.first }.distinct()
+        for (chunk in kernelIds.chunked(SQLITE_BIND_CHUNK_SIZE)) {
+            for (row in deltasByKernelAssets(chunk)) {
+                existingByKey[row.kernelAssetId to row.bucketHour] =
+                    row.deltaAmount.toBigDecimalOrNull() ?: BigDecimal.ZERO
             }
         }
-        updateSyncedToHour(userId, bucketHour)
+        val toUpsert = mutableListOf<PrivacyBalanceHourlyDelta>()
+        for ((key, delta) in deltas) {
+            if (delta.signum() == 0) continue
+            val merged = (existingByKey[key] ?: BigDecimal.ZERO) + delta
+            if (merged.signum() == 0) {
+                deleteDelta(key.first, key.second)
+            } else {
+                toUpsert.add(
+                    PrivacyBalanceHourlyDelta(
+                        kernelAssetId = key.first,
+                        bucketHour = key.second,
+                        deltaAmount = merged.stripTrailingZeros().toPlainString(),
+                    ),
+                )
+            }
+        }
+        if (toUpsert.isNotEmpty()) {
+            insertListSuspend(toUpsert)
+        }
     }
 
     @Transaction
@@ -188,6 +237,8 @@ interface PrivacyBalanceHistoryDao : BaseDao<PrivacyBalanceHourlyDelta> {
     companion object {
         private const val SQLITE_BIND_CHUNK_SIZE = 500
         private const val SYNC_STATE_KEY_PREFIX = "privacy_balance_sync_state:"
+        internal const val HISTORY_VERSION_KEY = "privacy_balance_history_version"
+        internal const val HISTORY_VERSION = "2"
 
         private fun syncStateKey(userId: String): String = "$SYNC_STATE_KEY_PREFIX$userId"
 

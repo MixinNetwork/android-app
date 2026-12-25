@@ -98,7 +98,7 @@ interface AssetPriceHistoryDao : BaseDao<AssetPriceHistory> {
 
     companion object {
         private const val CACHE_VERSION_KEY = "asset_price_cache_version"
-        private const val CACHE_VERSION = "3"
+        private const val CACHE_VERSION = "5"
         private const val SYNC_STATE_KEY_PREFIX = "asset_price_sync_state:"
 
         private fun syncStateKey(assetId: String): String = "$SYNC_STATE_KEY_PREFIX$assetId"

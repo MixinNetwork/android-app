@@ -76,7 +76,7 @@ private fun rangeLabel(range: BalanceHistoryRange): String = when (range) {
     BalanceHistoryRange.D1 -> stringResource(R.string.days_count_short, 1).uppercase()
     BalanceHistoryRange.W1 -> stringResource(R.string.weeks_count_short, 1).uppercase()
     BalanceHistoryRange.M1 -> stringResource(R.string.months_count_short, 1).uppercase()
-    BalanceHistoryRange.Y1 -> stringResource(R.string.ytd)
+    BalanceHistoryRange.Y1 -> stringResource(R.string.wallet_balance_1y).uppercase()
     BalanceHistoryRange.ALL -> stringResource(R.string.All).uppercase()
 }
 
@@ -220,13 +220,9 @@ internal fun WalletBalanceExpandedBody(
     Box(Modifier.fillMaxWidth().height(ChartAreaHeight), contentAlignment = Alignment.Center) {
         when {
             hasRenderableChart && isPnl -> {
-                val baseUsd = data?.baselineValueUsd?.toDouble()
-                val series = remember(points, baseUsd) {
-                    if (baseUsd == null || baseUsd <= 0.0) {
-                        List(points.size) { 0f }
-                    } else {
-                        points.map { (it.valueUsd.toDouble() / baseUsd).toFloat() }
-                    }
+                val fiatRate = Fiats.getRate()
+                val series = remember(points, fiatRate) {
+                    points.map { (it.valueUsd.toDouble() * fiatRate).toFloat() }
                 }
                 WalletPnlBarChart(series, highlightedIndex, timeLabel, onHighlightChange, Modifier.fillMaxSize())
             }
@@ -322,7 +318,7 @@ private fun WalletBalanceBreakdown(items: List<WalletAssetCategorySummary>, toda
 @Composable
 private fun BreakdownRow(item: WalletAssetCategorySummary, todayChangeUsd: BigDecimal?) {
     val (iconRes, nameRes) = when (item.category) {
-        WalletAssetCategory.ASSETS -> R.drawable.ic_wallet_category_assets to R.string.Assets
+        WalletAssetCategory.ASSETS -> R.drawable.ic_earn_amount to R.string.Assets
         WalletAssetCategory.COLLECTIBLES -> R.drawable.ic_wallet_category_collectibles to R.string.Collectibles
     }
     Row(
@@ -404,9 +400,9 @@ internal fun WalletBalanceCollapseArrow(onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painterResource(R.drawable.ic_wallet_balance_collapse),
+                painterResource(R.drawable.ic_alert_arrow_down),
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(24.dp),
                 tint = MixinAppTheme.colors.iconGray,
             )
         }

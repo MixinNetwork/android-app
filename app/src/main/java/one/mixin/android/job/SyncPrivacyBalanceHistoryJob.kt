@@ -9,6 +9,7 @@ import one.mixin.android.api.ServerErrorException
 import one.mixin.android.vo.OutputAmount
 import one.mixin.android.vo.PrivacyBalanceHourlyDelta
 import one.mixin.android.vo.PrivacyBalanceSyncState
+import one.mixin.android.vo.ReplaceAssetDeltasResult
 import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.repository.BalanceHistoryRange
@@ -46,6 +47,33 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         private const val RATE_LIMIT_BASE_DELAY_MS = 1_000L
         private const val TOKEN_FETCH_CHUNK_SIZE = 100
         private const val SQLITE_BIND_CHUNK_SIZE = 500
+        private const val NO_OP_RECONCILE_COOLDOWN_MS = 60_000L
+
+        private val reconcileCooldownLock = Any()
+        private var noOpReconcileUntilByUser: Pair<String, Long>? = null
+
+        internal fun isInReconcileCooldown(userId: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+            synchronized(reconcileCooldownLock) {
+                val entry = noOpReconcileUntilByUser ?: return false
+                if (entry.first != userId) return false
+                if (entry.second > nowMs) return true
+                noOpReconcileUntilByUser = null
+                false
+            }
+
+        internal fun markNoOpReconcileCooldown(userId: String, nowMs: Long = System.currentTimeMillis()) {
+            synchronized(reconcileCooldownLock) {
+                noOpReconcileUntilByUser = userId to (nowMs + NO_OP_RECONCILE_COOLDOWN_MS)
+            }
+        }
+
+        internal fun clearReconcileCooldown(userId: String? = null) {
+            synchronized(reconcileCooldownLock) {
+                if (userId == null || noOpReconcileUntilByUser?.first == userId) {
+                    noOpReconcileUntilByUser = null
+                }
+            }
+        }
 
         internal fun floorToHour(timeMillis: Long): Long =
             Math.floorDiv(timeMillis, HOUR_MILLIS) * HOUR_MILLIS
@@ -58,31 +86,35 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
             return millis.takeIf { it > 0L }
         }
 
+        internal fun isSpentOutput(output: Output): Boolean =
+            output.state.equals("spent", ignoreCase = true) ||
+                output.state.equals(OutputState.signed.name, ignoreCase = true) ||
+                parseValidTimestamp(output.spentAt) != null ||
+                parseValidTimestamp(output.signedAt) != null
+
+        internal fun resolveLocalSpentTime(output: Output): Long? =
+            parseValidTimestamp(output.spentAt)
+                ?: parseValidTimestamp(output.signedAt)
+                ?: parseValidTimestamp(output.updatedAt)
+
         internal fun accumulateOutputDeltas(
             outputs: List<Output>,
             lastSequence: Long,
+            maxSequence: Long? = null,
         ): Pair<Map<Pair<String, Long>, BigDecimal>, Set<String>> {
             val deltas = linkedMapOf<Pair<String, Long>, BigDecimal>()
             val touchedKernelAssets = linkedSetOf<String>()
 
             for (output in outputs) {
                 if (output.sequence <= lastSequence) continue
+                if (maxSequence != null && output.sequence > maxSequence) continue
                 if (!output.inscriptionHash.isNullOrBlank()) continue
                 val amount = output.amount.toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: continue
                 val createdMs = parseValidTimestamp(output.createdAt) ?: continue
                 val createdBucket = bucketForTime(createdMs)
 
-                val spentMs = parseValidTimestamp(output.spentAt)
-                val signedMs = parseValidTimestamp(output.signedAt)
-                val isSpent = output.state.equals("spent", ignoreCase = true) ||
-                    output.state.equals(OutputState.signed.name, ignoreCase = true) ||
-                    spentMs != null
-
-                if (isSpent) {
-                    val effectiveSpentMs = spentMs
-                        ?: signedMs
-                        ?: parseValidTimestamp(output.updatedAt)
-                        ?: createdMs
+                if (isSpentOutput(output)) {
+                    val effectiveSpentMs = resolveLocalSpentTime(output) ?: createdMs
                     val spentBucket = bucketForTime(effectiveSpentMs)
                     // Outputs created and spent within the same UTC hour net to zero.
                     if (createdBucket == spentBucket) continue
@@ -146,9 +178,12 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
 
     override fun onRun() = runBlocking {
         val userId = Session.getAccountId()?.takeIf { it.isNotBlank() } ?: return@runBlocking
+        val shouldCommit: () -> Boolean = { !isCancelled && Session.getAccountId() == userId }
         val startElapsedMs = SystemClock.elapsedRealtime()
         val now = System.currentTimeMillis()
         val currentHour = floorToHour(now)
+        privacyBalanceHistoryDao.ensureHistoryVersion()
+        if (!shouldCommit()) return@runBlocking
         var existing = privacyBalanceHistoryDao.getSyncState(userId)
         // Reset earlier 1-year windowed dev state so full UTXO history is backfilled.
         if (existing != null && existing.anchorHour > 0L) {
@@ -175,16 +210,23 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         var totalInscriptionOutputs = 0
         var totalPageDeltas = 0
 
-        while (true) {
+        while (shouldCommit()) {
             val offset = if (state.lastSequence < 0L) 0L else state.lastSequence
-            val rawOutputs = fetchOutputsPage(members, offset)
+            val rawOutputs = fetchOutputsPage(members, offset, asset = null)
+            if (!shouldCommit()) return@runBlocking
             pages++
             totalRawOutputs += rawOutputs.size
             totalInscriptionOutputs += rawOutputs.count { it.sequence > state.lastSequence && !it.inscriptionHash.isNullOrBlank() }
             if (rawOutputs.isEmpty()) {
                 if (!state.completed || state.syncedToHour < currentHour) {
-                    state = state.copy(syncedToHour = currentHour, completed = true)
-                    privacyBalanceHistoryDao.upsertSyncState(state)
+                    val expectedLastSequence = state.lastSequence
+                    val nextState = state.copy(syncedToHour = currentHour, completed = true)
+                    val applied = privacyBalanceHistoryDao.applyPageDeltas(emptyMap(), expectedLastSequence, nextState)
+                    if (!applied) {
+                        Timber.w("$TAG cursor changed concurrently, aborting")
+                        return@runBlocking
+                    }
+                    state = nextState
                     if (!wasAlreadyCompleted) {
                         changed = true
                     }
@@ -192,22 +234,29 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
                 break
             }
 
+            val expectedLastSequence = state.lastSequence
             val pageMaxSequence = rawOutputs.maxOf { it.sequence }
             val (pageDeltas, pageAssets) = accumulateOutputDeltas(
                 outputs = rawOutputs,
-                lastSequence = state.lastSequence,
+                lastSequence = expectedLastSequence,
+                maxSequence = null,
             )
             touchedKernelAssets.addAll(pageAssets)
             totalPageDeltas += pageDeltas.size
 
-            val reachedEnd = rawOutputs.size < PAGE_LIMIT || pageMaxSequence <= state.lastSequence
-            val nextLastSequence = maxOf(state.lastSequence, pageMaxSequence)
-            state = state.copy(
+            val reachedEnd = rawOutputs.size < PAGE_LIMIT || pageMaxSequence <= expectedLastSequence
+            val nextLastSequence = maxOf(expectedLastSequence, pageMaxSequence)
+            val nextState = state.copy(
                 lastSequence = nextLastSequence,
                 syncedToHour = if (reachedEnd) currentHour else state.syncedToHour,
                 completed = state.completed || reachedEnd,
             )
-            privacyBalanceHistoryDao.applyPageDeltas(pageDeltas, state)
+            val applied = privacyBalanceHistoryDao.applyPageDeltas(pageDeltas, expectedLastSequence, nextState)
+            if (!applied) {
+                Timber.w("$TAG cursor changed concurrently, aborting")
+                return@runBlocking
+            }
+            state = nextState
             if (pageDeltas.isNotEmpty() || (!wasAlreadyCompleted && state.completed)) {
                 changed = true
             }
@@ -218,6 +267,7 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
             }
             if (reachedEnd) break
         }
+        if (!shouldCommit()) return@runBlocking
         val pagingElapsedMs = SystemClock.elapsedRealtime() - startElapsedMs
 
         val allDeltas = if (state.completed) privacyBalanceHistoryDao.allDeltas() else emptyList()
@@ -231,21 +281,75 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         } else {
             0
         }
+        if (!shouldCommit()) return@runBlocking
 
-        // Subsequent runs reconcile spends of previously synced fungible UTXOs against local unspent outputs.
+        // Subsequent runs reconcile drifted assets by rebuilding their deltas up to lastSequence from server outputs
+        // with real spent_at/signed_at/updated_at timestamps instead of dumping historical diffs into currentHour.
         var reconcileDiffCount = 0
+        var reconciledAssetCount = 0
+        var unresolvedDriftCount = 0
         val localLatestSequence = outputDao.findLatestOutputSequence()
-        if (wasAlreadyCompleted && localLatestSequence != null && localLatestSequence >= state.lastSequence) {
-            val liveBalances = sumOutputAmountsByKernel(outputDao.findUnspentOutputAmounts())
+        if (wasAlreadyCompleted && state.completed && localLatestSequence != null && localLatestSequence >= state.lastSequence) {
+            val liveBalances = sumOutputAmountsByKernel(outputDao.findUnspentOutputAmountsUpTo(state.lastSequence))
             val diffs = computeReconcileDiffs(allDeltas, liveBalances)
             reconcileDiffCount = diffs.size
-            privacyBalanceHistoryDao.applyReconcileDeltas(diffs, currentHour, userId)
-            if (diffs.isNotEmpty()) {
-                changed = true
+            for (kernelAssetId in diffs.keys.sorted()) {
+                if (!shouldCommit()) return@runBlocking
+                var assetOffset = 0L
+                var assetLastSequence = -1L
+                val rebuiltDeltas = linkedMapOf<Pair<String, Long>, BigDecimal>()
+                while (shouldCommit()) {
+                    val page = fetchOutputsPage(members, assetOffset, asset = kernelAssetId)
+                    if (!shouldCommit()) return@runBlocking
+                    if (page.isEmpty()) break
+                    val pageMaxSequence = page.maxOf { it.sequence }
+                    val (pageDeltas, _) = accumulateOutputDeltas(
+                        outputs = page,
+                        lastSequence = assetLastSequence,
+                        maxSequence = state.lastSequence,
+                    )
+                    for ((key, delta) in pageDeltas) {
+                        addDelta(rebuiltDeltas, key.first, key.second, delta)
+                    }
+                    val reachedLimit = pageMaxSequence >= state.lastSequence
+                    val reachedEnd = page.size < PAGE_LIMIT || pageMaxSequence <= assetLastSequence
+                    assetLastSequence = maxOf(assetLastSequence, pageMaxSequence)
+                    if (reachedLimit || reachedEnd) break
+                    assetOffset = assetLastSequence
+                }
+                if (!shouldCommit()) return@runBlocking
+                rebuiltDeltas.entries.removeAll { it.value.signum() == 0 }
+                when (
+                    privacyBalanceHistoryDao.replaceAssetDeltas(
+                        kernelAssetId = kernelAssetId,
+                        deltas = rebuiltDeltas,
+                        syncedToHour = currentHour,
+                        userId = userId,
+                        expectedLastSequence = state.lastSequence,
+                    )
+                ) {
+                    ReplaceAssetDeltasResult.ABORTED -> {
+                        Timber.w("$TAG cursor changed during asset rebuild, aborting")
+                        return@runBlocking
+                    }
+                    ReplaceAssetDeltasResult.UPDATED -> {
+                        reconciledAssetCount++
+                        changed = true
+                    }
+                    ReplaceAssetDeltasResult.UNCHANGED -> {
+                        unresolvedDriftCount++
+                    }
+                }
             }
-            state = state.copy(syncedToHour = currentHour)
+            if (diffs.isNotEmpty() && reconciledAssetCount == 0 && unresolvedDriftCount > 0) {
+                markNoOpReconcileCooldown(userId)
+            } else {
+                clearReconcileCooldown(userId)
+            }
+            state = state.copy(syncedToHour = maxOf(state.syncedToHour, currentHour))
         }
 
+        if (!shouldCommit()) return@runBlocking
         if (state.completed) {
             val repository = walletBalanceHistoryRepositoryProvider.get()
             for (range in WalletBalanceHistoryRepository.PRE_SYNC_RANGES) {
@@ -265,19 +369,19 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         }
         val totalElapsedMs = SystemClock.elapsedRealtime() - startElapsedMs
         Timber.i(
-            "$TAG done mode=$mode pages=$pages outputs=$totalRawOutputs inscriptions=$totalInscriptionOutputs pageDeltas=$totalPageDeltas storedDeltas=${allDeltas.size} assets=${touchedKernelAssets.size} resolvedTokens=$resolvedTokens reconcileDiffs=$reconcileDiffCount lastSequence=${state.lastSequence} pagingMs=$pagingElapsedMs totalMs=$totalElapsedMs",
+            "$TAG done mode=$mode pages=$pages outputs=$totalRawOutputs inscriptions=$totalInscriptionOutputs pageDeltas=$totalPageDeltas storedDeltas=${allDeltas.size} assets=${touchedKernelAssets.size} resolvedTokens=$resolvedTokens reconcileDiffs=$reconcileDiffCount reconciledAssets=$reconciledAssetCount lastSequence=${state.lastSequence} pagingMs=$pagingElapsedMs totalMs=$totalElapsedMs",
         )
         if (changed) {
             RxBus.publish(WalletRefreshedEvent("", WalletOperationType.OTHER))
         }
     }
 
-    private suspend fun fetchOutputsPage(members: String, offset: Long): List<Output> {
+    private suspend fun fetchOutputsPage(members: String, offset: Long, asset: String? = null): List<Output> {
         var attempt = 0
         while (true) {
             try {
                 val resp: MixinResponse<List<Output>> =
-                    utxoService.getOutputs(members, 1, offset, PAGE_LIMIT, state = null)
+                    utxoService.getOutputs(members, 1, offset, PAGE_LIMIT, state = null, asset = asset)
                 if (resp.isSuccess) {
                     return resp.data.orEmpty()
                 }

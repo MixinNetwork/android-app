@@ -2745,11 +2745,8 @@
     <string name="sentiment_neutral">중립</string>
     <string name="sentiment_greed">탐욕</string>
     <string name="sentiment_extreme_greed">극단적 탐욕</string>
+    <string name="wallet_balance_1y">1Y</string>
     <string name="wallet_balance_no_data">잔액 기록이 없습니다</string>
-    <string name="Last_1W">최근 1주</string>
-    <string name="Last_1M">최근 1개월</string>
-    <string name="Last_1Y">최근 1년</string>
-    <string name="Cash">현금</string>
     <string name="Today_PnL">오늘 손익</string>
     <string name="today_pnl_desc">현지 시간대 당일 00:00 대비 입출금을 포함한 자산 가치 변동입니다.\n\n참고: 현금 계좌, Earn 계정, 포지션 및 수집품은 오늘 손익 집계에 포함되지 않습니다.</string>
 </resources>

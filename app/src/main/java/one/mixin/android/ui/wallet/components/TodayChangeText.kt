@@ -88,7 +88,8 @@ fun TodayChangeText(
     )
     val sign = if (isRising) "+" else "-"
     val amountText = "$sign${Fiats.getSymbol()}${displayFiatChange.abs().numberFormat2()}"
-    val percentageText = "${percentage.abs().numberFormat2()}%"
+    val percentageSign = if (!isRising && percentage.signum() < 0) "-" else ""
+    val percentageText = "$percentageSign${percentage.abs().numberFormat2()}%"
     Row(modifier = modifier.height(balanceChangeRowHeight()), verticalAlignment = Alignment.CenterVertically) {
         Row(
             modifier = Modifier

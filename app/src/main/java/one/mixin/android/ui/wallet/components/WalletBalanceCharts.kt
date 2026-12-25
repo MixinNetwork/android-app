@@ -42,15 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.repository.BalanceHistoryRange
-import java.math.BigDecimal
-import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
-import kotlin.math.log10
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 private val ScrubLabelHeight = 20.dp
@@ -66,41 +62,51 @@ private const val SCRUB_LONG_PRESS_TIMEOUT_MS = 250L
  * Tracks a horizontal drag or a long press on the chart and reports the touched index. Vertical
  * movement before the drag is recognized is left to the outer scroll container.
  */
+@Composable
 private fun Modifier.chartScrubbing(
     pointCount: Int,
     hapticFeedback: HapticFeedback,
     indexAt: (x: Float, width: Float, count: Int) -> Int,
     onIndexChange: (Int) -> Unit,
-): Modifier = pointerInput(pointCount, indexAt) {
-    if (pointCount < 1) return@pointerInput
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        val isDrag = withTimeoutOrNull(SCRUB_LONG_PRESS_TIMEOUT_MS) {
-            awaitHorizontalDrag(down.id, viewConfiguration.touchSlop)
-        }
-        if (isDrag == false) return@awaitEachGesture
-        var lastIndex = -1
-        fun emitIndex(nextIndex: Int) {
-            if (nextIndex != lastIndex) {
-                lastIndex = nextIndex
-                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onIndexChange(nextIndex)
+): Modifier {
+    val currentPointCount by rememberUpdatedState(pointCount)
+    val currentIndexAt by rememberUpdatedState(indexAt)
+    val currentOnIndexChange by rememberUpdatedState(onIndexChange)
+    return pointerInput(hapticFeedback) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (currentPointCount < 1) return@awaitEachGesture
+            val isDrag = withTimeoutOrNull(SCRUB_LONG_PRESS_TIMEOUT_MS) {
+                awaitHorizontalDrag(down.id, viewConfiguration.touchSlop)
             }
-        }
-        try {
-            emitIndex(indexAt(down.position.x, size.width.toFloat(), pointCount))
-            while (true) {
-                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) {
-                    change.consume()
-                    break
+            if (isDrag == false) return@awaitEachGesture
+            var lastIndex = -1
+            fun emitIndex(nextIndex: Int) {
+                if (nextIndex != lastIndex) {
+                    lastIndex = nextIndex
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnIndexChange(nextIndex)
                 }
-                emitIndex(indexAt(change.position.x, size.width.toFloat(), pointCount))
-                change.consume()
             }
-        } finally {
-            if (lastIndex != -1) {
-                onIndexChange(-1)
+            try {
+                val count = currentPointCount
+                if (count < 1) return@awaitEachGesture
+                emitIndex(currentIndexAt(down.position.x, size.width.toFloat(), count))
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        break
+                    }
+                    val activeCount = currentPointCount
+                    if (activeCount < 1) break
+                    emitIndex(currentIndexAt(change.position.x, size.width.toFloat(), activeCount))
+                    change.consume()
+                }
+            } finally {
+                if (lastIndex != -1) {
+                    currentOnIndexChange(-1)
+                }
             }
         }
     }
@@ -285,10 +291,15 @@ internal fun WalletPnlBarChart(
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = scrubLabelStyle()
     val hapticFeedback = LocalHapticFeedback.current
-    val step = remember(values) { nicePnlAxisStep(values.maxOfOrNull { abs(it) } ?: 0f) }
-    val ticks = remember(step, textMeasurer, axisStyle, zeroAxisStyle) {
-        listOf(2 * step, step, 0f, -step, -2 * step).map { tick ->
-            tick to textMeasurer.measure(formatPnlAxisLabel(tick, step), if (tick == 0f) zeroAxisStyle else axisStyle)
+    val maxVal = remember(values) { values.filter { it.isFinite() }.maxOfOrNull { it }?.coerceAtLeast(0f) ?: 0f }
+    val minVal = remember(values) { values.filter { it.isFinite() }.minOfOrNull { it }?.coerceAtMost(0f) ?: 0f }
+    val ticks = remember(maxVal, minVal, textMeasurer, axisStyle, zeroAxisStyle) {
+        buildList {
+            if (maxVal > 0f) add(maxVal)
+            add(0f)
+            if (minVal < 0f) add(minVal)
+        }.map { tick ->
+            tick to textMeasurer.measure(formatPnlAxisLabel(tick), if (tick == 0f) zeroAxisStyle else axisStyle)
         }
     }
     val maxLabelWidthPx = ticks.maxOf { (_, layout) -> layout.size.width }
@@ -300,17 +311,27 @@ internal fun WalletPnlBarChart(
             floor(x / plotWidth * count).toInt().coerceIn(0, count - 1)
         }
     }
-    val currentOnHighlightChange by rememberUpdatedState(onHighlightChange)
-    Canvas(modifier.chartScrubbing(values.size, hapticFeedback, indexAt) { currentOnHighlightChange(it) }) {
+    Canvas(modifier.chartScrubbing(values.size, hapticFeedback, indexAt, onHighlightChange)) {
         if (values.isEmpty()) return@Canvas
         val top = ScrubLabelHeight.toPx()
         val bottomInset = 6.dp.toPx()
         val plotWidth = (size.width - axisWidthPx).coerceAtLeast(1f)
-        val halfHeight = (size.height - top - bottomInset) / 2f
-        val zeroY = top + halfHeight
-        fun y(value: Float) = zeroY - value / (2 * step) * halfHeight
+        val plotHeight = (size.height - top - bottomInset).coerceAtLeast(1f)
+        val span = maxVal - minVal
+        val zeroFraction = if (span > 0f) maxVal / span else 0.5f
+        val zeroY = top + zeroFraction * plotHeight
+        fun y(value: Float): Float = if (span > 0f) {
+            top + ((maxVal - value) / span).coerceIn(0f, 1f) * plotHeight
+        } else {
+            zeroY
+        }
 
         val gridStrokeWidth = 0.6.dp.toPx()
+        val zeroLayout = ticks.first { it.first == 0f }.second
+        val zeroLabelTop = (zeroY - zeroLayout.size.height / 2f).coerceIn(
+            (top - 6.dp.toPx()).coerceAtLeast(0f),
+            (size.height - zeroLayout.size.height).coerceAtLeast(0f),
+        )
         ticks.forEach { (tick, layout) ->
             val tickY = y(tick)
             if (tick != 0f) {
@@ -322,10 +343,15 @@ internal fun WalletPnlBarChart(
                 )
             }
             val labelLeft = (size.width - layout.size.width).coerceAtLeast(0f)
-            val labelTop = (tickY - layout.size.height / 2f).coerceIn(
+            val rawLabelTop = (tickY - layout.size.height / 2f).coerceIn(
                 (top - 6.dp.toPx()).coerceAtLeast(0f),
                 (size.height - layout.size.height).coerceAtLeast(0f),
             )
+            val labelTop = when {
+                tick > 0f -> minOf(rawLabelTop, zeroLabelTop - layout.size.height).coerceAtLeast(0f)
+                tick < 0f -> maxOf(rawLabelTop, zeroLabelTop + zeroLayout.size.height).coerceAtMost((size.height - layout.size.height).coerceAtLeast(0f))
+                else -> zeroLabelTop
+            }
             drawText(layout, topLeft = Offset(labelLeft, labelTop))
         }
 
@@ -334,9 +360,9 @@ internal fun WalletPnlBarChart(
         val minBarHeight = 1.dp.toPx()
         val hasHighlight = highlightedIndex in values.indices
         values.forEachIndexed { index, value ->
-            if (value == 0f) return@forEachIndexed
+            if (!value.isFinite() || value == 0f) return@forEachIndexed
             val centerX = slot * (index + 0.5f)
-            val valueY = y(value.coerceIn(-2 * step, 2 * step))
+            val valueY = y(value)
             val height = abs(zeroY - valueY).coerceAtLeast(minBarHeight)
             val radius = minOf(2.5.dp.toPx(), barWidth / 2f, height / 2f)
             val corner = CornerRadius(radius, radius)
@@ -403,40 +429,20 @@ internal fun formatBalanceTime(timestamp: Long, range: BalanceHistoryRange, tick
     return SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(Date(timestamp))
 }
 
-internal fun nicePnlAxisStep(maxAbs: Float): Float {
-    val raw = maxAbs.toDouble() / 2.0
-    if (raw <= 0.0 || !raw.isFinite()) return 0.10f
-    val magnitude = 10.0.pow(floor(log10(raw)))
-    val fraction = raw / magnitude
-    val nice = when {
-        fraction <= 1.0 -> 1.0
-        fraction <= 2.0 -> 2.0
-        fraction <= 5.0 -> 5.0
-        else -> 10.0
+internal fun formatPnlAxisLabel(value: Double): String {
+    if (!value.isFinite() || value == 0.0) return "0.00"
+    val magnitude = abs(value)
+    if (magnitude < 0.01) {
+        return if (value > 0.0) "<0.01" else ">-0.01"
     }
-    return (nice * magnitude).coerceAtLeast(0.0001).toFloat()
+    // Thresholds account for rounding so 999.996 formats as 1.00K instead of 1000.00.
+    val (divisor, suffix) = when {
+        magnitude >= 999_995_000.0 -> 1_000_000_000.0 to "B"
+        magnitude >= 999_995.0 -> 1_000_000.0 to "M"
+        magnitude >= 999.995 -> 1_000.0 to "K"
+        else -> 1.0 to ""
+    }
+    return String.format(Locale.US, "%.2f", value / divisor) + suffix
 }
 
-internal fun formatPnlAxisLabel(value: Float, step: Float): String {
-    val decimals = when {
-        step >= 10f -> 0
-        step < 0.001f -> 4
-        step < 0.01f -> 3
-        else -> 2
-    }
-    val amount = if (value.isFinite()) value.toBigDecimal() else BigDecimal.ZERO
-    val thousand = BigDecimal.valueOf(1_000L)
-    if (amount.abs() < thousand) {
-        val rounded = amount.setScale(decimals, RoundingMode.HALF_UP)
-        if (decimals > 0 || rounded.abs() < thousand) return rounded.toPlainString()
-    }
-
-    val suffixes = "KMB"
-    var unit = 0
-    var compact = amount.movePointLeft(3).setScale(1, RoundingMode.HALF_UP)
-    while (compact.abs() >= thousand && unit < suffixes.lastIndex) {
-        unit++
-        compact = amount.movePointLeft(3 * (unit + 1)).setScale(1, RoundingMode.HALF_UP)
-    }
-    return compact.stripTrailingZeros().toPlainString() + suffixes[unit]
-}
+internal fun formatPnlAxisLabel(value: Float): String = formatPnlAxisLabel(value.toDouble())

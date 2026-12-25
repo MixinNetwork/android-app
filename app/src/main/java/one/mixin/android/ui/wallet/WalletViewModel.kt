@@ -42,6 +42,7 @@ import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.escapeSql
+import one.mixin.android.extension.putBoolean
 import one.mixin.android.extension.putString
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshTokensJob
@@ -113,6 +114,14 @@ internal constructor(
         },
         onChartModeChanged = { mode ->
             MixinApplication.appContext.defaultSharedPreferences.putString(Constants.Account.PREF_WALLET_BALANCE_CHART_MODE, mode.name)
+        },
+        initialExpanded = {
+            MixinApplication.appContext.defaultSharedPreferences
+                .getBoolean(Constants.Account.PREF_WALLET_BALANCE_CHART_EXPANDED, false)
+        },
+        onExpandedChanged = { expanded ->
+            MixinApplication.appContext.defaultSharedPreferences
+                .putBoolean(Constants.Account.PREF_WALLET_BALANCE_CHART_EXPANDED, expanded)
         },
     )
 

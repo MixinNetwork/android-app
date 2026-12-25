@@ -128,21 +128,33 @@ class Room3DatabaseCompatibilityTest {
                     lastPrunedAt = 2000L,
                     completed = true,
                 )
-                historyDao.applyPageDeltas(
-                    pageDeltas = mapOf(
-                        ("k-btc" to 0L) to BigDecimal("1.5"),
-                        ("k-btc" to 1000L) to BigDecimal("0.25"),
-                        ("k-btc" to 2000L) to BigDecimal("-0.5"),
+                assertTrue(
+                    historyDao.applyPageDeltas(
+                        pageDeltas = mapOf(
+                            ("k-btc" to 0L) to BigDecimal("1.5"),
+                            ("k-btc" to 1000L) to BigDecimal("0.25"),
+                            ("k-btc" to 2000L) to BigDecimal("-0.5"),
+                        ),
+                        expectedLastSequence = -1L,
+                        state = historyState,
                     ),
-                    state = historyState,
                 )
                 assertEquals(historyState, historyDao.getSyncState("user-1"))
                 assertEquals(3, historyDao.allDeltas().size)
 
-                historyDao.applyReconcileDeltas(
-                    diffs = mapOf("k-btc" to BigDecimal("0.75")),
-                    bucketHour = 2000L,
-                    userId = "user-1",
+                assertEquals(
+                    one.mixin.android.vo.ReplaceAssetDeltasResult.UPDATED,
+                    historyDao.replaceAssetDeltas(
+                        kernelAssetId = "k-btc",
+                        deltas = mapOf(
+                            ("k-btc" to 0L) to BigDecimal("1.5"),
+                            ("k-btc" to 1000L) to BigDecimal("0.25"),
+                            ("k-btc" to 2000L) to BigDecimal("0.25"),
+                        ),
+                        syncedToHour = 2000L,
+                        userId = "user-1",
+                        expectedLastSequence = 10L,
+                    ),
                 )
                 assertEquals("0.25", historyDao.allDeltas().single { it.bucketHour == 2000L }.deltaAmount)
 

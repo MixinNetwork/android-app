@@ -17,6 +17,12 @@ data class PrivacyBalanceHourlyDelta(
     }
 }
 
+enum class ReplaceAssetDeltasResult {
+    ABORTED,
+    UNCHANGED,
+    UPDATED,
+}
+
 data class PrivacyBalanceSyncState(
     val userId: String,
     val lastSequence: Long,
