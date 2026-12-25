@@ -83,7 +83,7 @@ internal fun HealthScoreInfoContent(
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = stringResource(R.string.perps_health_score_title),
+            text = stringResource(R.string.perps_health_score),
             fontSize = 18.sp,
             lineHeight = 24.sp,
             fontWeight = FontWeight.W600,

@@ -67,21 +67,24 @@ enum class PositionHealthTier(
     ;
 
     companion object {
-        const val MIN_SCORE = 0
-        const val MAX_SCORE = 100
-        const val MODERATE_MIN_SCORE = 30
-        const val HEALTHY_MIN_SCORE = 60
+        const val MIN_SCORE = POSITION_HEALTH_MIN_SCORE
+        const val MAX_SCORE = POSITION_HEALTH_MAX_SCORE
+        const val MODERATE_MIN_SCORE = POSITION_HEALTH_MODERATE_THRESHOLD
+        const val HEALTHY_MIN_SCORE = POSITION_HEALTH_HEALTHY_THRESHOLD
 
         fun fromScore(score: Int): PositionHealthTier {
             val clampedScore = score.coerceIn(MIN_SCORE, MAX_SCORE)
-            return when {
-                clampedScore >= HEALTHY_MIN_SCORE -> HEALTHY
-                clampedScore >= MODERATE_MIN_SCORE -> MODERATE
-                else -> CRITICAL
-            }
+            return resolvePositionHealthLevel(clampedScore).toHealthTier()
         }
     }
 }
+
+internal fun PositionHealthLevel.toHealthTier(): PositionHealthTier =
+    when (this) {
+        PositionHealthLevel.HEALTHY -> PositionHealthTier.HEALTHY
+        PositionHealthLevel.MODERATE -> PositionHealthTier.MODERATE
+        PositionHealthLevel.CRITICAL -> PositionHealthTier.CRITICAL
+    }
 
 data class PositionHealthUiState(
     val score: Int,
@@ -140,6 +143,7 @@ fun PositionHealthEntryCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
             .cardBackground(colors.background, colors.borderColor)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -153,7 +157,7 @@ fun PositionHealthEntryCard(
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
-            text = stringResource(R.string.perps_position_health),
+            text = stringResource(R.string.perps_health_title),
             fontSize = 14.sp,
             lineHeight = 17.sp,
             fontWeight = FontWeight.W400,

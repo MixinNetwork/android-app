@@ -269,4 +269,16 @@ class PositionHealthCalculatorTest {
         assertEquals(PositionHealthLevel.HEALTHY, released.displayLevel)
         assertEquals("24.50%", released.displayDistancePercentText)
     }
+
+    @Test
+    fun entryCardTierAndCalculatorLevelStayUnifiedAcrossFullScoreRange() {
+        for (score in 0..100) {
+            assertEquals(
+                resolvePositionHealthLevel(score).toHealthTier(),
+                PositionHealthTier.fromScore(score),
+            )
+        }
+        assertEquals("2050.5", resolvePositionHealthMarkPrice(null, "", "0", "-5", "2050.5", "2100"))
+        assertNull(resolvePositionHealthMarkPrice(null, "", "0", "invalid"))
+    }
 }

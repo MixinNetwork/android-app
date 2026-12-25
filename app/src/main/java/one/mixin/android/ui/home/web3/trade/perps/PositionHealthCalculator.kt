@@ -161,12 +161,17 @@ internal fun roundRecommendedAddMargin(amount: BigDecimal?): BigDecimal? {
     return amount.setScale(2, RoundingMode.CEILING)
 }
 
+internal fun resolvePositionHealthMarkPrice(vararg candidates: String?): String? =
+    candidates.firstOrNull { raw ->
+        raw?.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true
+    }
+
 internal fun calculatePositionHealth(
     position: PerpsPositionItem,
     markPriceOverride: String? = null,
 ): PositionHealthMetrics? {
-    val markPrice = markPriceOverride?.takeIf { it.isNotBlank() }?.toBigDecimalOrNull()
-        ?: position.markPrice?.takeIf { it.isNotBlank() }?.toBigDecimalOrNull()
+    val markPrice = resolvePositionHealthMarkPrice(markPriceOverride, position.markPrice)
+        ?.toBigDecimalOrNull()
         ?: return null
     val liquidationPrice = position.liquidationPrice?.takeIf { it.isNotBlank() }?.toBigDecimalOrNull()
         ?: return null

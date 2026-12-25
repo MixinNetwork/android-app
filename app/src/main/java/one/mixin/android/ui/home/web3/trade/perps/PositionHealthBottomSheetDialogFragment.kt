@@ -180,13 +180,11 @@ class PositionHealthBottomSheetDialogFragment : MixinComposeBottomSheetDialogFra
             }
         }
 
-        val effectiveMarkPrice = listOf(
+        val effectiveMarkPrice = resolvePositionHealthMarkPrice(
             currentPosition.markPrice,
             liveMarket?.markPrice,
             initialMarkPrice,
-        ).firstOrNull { raw ->
-            raw?.toBigDecimalOrNull()?.let { it > BigDecimal.ZERO } == true
-        }
+        )
         val effectivePriceScale = liveMarket?.priceScale ?: initialPriceScale
         val metrics = remember(currentPosition, effectiveMarkPrice) {
             calculatePositionHealth(currentPosition, effectiveMarkPrice)
@@ -210,7 +208,15 @@ class PositionHealthBottomSheetDialogFragment : MixinComposeBottomSheetDialogFra
                 priceScale = effectivePriceScale,
                 visibleGuideCards = visibleGuideCards,
                 onClose = { dismiss() },
-                onInfoClick = { onInfoClickListener?.invoke() },
+                onInfoClick = {
+                    val customListener = onInfoClickListener
+                    if (customListener != null) {
+                        customListener.invoke()
+                    } else if (parentFragmentManager.findFragmentByTag(HealthScoreInfoBottomSheetDialogFragment.TAG) == null) {
+                        HealthScoreInfoBottomSheetDialogFragment.newInstance()
+                            .show(parentFragmentManager, HealthScoreInfoBottomSheetDialogFragment.TAG)
+                    }
+                },
                 onDismissGuideCard = { card ->
                     guideStore.dismiss(card)
                     dismissalVersion += 1
@@ -893,23 +899,15 @@ private fun PositionHealthGuideCardItem(
 private fun PositionHealthGuideIcon(iconType: GuideCardIconType) {
     when (iconType) {
         GuideCardIconType.TAKE_PROFIT -> {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_perps_tpsl_info_tp),
-                contentDescription = null,
-                tint = Color.Unspecified,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(40.dp),
+            TintedCircleIcon(
+                iconRes = R.drawable.ic_perps_health_take_profit,
+                tint = MixinAppTheme.colors.walletGreen,
             )
         }
         GuideCardIconType.STOP_LOSS -> {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_perps_tpsl_info_sl),
-                contentDescription = null,
-                tint = Color.Unspecified,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(40.dp),
+            TintedCircleIcon(
+                iconRes = R.drawable.ic_perps_health_stop_loss,
+                tint = MixinAppTheme.colors.walletRed,
             )
         }
         GuideCardIconType.ADD_POSITION -> {
