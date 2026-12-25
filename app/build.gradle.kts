@@ -1,3 +1,5 @@
+import de.undercouch.gradle.tasks.download.Download
+import de.undercouch.gradle.tasks.download.Verify
 import java.io.BufferedOutputStream
 import java.io.FileOutputStream
 import java.util.TreeMap
@@ -148,6 +150,27 @@ val profileinstallerVersion = rootProject.extra["profileinstallerVersion"] as St
 
 val includeDebugX86_64 = project.findProperty("includeDebugX86_64")?.toString()?.toBoolean() ?: false
 
+val nshVersion = "0.11.0"
+val nshArchive = layout.buildDirectory.file("downloads/nsh-embed-android-$nshVersion.zip")
+val downloadNsh = tasks.register<Download>("downloadNsh") {
+    src("https://github.com/longbridge/nsh/releases/download/v$nshVersion/nsh-embed-android.zip")
+    dest(nshArchive.get().asFile)
+    overwrite(false)
+    tempAndMove(true)
+}
+val verifyNsh = tasks.register<Verify>("verifyNsh") {
+    dependsOn(downloadNsh)
+    src(nshArchive.get().asFile)
+    algorithm("SHA-256")
+    checksum("b241c14a66efad45cc1ae0eab13db18245f201ba8e853934e26f4dd0cce7820b")
+}
+val unpackNsh = tasks.register<Sync>("unpackNsh") {
+    dependsOn(verifyNsh)
+    from(zipTree(nshArchive))
+    into(layout.buildDirectory.dir("nsh"))
+}
+fun nshAar(name: String) = files(layout.buildDirectory.file("nsh/nsh-embed-android/$name.aar")).builtBy(unpackNsh)
+
 android {
     compileSdk {
         version = release(37) {
@@ -157,6 +180,8 @@ android {
     ndkVersion = androidNdkVersion
     namespace = "one.mixin.android"
     defaultConfig {
+        // Debug builds hot reload NSH modules from this server: -PnshDevServer=ws://127.0.0.1:8790/ws
+        buildConfigField("String", "NSH_DEV_SERVER", "\"${project.findProperty("nshDevServer") ?: ""}\"")
         applicationId = "one.mixin.messenger"
         minSdk = 26
         targetSdk = 37
@@ -465,6 +490,9 @@ dependencies {
             because("protobuf-javalite 4.x bundles DescriptorProtos and descriptor.proto")
         }
     }
+    debugImplementation(nshAar("nsh-dev"))
+    add("stagingImplementation", nshAar("nsh-dev"))
+    releaseImplementation(nshAar("nsh"))
     implementation(fileTree(mapOf("include" to listOf("*.aar"), "dir" to "libs")))
     implementation("androidx.fragment:fragment-ktx:$fragmentVersion")
     implementation("androidx.activity:activity-ktx:$activityVersion")

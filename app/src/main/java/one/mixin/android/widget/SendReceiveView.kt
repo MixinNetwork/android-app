@@ -26,7 +26,6 @@ class SendReceiveView : LinearLayoutCompat {
         val typedArray = context.obtainStyledAttributes(attrs, R.styleable.SendReceiveView)
         walletHomeStyle = typedArray.getBoolean(R.styleable.SendReceiveView_walletHomeStyle, false)
         typedArray.recycle()
-        weightSum = 3f
         if (walletHomeStyle) {
             applyWalletHomeStyle()
         }
@@ -41,8 +40,12 @@ class SendReceiveView : LinearLayoutCompat {
     val buy get() = binding.buy
     val buyBadge get() = binding.buyBadge
 
+    fun enablePerps(action: (() -> Unit)?) {
+        binding.perps.visibility = if (action == null) GONE else VISIBLE
+        binding.perps.setOnClickListener(action?.let { View.OnClickListener { _ -> it() } })
+    }
+
     fun enableBuy() {
-        this.weightSum = 4f
         binding.buy.visibility = VISIBLE
         if (walletHomeStyle) {
             applyWalletHomeStyle()
@@ -50,8 +53,7 @@ class SendReceiveView : LinearLayoutCompat {
     }
 
     private fun applyWalletHomeStyle() {
-        weightSum = 0f
-        listOf(binding.buy, binding.receive, binding.send, binding.swap).forEach { item ->
+        listOf(binding.buy, binding.receive, binding.send, binding.swap, binding.perps).forEach { item ->
             item.layoutParams = LayoutParams(WALLET_HOME_ACTION_WIDTH_DP.dp, LayoutParams.WRAP_CONTENT)
             item.setPadding(4.dp, 8.dp, 4.dp, 8.dp)
             item.foreground = ContextCompat.getDrawable(context, R.drawable.mixin_ripple_8)

@@ -85,6 +85,7 @@ interface WalletHomeCallbacks {
     fun onReceiveClicked()
     fun onSendClicked()
     fun onSwapClicked()
+    val perpsAction: (() -> Unit)? get() = null
     fun onPendingIndicatorClicked()
     fun onWatchIndicatorClicked()
     fun onImportKeyClicked()

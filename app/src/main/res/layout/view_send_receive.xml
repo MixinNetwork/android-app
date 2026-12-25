@@ -3,7 +3,6 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
-    android:weightSum="3"
     tools:parentTag="android.widget.LinearLayout">
 
     <LinearLayout
@@ -130,6 +129,31 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/Trade"
+            android:textColor="?attr/text_primary"
+            android:textFontWeight="600"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/perps"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:foreground="@drawable/mixin_ripple_24"
+            android:src="@drawable/ic_wallet_perps" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/Perpetual"
             android:textColor="?attr/text_primary"
             android:textFontWeight="600"
             android:textSize="12sp" />
