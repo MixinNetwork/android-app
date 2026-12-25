@@ -67,7 +67,7 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
         ) {
             onBrand = isOnBrand
             if (isOnBrand) {
-                binding.replyContentTv.setTextColor(context.getColor(R.color.chat_bubble_on_brand_quote_summary))
+                binding.replyContentTv.setTextColor(context.getColor(R.color.chat_bubble_on_brand_secondary))
             } else {
                 binding.replyContentTv.setTextColor(context.colorFromAttribute(R.attr.text_assist))
             }
@@ -85,11 +85,14 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
                 binding.replyIv.visibility = View.GONE
                 binding.replyAvatar.visibility = View.GONE
                 binding.replyContentTv.setText(R.string.Message_not_found)
-                binding.replyContentTv.setTypeface(null, Typeface.ITALIC)
+                binding.replyContentTv.setTypeface(
+                    if (isOnBrand) Typeface.DEFAULT else null,
+                    if (isOnBrand) Typeface.NORMAL else Typeface.ITALIC,
+                )
                 setIcon(R.drawable.ic_type_recall)
                 return
             }
-            binding.replyContentTv.setTypeface(null, Typeface.NORMAL)
+            binding.replyContentTv.setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
             binding.replyNameTv.visibility = View.VISIBLE
             binding.replyNameTv.setOnBrandBadge(isOnBrand)
             binding.replyNameTv.setName(quoteMessageItem)
@@ -308,7 +311,7 @@ class QuoteView constructor(context: Context, attrs: AttributeSet) :
             val drawable = icon?.let { AppCompatResources.getDrawable(context, it)?.mutate() }?.apply {
                 setBounds(0, 0, iconSize, iconSize)
                 if (onBrand) {
-                    setTint(context.getColor(R.color.chat_bubble_on_brand_quote_summary))
+                    setTint(context.getColor(R.color.chat_bubble_on_brand_secondary))
                 }
             }
             TextViewCompat.setCompoundDrawablesRelative(

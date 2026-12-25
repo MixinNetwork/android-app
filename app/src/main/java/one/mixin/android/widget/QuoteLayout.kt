@@ -20,7 +20,7 @@ class QuoteLayout : ViewGroup {
     private val minWidth: Int by lazy { (context.messageAreaWidth() * 0.5).toInt() }
 
     private val offset by lazy {
-        context.dpToPx(1.5f)
+        context.dpToPx(2f)
     }
 
     private var ratio = 0f
@@ -55,13 +55,14 @@ class QuoteLayout : ViewGroup {
                 heightMeasureSpec,
             )
         }
-        measureChild(
-            firstView,
+        val firstLp = firstView.layoutParams as MarginLayoutParams
+        val firstWidth = (secondView.measuredWidth - firstLp.marginStart - firstLp.marginEnd).coerceAtLeast(0)
+        firstView.measure(
             MeasureSpec.makeMeasureSpec(
-                secondView.measuredWidth,
+                firstWidth,
                 MeasureSpec.EXACTLY,
             ),
-            heightMeasureSpec,
+            getChildMeasureSpec(heightMeasureSpec, paddingTop + paddingBottom, firstLp.height),
         )
         if (childCount >= 3) {
             val thirdView = getChildAt(2)
@@ -75,7 +76,7 @@ class QuoteLayout : ViewGroup {
 
         setMeasuredDimension(
             secondView.measuredWidth + offset * 2,
-            firstView.measuredHeight + secondView.measuredHeight + offset * 3,
+            firstView.measuredHeight + firstLp.topMargin + firstLp.bottomMargin + secondView.measuredHeight + offset * 3,
         )
     }
 
@@ -88,7 +89,11 @@ class QuoteLayout : ViewGroup {
     ) {
         val firstView = getChildAt(0)
         val secondView = getChildAt(1)
-        firstView.layout(offset, offset, width - offset, firstView.measuredHeight + offset)
+        val firstLp = firstView.layoutParams as MarginLayoutParams
+        val firstLeft = offset + firstLp.marginStart
+        val firstTop = offset + firstLp.topMargin
+        val firstRight = (width - offset - firstLp.marginEnd).coerceAtLeast(firstLeft)
+        firstView.layout(firstLeft, firstTop, firstRight, firstTop + firstView.measuredHeight)
         secondView.layout(
             offset,
             height - secondView.measuredHeight - offset,

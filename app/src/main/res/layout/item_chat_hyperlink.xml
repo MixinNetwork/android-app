@@ -39,14 +39,14 @@
         app:layout_constraintStart_toStartOf="@id/chat_layout"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <LinearLayout
+    <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/chat_layout"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="4dp"
         android:layout_marginTop="1.5dp"
         android:layout_marginEnd="4dp"
-        android:orientation="vertical"
+        app:layout_constrainedWidth="true"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/chat_name"
@@ -58,67 +58,72 @@
             android:id="@+id/chat_tv"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="start"
             android:textColor="?attr/text_primary"
             android:textSize="14sp"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintHorizontal_bias="0"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
             tools:text="message" />
 
-        <androidx.constraintlayout.widget.ConstraintLayout
-            android:id="@+id/hyperlink"
-            android:layout_width="match_parent"
+        <View
+            android:id="@+id/line"
+            android:layout_width="2dp"
+            android:layout_height="0dp"
+            android:background="@color/colorBlue"
+            app:layout_constraintBottom_toBottomOf="@id/chat_description_layout"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="@id/chat_name_tv" />
+
+        <TextView
+            android:id="@+id/chat_name_tv"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp">
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginEnd="@dimen/activity_horizontal_margin"
+            android:singleLine="true"
+            android:textColor="?attr/text_primary"
+            android:textSize="15sp"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintHorizontal_bias="0"
+            app:layout_constraintStart_toEndOf="@id/line"
+            app:layout_constraintTop_toBottomOf="@id/chat_tv"
+            tools:text="GitHub" />
 
-            <View
-                android:id="@+id/line"
-                android:layout_width="2dp"
-                android:layout_height="0dp"
-                android:background="@color/colorBlue"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent" />
-
-            <TextView
-                android:id="@+id/chat_name_tv"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginEnd="@dimen/activity_horizontal_margin"
-                android:layout_toEndOf="@id/line"
-                android:singleLine="true"
-                android:textColor="?attr/text_primary"
-                android:textSize="15sp"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintHorizontal_bias="0"
-                app:layout_constraintStart_toEndOf="@id/line"
-                app:layout_constraintTop_toTopOf="@id/line"
-                tools:text="GitHub" />
+        <one.mixin.android.widget.MessageLayout
+            android:id="@+id/chat_description_layout"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="4dp"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintHorizontal_bias="0"
+            app:layout_constraintStart_toEndOf="@id/line"
+            app:layout_constraintTop_toBottomOf="@id/chat_name_tv"
+            app:layout_constraintWidth_min="wrap"
+            app:layout_goneMarginStart="0dp"
+            app:layout_goneMarginTop="6dp">
 
             <TextView
                 android:id="@+id/chat_description_tv"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_alignStart="@id/chat_name_tv"
-                android:layout_marginTop="4dp"
-                android:layout_marginEnd="4dp"
                 android:maxLines="3"
                 android:textColor="?attr/text_assist"
                 android:textStyle="italic"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintHorizontal_bias="0"
-                app:layout_constraintStart_toEndOf="@id/line"
-                app:layout_constraintStart_toStartOf="@id/chat_name_tv"
-                app:layout_constraintTop_toBottomOf="@id/chat_name_tv"
                 tools:text="When we do automatic pings it’d be nice to fail the connection if the peer isn’t ponging back. As-is a server that blackholes pings is not sufficient to consider the connection healthy. See also #3197" />
-        </androidx.constraintlayout.widget.ConstraintLayout>
 
-        <one.mixin.android.widget.bubble.TimeBubble
-            android:id="@+id/chat_time"
-            android:layout_gravity="end"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            <one.mixin.android.widget.bubble.TimeBubble
+                android:id="@+id/chat_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </one.mixin.android.widget.MessageLayout>
 
-    </LinearLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>
 
 

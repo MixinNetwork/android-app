@@ -8,6 +8,7 @@ import android.widget.TextView
 import one.mixin.android.R
 import one.mixin.android.extension.dp
 import kotlin.math.max
+import kotlin.math.min
 
 open class MessageLayout : ViewGroup {
     private val offset: Int = 8.dp
@@ -51,69 +52,138 @@ open class MessageLayout : ViewGroup {
         }
         val paddingWidth = paddingStart + paddingEnd
         val paddingHeight = paddingTop + paddingBottom
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        val widthSize = MeasureSpec.getSize(widthMeasureSpec)
+        val availableWidth =
+            when (widthMode) {
+                MeasureSpec.EXACTLY -> widthSize
+                MeasureSpec.AT_MOST -> min(maxWidth, widthSize)
+                else -> maxWidth
+            }
 
-        if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) {
-            measureChildren(
-                widthMeasureSpec,
-                heightMeasureSpec
-            )
-        } else {
-            measureChildren(
-                MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST),
-                heightMeasureSpec
-            )
+        val childWidthSpec =
+            if (widthMode == MeasureSpec.EXACTLY) {
+                widthMeasureSpec
+            } else {
+                MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.AT_MOST)
+            }
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child.visibility == View.GONE) continue
+            when (i) {
+                0 -> {
+                    val firstWidthSpec =
+                        getChildMeasureSpec(
+                            childWidthSpec,
+                            paddingWidth + contentPadding * 2,
+                            child.layoutParams.width,
+                        )
+                    val firstHeightSpec =
+                        getChildMeasureSpec(
+                            heightMeasureSpec,
+                            paddingHeight + contentPadding * 2,
+                            child.layoutParams.height,
+                        )
+                    child.measure(firstWidthSpec, firstHeightSpec)
+                }
+                1 -> measureChild(child, childWidthSpec, heightMeasureSpec)
+                else -> {
+                    val lp = child.layoutParams as MarginLayoutParams
+                    val maxThirdWidth =
+                        (availableWidth - paddingWidth - lp.marginStart - lp.marginEnd).coerceAtLeast(0)
+                    val thirdHeightSpec =
+                        getChildMeasureSpec(
+                            heightMeasureSpec,
+                            paddingHeight + lp.topMargin + lp.bottomMargin,
+                            lp.height,
+                        )
+                    child.measure(
+                        MeasureSpec.makeMeasureSpec(maxThirdWidth, MeasureSpec.AT_MOST),
+                        thirdHeightSpec,
+                    )
+                }
+            }
         }
 
         val firstView = getChildAt(0) as TextView
         val secondView = getChildAt(1)
         val third = getThird()
-        val headerWidth = third?.measuredWidth ?: (minimumWidth - paddingWidth).coerceAtLeast(0)
-        initTextParams(firstView)
+        val thirdLp = third?.layoutParams as? MarginLayoutParams
+        val thirdHorizontalMargins = thirdLp?.let { it.marginStart + it.marginEnd } ?: 0
+        val thirdTotalWidth = third?.let { it.measuredWidth + thirdHorizontalMargins }
+        val exactHeaderWidth = if (widthMode == MeasureSpec.EXACTLY) (widthSize - paddingWidth).coerceAtLeast(0) else 0
+        val headerWidth = max(
+            thirdTotalWidth ?: (minimumWidth - paddingWidth).coerceAtLeast(0),
+            exactHeaderWidth,
+        )
+        val maxContentWidth = (availableWidth - paddingWidth - contentPadding * 2).coerceAtLeast(0)
+        val headerInnerWidth = (headerWidth - contentPadding * 2).coerceAtLeast(0)
 
         val layoutHeight: Int
         val layoutWidth: Int
 
-        if (isRtl) {
-            layoutWidth = firstView.measuredWidth + contentPadding * 2
-            layoutHeight = firstView.measuredHeight + secondView.measuredHeight + contentPadding * 2
-        } else if (lastLineWidth + offset + secondView.measuredWidth <= firstView.measuredWidth) {
-            layoutWidth = firstView.measuredWidth + contentPadding * 2
-            layoutHeight = firstView.measuredHeight + contentPadding * 2
-        } else if (secondView.measuredWidth > firstView.measuredWidth + contentPadding * 2) {
-            if (secondView.measuredWidth + offset + firstView.measuredWidth < maxWidth - paddingWidth) {
+        if (firstView.visibility == View.GONE || firstView.layout == null || firstView.lineCount == 0) {
+            layoutWidth = secondView.measuredWidth + contentPadding * 2
+            layoutHeight = secondView.measuredHeight + contentPadding * 2
+        } else {
+            initTextParams(firstView)
+            val inlineHeight = max(firstView.measuredHeight, secondView.measuredHeight) + contentPadding * 2
+
+            if (isRtl) {
+                layoutWidth = firstView.measuredWidth + contentPadding * 2
+                layoutHeight = firstView.measuredHeight + secondView.measuredHeight + contentPadding * 2
+            } else if (lastLineWidth + offset + secondView.measuredWidth <= firstView.measuredWidth) {
+                layoutWidth = firstView.measuredWidth + contentPadding * 2
+                layoutHeight = inlineHeight
+            } else if (secondView.measuredWidth > firstView.measuredWidth + contentPadding * 2) {
+                if (secondView.measuredWidth + offset + firstView.measuredWidth <= maxContentWidth) {
+                    layoutWidth =
+                        firstView.measuredWidth + offset + secondView.measuredWidth + contentPadding * 2
+                    layoutHeight = inlineHeight
+                } else {
+                    layoutWidth = secondView.measuredWidth + contentPadding * 2
+                    layoutHeight =
+                        firstView.measuredHeight + secondView.measuredHeight + contentPadding * 2
+                }
+            } else if ((firstView.lineCount == 1 || lastLineWidth == firstView.measuredWidth.toFloat()) && firstView.measuredWidth + offset + secondView.measuredWidth <= maxContentWidth) {
                 layoutWidth =
                     firstView.measuredWidth + offset + secondView.measuredWidth + contentPadding * 2
-                layoutHeight = firstView.measuredHeight + contentPadding * 2
+                layoutHeight = inlineHeight
+            } else if (lastLineWidth + offset + secondView.measuredWidth <= headerInnerWidth) {
+                layoutWidth = max(firstView.measuredWidth + contentPadding * 2, headerWidth)
+                layoutHeight = inlineHeight
             } else {
-                layoutWidth = secondView.measuredWidth
-                layoutHeight =
-                    firstView.measuredHeight + secondView.measuredHeight + contentPadding * 2
+                layoutWidth = firstView.measuredWidth + contentPadding * 2
+                layoutHeight = firstView.measuredHeight + secondView.measuredHeight + contentPadding * 2
             }
-        } else if (lastLineWidth == firstView.measuredWidth.toFloat() && lastLineWidth + offset + secondView.measuredWidth < maxWidth - paddingWidth) {
-            layoutWidth =
-                (lastLineWidth + offset + secondView.measuredWidth).toInt() + contentPadding * 2
-            layoutHeight = firstView.measuredHeight + contentPadding * 2
-        } else if (lastLineWidth + offset + secondView.measuredWidth <= headerWidth) {
-            layoutWidth = headerWidth + contentPadding * 2
-            layoutHeight = firstView.measuredHeight + contentPadding * 2
-        } else {
-            layoutWidth = firstView.measuredWidth + contentPadding * 2
-            layoutHeight = firstView.measuredHeight + secondView.measuredHeight + contentPadding * 2
         }
         if (third != null) {
-            val lp = third.layoutParams as MarginLayoutParams
+            val lp = thirdLp!!
+            val measuredW =
+                if (widthMode == MeasureSpec.EXACTLY) {
+                    widthSize
+                } else {
+                    max(layoutWidth, thirdTotalWidth!!) + paddingWidth
+                }
             setMeasuredDimension(
-                max(layoutWidth, third.measuredWidth) + paddingWidth,
+                measuredW,
                 layoutHeight + third.measuredHeight + paddingHeight + lp.topMargin + lp.bottomMargin,
             )
-            if (third is ViewGroup && third.measuredWidth < measuredWidth) {
+            val targetThirdWidth = (measuredWidth - paddingWidth - thirdHorizontalMargins).coerceAtLeast(0)
+            if (third is ViewGroup && third.measuredWidth < targetThirdWidth) {
                 third.measure(
-                    MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(targetThirdWidth, MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(third.measuredHeight, MeasureSpec.EXACTLY),
                 )
             }
         } else {
-            setMeasuredDimension(max(layoutWidth, headerWidth) + paddingWidth, layoutHeight + paddingHeight)
+            val measuredW =
+                if (widthMode == MeasureSpec.EXACTLY) {
+                    widthSize
+                } else {
+                    max(layoutWidth, headerWidth) + paddingWidth
+                }
+            setMeasuredDimension(measuredW, layoutHeight + paddingHeight)
         }
     }
 
@@ -141,26 +211,33 @@ open class MessageLayout : ViewGroup {
         val secondView = getChildAt(1)
         val thirdView = getThird()
         if (thirdView == null) {
-            firstView.layout(
-                paddingStart,
-                paddingTop,
-                firstView.measuredWidth + paddingStart,
-                firstView.measuredHeight + paddingTop,
-            )
+            if (firstView.visibility != View.GONE) {
+                firstView.layout(
+                    paddingStart,
+                    paddingTop,
+                    firstView.measuredWidth + paddingStart,
+                    firstView.measuredHeight + paddingTop,
+                )
+            }
         } else {
             val lp = thirdView.layoutParams as MarginLayoutParams
+            val thirdLeft = paddingStart + lp.marginStart
+            val thirdTop = paddingTop + lp.topMargin
             thirdView.layout(
-                paddingStart,
-                paddingTop + lp.topMargin,
-                thirdView.measuredWidth + paddingStart,
-                thirdView.measuredHeight + paddingTop + lp.bottomMargin,
+                thirdLeft,
+                thirdTop,
+                thirdLeft + thirdView.measuredWidth,
+                thirdTop + thirdView.measuredHeight,
             )
-            firstView.layout(
-                paddingStart + contentPadding,
-                paddingTop + thirdView.measuredHeight + lp.topMargin + lp.bottomMargin + contentPadding,
-                firstView.measuredWidth + paddingStart + contentPadding,
-                firstView.measuredHeight + paddingTop + thirdView.measuredHeight + lp.topMargin + lp.bottomMargin + contentPadding,
-            )
+            if (firstView.visibility != View.GONE) {
+                val firstTop = thirdTop + thirdView.measuredHeight + lp.bottomMargin + contentPadding
+                firstView.layout(
+                    paddingStart + contentPadding,
+                    firstTop,
+                    firstView.measuredWidth + paddingStart + contentPadding,
+                    firstTop + firstView.measuredHeight,
+                )
+            }
         }
         val top = measuredHeight - paddingBottom - secondView.measuredHeight - contentPadding
         val left = measuredWidth - paddingEnd - secondView.measuredWidth - contentPadding

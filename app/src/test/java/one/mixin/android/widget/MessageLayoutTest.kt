@@ -111,6 +111,95 @@ class MessageLayoutTest {
         assertEquals(38, layout.measuredHeight)
     }
 
+    @Test
+    fun thirdChildMarginsInsetQuoteViewWithoutOverflowingParent() {
+        val layout = MessageLayout(themedContext).apply {
+            setMaxWidth(320)
+            setPadding(8, 4, 12, 6)
+        }
+        val textView = FixedTextView(themedContext, fixedWidth = 220, fixedHeight = 24)
+        val timeView = FixedView(themedContext, fixedWidth = 40, fixedHeight = 14)
+        val quoteView = FixedGroup(themedContext, fixedWidth = 100, fixedHeight = 44)
+        layout.addView(textView)
+        layout.addView(timeView)
+        layout.addView(
+            quoteView,
+            ViewGroup.MarginLayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = 2
+                topMargin = 2
+                marginEnd = 2
+                bottomMargin = 6
+            },
+        )
+
+        layout.measure(
+            MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
+        )
+        layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
+
+        // Narrower quote stretches to inner width minus horizontal margins without overflowing right padding.
+        assertEquals(8 + 2, quoteView.left)
+        assertEquals(4 + 2, quoteView.top)
+        assertEquals(layout.measuredWidth - 12 - 2, quoteView.right)
+        assertEquals(quoteView.top + 44, quoteView.bottom)
+        assertEquals(quoteView.bottom + 6, textView.top)
+    }
+
+    @Test
+    fun exactWidthAlignsTimeRightWrapsLongTextAndHandlesGoneFirstChild() {
+        val layout = MessageLayout(themedContext).apply {
+            setMaxWidth(300)
+        }
+        val textView = TextView(themedContext).apply {
+            text = "Hi"
+            textSize = 14f
+        }
+        val timeView = FixedView(themedContext, fixedWidth = 50, fixedHeight = 14)
+        layout.addView(textView)
+        layout.addView(timeView)
+
+        // Exact width wider than text + gap + time -> keeps inline height and pins time to right edge.
+        layout.measure(
+            MeasureSpec.makeMeasureSpec(220, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
+        )
+        layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
+        val inlineHeight = layout.measuredHeight
+        assertEquals(220, layout.measuredWidth)
+        assertEquals(textView.measuredHeight, inlineHeight)
+        assertEquals(220, timeView.right)
+        assertEquals(inlineHeight, timeView.bottom)
+        assertTrue(timeView.left >= textView.right)
+
+        // Exact width too narrow for last line + gap + time -> wraps time below without overlap.
+        textView.text = "a".repeat(80)
+        layout.measure(
+            MeasureSpec.makeMeasureSpec(120, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
+        )
+        layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
+        assertEquals(120, layout.measuredWidth)
+        assertEquals(textView.measuredHeight + 14, layout.measuredHeight)
+        assertEquals(120, timeView.right)
+        assertTrue(timeView.top >= textView.bottom)
+
+        // Hidden first child renders second child cleanly without crashing.
+        textView.visibility = View.GONE
+        layout.measure(
+            MeasureSpec.makeMeasureSpec(220, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
+        )
+        layout.layout(0, 0, layout.measuredWidth, layout.measuredHeight)
+        assertEquals(220, layout.measuredWidth)
+        assertEquals(14, layout.measuredHeight)
+        assertEquals(220, timeView.right)
+        assertEquals(14, timeView.bottom)
+    }
+
     private class FixedTextView(
         context: Context,
         var fixedWidth: Int,

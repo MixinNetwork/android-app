@@ -95,7 +95,10 @@
                 <one.mixin.android.widget.QuoteView
                     android:id="@+id/chat_quote"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content" />
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginEnd="2dp" />
             </one.mixin.android.widget.MessageLayout>
         </one.mixin.android.widget.GestureFrameLayout>
     </LinearLayout>

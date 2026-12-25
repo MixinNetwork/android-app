@@ -74,6 +74,7 @@ object ChatBubbleStyle {
     fun applyAutoLinkStyle(
         textView: AutoLinkTextView,
         onBrand: Boolean,
+        underlineOnBrand: Boolean = true,
     ) {
         applyPrimaryTextColor(textView, onBrand)
         val linkColor = if (onBrand) {
@@ -86,7 +87,7 @@ object ChatBubbleStyle {
         textView.setBotModeColor(linkColor)
         textView.setEmailModeColor(linkColor)
         textView.setPhoneModeColor(linkColor)
-        textView.setUnderLineEnabled(onBrand)
+        textView.setUnderLineEnabled(onBrand && underlineOnBrand)
         textView.setKeywordForegroundColor(if (onBrand) Color.BLACK else null)
         textView.setSelectedStateColor(
             if (onBrand) {
