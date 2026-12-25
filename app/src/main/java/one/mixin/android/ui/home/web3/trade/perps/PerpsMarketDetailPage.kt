@@ -40,7 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -203,6 +202,33 @@ fun PerpsMarketDetailPage(
                 onAdjustment(result.getString(PerpsAdjustBottomSheetDialogFragment.RESULT_ACTION).orEmpty())
             }
             onDispose { manager.clearFragmentResultListener(adjustmentResultKey) }
+        }
+    }
+    val onPositionHealthAction by rememberUpdatedState { actionName: String, recommendedMarginRaw: String? ->
+        val position = currentPosition
+        val action = PositionHealthAction.entries.firstOrNull { it.name == actionName }
+        if (activity != null && position != null && action != null && !isAddingProcessing) {
+            activity.handlePositionHealthAction(
+                action = action,
+                position = position,
+                market = market,
+                viewModel = viewModel,
+                recommendedMargin = recommendedMarginRaw?.toBigDecimalOrNull(),
+                onAddPositionBusyChange = { isAddingProcessing = it },
+            )
+        }
+    }
+    val positionHealthResultKey = currentPosition?.positionId?.let { PositionHealthBottomSheetDialogFragment.resultKey(it) }
+    if (activity != null && positionHealthResultKey != null) {
+        DisposableEffect(activity, lifecycleOwner, positionHealthResultKey) {
+            val manager = activity.supportFragmentManager
+            manager.setFragmentResultListener(positionHealthResultKey, lifecycleOwner) { _, result ->
+                onPositionHealthAction(
+                    result.getString(PositionHealthBottomSheetDialogFragment.RESULT_ACTION).orEmpty(),
+                    result.getString(PositionHealthBottomSheetDialogFragment.RESULT_RECOMMENDED_MARGIN),
+                )
+            }
+            onDispose { manager.clearFragmentResultListener(positionHealthResultKey) }
         }
     }
     val hasLoadedOpenPositions = openPositions != null
@@ -409,113 +435,30 @@ fun PerpsMarketDetailPage(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 if (currentPosition != null && market != null) {
-                    val pnl = currentPosition.unrealizedPnl?.toBigDecimalOrNull() ?: BigDecimal.ZERO
-                    val hasTakeProfit = !currentPosition.takeProfitPrice.isNullOrBlank()
-                    val hasStopLoss = !currentPosition.stopLossPrice.isNullOrBlank()
-                    var hideTakeProfitGuideUntil by remember(preferences) {
-                        mutableStateOf(preferences.getTpSlGuideHideUntil(TpSlGuideType.TAKE_PROFIT))
+                    val effectiveHealthMarkPrice = resolvePositionHealthMarkPrice(
+                        currentPosition.markPrice,
+                        market?.markPrice,
+                    )
+                    val healthMetrics = if (currentPosition.state == PerpsPosition.STATE_OPEN) {
+                        calculatePositionHealth(currentPosition, effectiveHealthMarkPrice)
+                    } else {
+                        null
                     }
-                    var hideStopLossGuideUntil by remember(preferences) {
-                        mutableStateOf(preferences.getTpSlGuideHideUntil(TpSlGuideType.STOP_LOSS))
-                    }
-                    var guideType by remember(currentPosition.positionId) {
-                        mutableStateOf(
-                            resolveTpSlGuideType(
-                                pnl = pnl,
-                                hasTakeProfit = hasTakeProfit,
-                                hasStopLoss = hasStopLoss,
-                                hideTakeProfitGuideUntil = hideTakeProfitGuideUntil,
-                                hideStopLossGuideUntil = hideStopLossGuideUntil,
-                                now = System.currentTimeMillis(),
-                            )
-                        )
-                    }
-
-                    SideEffect(hasTakeProfit, hasStopLoss, guideType) {
-                        if ((guideType == TpSlGuideType.TAKE_PROFIT && hasTakeProfit) ||
-                            (guideType == TpSlGuideType.STOP_LOSS && hasStopLoss)
-                        ) {
-                            guideType = null
-                        }
-                    }
-
-                    fun showTpSlBottomSheetFromGuide(mode: PerpsTpSlBottomSheetDialogFragment.Mode) {
-                        val activity = context as? FragmentActivity ?: return
-                        val existingPrice = when (mode) {
-                            PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT -> currentPosition.takeProfitPrice.orEmpty()
-                            PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS -> currentPosition.stopLossPrice.orEmpty()
-                        }
-                        val requestMarginAmount = currentPosition.margin ?: currentPosition.openPayAmount.orEmpty()
-                        PerpsTpSlBottomSheetDialogFragment.newInstance(
-                            mode = mode,
-                            price = existingPrice,
-                            currentPrice = market?.last,
-                            isLong = currentPosition.side.equals("long", ignoreCase = true),
-                            marketIconUrl = currentPosition.iconUrl.orEmpty(),
-                            marketSymbol = currentPosition.tokenSymbol ?: "",
-                            marginAmount = requestMarginAmount,
-                            leverage = currentPosition.leverage,
-                            entryPrice = currentPosition.entryPrice,
-                            marketId = currentPosition.marketId,
-                            priceScale = currentPosition.priceScale,
-                            liquidationPrice = resolveTpSlLiquidationBound(currentPosition.liquidationPrice) ?: return,
-                            positionQuantity = currentPosition.quantity,
-                            feeRate = currentPosition.feeRate,
-                        ).setOnApply { value ->
-                            val normalizedValue = value?.trim().orEmpty()
-                            if (normalizedValue == existingPrice) return@setOnApply
-                            if (normalizedValue.isEmpty() && existingPrice.isEmpty()) return@setOnApply
-                            val requestedValue = normalizedValue.ifEmpty { "" }
-                            // TP/SL update API treats null as "keep existing value" and empty string as "clear this side".
-                            viewModel.setPositionTpSl(
-                                positionId = currentPosition.positionId,
-                                takeProfitPrice = when (mode) {
-                                    PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT -> requestedValue
-                                    PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS -> null
-                                },
-                                stopLossPrice = when (mode) {
-                                    PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT -> null
-                                    PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS -> requestedValue
-                                },
-                                onSuccess = {
-                                    toast(context.getString(R.string.Successful))
-                                },
-                                onError = { errorCode, errorMessage ->
-                                    toast(context.getMixinErrorStringByCode(errorCode, errorMessage))
-                                },
-                            )
-                        }.show(activity.supportFragmentManager, PerpsTpSlBottomSheetDialogFragment.TAG)
-                    }
-
-                    guideType?.let { currentGuideType ->
-                        PerpsTpSlGuideCard(
-                            guideType = currentGuideType,
-                            onClose = {
-                                val until = preferences.hideTpSlGuide(currentGuideType)
-                                if (currentGuideType == TpSlGuideType.TAKE_PROFIT) {
-                                    hideTakeProfitGuideUntil = until
-                                } else {
-                                    hideStopLossGuideUntil = until
+                    if (healthMetrics != null) {
+                        PositionHealthEntryCard(
+                            score = healthMetrics.score,
+                            tier = healthMetrics.level.toHealthTier(),
+                            onClick = {
+                                val hostActivity = context as? FragmentActivity ?: return@PositionHealthEntryCard
+                                if (hostActivity.supportFragmentManager.findFragmentByTag(PositionHealthBottomSheetDialogFragment.TAG) != null) {
+                                    return@PositionHealthEntryCard
                                 }
-                                guideType = null
+                                PositionHealthBottomSheetDialogFragment.newInstance(
+                                    position = currentPosition,
+                                    markPrice = effectiveHealthMarkPrice,
+                                    priceScale = market?.priceScale ?: currentPosition.priceScale,
+                                ).show(hostActivity.supportFragmentManager, PositionHealthBottomSheetDialogFragment.TAG)
                             },
-                            actionText = stringResource(
-                                if (currentGuideType == TpSlGuideType.TAKE_PROFIT) {
-                                    R.string.Take_Profit
-                                } else {
-                                    R.string.Stop_Loss
-                                }
-                            ),
-                            onActionClick = {
-                                showTpSlBottomSheetFromGuide(
-                                    if (currentGuideType == TpSlGuideType.TAKE_PROFIT) {
-                                        PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT
-                                    } else {
-                                        PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS
-                                    }
-                                )
-                            },
-                            layout = PerpsTpSlGuideCardLayout.DETAIL,
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
