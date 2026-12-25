@@ -45,6 +45,10 @@ class CaptionLayout : ViewGroup {
         val secondView = getChildAt(1)
         val thirdView = getChildAt(2)
 
+        val firstLp = firstView.layoutParams as MarginLayoutParams
+        val quoteInsetStart = if (firstView.isVisible) firstLp.marginStart else 0
+        val quoteInsetEnd = if (firstView.isVisible) firstLp.marginEnd else 0
+
         val minWidth = if (compactWindow) minWidth else minOf(minWidth, MeasureSpec.getSize(widthMeasureSpec))
         if (ratio != 0f) {
             measureChild(
@@ -53,26 +57,34 @@ class CaptionLayout : ViewGroup {
                 MeasureSpec.makeMeasureSpec((minWidth / ratio).toInt(), MeasureSpec.EXACTLY)
             )
         } else {
-            measureChild(
-                secondView,
+            val secondWidthSpec = getChildMeasureSpec(
                 widthMeasureSpec,
-                heightMeasureSpec
+                paddingStart + paddingEnd + quoteInsetStart + quoteInsetEnd,
+                secondView.layoutParams.width
+            )
+            val secondHeightSpec = getChildMeasureSpec(
+                heightMeasureSpec,
+                paddingTop + paddingBottom,
+                secondView.layoutParams.height
+            )
+            secondView.measure(secondWidthSpec, secondHeightSpec)
+        }
+
+        val totalWidth = secondView.measuredWidth + quoteInsetStart + quoteInsetEnd
+        if (firstView.isVisible) {
+            firstView.measure(
+                MeasureSpec.makeMeasureSpec(
+                    secondView.measuredWidth,
+                    MeasureSpec.EXACTLY
+                ),
+                getChildMeasureSpec(heightMeasureSpec, paddingTop + paddingBottom, firstLp.height)
             )
         }
 
         measureChild(
-            firstView,
-            MeasureSpec.makeMeasureSpec(
-                secondView.measuredWidth,
-                MeasureSpec.EXACTLY
-            ),
-            heightMeasureSpec
-        )
-
-        measureChild(
             thirdView,
             MeasureSpec.makeMeasureSpec(
-                secondView.measuredWidth - offset * 2,
+                (totalWidth - offset * 2).coerceAtLeast(0),
                 MeasureSpec.EXACTLY
             ),
             heightMeasureSpec
@@ -80,12 +92,12 @@ class CaptionLayout : ViewGroup {
 
         if (firstView.isVisible) {
             setMeasuredDimension(
-                secondView.measuredWidth,
-                firstView.measuredHeight + secondView.measuredHeight + thirdView.measuredHeight + offset * 2
+                totalWidth,
+                firstView.measuredHeight + firstLp.topMargin + firstLp.bottomMargin + secondView.measuredHeight + thirdView.measuredHeight + offset * 2
             )
         } else {
             setMeasuredDimension(
-                secondView.measuredWidth,
+                totalWidth,
                 secondView.measuredHeight + thirdView.measuredHeight + offset * 2
             )
         }
@@ -96,14 +108,19 @@ class CaptionLayout : ViewGroup {
         val secondView = getChildAt(1)
         val thirdView = getChildAt(2)
         var top = 0
+        var secondLeft = 0
         if (firstView.isVisible) {
-            firstView.layout(0, top, measuredWidth, firstView.measuredHeight + top)
-            top = firstView.measuredHeight
+            val firstLp = firstView.layoutParams as MarginLayoutParams
+            val firstLeft = firstLp.marginStart
+            val firstTop = top + firstLp.topMargin
+            firstView.layout(firstLeft, firstTop, firstLeft + firstView.measuredWidth, firstTop + firstView.measuredHeight)
+            top = firstTop + firstView.measuredHeight + firstLp.bottomMargin
+            secondLeft = firstLeft
         }
         secondView.layout(
-            0,
+            secondLeft,
             top,
-            measuredWidth,
+            secondLeft + secondView.measuredWidth,
             top + secondView.measuredHeight
         )
         top += secondView.measuredHeight + offset

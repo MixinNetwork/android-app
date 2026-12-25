@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.SeekBar
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -22,6 +23,8 @@ import one.mixin.android.util.MusicPlayer
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(binding.root), Terminable {
     @SuppressLint("SetTextI18n")
@@ -43,6 +46,15 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
         }
         val isMe = meId == messageItem.userId
         chatLayout(isMe, isLast)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.fileNameTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.bottomLayout.fileSizeTv,
+            onBrand = isMe,
+            defaultColorRes = R.color.gray_50,
+        )
+        ChatBubbleStyle.applyCircleProgressStyle(binding.fileProgress, onBrand = isMe)
+        ChatBubbleStyle.applySeekBarStyle(binding.bottomLayout.seekBar, onBrand = isMe)
+        ChatBubbleStyle.applyIconTint(binding.fileExpired, onBrand = isMe)
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -62,6 +74,14 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
                         start + keyword.length,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                     )
+                    if (isMe) {
+                        sp.setSpan(
+                            ForegroundColorSpan(Color.BLACK),
+                            start,
+                            start + keyword.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                        )
+                    }
                     binding.fileNameTv.text = sp
                 } else {
                     binding.fileNameTv.text = messageItem.mediaName
@@ -93,7 +113,7 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
             false,
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
-            isWhite = false,
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
         binding.bottomLayout.seekBar.setOnSeekBarChangeListener(
             object : SeekBar.OnSeekBarChangeListener {
@@ -282,5 +302,6 @@ class FileHolder constructor(val binding: ItemChatFileBinding) : BaseViewHolder(
                 )
             }
         }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 }

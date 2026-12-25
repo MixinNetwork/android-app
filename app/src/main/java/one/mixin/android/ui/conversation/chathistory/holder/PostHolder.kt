@@ -14,6 +14,8 @@ import one.mixin.android.extension.round
 import one.mixin.android.ui.conversation.chathistory.ChatHistoryAdapter
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageStatus
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(binding.root) {
     init {
@@ -77,6 +79,7 @@ class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(
                 )
             }
         }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 
     fun bind(
@@ -85,22 +88,26 @@ class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(
         isFirst: Boolean = false,
         onItemListener: ChatHistoryAdapter.OnItemListener,
         miniMarkwon: Markwon,
+        miniMarkwonOnBrand: Markwon = miniMarkwon,
     ) {
         super.bind(messageItem)
-        if (binding.chatTv.tag != messageItem.content.hashCode()) {
+        val isMe = meId == messageItem.userId
+        ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = isMe)
+        val activeMarkwon = if (isMe) miniMarkwonOnBrand else miniMarkwon
+        val renderKey = Pair(messageItem.content.hashCode(), isMe)
+        if (binding.chatTv.tag != renderKey) {
             if (!messageItem.thumbImage.isNullOrEmpty()) {
-                miniMarkwon.setMarkdown(binding.chatTv, messageItem.thumbImage.postLengthOptimize())
-                binding.chatTv.tag = messageItem.content.hashCode()
+                activeMarkwon.setMarkdown(binding.chatTv, messageItem.thumbImage.postLengthOptimize())
+                binding.chatTv.tag = renderKey
             } else if (!messageItem.content.isNullOrEmpty()) {
-                miniMarkwon.setMarkdown(binding.chatTv, messageItem.content.postOptimize())
-                binding.chatTv.tag = messageItem.content.hashCode()
+                activeMarkwon.setMarkdown(binding.chatTv, messageItem.content.postOptimize())
+                binding.chatTv.tag = renderKey
             } else {
                 binding.chatTv.text = null
                 binding.chatTv.tag = null
             }
         }
 
-        val isMe = meId == messageItem.userId
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -120,7 +127,7 @@ class PostHolder constructor(val binding: ItemChatPostBinding) : BaseViewHolder(
             false,
             isRepresentative = false,
             isSecret = false,
-            isWhite = true,
+            style = TimeStyle.ON_MEDIA,
         )
 
         chatLayout(isMe, isLast)

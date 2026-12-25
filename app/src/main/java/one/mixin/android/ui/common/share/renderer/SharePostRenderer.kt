@@ -15,6 +15,8 @@ import one.mixin.android.extension.round
 import one.mixin.android.ui.conversation.markdown.MarkdownActivity
 import one.mixin.android.util.markdown.MarkwonUtil
 import one.mixin.android.vo.MessageStatus
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 open class SharePostRenderer(val context: Activity) {
     private val binding = ItemChatPostBinding.inflate(LayoutInflater.from(context), null, false)
@@ -34,15 +36,16 @@ open class SharePostRenderer(val context: Activity) {
         }
     }
 
-    private val miniMarkwon by lazy {
-        MarkwonUtil.getMiniMarkwon(context)
+    private val miniMarkwonOnBrand by lazy {
+        MarkwonUtil.getMiniMarkwonOnBrand(context)
     }
 
     fun render(
         content: String,
         isNightMode: Boolean,
     ) {
-        miniMarkwon.setMarkdown(binding.chatTv, content.postOptimize())
+        ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true)
+        miniMarkwonOnBrand.setMarkdown(binding.chatTv, content.postOptimize())
         binding.chatTime.load(
             true,
             nowInUtc(),
@@ -50,7 +53,7 @@ open class SharePostRenderer(val context: Activity) {
             isPin = false,
             isRepresentative = false,
             isSecret = true,
-            isWhite = true,
+            style = TimeStyle.ON_MEDIA,
         )
         binding.chatTv.setOnClickListener {
             MarkdownActivity.show(context, content)
@@ -62,5 +65,6 @@ open class SharePostRenderer(val context: Activity) {
                 R.drawable.chat_bubble_post_me_last_night
             },
         )
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe = true)
     }
 }
