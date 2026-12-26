@@ -2,8 +2,14 @@ package one.mixin.android.util.markdown
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.Drawable
+import android.text.style.LineBackgroundSpan
 import android.view.View
+import androidx.annotation.ColorInt
+import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
 import com.bumptech.glide.RequestBuilder
 import io.noties.markwon.AbstractMarkwonPlugin
@@ -35,6 +41,7 @@ import one.mixin.android.extension.postOptimize
 import one.mixin.android.util.getLocalString
 import one.mixin.android.util.markdown.table.TableEntryPlugin
 import one.mixin.android.widget.markdown.SimplePlugin
+import org.commonmark.node.BlockQuote
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.Link
 import org.commonmark.node.SoftLineBreak
@@ -133,15 +140,29 @@ class MarkwonUtil {
                 ).build()
         }
 
-        fun getMiniMarkwon(context: Activity): Markwon {
+        fun getMiniMarkwon(context: Activity): Markwon = getMiniMarkwon(context, onBrand = false)
+
+        fun getMiniMarkwonOnBrand(context: Activity): Markwon = getMiniMarkwon(context, onBrand = true)
+
+        private fun getMiniMarkwon(
+            context: Activity,
+            onBrand: Boolean,
+        ): Markwon {
             val isNightMode = context.isNightMode()
             val prism4j = Prism4j(LanguageGrammerLocator())
             val prism4jTheme =
-                if (isNightMode) {
+                if (isNightMode || onBrand) {
                     Prism4jThemeDarkula.create()
                 } else {
                     Prism4jThemeDefault.create()
                 }
+            val codeBg =
+                if (onBrand) {
+                    ContextCompat.getColor(context, R.color.chat_bubble_on_brand_code_bg)
+                } else {
+                    context.colorFromAttribute(R.attr.bg_block)
+                }
+            val onBrandSecondary = ContextCompat.getColor(context, R.color.chat_bubble_on_brand_secondary)
             return Markwon.builder(context)
                 .usePlugin(CorePlugin.create())
                 .usePlugin(HtmlPlugin.create())
@@ -154,8 +175,8 @@ class MarkwonUtil {
                     object : AbstractMarkwonPlugin() {
                         override fun configureTheme(builder: MarkwonTheme.Builder) {
                             builder.headingBreakHeight(0)
-                                .codeBlockBackgroundColor(context.colorFromAttribute(R.attr.bg_block))
-                                .codeBackgroundColor(context.colorFromAttribute(R.attr.bg_block))
+                                .codeBlockBackgroundColor(codeBg)
+                                .codeBackgroundColor(codeBg)
                                 .headingTextSizeMultipliers(
                                     floatArrayOf(
                                         1.32F,
@@ -166,6 +187,15 @@ class MarkwonUtil {
                                         0.9F,
                                     ),
                                 )
+                            if (onBrand) {
+                                builder.codeTextColor(Color.WHITE)
+                                    .codeBlockTextColor(Color.WHITE)
+                                    .blockQuoteColor(Color.WHITE)
+                                    .linkColor(Color.WHITE)
+                                    .isLinkUnderlined(true)
+                                    .listItemColor(Color.WHITE)
+                                    .thematicBreakColor(onBrandSecondary)
+                            }
                         }
 
                         override fun configureConfiguration(builder: MarkwonConfiguration.Builder) {
@@ -173,16 +203,28 @@ class MarkwonUtil {
                         }
 
                         override fun configureSpansFactory(builder: MarkwonSpansFactory.Builder) {
-                            val spansFactory = builder.getFactory(Link::class.java)
-                            if (spansFactory != null) {
-                                builder.setFactory(Link::class.java) { configuration, props ->
-                                    arrayOf(
-                                        RemoveUnderlineSpan(),
-                                        spansFactory.getSpans(
-                                            configuration,
-                                            props,
-                                        ),
-                                    )
+                            if (onBrand) {
+                                val quoteFactory = builder.getFactory(BlockQuote::class.java)
+                                if (quoteFactory != null) {
+                                    builder.setFactory(BlockQuote::class.java) { configuration, props ->
+                                        arrayOf(
+                                            BlockBackgroundSpan(codeBg),
+                                            quoteFactory.getSpans(configuration, props),
+                                        )
+                                    }
+                                }
+                            } else {
+                                val spansFactory = builder.getFactory(Link::class.java)
+                                if (spansFactory != null) {
+                                    builder.setFactory(Link::class.java) { configuration, props ->
+                                        arrayOf(
+                                            RemoveUnderlineSpan(),
+                                            spansFactory.getSpans(
+                                                configuration,
+                                                props,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -205,6 +247,29 @@ class MarkwonUtil {
                     },
                 )
                 .build()
+        }
+
+        private class BlockBackgroundSpan(
+            @ColorInt private val color: Int,
+        ) : LineBackgroundSpan {
+            override fun drawBackground(
+                canvas: Canvas,
+                paint: Paint,
+                left: Int,
+                right: Int,
+                top: Int,
+                baseline: Int,
+                bottom: Int,
+                text: CharSequence,
+                start: Int,
+                end: Int,
+                lineNumber: Int,
+            ) {
+                val previousColor = paint.color
+                paint.color = color
+                canvas.drawRect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(), paint)
+                paint.color = previousColor
+            }
         }
 
         private val markwon by lazy {

@@ -19,6 +19,7 @@ import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.absolutePath
 import one.mixin.android.vo.isSecret
+import one.mixin.android.widget.bubble.ChatBubbleStyle
 import kotlin.math.min
 
 class ImageQuoteHolder constructor(val binding: ItemChatImageQuoteBinding) : MediaHolder(binding.root), Terminable, MediaThumbViewHolder {
@@ -79,6 +80,7 @@ class ImageQuoteHolder constructor(val binding: ItemChatImageQuoteBinding) : Med
                 )
             }
         }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 
     private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -260,7 +262,7 @@ class ImageQuoteHolder constructor(val binding: ItemChatImageQuoteBinding) : Med
         }
 
         binding.chatTime.load(isMe, messageItem.createdAt, messageItem.status, messageItem.isPin ?: false, isRepresentative, messageItem.isSecret(), true)
-        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent))
+        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
         binding.chatQuote.setOnClickListener {
             if (!hasSelect) {
                 onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

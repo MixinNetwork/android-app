@@ -228,6 +228,7 @@ import one.mixin.android.util.SINGLE_DB_THREAD
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.debug.debugLongClick
 import one.mixin.android.util.markdown.MarkwonUtil.Companion.getMiniMarkwon
+import one.mixin.android.util.markdown.MarkwonUtil.Companion.getMiniMarkwonOnBrand
 import one.mixin.android.util.mention.mentionDisplay
 import one.mixin.android.util.mention.mentionEnd
 import one.mixin.android.util.mention.mentionReplace
@@ -2135,6 +2136,7 @@ class ConversationFragment() :
                     isBot = isBot,
                     isSecret = encryptCategory() != EncryptCategory.PLAIN,
                     keyword = keyword,
+                    miniMarkwonOnBrand = getMiniMarkwonOnBrand(requireActivity()),
                 )
             binding.messageRv.adapter = messageAdapter
             if (isGroup) {

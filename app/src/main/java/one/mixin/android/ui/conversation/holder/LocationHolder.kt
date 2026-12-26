@@ -27,6 +27,8 @@ import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
 import one.mixin.android.websocket.LocationPayload
 import one.mixin.android.websocket.toLocationData
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
@@ -175,6 +177,7 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
                 }
                 (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp3
             }
+            ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         }
 
         private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -202,7 +205,8 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
                 binding.locationTitle.text = location?.name
                 binding.locationSubTitle.text = location?.address
             }
-            if (location?.name == null && location?.address == null) {
+            val isMapOnly = location?.name == null && location?.address == null
+            if (isMapOnly) {
                 (binding.locationBottom.layoutParams as ViewGroup.MarginLayoutParams).topMargin = -dp36
                 binding.chatTime.setBackgroundResource(R.drawable.bg_bubble_shadow)
                 binding.chatTime.translationY = dp4
@@ -264,6 +268,8 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
                 }
             }
             val isMe = meId == messageItem.userId
+            ChatBubbleStyle.applyPrimaryTextColor(binding.locationTitle, onBrand = isMe)
+            ChatBubbleStyle.applySecondaryTextColor(binding.locationSubTitle, onBrand = isMe)
 
             binding.chatTime.load(
                 isMe,
@@ -272,7 +278,11 @@ class LocationHolder constructor(val binding: ItemChatLocationBinding) :
                 messageItem.isPin ?: false,
                 isRepresentative = isRepresentative,
                 isSecret = messageItem.isSecret(),
-                isWhite = location?.name == null && location?.address == null,
+                style = when {
+                    isMapOnly -> TimeStyle.ON_MEDIA
+                    isMe -> TimeStyle.ON_BRAND
+                    else -> TimeStyle.DEFAULT
+                },
             )
 
             if (isFirst && !isMe) {

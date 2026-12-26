@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,7 +71,7 @@ fun TimeBubble(
         val timeText = remember(createdAt) { createdAt.timeAgoClock() }
         Text(
             text = timeText,
-            color = if (isWhite) Color.White else Color(0xFF83919EL),
+            color = if (isWhite) Color.White else colorResource(id = R.color.color_chat_date),
             fontSize = 10.sp,
         )
         if (isMe && status != null) {

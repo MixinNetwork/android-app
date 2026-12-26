@@ -3,12 +3,10 @@ package one.mixin.android.ui.conversation.holder
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.view.View
-import android.view.ViewGroup
 import androidx.constraintlayout.widget.ConstraintLayout
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatSafeInscriptionBinding
-import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadImage
 import one.mixin.android.session.Session
 import one.mixin.android.ui.conversation.adapter.MessageAdapter
@@ -18,6 +16,8 @@ import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.isSecret
 import one.mixin.android.vo.safe.SafeCollectible
 import one.mixin.android.widget.CoilRoundedHexagonTransformation
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 class SafeInscriptionHolder(val binding: ItemChatSafeInscriptionBinding) : BaseViewHolder(binding.root) {
 
@@ -39,6 +39,12 @@ class SafeInscriptionHolder(val binding: ItemChatSafeInscriptionBinding) : BaseV
         }
 
         val isMe = Session.getAccountId() == messageItem.userId
+        ChatBubbleStyle.applyPrimaryTextColor(binding.chatTitleTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.chatNumberTv,
+            onBrand = isMe,
+            defaultColorRes = R.color.color_chat_date,
+        )
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -74,6 +80,7 @@ class SafeInscriptionHolder(val binding: ItemChatSafeInscriptionBinding) : BaseV
             messageItem.isPin ?: false,
             isRepresentative = isRepresentative,
             isSecret = messageItem.isSecret(),
+            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
 
         chatLayout(isMe, isLast)
@@ -117,16 +124,35 @@ class SafeInscriptionHolder(val binding: ItemChatSafeInscriptionBinding) : BaseV
         super.chatLayout(isMe, isLast, isBlink)
         if (isMe) {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 1f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 12.dp
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatContentLayout,
+                    R.drawable.chat_bubble_reply_me_last,
+                    R.drawable.chat_bubble_reply_me_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatContentLayout,
+                    R.drawable.chat_bubble_reply_me,
+                    R.drawable.chat_bubble_reply_me_night,
+                )
+            }
         } else {
             (binding.chatLayout.layoutParams as ConstraintLayout.LayoutParams).horizontalBias = 0f
-            (binding.chatTime.layoutParams as ViewGroup.MarginLayoutParams).marginEnd = 6.dp
+            if (isLast) {
+                setItemBackgroundResource(
+                    binding.chatContentLayout,
+                    R.drawable.chat_bubble_reply_other_last,
+                    R.drawable.chat_bubble_reply_other_last_night,
+                )
+            } else {
+                setItemBackgroundResource(
+                    binding.chatContentLayout,
+                    R.drawable.chat_bubble_reply_other,
+                    R.drawable.chat_bubble_reply_other_night,
+                )
+            }
         }
-
-        setItemBackgroundResource(
-            binding.chatContentLayout,
-            R.drawable.chat_bubble_post_me,
-            R.drawable.chat_bubble_post_me_night,
-        )
+        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe)
     }
 }

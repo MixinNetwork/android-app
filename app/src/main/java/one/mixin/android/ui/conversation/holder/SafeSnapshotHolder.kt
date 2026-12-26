@@ -6,6 +6,7 @@ import android.widget.FrameLayout
 import one.mixin.android.Constants.Colors.SELECT_COLOR
 import one.mixin.android.R
 import one.mixin.android.databinding.ItemChatSafeSnapshotBinding
+import one.mixin.android.extension.dp
 import one.mixin.android.extension.loadImage
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.messageAreaWidth
@@ -13,6 +14,7 @@ import one.mixin.android.ui.conversation.adapter.MessageAdapter
 import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.widget.CoilRoundedHexagonTransformation
+import one.mixin.android.widget.bubble.ChatBubbleStyle
 
 class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) : BaseViewHolder(binding.root) {
     init {
@@ -32,9 +34,22 @@ class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) :
         this.onItemListener = onItemListener
         val isMe = meId == messageItem.userId
         chatLayout(isMe, isLast)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.billTv, onBrand = isMe)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.billSymbolTv, onBrand = isMe)
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.billMemo,
+            onBrand = isMe,
+            defaultColorRes = R.color.snapshot_memo,
+        )
+        binding.chatSnapshotBg.setImageResource(
+            if (isMe) R.drawable.bg_snapshot_me else R.drawable.bg_snapshot,
+        )
         if (messageItem.assetCollectionHash.isNullOrEmpty()) {
+            binding.billIv.borderColor = Color.WHITE
+            binding.billIv.borderWidth = 1.dp
             binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder)
         } else {
+            binding.billIv.borderWidth = 0
             binding.billIv.loadImage(messageItem.assetIcon, R.drawable.ic_avatar_place_holder, transformation = CoilRoundedHexagonTransformation())
         }
         val amount = messageItem.snapshotAmount
@@ -58,6 +73,7 @@ class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) :
 
         binding.billMemo.text = messageItem.formatMemo?.utf
         binding.chatTime.load(messageItem.createdAt)
+        ChatBubbleStyle.applySecondaryTextColor(binding.chatTime.chatTime, isMe, R.color.color_chat_date)
         if (hasSelect && isSelect) {
             itemView.setBackgroundColor(SELECT_COLOR)
         } else {
@@ -122,5 +138,6 @@ class SafeSnapshotHolder constructor(val binding: ItemChatSafeSnapshotBinding) :
                 )
             }
         }
+        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 }

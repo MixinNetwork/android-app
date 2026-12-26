@@ -22,6 +22,7 @@ import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.absolutePath
 import one.mixin.android.vo.isSecret
+import one.mixin.android.widget.bubble.ChatBubbleStyle
 
 class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
     BaseViewHolder(binding.root),
@@ -85,6 +86,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
                     )
                 }
             }
+            ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         }
 
         private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -299,7 +301,7 @@ class VideoQuoteHolder constructor(val binding: ItemChatVideoQuoteBinding) :
                 isWhite = true,
             )
 
-            binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent))
+            binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
             binding.chatQuote.setOnClickListener {
                 if (!hasSelect) {
                     onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

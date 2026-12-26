@@ -59,9 +59,9 @@ class CircleProgress
         private var mMaxProgress = 100
         private var mTextSize = 12.sp
         private val mSize: Int
-        private val mShadowColor: Int
-        private val mProgressColor: Int
-        private val mPlayColor: Int
+        private var mShadowColor: Int
+        private var mProgressColor: Int
+        private var mPlayColor: Int
         private var mBindId: String? = null
         private var arcAngle = 10f
         private var mBorder = false
@@ -373,6 +373,37 @@ class CircleProgress
                 mObjectAnimatorAngle?.pause()
             }
             super.onWindowVisibilityChanged(visibility)
+        }
+
+        fun setColors(
+            shadowColor: Int,
+            progressColor: Int,
+            playColor: Int = progressColor,
+            textColor: Int = 0xFFACACAC.toInt(),
+        ) {
+            var changed = false
+            if (mShadowColor != shadowColor) {
+                mShadowColor = shadowColor
+                mBackgroundPaint.color = shadowColor
+                changed = true
+            }
+            if (mProgressColor != progressColor) {
+                mProgressColor = progressColor
+                mPaint.color = progressColor
+                changed = true
+            }
+            if (mPlayColor != playColor) {
+                mPlayColor = playColor
+                drawable.colorFilter = PorterDuffColorFilter(playColor, PorterDuff.Mode.MULTIPLY)
+                changed = true
+            }
+            if (mTextPaint.color != textColor) {
+                mTextPaint.color = textColor
+                changed = true
+            }
+            if (changed) {
+                invalidate()
+            }
         }
 
         fun setProgress(progress: Int) {

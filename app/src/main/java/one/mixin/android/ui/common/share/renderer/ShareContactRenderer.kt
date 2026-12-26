@@ -9,6 +9,8 @@ import one.mixin.android.databinding.ItemChatContactCardBinding
 import one.mixin.android.extension.nowInUtc
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.User
+import one.mixin.android.widget.bubble.ChatBubbleStyle
+import one.mixin.android.widget.bubble.TimeStyle
 
 open class ShareContactRenderer(val context: Context) {
     private val binding = ItemChatContactCardBinding.inflate(LayoutInflater.from(context), null, false)
@@ -28,8 +30,15 @@ open class ShareContactRenderer(val context: Context) {
             user.avatarUrl,
             user.userId,
         )
+        binding.nameTv.setOnBrandBadge(true)
         binding.nameTv.setName(user)
+        ChatBubbleStyle.applyPrimaryTextColor(binding.nameTv.textView, onBrand = true)
         binding.idTv.text = user.identityNumber
+        ChatBubbleStyle.applySecondaryTextColor(
+            binding.idTv,
+            onBrand = true,
+            defaultColorRes = R.color.gray_50,
+        )
 
         binding.chatTime.load(
             true,
@@ -38,7 +47,7 @@ open class ShareContactRenderer(val context: Context) {
             isPin = false,
             isRepresentative = false,
             isSecret = true,
-            isWhite = true,
+            style = TimeStyle.ON_BRAND,
         )
 
         binding.chatContentLayout.setBackgroundResource(
@@ -48,5 +57,6 @@ open class ShareContactRenderer(val context: Context) {
                 R.drawable.bill_bubble_me_last_night
             },
         )
+        ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe = true)
     }
 }
