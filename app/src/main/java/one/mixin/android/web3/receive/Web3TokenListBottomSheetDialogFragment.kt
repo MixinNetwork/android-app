@@ -55,6 +55,8 @@ import one.mixin.android.util.TronTokenType
 import one.mixin.android.util.assetListComparator
 import one.mixin.android.util.resolveTronTokenType
 import one.mixin.android.util.viewBinding
+import one.mixin.android.vo.safe.TokenItem
+import one.mixin.android.vo.safe.resolvedTokenLevel
 import one.mixin.android.widget.BottomSheet
 import timber.log.Timber
 import java.math.BigDecimal
@@ -79,6 +81,35 @@ internal fun shouldIncludeRemoteWeb3Token(
         if (tronType != TronTokenType.NATIVE_TRX && tronType != TronTokenType.TRC20) return false
     }
     return true
+}
+
+internal fun mergeRemoteWeb3SearchToken(
+    walletId: String,
+    item: TokenItem,
+    local: Web3TokenItem?,
+): Web3TokenItem? {
+    if (local != null && local.hidden == true && local.level < Constants.AssetLevel.UNKNOWN) {
+        return null
+    }
+    return Web3TokenItem(
+        walletId = walletId,
+        assetId = item.assetId,
+        chainId = item.chainId,
+        name = item.name,
+        assetKey = item.assetKey ?: local?.assetKey ?: "",
+        symbol = item.symbol,
+        iconUrl = item.iconUrl,
+        precision = local?.precision ?: item.precision,
+        kernelAssetId = "",
+        balance = local?.balance ?: item.balance,
+        priceUsd = item.priceUsd,
+        changeUsd = item.changeUsd,
+        chainIcon = item.chainIconUrl ?: local?.chainIcon,
+        chainName = item.chainName ?: local?.chainName,
+        chainSymbol = item.chainSymbol ?: local?.chainSymbol,
+        hidden = local?.hidden ?: item.hidden,
+        level = resolvedTokenLevel(item.level, local?.level) ?: Constants.AssetLevel.UNKNOWN,
+    )
 }
 
 @AndroidEntryPoint
@@ -447,31 +478,12 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 hasTronAddress = hasTronAddress,
             )
         }.mapNotNull { item ->
-            bottomViewModel.web3TokenItemById(walletId ?: "", item.assetId).let { local ->
-                if (local != null && local.hidden == true && local.level < Constants.AssetLevel.UNKNOWN) {
-                    null
-                } else {
-                    Web3TokenItem(
-                        walletId = walletId ?: "",
-                        assetId = item.assetId,
-                        chainId = item.chainId,
-                        name = item.name,
-                        assetKey = item.assetKey ?: local?.assetKey ?: "",
-                        symbol = item.symbol,
-                        iconUrl = item.iconUrl,
-                        precision = local?.precision ?: item.precision,
-                        kernelAssetId = "",
-                        balance = local?.balance ?: item.balance,
-                        priceUsd = item.priceUsd,
-                        changeUsd = item.changeUsd,
-                        chainIcon = item.chainIconUrl ?: local?.chainIcon,
-                        chainName = item.chainName ?: local?.chainName,
-                        chainSymbol = item.chainSymbol ?: local?.chainSymbol,
-                        hidden = local?.hidden ?: item.hidden,
-                        level = item.level ?: local?.level ?: Constants.AssetLevel.UNKNOWN,
-                    )
-                }
-            }
+            val currentWalletId = walletId ?: ""
+            mergeRemoteWeb3SearchToken(
+                walletId = currentWalletId,
+                item = item,
+                local = bottomViewModel.web3TokenItemById(currentWalletId, item.assetId),
+            )
         }
 
         binding.pb.isVisible = false
