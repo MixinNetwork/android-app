@@ -22,6 +22,7 @@ import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.openAsUrlOrWeb
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
+import one.mixin.android.ui.common.TaskDialogActivity
 import one.mixin.android.ui.common.taskActivity
 import one.mixin.android.ui.home.web3.trade.perps.AllPositionsFragment
 import one.mixin.android.ui.home.web3.trade.perps.navigateToPerpsRoute
@@ -69,6 +70,10 @@ class TradeMoreBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
 
     override fun onStart() {
         super.onStart()
+        if (activity is TaskDialogActivity && taskActivity() == null) {
+            dismissAllowingStateLoss()
+            return
+        }
         dialog?.window?.let { window ->
             SystemUIManager.lightUI(
                 window,
@@ -94,7 +99,11 @@ class TradeMoreBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
                 pendingSwapCount = pendingSwapCount,
                 pendingLimitCount = pendingLimitCount,
                 onOrders = { orderType ->
-                    val host = taskActivity() ?: return@TradeMoreBottomSheet
+                    val host = taskActivity()
+                    if (host == null) {
+                        dismissAllowingStateLoss()
+                        return@TradeMoreBottomSheet
+                    }
                     val target = AllOrdersFragment.newInstanceWithWalletIds(
                         walletIds = arrayListOf(currentWalletId),
                         spotType = if (orderType == "limit") {
@@ -108,7 +117,11 @@ class TradeMoreBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
                     host.addFragment(this@TradeMoreBottomSheetDialogFragment, target, AllOrdersFragment.TAG)
                 },
                 onActivity = {
-                    val host = taskActivity() ?: return@TradeMoreBottomSheet
+                    val host = taskActivity()
+                    if (host == null) {
+                        dismissAllowingStateLoss()
+                        return@TradeMoreBottomSheet
+                    }
                     dismiss()
                     host.supportFragmentManager.navigateToPerpsRoute(
                         AllPositionsFragment.newClosedInstance(AnalyticsTracker.PerpsSource.PERPS_HOME_MENU),
@@ -118,7 +131,11 @@ class TradeMoreBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment
                 },
                 onTradePro = {
                     AnalyticsTracker.trackTradeProClick()
-                    val host = taskActivity() ?: return@TradeMoreBottomSheet
+                    val host = taskActivity()
+                    if (host == null) {
+                        dismissAllowingStateLoss()
+                        return@TradeMoreBottomSheet
+                    }
                     dismiss()
                     Constants.HelpLink.TRADE_PRO.openAsUrlOrWeb(
                         host, null, host.supportFragmentManager, host.lifecycleScope,
