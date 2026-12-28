@@ -105,6 +105,8 @@ class MixinBottomSheetDialog(
         } catch (ignored: Exception) {
         }
         if (!::sheetContainer.isInitialized) return
+        // A lifecycle show after hide must not cancel the pending dismissal.
+        if (isDismissed && curSheetAnimation != null) return
         isDismissed = false
         if (isShown) return
         cancelSheetAnimation()
@@ -201,8 +203,8 @@ class MixinBottomSheetDialog(
             object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     if (curSheetAnimation != null && curSheetAnimation == animation) {
-                        curSheetAnimation = null
                         sheetContainer.post {
+                            curSheetAnimation = null
                             superDismiss()
                         }
                     }
@@ -215,8 +217,8 @@ class MixinBottomSheetDialog(
                 }
             },
         )
-        animatorSet.start()
         curSheetAnimation = animatorSet
+        animatorSet.start()
     }
 
     private fun superDismiss() {

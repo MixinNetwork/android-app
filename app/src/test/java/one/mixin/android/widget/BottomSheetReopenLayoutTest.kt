@@ -25,6 +25,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, manifest = Config.NONE, sdk = [35], qualifiers = "sw360dp-w360dp-h780dp-xhdpi")
@@ -177,6 +179,42 @@ class BottomSheetReopenLayoutTest {
         } finally {
             dialog.dismiss()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun mixinBottomSheetDialogKeepsPendingDismissAcrossHideAndShow() {
+        val controller = Robolectric.buildActivity(BaseActivity::class.java).setup()
+        val activity = controller.get()
+        MixinApplication.appContext = activity.applicationContext
+        val dialog = MixinBottomSheetDialog(activity, R.style.MixinBottomSheet)
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        var dismissCount = 0
+        try {
+            dialog.setContentView(View(activity))
+            dialog.show()
+            mainLooper.idleFor(Duration.ofSeconds(1))
+
+            dialog.dismiss()
+            dialog.setOnDismissListener { dismissCount++ }
+            dialog.hide()
+            dialog.show()
+            mainLooper.idleFor(Duration.ofSeconds(1))
+
+            assertEquals(1, dismissCount)
+            assertFalse(dialog.isShowing)
+
+            dialog.show()
+            mainLooper.idleFor(Duration.ofSeconds(1))
+            assertTrue(dialog.isShowing)
+            dialog.dismiss()
+            mainLooper.idleFor(Duration.ofSeconds(1))
+            assertEquals(2, dismissCount)
+            assertFalse(dialog.isShowing)
+        } finally {
+            dialog.dismiss()
+            mainLooper.idleFor(Duration.ofSeconds(1))
             controller.pause().stop().destroy()
         }
     }
