@@ -93,4 +93,41 @@ class CameraOpViewTest {
         assertEquals(0, stopCount)
         assertEquals(0f, view.time)
     }
+
+    @Test
+    fun cancelProgressStopsTimerWithoutCallbackOrDurationReset() {
+        val context = RuntimeEnvironment.getApplication()
+        MixinApplication.appContext = context
+        val view = CameraOpView(context)
+        view.setMaxDuration(30)
+        view.time = 2.5f
+
+        var stopCount = 0
+        view.setCameraOpCallback(
+            object : CameraOpView.CameraOpCallback {
+                override fun onClick() = Unit
+
+                override fun readyForProgress() = Unit
+
+                override fun onProgressStop(time: Float) {
+                    stopCount += 1
+                }
+            },
+        )
+
+        val downEvent = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 50f, 50f, 0)
+        view.onLongPress(downEvent)
+        downEvent.recycle()
+        view.startProgress()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+
+        view.cancelProgress()
+        assertFalse(view.isRecording())
+        assertEquals(0, stopCount)
+        assertEquals(2.5f, view.time)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(0, stopCount)
+        assertEquals(2.5f, view.time)
+    }
 }

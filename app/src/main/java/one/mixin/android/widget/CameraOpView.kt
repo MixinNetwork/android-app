@@ -233,6 +233,14 @@ class CameraOpView : View, GestureDetector.OnGestureListener {
         return true
     }
 
+    fun cancelProgress() {
+        if (mode == Mode.NONE) {
+            return
+        }
+        stop()
+        clean()
+    }
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         stop()

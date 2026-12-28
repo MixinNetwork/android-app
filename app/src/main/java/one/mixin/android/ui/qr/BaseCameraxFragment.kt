@@ -279,7 +279,9 @@ abstract class BaseCameraxFragment : VisionFragment() {
         if (!hasTopFocus) {
             if (cameraPausedForMultiWindow) return
             cameraPausedForMultiWindow = true
-            pendingViewportRebind = false
+            if (!isEditFragmentVisible()) {
+                pendingViewportRebind = false
+            }
             onPauseForMultiWindow()
             imageAnalysis?.clearAnalyzer()
             imageAnalysis = null
@@ -287,6 +289,10 @@ abstract class BaseCameraxFragment : VisionFragment() {
             camera = null
         } else if (cameraPausedForMultiWindow || camera == null) {
             cameraPausedForMultiWindow = false
+            if (isEditFragmentVisible()) {
+                pendingViewportRebind = true
+                return
+            }
             pendingViewportRebind = false
             bindCameraUseCase()
         }
@@ -296,8 +302,13 @@ abstract class BaseCameraxFragment : VisionFragment() {
 
     protected open fun isRecordingVideo(): Boolean = false
 
+    private fun isEditFragmentVisible(): Boolean {
+        val editFragment = activity?.supportFragmentManager?.findFragmentByTag(EditFragment.TAG)
+        return editFragment != null && editFragment.isAdded && !editFragment.isRemoving
+    }
+
     private fun rebindForViewportChange() {
-        if (isRecordingVideo()) {
+        if (isRecordingVideo() || isEditFragmentVisible()) {
             pendingViewportRebind = true
             return
         }
@@ -307,11 +318,17 @@ abstract class BaseCameraxFragment : VisionFragment() {
         bindCameraUseCase()
     }
 
-    protected fun applyPendingViewportRebindIfNeeded(): Boolean {
+    protected fun applyPendingViewportRebindIfNeeded(allowWhileEditorClosing: Boolean = false): Boolean {
         if (!pendingViewportRebind || isRecordingVideo() || viewDestroyed() || cameraPausedForMultiWindow) {
             return false
         }
-        rebindForViewportChange()
+        if (!allowWhileEditorClosing && isEditFragmentVisible()) {
+            return false
+        }
+        pendingViewportRebind = false
+        imageAnalysis?.clearAnalyzer()
+        imageAnalysis = null
+        bindCameraUseCase()
         return true
     }
 
@@ -470,6 +487,9 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     fun startImageAnalysisIfNeeded() {
+        if (applyPendingViewportRebindIfNeeded(allowWhileEditorClosing = true)) {
+            return
+        }
         if (imageAnalysis == null) {
             startImageAnalysis()
         }
