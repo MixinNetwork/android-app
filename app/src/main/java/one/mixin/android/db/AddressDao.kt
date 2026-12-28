@@ -44,17 +44,27 @@ interface AddressDao : BaseDao<Address> {
         chainId: String,
     ): Address?
 
-    @Query("SELECT label FROM addresses WHERE destination = :destination AND tag = :tag")
+    @Query(
+        "SELECT label FROM addresses WHERE COALESCE(tag, '') = :tag COLLATE BINARY " +
+            "AND (destination = :destination COLLATE BINARY OR (chain_id IN (:evmChainIds) AND destination = :destination COLLATE NOCASE)) " +
+            "ORDER BY last_used_at DESC, updated_at DESC LIMIT 1",
+    )
     fun findAddressByDestination(
         destination: String,
         tag: String,
+        evmChainIds: List<String> = Constants.Web3EvmChainIds,
     ): String?
 
-    @Query("SELECT label FROM addresses WHERE destination = :destination AND tag = :tag AND chain_id = :chainId")
+    @Query(
+        "SELECT label FROM addresses WHERE chain_id = :chainId AND COALESCE(tag, '') = :tag COLLATE BINARY " +
+            "AND (destination = :destination COLLATE BINARY OR (:ignoreCase AND destination = :destination COLLATE NOCASE)) " +
+            "ORDER BY last_used_at DESC, updated_at DESC LIMIT 1",
+    )
     fun findAddressByDestination(
         destination: String,
         tag: String,
-        chainId: String
+        chainId: String,
+        ignoreCase: Boolean = chainId in Constants.Web3EvmChainIds,
     ): String?
 
     @Query("SELECT * FROM addresses WHERE destination = :destination AND chain_id = :chainId")

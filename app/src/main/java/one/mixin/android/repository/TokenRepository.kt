@@ -136,6 +136,7 @@ import one.mixin.android.vo.route.OrderItem
 import one.mixin.android.vo.safe.DepositEntry
 import one.mixin.android.vo.safe.Output
 import one.mixin.android.vo.safe.RawTransaction
+import one.mixin.android.vo.safe.RawTransactionType
 import one.mixin.android.vo.safe.SafeCollectible
 import one.mixin.android.vo.safe.SafeCollection
 import one.mixin.android.vo.safe.SafeSnapshot
@@ -472,7 +473,7 @@ class TokenRepository
         @OptIn(ExperimentalCoroutinesApi::class)
         fun recentSnapshotsLimit(): LiveData<List<SnapshotItem>> =
             appDatabase.invalidationTracker.createFlow(
-                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses",
+                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses", "raw_transactions",
             ).mapLatest {
                 safeSnapshotDao.recentSnapshotsLimit().map { mapSnapshotItem(it) }
             }.flowOn(Dispatchers.IO).asLiveData()
@@ -485,9 +486,9 @@ class TokenRepository
 
         suspend fun findAddressByDestination(receiver: String, tag: String, chainId: String?): String? {
             return if (chainId == null) {
-                addressDao.findAddressByDestination(receiver, tag)
+                addressDao.findAddressByDestination(receiver, tag, Constants.Web3EvmChainIds)
             } else {
-                addressDao.findAddressByDestination(receiver, tag, chainId)
+                addressDao.findAddressByDestination(receiver, tag, chainId, chainId in Constants.Web3EvmChainIds)
             }
         }
 
@@ -619,25 +620,58 @@ class TokenRepository
         @OptIn(ExperimentalCoroutinesApi::class)
         fun recentAddressTransactions(address: Address): Flow<List<SnapshotItem>> =
             appDatabase.invalidationTracker.createFlow(
-                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses",
+                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses", "raw_transactions",
             ).mapLatest {
                 safeSnapshotDao.snapshotItems(FilterParams(address = address).buildQuery(limit = 11))
-                    .map { mapSnapshotItem(it) }
+                    .map { mapSnapshotItem(it, address.chainId) }
             }.flowOn(Dispatchers.IO)
 
-        suspend fun mapSnapshotItem(item: SnapshotItem): SnapshotItem = withContext(Dispatchers.IO) {
-            val receiver = item.withdrawal?.receiver
-            if (receiver.isNullOrBlank()) return@withContext item
-            val index: Int = receiver.indexOf(":")
+        suspend fun mapSnapshotItem(
+            item: SnapshotItem,
+            chainId: String? = null,
+        ): SnapshotItem = withContext(Dispatchers.IO) {
+            val receiver = resolveWithdrawalReceiver(item)
+            if (receiver.isNullOrBlank()) {
+                return@withContext if (item.label == null) item else item.copy(label = null)
+            }
+            val resolvedChainId = chainId ?: tokenDao.findChainIdByAssetId(item.assetId)
             val label =
-                if (index == -1) {
-                    findAddressByDestination(receiver, "", null)
+                if (resolvedChainId.isNullOrBlank()) {
+                    null
                 } else {
-                    val destination: String = receiver.substring(0, index)
-                    val tag: String = receiver.substring(index + 1)
-                    findAddressByDestination(destination, tag, null)
+                    findAddressLabelByReceiver(receiver, resolvedChainId)
                 }
             if (label == item.label) item else item.copy(label = label)
+        }
+
+        private fun resolveWithdrawalReceiver(item: SnapshotItem): String? {
+            val withdrawal = item.withdrawal ?: return null
+            if (item.type == SafeSnapshotType.withdrawal.name) {
+                val traceId = item.traceId
+                if (!traceId.isNullOrBlank()) {
+                    val rawReceiver = rawTransactionDao.findRawTransaction(traceId, RawTransactionType.WITHDRAWAL.value)?.receiverId
+                    if (!rawReceiver.isNullOrBlank()) {
+                        return rawReceiver
+                    }
+                }
+            }
+            return withdrawal.receiver.takeIf { it.isNotBlank() }
+        }
+
+        private suspend fun findAddressLabelByReceiver(
+            receiver: String,
+            chainId: String,
+        ): String? {
+            findAddressByDestination(receiver, "", chainId)?.let { return it }
+            var separator = receiver.indexOf(':')
+            while (separator >= 0) {
+                val tag = receiver.substring(separator + 1)
+                if (tag.isNotEmpty()) {
+                    findAddressByDestination(receiver.substring(0, separator), tag, chainId)?.let { return it }
+                }
+                separator = receiver.indexOf(':', separator + 1)
+            }
+            return null
         }
 
         suspend fun deleteAllWeb3Transactions() {
