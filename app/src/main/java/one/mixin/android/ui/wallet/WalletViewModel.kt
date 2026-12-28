@@ -162,6 +162,8 @@ internal constructor(
 
     fun recentSnapshotsLimit() = tokenRepository.recentSnapshotsLimit()
 
+    suspend fun mapSnapshotItem(item: SnapshotItem) = tokenRepository.mapSnapshotItem(item)
+
     suspend fun findAddressByReceiver(receiver: String, tag: String, chainId: String?) = tokenRepository.findAddressByDestination(receiver, tag, chainId)
 
     suspend fun snapshotLocal(

@@ -4,6 +4,7 @@ package one.mixin.android.repository
 
 import android.os.CancellationSignal
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.asLiveData
 import androidx.paging.ExperimentalPagingApi
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
@@ -468,13 +469,19 @@ class TokenRepository
 
         fun snapshotsLimit(id: String) = safeSnapshotDao.snapshotsLimit(id)
 
-        fun recentSnapshotsLimit() = safeSnapshotDao.recentSnapshotsLimit()
+        @OptIn(ExperimentalCoroutinesApi::class)
+        fun recentSnapshotsLimit(): LiveData<List<SnapshotItem>> =
+            appDatabase.invalidationTracker.createFlow(
+                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses",
+            ).mapLatest {
+                safeSnapshotDao.recentSnapshotsLimit().map { mapSnapshotItem(it) }
+            }.flowOn(Dispatchers.IO).asLiveData()
 
         suspend fun snapshotLocal(
             assetId: String,
             snapshotId: String,
         ) =
-            safeSnapshotDao.snapshotLocal(assetId, snapshotId)
+            safeSnapshotDao.snapshotLocal(assetId, snapshotId)?.let { mapSnapshotItem(it) }
 
         suspend fun findAddressByDestination(receiver: String, tag: String, chainId: String?): String? {
             return if (chainId == null) {
@@ -619,18 +626,18 @@ class TokenRepository
             }.flowOn(Dispatchers.IO)
 
         suspend fun mapSnapshotItem(item: SnapshotItem): SnapshotItem = withContext(Dispatchers.IO) {
-            if (!item.withdrawal?.receiver.isNullOrBlank()) {
-                val receiver = item.withdrawal.receiver
-                val index: Int = receiver.indexOf(":")
+            val receiver = item.withdrawal?.receiver
+            if (receiver.isNullOrBlank()) return@withContext item
+            val index: Int = receiver.indexOf(":")
+            val label =
                 if (index == -1) {
-                    item.label = findAddressByDestination(receiver, "", null)
+                    findAddressByDestination(receiver, "", null)
                 } else {
                     val destination: String = receiver.substring(0, index)
                     val tag: String = receiver.substring(index + 1)
-                    item.label = findAddressByDestination(destination, tag, null)
+                    findAddressByDestination(destination, tag, null)
                 }
-            }
-            item
+            if (label == item.label) item else item.copy(label = label)
         }
 
         suspend fun deleteAllWeb3Transactions() {

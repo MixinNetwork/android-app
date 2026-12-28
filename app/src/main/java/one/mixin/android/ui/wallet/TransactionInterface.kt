@@ -93,6 +93,14 @@ interface TransactionInterface {
                 clickAvatar(fragment, tokenItem, snapshotItem.inscriptionHash)
             }
             updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, tokenItem, snapshotItem)
+            if (snapshotItem.label.isNullOrBlank() && !snapshotItem.withdrawal?.receiver.isNullOrBlank()) {
+                lifecycleScope.launch {
+                    val mapped = walletViewModel.mapSnapshotItem(snapshotItem)
+                    if (!mapped.label.isNullOrBlank() && !checkDestroyed(fragment)) {
+                        updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, tokenItem, mapped)
+                    }
+                }
+            }
             fetchThatTimePrice(
                 fragment,
                 lifecycleScope,
@@ -490,9 +498,16 @@ interface TransactionInterface {
     ) {
         if (snapshot.isDataIncomplete()) {
             lifecycleScope.launch {
-                walletViewModel.refreshSnapshot(snapshot.snapshotId)?.let {
-                    it.label = snapshot.label // Saving temporary variables
-                    updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, asset, it)
+                walletViewModel.refreshSnapshot(snapshot.snapshotId)?.let { refreshed ->
+                    val resolved =
+                        if (!snapshot.label.isNullOrBlank()) {
+                            refreshed.copy(label = snapshot.label)
+                        } else {
+                            walletViewModel.mapSnapshotItem(refreshed)
+                        }
+                    if (!checkDestroyed(fragment)) {
+                        updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, asset, resolved)
+                    }
                 }
             }
         }
