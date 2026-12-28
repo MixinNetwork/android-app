@@ -1026,7 +1026,8 @@ class NameTextView : LinearLayoutCompat {
             if (child === textView || !child.isVisible) continue
             if (child === iconContainer && !iconView.isVisible) continue
             val lp = child.layoutParams as MarginLayoutParams
-            trailingWidth += child.measuredWidth + lp.marginStart + lp.marginEnd
+            val childWidth = if (child === iconContainer) child.measuredWidth.coerceAtLeast(badgeSize) else child.measuredWidth
+            trailingWidth += childWidth + lp.marginStart + lp.marginEnd
         }
         val textMargins = textLp.marginStart + textLp.marginEnd
         if (trailingWidth == 0 || textView.measuredWidth + textMargins + trailingWidth <= availableWidth) {
