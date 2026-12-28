@@ -10,6 +10,7 @@ import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContract
 import one.mixin.android.R
 import one.mixin.android.databinding.ActivityContactBinding
+import one.mixin.android.extension.getParcelableExtraCompat
 import one.mixin.android.extension.replaceFragment
 import one.mixin.android.ui.common.BaseActivity
 import one.mixin.android.util.viewBinding
@@ -20,9 +21,15 @@ class ImageEditorActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
-        val imageUri = intent.getParcelableExtra<Uri>(ARGS_IMAGE_URI)
+        val imageUri = intent.getParcelableExtraCompat(ARGS_IMAGE_URI, Uri::class.java)
+        if (imageUri == null) {
+            finish()
+            return
+        }
         val nextTitle = intent.getStringExtra(ARGS_NEXT_TITLE)
-        replaceFragment(ImageEditorFragment.newInstance(requireNotNull(imageUri), nextTitle), R.id.container, ImageEditorFragment.TAG)
+        if (savedInstanceState == null || supportFragmentManager.findFragmentByTag(ImageEditorFragment.TAG) == null) {
+            replaceFragment(ImageEditorFragment.newInstance(imageUri, nextTitle), R.id.container, ImageEditorFragment.TAG)
+        }
     }
 
     class ImageEditorContract : ActivityResultContract<Pair<Uri, String?>, Intent?>() {

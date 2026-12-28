@@ -61,4 +61,70 @@ class WalletDestinationTest {
         assertEquals(null, WalletDestination.Watch("watch-id", WalletCategory.WATCH_ADDRESS.value).signerTarget())
         assertEquals(null, WalletDestination.Safe("safe-id", true, null, null).signerTarget())
     }
+
+    @Test
+    fun restoredWalletDestinationPrefersSavedAndPersistedOverStaleArguments() {
+        val staleClassic = walletDestinationToJson(WalletDestination.Classic("classic-1"))
+        val privacy = walletDestinationToJson(WalletDestination.Privacy)
+        val classic2 = walletDestinationToJson(WalletDestination.Classic("classic-2"))
+
+        assertEquals(
+            WalletDestination.Privacy,
+            resolveWalletDestination(
+                hasSavedState = true,
+                currentDestination = null,
+                savedDestinationJson = privacy,
+                persistedDestinationJson = classic2,
+                argumentDestinationJson = staleClassic,
+            ),
+        )
+        assertEquals(
+            WalletDestination.Classic("classic-2"),
+            resolveWalletDestination(
+                hasSavedState = true,
+                currentDestination = null,
+                savedDestinationJson = null,
+                persistedDestinationJson = classic2,
+                argumentDestinationJson = staleClassic,
+            ),
+        )
+    }
+
+    @Test
+    fun freshWalletDestinationPrefersArgumentAndViewRecreationKeepsCurrent() {
+        val classic = WalletDestination.Classic("classic-1")
+        val classicJson = walletDestinationToJson(classic)
+        val privacyJson = walletDestinationToJson(WalletDestination.Privacy)
+
+        assertEquals(
+            classic,
+            resolveWalletDestination(
+                hasSavedState = false,
+                currentDestination = null,
+                savedDestinationJson = null,
+                persistedDestinationJson = privacyJson,
+                argumentDestinationJson = classicJson,
+            ),
+        )
+        assertEquals(
+            classic,
+            resolveWalletDestination(
+                hasSavedState = true,
+                currentDestination = classic,
+                savedDestinationJson = privacyJson,
+                persistedDestinationJson = privacyJson,
+                argumentDestinationJson = privacyJson,
+            ),
+        )
+        assertEquals(
+            WalletDestination.Privacy,
+            resolveWalletDestination(
+                hasSavedState = false,
+                currentDestination = null,
+                savedDestinationJson = null,
+                persistedDestinationJson = "invalid-json",
+                argumentDestinationJson = null,
+            ),
+        )
+    }
 }

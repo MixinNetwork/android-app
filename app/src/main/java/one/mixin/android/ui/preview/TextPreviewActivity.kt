@@ -30,9 +30,11 @@ import one.mixin.android.extension.openAsUrlOrWeb
 import one.mixin.android.extension.openEmail
 import one.mixin.android.extension.renderMessage
 import one.mixin.android.extension.toast
+import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BlazeBaseActivity
 import one.mixin.android.ui.common.showUserBottom
 import one.mixin.android.ui.forward.ForwardActivity
+import one.mixin.android.ui.landing.LandingActivity
 import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.widget.linktext.AutoLinkMode
@@ -47,7 +49,24 @@ class TextPreviewActivity : BlazeBaseActivity() {
     private var dismissWhenClickText = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        val hasAccount = Session.getAccount() != null
+        super.onCreate(if (hasAccount) savedInstanceState else null)
+        if (!hasAccount) {
+            LandingActivity.show(this)
+            finish()
+            return
+        }
+        val messageItem =
+            if (intent.hasExtra(ARGS_MESSAGE)) {
+                intent.getParcelableExtraCompat(ARGS_MESSAGE, MessageItem::class.java)
+            } else {
+                null
+            }
+        val content = if (messageItem == null) intent.getStringExtra(ARGS_CONTENT) else null
+        if (messageItem == null && content == null) {
+            finish()
+            return
+        }
         overridePendingTransition(android.R.anim.fade_in, 0)
         binding = ActivityPreviewTextBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -55,8 +74,7 @@ class TextPreviewActivity : BlazeBaseActivity() {
         binding.text.requestFocus()
         binding.text.movementMethod = LinkMovementMethod()
         binding.text.initChatMode(LINK_COLOR)
-        if (intent.hasExtra(ARGS_MESSAGE)) {
-            val messageItem = requireNotNull(intent.getParcelableExtraCompat(ARGS_MESSAGE, MessageItem::class.java))
+        if (messageItem != null) {
             binding.text.setAutoLinkOnClickListener { autoLinkMode, matchedText ->
                 when (autoLinkMode) {
                     AutoLinkMode.MODE_URL -> {
@@ -84,12 +102,11 @@ class TextPreviewActivity : BlazeBaseActivity() {
             val mention = messageItem.mentions
             if (mention?.isNotBlank() == true) {
                 val mentionRenderContext = MentionRenderCache.singleton.getMentionRenderContext(mention)
-                binding.text.renderMessage(messageItem.content, null, mentionRenderContext)
+                binding.text.renderMessage(messageItem.content.orEmpty(), null, mentionRenderContext)
             } else {
-                binding.text.renderMessage(messageItem.content, null)
+                binding.text.renderMessage(messageItem.content.orEmpty(), null)
             }
         } else {
-            val content = intent.getStringExtra(ARGS_CONTENT)
             binding.text.renderMessage(content, null)
         }
 

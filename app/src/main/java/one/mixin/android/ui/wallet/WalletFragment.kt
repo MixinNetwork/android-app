@@ -63,10 +63,11 @@ import one.mixin.android.ui.setting.member.MixinMemberUpgradeBottomSheetDialogFr
 import one.mixin.android.ui.wallet.components.AssetDashboardScreen
 import one.mixin.android.ui.wallet.components.WalletDestination
 import one.mixin.android.ui.wallet.components.WalletDestinationTypeAdapter
+import one.mixin.android.ui.wallet.components.resolveWalletDestination
 import one.mixin.android.ui.wallet.components.signerTarget
+import one.mixin.android.ui.wallet.components.walletDestinationToJson
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.ui.web.reloadWebViewInClips
-import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.vo.WalletCategory
 import one.mixin.android.vo.generateConversationId
@@ -82,11 +83,12 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
     companion object {
         const val TAG = "WalletFragment"
         private const val ARG_WALLET_DESTINATION = "wallet_destination"
+        private const val STATE_WALLET_DESTINATION = "state_wallet_destination"
 
         fun newInstance(walletDestination: WalletDestination? = null): WalletFragment = WalletFragment().apply {
             arguments = Bundle().apply {
                 walletDestination?.let { destination ->
-                    putString(ARG_WALLET_DESTINATION, GsonHelper.customGson.toJson(destination))
+                    putString(ARG_WALLET_DESTINATION, walletDestinationToJson(destination))
                 }
             }
         }
@@ -99,31 +101,39 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
         set(value) {
             if (value != field && value != null) {
                 field = value
-                when(value) {
-                    is WalletDestination.Classic -> {
-                        classicWalletFragment.walletId = value.walletId
-                    }
-                    is WalletDestination.Import -> {
-                        classicWalletFragment.walletId = value.walletId
-                    }
-                    is WalletDestination.Watch -> {
-                        classicWalletFragment.walletId = value.walletId
-                    }
-                    is WalletDestination.Safe -> {
-                        classicWalletFragment.walletId = value.walletId
-                    }
-                    is WalletDestination.Privacy -> {
-                        // No action needed for Privacy wallet
-                    }
+                if (isAdded && _binding != null) {
+                    syncWalletChildTarget(value)
+                    updateUi(value)
                 }
-                updateUi(value)
                 saveSelectedWalletDestination(value)
             }
             Timber.e("Selected wallet destination: $value")
         }
 
+    private fun syncWalletChildTarget(destination: WalletDestination) {
+        when (destination) {
+            is WalletDestination.Classic -> {
+                classicWalletFragment.walletId = destination.walletId
+            }
+            is WalletDestination.Import -> {
+                classicWalletFragment.walletId = destination.walletId
+            }
+            is WalletDestination.Watch -> {
+                classicWalletFragment.walletId = destination.walletId
+            }
+            is WalletDestination.Safe -> {
+                classicWalletFragment.walletId = destination.walletId
+            }
+            is WalletDestination.Privacy -> {
+                // No action needed for Privacy wallet
+            }
+        }
+    }
+
     private fun saveSelectedWalletDestination(destination: WalletDestination) {
-        defaultSharedPreferences.putString(Constants.Account.PREF_USED_WALLET, GsonHelper.customGson.toJson(destination))
+        val json = walletDestinationToJson(destination)
+        defaultSharedPreferences.putString(Constants.Account.PREF_USED_WALLET, json)
+        arguments?.putString(ARG_WALLET_DESTINATION, json)
     }
 
     private val gson = GsonBuilder()
@@ -189,13 +199,13 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
         super.onViewCreated(view, savedInstanceState)
         Timber.e("onViewCreated called in WalletFragment")
 
-        val initialWalletDestination = arguments?.getString(ARG_WALLET_DESTINATION)?.let { json ->
-            try {
-                GsonHelper.customGson.fromJson(json, WalletDestination::class.java)
-            } catch (_: Exception) {
-                null
-            }
-        }
+        val resolvedWalletDestination = resolveWalletDestination(
+            hasSavedState = savedInstanceState != null,
+            currentDestination = selectedWalletDestination,
+            savedDestinationJson = savedInstanceState?.getString(STATE_WALLET_DESTINATION),
+            persistedDestinationJson = defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null),
+            argumentDestinationJson = arguments?.getString(ARG_WALLET_DESTINATION),
+        )
 
         if (requireContext().isCompactWindow()) {
             val tx = childFragmentManager.beginTransaction()
@@ -210,8 +220,9 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
         }
 
         applyWalletDestination(
-            destination = initialWalletDestination ?: WalletDestination.Privacy,
+            destination = resolvedWalletDestination,
             refresh = false,
+            forceUpdateUi = true,
         )
 
         binding.apply {
@@ -385,8 +396,10 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                 binding.titleTv.setText(R.string.Common_Wallet)
                 binding.tailIcon.isVisible = false
                 lifecycleScope.launch {
-                    walletViewModel.findWalletById(destination.walletId)?.let { wallet ->
-                        binding.titleTv.text = wallet.name.ifBlank { getString(R.string.Common_Wallet) }
+                    val wallet = walletViewModel.findWalletById(destination.walletId)
+                    if (viewDestroyed() || selectedWalletDestination != destination) return@launch
+                    wallet?.let {
+                        binding.titleTv.text = it.name.ifBlank { getString(R.string.Common_Wallet) }
                         binding.titleRl.requestLayout()
                     } ?: run {
                         binding.titleTv.setText(R.string.Common_Wallet)
@@ -398,10 +411,12 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                 binding.titleTv.setText(R.string.Watch_Wallet)
                 binding.tailIcon.isVisible = false
                 lifecycleScope.launch {
-                    walletViewModel.findWalletById(destination.walletId)?.let { wallet ->
+                    val wallet = walletViewModel.findWalletById(destination.walletId)
+                    if (viewDestroyed() || selectedWalletDestination != destination) return@launch
+                    wallet?.let {
                         binding.tailIcon.setImageResource(R.drawable.ic_wallet_watch)
-                        binding.tailIcon.isVisible = wallet.hasLocalPrivateKey.not()
-                        binding.titleTv.text = wallet.name.ifBlank { getString(R.string.Watch_Wallet) }
+                        binding.tailIcon.isVisible = it.hasLocalPrivateKey.not()
+                        binding.titleTv.text = it.name.ifBlank { getString(R.string.Watch_Wallet) }
                         binding.titleRl.requestLayout()
                     } ?: run {
                         binding.titleTv.setText(R.string.Watch_Wallet)
@@ -414,10 +429,12 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                 binding.titleTv.setText(R.string.Common_Wallet)
                 binding.tailIcon.isVisible = false
                 lifecycleScope.launch {
-                    walletViewModel.findWalletById(destination.walletId)?.let { wallet ->
-                        binding.tailIcon.isVisible = wallet.hasLocalPrivateKey.not()
+                    val wallet = walletViewModel.findWalletById(destination.walletId)
+                    if (viewDestroyed() || selectedWalletDestination != destination) return@launch
+                    wallet?.let {
+                        binding.tailIcon.isVisible = it.hasLocalPrivateKey.not()
                         binding.tailIcon.isVisible = false
-                        binding.titleTv.text = wallet.name.ifBlank { getString(R.string.Common_Wallet) }
+                        binding.titleTv.text = it.name.ifBlank { getString(R.string.Common_Wallet) }
                         binding.titleRl.requestLayout()
                     } ?: run {
                         binding.titleTv.setText(R.string.Common_Wallet)
@@ -431,8 +448,10 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
                 binding.tailIcon.setImageResource(R.drawable.ic_wallet_safe)
                 binding.tailIcon.isVisible = true
                 lifecycleScope.launch {
-                    walletViewModel.findWalletById(destination.walletId)?.let { wallet ->
-                        binding.titleTv.text = wallet.name.ifBlank { getString(R.string.Common_Wallet) }
+                    val wallet = walletViewModel.findWalletById(destination.walletId)
+                    if (viewDestroyed() || selectedWalletDestination != destination) return@launch
+                    wallet?.let {
+                        binding.titleTv.text = it.name.ifBlank { getString(R.string.Common_Wallet) }
                         binding.titleRl.requestLayout()
                     } ?: run {
                         binding.titleTv.setText(R.string.Common_Wallet)
@@ -464,11 +483,19 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
     private fun applyWalletDestination(
         destination: WalletDestination,
         refresh: Boolean,
+        forceUpdateUi: Boolean = false,
     ) {
+        val changed = destination != selectedWalletDestination
         selectedWalletDestination = destination
-        synchronizeWalletSigner(destination)
-        if (refresh) {
-            update()
+        if (!changed && forceUpdateUi && isAdded && _binding != null) {
+            syncWalletChildTarget(destination)
+            updateUi(destination)
+        }
+        if (_binding != null) {
+            synchronizeWalletSigner(destination)
+            if (refresh) {
+                update()
+            }
         }
     }
 
@@ -829,8 +856,17 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
         bottomSheet.show()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        selectedWalletDestination?.let { destination ->
+            outState.putString(STATE_WALLET_DESTINATION, walletDestinationToJson(destination))
+        }
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
+        addedWalletChildren.clear()
+        _binding = null
         _privacyBottomBinding = null
         _classicBottomBinding = null
     }

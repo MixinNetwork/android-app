@@ -51,6 +51,24 @@ fun walletDestinationFromJson(json: String): WalletDestination? {
     }
 }
 
+internal fun resolveWalletDestination(
+    hasSavedState: Boolean,
+    currentDestination: WalletDestination?,
+    savedDestinationJson: String?,
+    persistedDestinationJson: String?,
+    argumentDestinationJson: String?,
+): WalletDestination {
+    currentDestination?.let { return it }
+    val candidates =
+        if (hasSavedState) {
+            listOf(savedDestinationJson, persistedDestinationJson, argumentDestinationJson)
+        } else {
+            listOf(argumentDestinationJson, persistedDestinationJson)
+        }
+    return candidates.firstNotNullOfOrNull { it?.let(::walletDestinationFromJson) }
+        ?: WalletDestination.Privacy
+}
+
 class WalletDestinationTypeAdapter : TypeAdapter<WalletDestination>() {
 
     override fun write(out: JsonWriter, value: WalletDestination?) {

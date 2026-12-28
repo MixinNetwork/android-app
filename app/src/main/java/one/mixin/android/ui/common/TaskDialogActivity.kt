@@ -38,7 +38,7 @@ class TaskDialogActivity : BaseActivity() {
     }
 
     val originActivity: FragmentActivity?
-        get() = originRef?.get()
+        get() = originRef?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
 
     override fun getDefaultThemeId(): Int = R.style.AppTheme_Transparent
 
@@ -75,7 +75,11 @@ class TaskDialogActivity : BaseActivity() {
 }
 
 // The activity that opened a hosted dialog, so its actions keep acting on the original screen.
-fun Fragment.taskActivity(): FragmentActivity? = (activity as? TaskDialogActivity)?.originActivity ?: activity
+fun Fragment.taskActivity(): FragmentActivity? =
+    when (val host = activity) {
+        is TaskDialogActivity -> host.originActivity
+        else -> host
+    }
 
 fun DialogFragment.showOnTask(manager: FragmentManager, tag: String) {
     val activity = manager.fragments.firstNotNullOfOrNull { it.activity }
