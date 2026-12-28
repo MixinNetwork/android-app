@@ -1434,34 +1434,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     private fun handleSuccessfulWeb3Transfer() {
         if (!isAdded) return
         AnalyticsTracker.trackAssetSendEnd(TradeWallet.WEB3, AnalyticsTracker.AssetSendDestination.USER)
-        val navController = findNavController()
-        val backStackEntryCount = parentFragmentManager.backStackEntryCount
-        val currentDestination = navController.currentDestination?.id
-        val startDestination = navController.graph.startDestinationId
-        val isStartDestination = currentDestination == startDestination || backStackEntryCount <= 1
-
-        if (isStartDestination) {
-            requireActivity().finish()
-            return
-        }
-        parentFragmentManager.apply {
-            var foundTransferDestFragment = false
-            val fragmentCount = backStackEntryCount
-            for (i in 0 until fragmentCount) {
-                val topFragment = fragments.lastOrNull()
-                if (topFragment is TransferDestinationInputFragment) {
-                    popBackStackImmediate()
-                    foundTransferDestFragment = true
-                    break
-                } else {
-                    popBackStackImmediate()
-                }
-            }
-
-            if (!foundTransferDestFragment) {
-                popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
-            }
-        }
+        finishTransferFlow()
     }
 
     private var isFeeWaived = false
@@ -2329,34 +2302,22 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         }
 
     private fun finishTransferFlow() {
-        val navController = findNavController()
-        val backStackEntryCount = parentFragmentManager.backStackEntryCount
-
+        val hostActivity = activity ?: return
+        if (!isAdded || hostActivity.isFinishing || hostActivity.isDestroyed) return
+        val fragmentManager = parentFragmentManager
+        if (fragmentManager.isDestroyed || fragmentManager.isStateSaved) return
+        val navController = runCatching { findNavController() }.getOrNull() ?: return
+        val backStackEntryCount = fragmentManager.backStackEntryCount
         val currentDestination = navController.currentDestination?.id
         val startDestination = navController.graph.startDestinationId
         val isStartDestination = currentDestination == startDestination || backStackEntryCount <= 1
 
         if (isStartDestination) {
-            requireActivity().finish()
-        } else {
-            parentFragmentManager.apply {
-                var foundTransferDestFragment = false
-                val fragmentCount = backStackEntryCount
-                for (i in 0 until fragmentCount) {
-                    val topFragment = fragments.lastOrNull()
-                    if (topFragment is TransferDestinationInputFragment) {
-                        popBackStackImmediate()
-                        foundTransferDestFragment = true
-                        break
-                    } else {
-                        popBackStackImmediate()
-                    }
-                }
-
-                if (!foundTransferDestFragment) {
-                    popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
-                }
-            }
+            hostActivity.finish()
+            return
+        }
+        if (!navController.popBackStack(R.id.transfer_destination_input_fragment, true)) {
+            fragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
         }
     }
 
