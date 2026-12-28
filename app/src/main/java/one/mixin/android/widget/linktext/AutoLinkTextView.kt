@@ -60,7 +60,7 @@ open class AutoLinkTextView(context: Context, attrs: AttributeSet?) :
         }
 
     override fun setText(
-        text: CharSequence,
+        text: CharSequence?,
         type: TextView.BufferType,
     ) {
         if (TextUtils.isEmpty(text)) {

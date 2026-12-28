@@ -150,7 +150,7 @@ val profileinstallerVersion = rootProject.extra["profileinstallerVersion"] as St
 
 val includeDebugX86_64 = project.findProperty("includeDebugX86_64")?.toString()?.toBoolean() ?: false
 
-val nshVersion = "0.11.0"
+val nshVersion = "0.11.1"
 val nshArchive = layout.buildDirectory.file("downloads/nsh-embed-android-$nshVersion.zip")
 val downloadNsh = tasks.register<Download>("downloadNsh") {
     src("https://github.com/longbridge/nsh/releases/download/v$nshVersion/nsh-embed-android.zip")
@@ -162,7 +162,7 @@ val verifyNsh = tasks.register<Verify>("verifyNsh") {
     dependsOn(downloadNsh)
     src(nshArchive.get().asFile)
     algorithm("SHA-256")
-    checksum("b241c14a66efad45cc1ae0eab13db18245f201ba8e853934e26f4dd0cce7820b")
+    checksum("9102f125ad1effbe613f8ba07bb566d066819c179c7f1775907211337ca4e2c8")
 }
 val unpackNsh = tasks.register<Sync>("unpackNsh") {
     dependsOn(verifyNsh)

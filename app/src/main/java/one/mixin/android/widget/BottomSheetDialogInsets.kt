@@ -1,5 +1,6 @@
 package one.mixin.android.widget
 
+import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.WindowInsetsCompat
@@ -8,6 +9,20 @@ import androidx.core.view.updateMargins
 import androidx.core.view.updatePadding
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.internal.ViewUtils.doOnApplyWindowInsets
+import one.mixin.android.extension.isActivityEmbedded
+
+internal fun resolveBottomSheetBottomInset(
+    context: Context,
+    windowInsets: WindowInsetsCompat,
+): Int {
+    val tappableBottom = windowInsets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom
+    val navBottom = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+    return if (tappableBottom > 0 || context.isExpandedSheetScreen() || context.isActivityEmbedded()) {
+        maxOf(tappableBottom, navBottom)
+    } else {
+        tappableBottom
+    }
+}
 
 internal fun BottomSheetDialog.applyBottomSheetContainerInsets(
     transparentStatusBar: Boolean = false,
@@ -34,9 +49,9 @@ internal fun BottomSheetDialog.applyBottomSheetContainerInsets(
     findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.apply {
         fitsSystemWindows = false
         doOnApplyWindowInsets(this) { insetView, windowInsets, initialPadding ->
-            val tappableBottom = windowInsets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom
+            val bottomInset = resolveBottomSheetBottomInset(context, windowInsets)
             insetView.updatePadding(
-                bottom = if (applyBottomInsetToSheet) initialPadding.bottom + tappableBottom else initialPadding.bottom,
+                bottom = if (applyBottomInsetToSheet) initialPadding.bottom + bottomInset else initialPadding.bottom,
             )
             windowInsets
         }

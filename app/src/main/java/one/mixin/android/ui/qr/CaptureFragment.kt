@@ -11,7 +11,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.util.Size
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -31,6 +30,8 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.net.toUri
 import androidx.core.util.Consumer
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.marginTop
 import androidx.core.view.updateLayoutParams
@@ -46,9 +47,7 @@ import one.mixin.android.extension.fadeIn
 import one.mixin.android.extension.fadeOut
 import one.mixin.android.extension.getImageCachePath
 import one.mixin.android.extension.getVideoPath
-import one.mixin.android.extension.hasNavigationBar
 import one.mixin.android.extension.mainThreadDelayed
-import one.mixin.android.extension.navigationBarHeight
 import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
@@ -78,11 +77,23 @@ class CaptureFragment() : BaseCameraxFragment() {
         fun newInstance(testRegistry: ActivityResultRegistry) = CaptureFragment(testRegistry)
     }
 
+    private class RecordingSession(
+        var recording: Recording? = null,
+        var stoppedDuration: Float? = null,
+        var finalized: Boolean = false,
+    )
+
     private var imageCaptureFile: File? = null
 
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
-    private var currentRecording: Recording? = null
+    private var activeRecordingSession: RecordingSession? = null
+    private var pendingRecordingFinalizations = 0
+    private var isRecordingUiActive = false
+    private var flashMode: Int = FLASH_MODE_OFF
+    private val audioManager by lazy { requireContext().getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private var oldStreamVolume = 0
+    private var systemVolumeMuted = false
 
     // for testing
     private lateinit var resultRegistry: ActivityResultRegistry
@@ -121,23 +132,23 @@ class CaptureFragment() : BaseCameraxFragment() {
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
-        binding.op.post {
-            if (viewDestroyed()) return@post
-
-            val hasNavigationBar = requireContext().hasNavigationBar()
-            if (hasNavigationBar) {
-                val navigationBarHeight = requireContext().navigationBarHeight()
+        val initialChronometerTopMargin = binding.chronometerLayout.marginTop
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
+            if (!viewDestroyed()) {
+                val navigationBarHeight = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
                 binding.bottomLl.translationY = -navigationBarHeight.toFloat()
-            }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val insetTop = requireActivity().window.decorView.rootWindowInsets?.displayCutout?.safeInsetTop ?: 0
-                val top = binding.chronometerLayout.marginTop
+                val insetTop = max(
+                    windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout()).top,
+                    windowInsets.getInsets(WindowInsetsCompat.Type.statusBars()).top,
+                )
                 binding.chronometerLayout.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                    topMargin = max(insetTop + 8.dp, top)
+                    topMargin = max(insetTop + 8.dp, initialChronometerTopMargin)
                 }
             }
+            windowInsets
         }
+        ViewCompat.requestApplyInsets(binding.root)
         binding.switchCamera.setOnClickListener {
             onSwitchClick()
             checkFlash()
@@ -148,14 +159,26 @@ class CaptureFragment() : BaseCameraxFragment() {
     }
 
     override fun onFlashClick() {
-        val flashMode = imageCapture?.flashMode ?: FLASH_MODE_OFF
-        if (flashMode == FLASH_MODE_ON) {
-            binding.flash.setImageResource(R.drawable.ic_flash_off)
-            imageCapture?.flashMode = FLASH_MODE_OFF
-        } else {
-            binding.flash.setImageResource(R.drawable.ic_flash_on)
-            imageCapture?.flashMode = FLASH_MODE_ON
-        }
+        val nextFlashMode =
+            if (flashMode == FLASH_MODE_ON) {
+                FLASH_MODE_OFF
+            } else {
+                FLASH_MODE_ON
+            }
+        flashMode = nextFlashMode
+        imageCapture?.flashMode = nextFlashMode
+        updateFlashIcon(nextFlashMode)
+    }
+
+    private fun updateFlashIcon(mode: Int) {
+        if (viewDestroyed()) return
+        binding.flash.setImageResource(
+            if (mode == FLASH_MODE_ON) {
+                R.drawable.ic_flash_on
+            } else {
+                R.drawable.ic_flash_off
+            },
+        )
     }
 
     @SuppressLint("RestrictedApi")
@@ -163,13 +186,42 @@ class CaptureFragment() : BaseCameraxFragment() {
         useCases: ArrayList<UseCase>,
         rotation: Int,
     ) {
+        val effectiveFlashMode =
+            if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                flashMode
+            } else {
+                FLASH_MODE_OFF
+            }
+        flashMode = effectiveFlashMode
         imageCapture =
             ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setTargetResolution(Size(metrics.widthPixels, metrics.heightPixels))
+                .setFlashMode(effectiveFlashMode)
+                .setResolutionSelector(buildCameraResolutionSelector())
                 .setTargetRotation(rotation)
                 .build()
+        updateFlashIcon(imageCapture!!.flashMode)
         useCases.add(imageCapture!!)
+    }
+
+    override fun isRecordingVideo(): Boolean =
+        activeRecordingSession != null || pendingRecordingFinalizations > 0
+
+    override fun onPauseForMultiWindow() {
+        if (viewDestroyed()) {
+            stopRecording(restoreUi = false)
+            return
+        }
+        if (!binding.op.stopProgress() && (activeRecordingSession != null || systemVolumeMuted)) {
+            stopRecording(restoreUi = true)
+        }
+    }
+
+    override fun onDestroyView() {
+        activeRecordingSession = null
+        pendingRecordingFinalizations = 0
+        isRecordingUiActive = false
+        super.onDestroyView()
     }
 
     @SuppressLint("RestrictedApi")
@@ -182,11 +234,13 @@ class CaptureFragment() : BaseCameraxFragment() {
 
     @SuppressLint("RestrictedApi")
     private fun onSwitchClick() {
+        if (isRecordingVideo()) return
         lensFacing =
             if (CameraSelector.LENS_FACING_FRONT == lensFacing) {
                 CameraSelector.LENS_FACING_BACK
             } else {
-                binding.flash.setImageResource(R.drawable.ic_flash_off)
+                flashMode = FLASH_MODE_OFF
+                updateFlashIcon(flashMode)
                 CameraSelector.LENS_FACING_FRONT
             }
         try {
@@ -198,6 +252,7 @@ class CaptureFragment() : BaseCameraxFragment() {
 
     @SuppressLint("RestrictedApi")
     private fun onTakePicture() {
+        if (viewDestroyed() || isCameraPausedForMultiWindow) return
         imageCaptureFile = requireContext().getImageCachePath().createImageTemp()
         val metadata =
             ImageCapture.Metadata().apply {
@@ -242,9 +297,6 @@ class CaptureFragment() : BaseCameraxFragment() {
 
     private val opCallback =
         object : CameraOpView.CameraOpCallback {
-            val audioManager by lazy { requireContext().getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-            var oldStreamVolume = 0
-
             override fun onClick() {
                 fun afterGranted() {
                     onTakePicture()
@@ -278,9 +330,14 @@ class CaptureFragment() : BaseCameraxFragment() {
             }
 
             override fun readyForProgress() {
+                if (isCameraPausedForMultiWindow || isRecordingVideo()) {
+                    binding.op.cancelProgress()
+                    return
+                }
                 try {
                     oldStreamVolume = audioManager.getStreamVolume(AudioManager.STREAM_RING)
                     audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, 0, 0)
+                    systemVolumeMuted = true
                 } catch (ignored: SecurityException) {
                 }
                 RxPermissions(requireActivity())
@@ -293,7 +350,7 @@ class CaptureFragment() : BaseCameraxFragment() {
                     .subscribe(
                         { granted ->
                             if (granted) {
-                                if (binding.op.isRecording()) {
+                                if (binding.op.isRecording() && !isCameraPausedForMultiWindow && !isRecordingVideo()) {
                                     startRecord()
                                 }
                             } else {
@@ -307,35 +364,61 @@ class CaptureFragment() : BaseCameraxFragment() {
 
             @SuppressLint("RestrictedApi")
             override fun onProgressStop(time: Float) {
-                binding.close.fadeIn()
-                binding.flash.fadeIn()
-                binding.switchCamera.fadeIn()
-                binding.chronometerLayout.fadeOut()
-                binding.chronometer.stop()
-
-                val recording: Recording? = currentRecording
-                if (recording != null) {
-                    recording.stop()
-                    currentRecording = null
-                }
-                unbindUseCases(getVideoCapture())
-
-                if (Build.VERSION.SDK_INT != Build.VERSION_CODES.N && Build.VERSION.SDK_INT != Build.VERSION_CODES.N_MR1) {
-                    mainThreadDelayed(
-                        {
-                            try {
-                                audioManager.setStreamVolume(AudioManager.STREAM_SYSTEM, oldStreamVolume, 0)
-                            } catch (ignored: SecurityException) {
-                            }
-                        },
-                        300,
-                    )
-                }
+                stopRecording(restoreUi = true, duration = time)
             }
         }
 
+    @SuppressLint("RestrictedApi")
+    private fun stopRecording(
+        restoreUi: Boolean = true,
+        duration: Float? = null,
+    ) {
+        if (restoreUi && isRecordingUiActive && !viewDestroyed()) {
+            isRecordingUiActive = false
+            binding.close.fadeIn()
+            if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                binding.flash.fadeIn()
+            }
+            binding.switchCamera.fadeIn()
+            binding.chronometerLayout.fadeOut()
+            binding.chronometer.stop()
+        } else if (!restoreUi) {
+            isRecordingUiActive = false
+        }
+
+        val session = activeRecordingSession
+        if (session != null) {
+            session.stoppedDuration = duration ?: if (!viewDestroyed()) binding.op.time else 0f
+            activeRecordingSession = null
+            val recording = session.recording
+            session.recording = null
+            recording?.stop()
+        }
+        if (activeRecordingSession == null) {
+            videoCapture?.let { unbindUseCases(it) }
+        }
+
+        if (systemVolumeMuted) {
+            systemVolumeMuted = false
+            if (Build.VERSION.SDK_INT != Build.VERSION_CODES.N && Build.VERSION.SDK_INT != Build.VERSION_CODES.N_MR1) {
+                val manager = audioManager
+                val volume = oldStreamVolume
+                mainThreadDelayed(
+                    {
+                        try {
+                            manager.setStreamVolume(AudioManager.STREAM_SYSTEM, volume, 0)
+                        } catch (ignored: SecurityException) {
+                        }
+                    },
+                    300,
+                )
+            }
+        }
+    }
+
     @SuppressLint("RestrictedApi", "MissingPermission")
     private fun startRecord() {
+        if (viewDestroyed() || isCameraPausedForMultiWindow || isRecordingVideo()) return
         // Stop using an image analysis useCase before starting a video recording
         // because many devices have limited capacity to combine these useCases.
         // https://issuetracker.google.com/issues/180151796
@@ -345,16 +428,35 @@ class CaptureFragment() : BaseCameraxFragment() {
         bindUseCases(videoCapture)
         val videoFile = requireContext().getVideoPath().createVideoTemp("mp4")
         val outputOptions = FileOutputOptions.Builder(videoFile).build()
-        currentRecording =
-            videoCapture.output
-                .prepareRecording(requireContext(), outputOptions)
-                .apply {
-                    withAudioEnabled()
-                }
-                .start(mainExecutor, videoListener)
+        val session = RecordingSession()
+        activeRecordingSession = session
+        pendingRecordingFinalizations += 1
+        try {
+            session.recording =
+                videoCapture.output
+                    .prepareRecording(requireContext(), outputOptions)
+                    .apply {
+                        withAudioEnabled()
+                    }
+                    .start(mainExecutor, createVideoListener(session))
+        } catch (e: Exception) {
+            if (activeRecordingSession === session) {
+                activeRecordingSession = null
+            }
+            if (!session.finalized) {
+                session.finalized = true
+                pendingRecordingFinalizations = (pendingRecordingFinalizations - 1).coerceAtLeast(0)
+            }
+            unbindUseCases(videoCapture)
+            throw e
+        }
+        if (session.finalized || activeRecordingSession !== session) return
 
+        isRecordingUiActive = true
         binding.close.fadeOut()
-        binding.flash.fadeOut()
+        if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+            binding.flash.fadeOut()
+        }
         binding.switchCamera.fadeOut()
         binding.chronometerLayout.fadeIn()
         binding.chronometer.base = SystemClock.elapsedRealtime()
@@ -362,9 +464,29 @@ class CaptureFragment() : BaseCameraxFragment() {
         binding.op.startProgress()
     }
 
-    private val videoListener =
-        Consumer<VideoRecordEvent> { event ->
+    private fun createVideoListener(session: RecordingSession): Consumer<VideoRecordEvent> =
+        Consumer { event ->
             if (event !is VideoRecordEvent.Finalize) return@Consumer
+            if (session.finalized) return@Consumer
+            session.finalized = true
+            pendingRecordingFinalizations = (pendingRecordingFinalizations - 1).coerceAtLeast(0)
+
+            val finalizedWhileActive = activeRecordingSession === session
+            if (finalizedWhileActive) {
+                activeRecordingSession = null
+                session.recording = null
+            }
+            if (viewDestroyed()) return@Consumer
+
+            if (finalizedWhileActive && !binding.op.stopProgress()) {
+                stopRecording(restoreUi = true)
+            }
+
+            val hasNewerRecording = activeRecordingSession != null || pendingRecordingFinalizations > 0
+            val duration = session.stoppedDuration ?: binding.op.time
+            if (!hasNewerRecording) {
+                binding.op.time = 0f
+            }
 
             if (event.hasError()) {
                 toast(
@@ -379,18 +501,21 @@ class CaptureFragment() : BaseCameraxFragment() {
                             "message: videoCaptureError: ${event.error}, cause: ${event.cause}",
                     ),
                 )
-                startImageAnalysis()
+                if (!hasNewerRecording && !applyPendingViewportRebindIfNeeded()) {
+                    startImageAnalysis()
+                }
             } else {
-                if (binding.op.time < CaptureActivity.MIN_DURATION) {
+                if (duration < CaptureActivity.MIN_DURATION) {
                     toast(R.string.Duration_is_too_short)
                     event.outputResults.outputUri.path?.apply {
                         File(this).delete()
                     }
-                    startImageAnalysis()
-                } else {
+                    if (!hasNewerRecording && !applyPendingViewportRebindIfNeeded()) {
+                        startImageAnalysis()
+                    }
+                } else if (!hasNewerRecording) {
                     openEdit(event.outputResults.outputUri.path ?: "", true, fromGallery = false)
                 }
-                binding.op.time = 0f
             }
         }
 

@@ -148,6 +148,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         const val ARGS_CASH_BALANCE = "args_cash_balance"
         const val ARGS_CASH_MIN_AMOUNT = "args_cash_min_amount"
         const val ARGS_CASH_REWARD_APY = "args_cash_reward_apy"
+        private const val STATE_PENDING_TRANSFER_POP = "pending_transfer_pop"
         private const val CASH_ACCOUNT_QUOTE_DELAY_MS = 350L
         private const val CASH_ACCOUNT_QUOTE_SOURCE = "mixin"
         private const val CASH_ACCOUNT_RECEIVE_SYMBOL = "USD"
@@ -265,8 +266,36 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     @Inject
     lateinit var rpc: Rpc
 
+    private var pendingTransferPop = false
+    private val transferSheetTag get() = "$TAG:$tag:transfer"
+    private val transferSheet
+        get() = parentFragmentManager.findFragmentByTag(transferSheetTag) as? TransferBottomSheetDialogFragment
+    private val transferCallback = object : TransferBottomSheetDialogFragment.Callback() {
+        override fun onDismiss(success: Boolean) {
+            if (success) finishTransferFlow()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) return
+        pendingTransferPop = savedInstanceState.getBoolean(STATE_PENDING_TRANSFER_POP)
+        // The snapshot can predate the dismiss callback while the sheet is animating out.
+        if (!pendingTransferPop) transferSheet?.setCallback(transferCallback)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_PENDING_TRANSFER_POP, pendingTransferPop)
+    }
+
     override fun onResume() {
         super.onResume()
+        if (pendingTransferPop) {
+            pendingTransferPop = false
+            transferSheet?.dismissAllowingStateLoss()
+            finishTransferFlow()
+        }
         bindingOrNull()?.root?.hideKeyboard()
     }
 
@@ -1434,34 +1463,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     private fun handleSuccessfulWeb3Transfer() {
         if (!isAdded) return
         AnalyticsTracker.trackAssetSendEnd(TradeWallet.WEB3, AnalyticsTracker.AssetSendDestination.USER)
-        val navController = findNavController()
-        val backStackEntryCount = parentFragmentManager.backStackEntryCount
-        val currentDestination = navController.currentDestination?.id
-        val startDestination = navController.graph.startDestinationId
-        val isStartDestination = currentDestination == startDestination || backStackEntryCount <= 1
-
-        if (isStartDestination) {
-            requireActivity().finish()
-            return
-        }
-        parentFragmentManager.apply {
-            var foundTransferDestFragment = false
-            val fragmentCount = backStackEntryCount
-            for (i in 0 until fragmentCount) {
-                val topFragment = fragments.lastOrNull()
-                if (topFragment is TransferDestinationInputFragment) {
-                    popBackStackImmediate()
-                    foundTransferDestFragment = true
-                    break
-                } else {
-                    popBackStackImmediate()
-                }
-            }
-
-            if (!foundTransferDestFragment) {
-                popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
-            }
-        }
+        finishTransferFlow()
     }
 
     private var isFeeWaived = false
@@ -2318,45 +2320,31 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
             }
             AnalyticsTracker.trackAssetSendPreview()
             TransferBottomSheetDialogFragment.newInstance(t).apply {
-                setCallback(object : TransferBottomSheetDialogFragment.Callback() {
-                    override fun onDismiss(success: Boolean) {
-                        if (success) {
-                            finishTransferFlow()
-                        }
-                    }
-                })
-            }.show(parentFragmentManager, TransferBottomSheetDialogFragment.TAG)
+                setCallback(transferCallback)
+            }.show(parentFragmentManager, transferSheetTag)
         }
 
     private fun finishTransferFlow() {
-        val navController = findNavController()
-        val backStackEntryCount = parentFragmentManager.backStackEntryCount
-
+        val hostActivity = activity ?: return
+        if (!isAdded || hostActivity.isFinishing || hostActivity.isDestroyed) return
+        val fragmentManager = parentFragmentManager
+        if (fragmentManager.isDestroyed) return
+        val navController = runCatching { findNavController() }.getOrNull() ?: return
+        val backStackEntryCount = fragmentManager.backStackEntryCount
         val currentDestination = navController.currentDestination?.id
         val startDestination = navController.graph.startDestinationId
         val isStartDestination = currentDestination == startDestination || backStackEntryCount <= 1
 
         if (isStartDestination) {
-            requireActivity().finish()
-        } else {
-            parentFragmentManager.apply {
-                var foundTransferDestFragment = false
-                val fragmentCount = backStackEntryCount
-                for (i in 0 until fragmentCount) {
-                    val topFragment = fragments.lastOrNull()
-                    if (topFragment is TransferDestinationInputFragment) {
-                        popBackStackImmediate()
-                        foundTransferDestFragment = true
-                        break
-                    } else {
-                        popBackStackImmediate()
-                    }
-                }
-
-                if (!foundTransferDestFragment) {
-                    popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
-                }
-            }
+            hostActivity.finish()
+            return
+        }
+        if (fragmentManager.isStateSaved) {
+            pendingTransferPop = true
+            return
+        }
+        if (!navController.popBackStack(R.id.transfer_destination_input_fragment, true)) {
+            fragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE)
         }
     }
 

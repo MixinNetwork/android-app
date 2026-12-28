@@ -26,6 +26,7 @@ import one.mixin.android.ui.oldwallet.OldTransferFragment
 import one.mixin.android.ui.transfer.TransferActivity
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.util.analytics.AnalyticsTracker
+import one.mixin.android.util.reportException
 import one.mixin.android.web3.convertWcLink
 import timber.log.Timber
 
@@ -109,7 +110,13 @@ class UrlInterpreterActivity : BaseActivity() {
             val wcUri = convertWcLink(data.toString())
             if (wcUri != null && WalletConnect.isEnabled()) {
                 if (MixinApplication.get().topActivity is WebActivity) {
-                    WalletConnect.connect(wcUri.toString())
+                    try {
+                        WalletConnect.connect(wcUri.toString())
+                    } catch (e: Exception) {
+                        Timber.e(e, "Failed to handle WalletConnect url")
+                        reportException("UrlInterpreterActivity WalletConnect.connect failed", e)
+                        reportException(e)
+                    }
                 } else {
                     startActivity(
                         Intent(this, MainActivity::class.java).apply {

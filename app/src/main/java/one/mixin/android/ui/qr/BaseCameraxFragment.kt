@@ -7,13 +7,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
-import android.util.DisplayMetrics
-import android.util.Size
 import android.view.MotionEvent
 import android.view.MotionEvent.ACTION_DOWN
 import android.view.MotionEvent.ACTION_UP
@@ -30,6 +29,8 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.impl.utils.futures.FutureCallback
 import androidx.camera.core.impl.utils.futures.Futures
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -59,9 +60,12 @@ import one.mixin.android.extension.openPermissionSetting
 import one.mixin.android.extension.putBoolean
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.viewDestroyed
+import one.mixin.android.extension.windowHeight
+import one.mixin.android.extension.windowWidth
 import one.mixin.android.job.RefreshExternalSchemeJob.Companion.PREF_EXTERNAL_SCHEMES
 import one.mixin.android.ui.device.ConfirmBottomFragment
 import one.mixin.android.ui.web.WebActivity
+import one.mixin.android.util.mlkit.scan.camera.config.resolveCameraAspectRatio
 import one.mixin.android.util.reportException
 import one.mixin.android.util.rxpermission.RxPermissions
 import one.mixin.android.widget.gallery.ui.GalleryActivity
@@ -99,8 +103,13 @@ abstract class BaseCameraxFragment : VisionFragment() {
     protected var camera: Camera? = null
 
     private var displayId: Int = -1
+    private var boundAspectRatio: Int? = null
+    private val rebindState = CameraRebindState()
+    private val cameraPausedForMultiWindow: Boolean
+        get() = rebindState.cameraPausedForMultiWindow
+    protected val isCameraPausedForMultiWindow: Boolean
+        get() = rebindState.cameraPausedForMultiWindow
     private lateinit var displayManager: DisplayManager
-    lateinit var metrics: DisplayMetrics
     private var downEventTimestamp = 0L
     private var upEvent: MotionEvent? = null
 
@@ -116,14 +125,36 @@ abstract class BaseCameraxFragment : VisionFragment() {
 
             override fun onDisplayRemoved(displayId: Int) = Unit
 
-            override fun onDisplayChanged(displayId: Int) =
-                view?.let { view ->
-                    if (displayId == this@BaseCameraxFragment.displayId) {
-                        preview?.targetRotation = view.display.rotation
-                        imageAnalysis?.targetRotation = view.display.rotation
-                        this@BaseCameraxFragment.onDisplayChanged(view.display.rotation)
+            override fun onDisplayChanged(displayId: Int) {
+                if (viewDestroyed()) return
+                val currentDisplay = viewFinder.display ?: return
+                if (displayId == currentDisplay.displayId) {
+                    val displayChanged = this@BaseCameraxFragment.displayId != currentDisplay.displayId
+                    this@BaseCameraxFragment.displayId = currentDisplay.displayId
+                    val rotation = currentDisplay.rotation
+                    preview?.targetRotation = rotation
+                    imageAnalysis?.targetRotation = rotation
+                    this@BaseCameraxFragment.onDisplayChanged(rotation)
+                    if (displayChanged && !cameraPausedForMultiWindow) {
+                        rebindForViewportChange()
                     }
-                } ?: Unit
+                }
+            }
+        }
+
+    private val viewFinderLayoutListener =
+        View.OnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val width = right - left
+            val height = bottom - top
+            if (width <= 0 || height <= 0 || cameraPausedForMultiWindow) return@OnLayoutChangeListener
+            val sizeChanged = width != oldRight - oldLeft || height != oldBottom - oldTop
+            val currentDisplayId = v.display?.displayId ?: displayId
+            val displayChanged = displayId != -1 && currentDisplayId != displayId
+            val nextAspectRatio = resolveCameraAspectRatio(width, height)
+            if (displayChanged || (sizeChanged && boundAspectRatio != null && nextAspectRatio != boundAspectRatio)) {
+                displayId = currentDisplayId
+                rebindForViewportChange()
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -213,27 +244,115 @@ abstract class BaseCameraxFragment : VisionFragment() {
             }
             return@setOnTouchListener true
         }
+        viewFinder.addOnLayoutChangeListener(viewFinderLayoutListener)
         viewFinder.post {
-            displayId = viewFinder.display.displayId
+            if (viewDestroyed()) return@post
+            displayId = viewFinder.display?.displayId ?: -1
+            if (!cameraPausedForMultiWindow) {
+                if (rebindState.shouldDeferBind(isRecordingVideo(), isEditFragmentVisible())) {
+                    rebindState.deferPendingViewportRebind()
+                } else {
+                    bindCameraUseCase()
+                }
+            }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (viewDestroyed() || cameraPausedForMultiWindow) return
+        viewFinder.post {
+            if (viewDestroyed() || cameraPausedForMultiWindow) return@post
+            val currentDisplay = viewFinder.display
+            val nextDisplayId = currentDisplay?.displayId ?: displayId
+            val rotation = currentDisplay?.rotation ?: Surface.ROTATION_0
+            preview?.targetRotation = rotation
+            imageAnalysis?.targetRotation = rotation
+            onDisplayChanged(rotation)
+            val width = viewFinder.width.takeIf { it > 0 } ?: requireContext().windowWidth()
+            val height = viewFinder.height.takeIf { it > 0 } ?: requireContext().windowHeight()
+            val nextAspectRatio = resolveCameraAspectRatio(width, height)
+            if (nextDisplayId != displayId || boundAspectRatio != nextAspectRatio) {
+                displayId = nextDisplayId
+                rebindForViewportChange()
+            }
+        }
+    }
+
+    internal fun onMultiWindowFocusChanged(hasTopFocus: Boolean) {
+        if (viewDestroyed()) return
+        if (!hasTopFocus) {
+            if (!rebindState.onFocusLost(isRecordingVideo(), isEditFragmentVisible())) return
+            onPauseForMultiWindow()
+            imageAnalysis?.clearAnalyzer()
+            imageAnalysis = null
+            cameraProvider?.unbindAll()
+            camera = null
+        } else if (rebindState.onFocusRegained(camera != null, isRecordingVideo(), isEditFragmentVisible())) {
             bindCameraUseCase()
         }
     }
 
+    protected open fun onPauseForMultiWindow() {}
+
+    protected open fun isRecordingVideo(): Boolean = false
+
+    private fun isEditFragmentVisible(): Boolean {
+        val editFragment = activity?.supportFragmentManager?.findFragmentByTag(EditFragment.TAG) as? EditFragment
+        return editFragment != null && editFragment.isAdded && !editFragment.isRemoving && !editFragment.isExiting
+    }
+
+    private fun rebindForViewportChange() {
+        if (!rebindState.onViewportChange(isRecordingVideo(), isEditFragmentVisible())) {
+            return
+        }
+        imageAnalysis?.clearAnalyzer()
+        imageAnalysis = null
+        bindCameraUseCase()
+    }
+
+    protected fun applyPendingViewportRebindIfNeeded(): Boolean {
+        if (viewDestroyed()) return false
+        if (!rebindState.consumePendingViewportRebind(isRecordingVideo(), isEditFragmentVisible())) {
+            return false
+        }
+        imageAnalysis?.clearAnalyzer()
+        imageAnalysis = null
+        bindCameraUseCase()
+        return true
+    }
+
+    protected fun buildCameraResolutionSelector(): ResolutionSelector {
+        val width = viewFinder.width.takeIf { it > 0 } ?: requireContext().windowWidth()
+        val height = viewFinder.height.takeIf { it > 0 } ?: requireContext().windowHeight()
+        val aspectRatio = resolveCameraAspectRatio(width, height)
+        boundAspectRatio = aspectRatio
+        return ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy(aspectRatio, AspectRatioStrategy.FALLBACK_RULE_AUTO))
+            .build()
+    }
+
     @SuppressLint("RestrictedApi")
     protected fun bindCameraUseCase() {
-        metrics = DisplayMetrics().also { viewFinder.display.getRealMetrics(it) }
+        if (viewDestroyed() || cameraPausedForMultiWindow) return
         val rotation = getRotation()
+        val resolutionSelector = buildCameraResolutionSelector()
 
         cameraSelector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
         val cameraProviderFuture = ProcessCameraProvider.getInstance(requireContext())
         cameraProviderFuture.addListener(
             {
+                if (viewDestroyed() || cameraPausedForMultiWindow) return@addListener
+                if (rebindState.shouldDeferBind(isRecordingVideo(), isEditFragmentVisible())) {
+                    rebindState.deferPendingViewportRebind()
+                    return@addListener
+                }
                 cameraProvider = cameraProviderFuture.get()
 
                 val useCases = arrayListOf<UseCase>()
                 preview =
                     Preview.Builder()
-                        .setTargetResolution(Size(metrics.widthPixels, metrics.heightPixels))
+                        .setResolutionSelector(resolutionSelector)
                         .setTargetRotation(rotation)
                         .build()
 
@@ -261,6 +380,8 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     override fun onDestroyView() {
+        rebindState.reset()
+        viewFinder.removeOnLayoutChangeListener(viewFinderLayoutListener)
         super.onDestroyView()
         backgroundExecutor.shutdown()
         displayManager.unregisterDisplayListener(displayListener)
@@ -289,11 +410,14 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     protected fun bindUseCases(vararg useCases: UseCase) {
+        if (viewDestroyed() || cameraPausedForMultiWindow) return
+        val provider = cameraProvider ?: return
+        val selector = cameraSelector ?: return
         try {
             camera =
-                cameraProvider?.bindToLifecycle(
+                provider.bindToLifecycle(
                     this as LifecycleOwner,
-                    cameraSelector!!,
+                    selector,
                     *useCases,
                 )
         } catch (e: Exception) {
@@ -325,12 +449,16 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     protected fun startImageAnalysis() {
+        if (viewDestroyed() || cameraPausedForMultiWindow || rebindState.isEditActive(isEditFragmentVisible())) return
+        val provider = cameraProvider ?: return
+        val selector = cameraSelector ?: return
         val localImageAnalysis = getImageAnalysis()
+        if (provider.isBound(localImageAnalysis)) return
         try {
             camera =
-                cameraProvider?.bindToLifecycle(
+                provider.bindToLifecycle(
                     this as LifecycleOwner,
-                    cameraSelector!!,
+                    selector,
                     localImageAnalysis,
                 )
         } catch (e: Exception) {
@@ -344,7 +472,7 @@ abstract class BaseCameraxFragment : VisionFragment() {
 
         imageAnalysis =
             ImageAnalysis.Builder()
-                .setTargetResolution(Size(metrics.widthPixels, metrics.heightPixels))
+                .setResolutionSelector(buildCameraResolutionSelector())
                 .setTargetRotation(getRotation())
                 .build()
                 .also {
@@ -354,6 +482,16 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     fun startImageAnalysisIfNeeded() {
+        if (viewDestroyed()) {
+            rebindState.reset()
+            return
+        }
+        if (rebindState.onEditorClosed(isRecordingVideo())) {
+            imageAnalysis?.clearAnalyzer()
+            imageAnalysis = null
+            bindCameraUseCase()
+            return
+        }
         if (imageAnalysis == null) {
             startImageAnalysis()
         }
@@ -368,7 +506,10 @@ abstract class BaseCameraxFragment : VisionFragment() {
         isVideo: Boolean,
         fromGallery: Boolean = false,
     ) {
-        activity?.supportFragmentManager?.inTransaction {
+        if (viewDestroyed()) return
+        val fragmentManager = activity?.supportFragmentManager ?: return
+        rebindState.onEditorOpened()
+        fragmentManager.inTransaction {
             add(R.id.container, EditFragment.newInstance(path, isVideo, fromGallery, fromScan()), EditFragment.TAG)
                 .addToBackStack(null)
         }
@@ -668,5 +809,86 @@ abstract class BaseCameraxFragment : VisionFragment() {
 
         override fun onScaleEnd(detector: ScaleGestureDetector) {
         }
+    }
+}
+
+internal class CameraRebindState {
+    var cameraPausedForMultiWindow: Boolean = false
+        private set
+    var pendingViewportRebind: Boolean = false
+        private set
+    var isEditOpen: Boolean = false
+        private set
+
+    fun isEditActive(isEditFragmentVisible: Boolean): Boolean =
+        isEditOpen || isEditFragmentVisible
+
+    fun shouldDeferBind(isRecordingVideo: Boolean, isEditFragmentVisible: Boolean): Boolean =
+        isRecordingVideo || isEditActive(isEditFragmentVisible)
+
+    fun onFocusLost(isRecordingVideo: Boolean, isEditFragmentVisible: Boolean): Boolean {
+        if (cameraPausedForMultiWindow) return false
+        cameraPausedForMultiWindow = true
+        if (!shouldDeferBind(isRecordingVideo, isEditFragmentVisible)) {
+            pendingViewportRebind = false
+        }
+        return true
+    }
+
+    fun onFocusRegained(
+        hasCamera: Boolean,
+        isRecordingVideo: Boolean,
+        isEditFragmentVisible: Boolean,
+    ): Boolean {
+        if (!cameraPausedForMultiWindow && hasCamera) return false
+        cameraPausedForMultiWindow = false
+        if (shouldDeferBind(isRecordingVideo, isEditFragmentVisible)) {
+            pendingViewportRebind = true
+            return false
+        }
+        pendingViewportRebind = false
+        return true
+    }
+
+    fun onViewportChange(isRecordingVideo: Boolean, isEditFragmentVisible: Boolean): Boolean {
+        if (cameraPausedForMultiWindow) return false
+        if (shouldDeferBind(isRecordingVideo, isEditFragmentVisible)) {
+            pendingViewportRebind = true
+            return false
+        }
+        pendingViewportRebind = false
+        return true
+    }
+
+    fun deferPendingViewportRebind() {
+        pendingViewportRebind = true
+    }
+
+    fun onEditorOpened() {
+        isEditOpen = true
+    }
+
+    fun onEditorClosed(isRecordingVideo: Boolean): Boolean {
+        isEditOpen = false
+        return consumePendingViewportRebind(
+            isRecordingVideo = isRecordingVideo,
+            isEditFragmentVisible = false,
+        )
+    }
+
+    fun consumePendingViewportRebind(
+        isRecordingVideo: Boolean,
+        isEditFragmentVisible: Boolean,
+    ): Boolean {
+        if (!pendingViewportRebind || cameraPausedForMultiWindow || shouldDeferBind(isRecordingVideo, isEditFragmentVisible)) {
+            return false
+        }
+        pendingViewportRebind = false
+        return true
+    }
+
+    fun reset() {
+        isEditOpen = false
+        pendingViewportRebind = false
     }
 }

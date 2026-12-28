@@ -122,7 +122,6 @@ import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.widget.FoldAwareBottomSheetDialog
-import one.mixin.android.widget.isExpandedSheetScreen
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeSource
 import one.mixin.android.util.analytics.AnalyticsTracker.TradeWallet
@@ -182,11 +181,7 @@ class LinkBottomSheetDialogFragment : SchemeBottomSheet() {
     override fun getTheme() = R.style.AppTheme_Dialog
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
-        if (requireContext().isExpandedSheetScreen()) {
-            FoldAwareBottomSheetDialog(requireContext(), theme)
-        } else {
-            super.onCreateDialog(savedInstanceState)
-        }
+        FoldAwareBottomSheetDialog(requireContext(), theme)
 
     private val oldLinkViewModel by viewModels<BottomSheetViewModel>()
 
