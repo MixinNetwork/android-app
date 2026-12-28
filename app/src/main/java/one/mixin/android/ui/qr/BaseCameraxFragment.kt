@@ -104,10 +104,11 @@ abstract class BaseCameraxFragment : VisionFragment() {
 
     private var displayId: Int = -1
     private var boundAspectRatio: Int? = null
-    private var cameraPausedForMultiWindow = false
-    private var pendingViewportRebind = false
+    private val rebindState = CameraRebindState()
+    private val cameraPausedForMultiWindow: Boolean
+        get() = rebindState.cameraPausedForMultiWindow
     protected val isCameraPausedForMultiWindow: Boolean
-        get() = cameraPausedForMultiWindow
+        get() = rebindState.cameraPausedForMultiWindow
     private lateinit var displayManager: DisplayManager
     private var downEventTimestamp = 0L
     private var upEvent: MotionEvent? = null
@@ -248,7 +249,11 @@ abstract class BaseCameraxFragment : VisionFragment() {
             if (viewDestroyed()) return@post
             displayId = viewFinder.display?.displayId ?: -1
             if (!cameraPausedForMultiWindow) {
-                bindCameraUseCase()
+                if (rebindState.shouldDeferBind(isRecordingVideo(), isEditFragmentVisible())) {
+                    rebindState.deferPendingViewportRebind()
+                } else {
+                    bindCameraUseCase()
+                }
             }
         }
     }
@@ -277,23 +282,13 @@ abstract class BaseCameraxFragment : VisionFragment() {
     internal fun onMultiWindowFocusChanged(hasTopFocus: Boolean) {
         if (viewDestroyed()) return
         if (!hasTopFocus) {
-            if (cameraPausedForMultiWindow) return
-            cameraPausedForMultiWindow = true
-            if (!isEditFragmentVisible()) {
-                pendingViewportRebind = false
-            }
+            if (!rebindState.onFocusLost(isRecordingVideo(), isEditFragmentVisible())) return
             onPauseForMultiWindow()
             imageAnalysis?.clearAnalyzer()
             imageAnalysis = null
             cameraProvider?.unbindAll()
             camera = null
-        } else if (cameraPausedForMultiWindow || camera == null) {
-            cameraPausedForMultiWindow = false
-            if (isEditFragmentVisible()) {
-                pendingViewportRebind = true
-                return
-            }
-            pendingViewportRebind = false
+        } else if (rebindState.onFocusRegained(camera != null, isRecordingVideo(), isEditFragmentVisible())) {
             bindCameraUseCase()
         }
     }
@@ -303,29 +298,24 @@ abstract class BaseCameraxFragment : VisionFragment() {
     protected open fun isRecordingVideo(): Boolean = false
 
     private fun isEditFragmentVisible(): Boolean {
-        val editFragment = activity?.supportFragmentManager?.findFragmentByTag(EditFragment.TAG)
-        return editFragment != null && editFragment.isAdded && !editFragment.isRemoving
+        val editFragment = activity?.supportFragmentManager?.findFragmentByTag(EditFragment.TAG) as? EditFragment
+        return editFragment != null && editFragment.isAdded && !editFragment.isRemoving && !editFragment.isExiting
     }
 
     private fun rebindForViewportChange() {
-        if (isRecordingVideo() || isEditFragmentVisible()) {
-            pendingViewportRebind = true
+        if (!rebindState.onViewportChange(isRecordingVideo(), isEditFragmentVisible())) {
             return
         }
-        pendingViewportRebind = false
         imageAnalysis?.clearAnalyzer()
         imageAnalysis = null
         bindCameraUseCase()
     }
 
-    protected fun applyPendingViewportRebindIfNeeded(allowWhileEditorClosing: Boolean = false): Boolean {
-        if (!pendingViewportRebind || isRecordingVideo() || viewDestroyed() || cameraPausedForMultiWindow) {
+    protected fun applyPendingViewportRebindIfNeeded(): Boolean {
+        if (viewDestroyed()) return false
+        if (!rebindState.consumePendingViewportRebind(isRecordingVideo(), isEditFragmentVisible())) {
             return false
         }
-        if (!allowWhileEditorClosing && isEditFragmentVisible()) {
-            return false
-        }
-        pendingViewportRebind = false
         imageAnalysis?.clearAnalyzer()
         imageAnalysis = null
         bindCameraUseCase()
@@ -353,6 +343,10 @@ abstract class BaseCameraxFragment : VisionFragment() {
         cameraProviderFuture.addListener(
             {
                 if (viewDestroyed() || cameraPausedForMultiWindow) return@addListener
+                if (rebindState.shouldDeferBind(isRecordingVideo(), isEditFragmentVisible())) {
+                    rebindState.deferPendingViewportRebind()
+                    return@addListener
+                }
                 cameraProvider = cameraProviderFuture.get()
 
                 val useCases = arrayListOf<UseCase>()
@@ -386,6 +380,7 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     override fun onDestroyView() {
+        rebindState.reset()
         viewFinder.removeOnLayoutChangeListener(viewFinderLayoutListener)
         super.onDestroyView()
         backgroundExecutor.shutdown()
@@ -454,7 +449,7 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     protected fun startImageAnalysis() {
-        if (viewDestroyed() || cameraPausedForMultiWindow) return
+        if (viewDestroyed() || cameraPausedForMultiWindow || rebindState.isEditActive(isEditFragmentVisible())) return
         val provider = cameraProvider ?: return
         val selector = cameraSelector ?: return
         val localImageAnalysis = getImageAnalysis()
@@ -487,7 +482,14 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     fun startImageAnalysisIfNeeded() {
-        if (applyPendingViewportRebindIfNeeded(allowWhileEditorClosing = true)) {
+        if (viewDestroyed()) {
+            rebindState.reset()
+            return
+        }
+        if (rebindState.onEditorClosed(isRecordingVideo())) {
+            imageAnalysis?.clearAnalyzer()
+            imageAnalysis = null
+            bindCameraUseCase()
             return
         }
         if (imageAnalysis == null) {
@@ -504,7 +506,10 @@ abstract class BaseCameraxFragment : VisionFragment() {
         isVideo: Boolean,
         fromGallery: Boolean = false,
     ) {
-        activity?.supportFragmentManager?.inTransaction {
+        if (viewDestroyed()) return
+        val fragmentManager = activity?.supportFragmentManager ?: return
+        rebindState.onEditorOpened()
+        fragmentManager.inTransaction {
             add(R.id.container, EditFragment.newInstance(path, isVideo, fromGallery, fromScan()), EditFragment.TAG)
                 .addToBackStack(null)
         }
@@ -804,5 +809,86 @@ abstract class BaseCameraxFragment : VisionFragment() {
 
         override fun onScaleEnd(detector: ScaleGestureDetector) {
         }
+    }
+}
+
+internal class CameraRebindState {
+    var cameraPausedForMultiWindow: Boolean = false
+        private set
+    var pendingViewportRebind: Boolean = false
+        private set
+    var isEditOpen: Boolean = false
+        private set
+
+    fun isEditActive(isEditFragmentVisible: Boolean): Boolean =
+        isEditOpen || isEditFragmentVisible
+
+    fun shouldDeferBind(isRecordingVideo: Boolean, isEditFragmentVisible: Boolean): Boolean =
+        isRecordingVideo || isEditActive(isEditFragmentVisible)
+
+    fun onFocusLost(isRecordingVideo: Boolean, isEditFragmentVisible: Boolean): Boolean {
+        if (cameraPausedForMultiWindow) return false
+        cameraPausedForMultiWindow = true
+        if (!shouldDeferBind(isRecordingVideo, isEditFragmentVisible)) {
+            pendingViewportRebind = false
+        }
+        return true
+    }
+
+    fun onFocusRegained(
+        hasCamera: Boolean,
+        isRecordingVideo: Boolean,
+        isEditFragmentVisible: Boolean,
+    ): Boolean {
+        if (!cameraPausedForMultiWindow && hasCamera) return false
+        cameraPausedForMultiWindow = false
+        if (shouldDeferBind(isRecordingVideo, isEditFragmentVisible)) {
+            pendingViewportRebind = true
+            return false
+        }
+        pendingViewportRebind = false
+        return true
+    }
+
+    fun onViewportChange(isRecordingVideo: Boolean, isEditFragmentVisible: Boolean): Boolean {
+        if (cameraPausedForMultiWindow) return false
+        if (shouldDeferBind(isRecordingVideo, isEditFragmentVisible)) {
+            pendingViewportRebind = true
+            return false
+        }
+        pendingViewportRebind = false
+        return true
+    }
+
+    fun deferPendingViewportRebind() {
+        pendingViewportRebind = true
+    }
+
+    fun onEditorOpened() {
+        isEditOpen = true
+    }
+
+    fun onEditorClosed(isRecordingVideo: Boolean): Boolean {
+        isEditOpen = false
+        return consumePendingViewportRebind(
+            isRecordingVideo = isRecordingVideo,
+            isEditFragmentVisible = false,
+        )
+    }
+
+    fun consumePendingViewportRebind(
+        isRecordingVideo: Boolean,
+        isEditFragmentVisible: Boolean,
+    ): Boolean {
+        if (!pendingViewportRebind || cameraPausedForMultiWindow || shouldDeferBind(isRecordingVideo, isEditFragmentVisible)) {
+            return false
+        }
+        pendingViewportRebind = false
+        return true
+    }
+
+    fun reset() {
+        isEditOpen = false
+        pendingViewportRebind = false
     }
 }

@@ -109,6 +109,9 @@ class EditFragment : VisionFragment() {
     }
 
     override fun onDestroy() {
+        if (isRemoving && activity?.isFinishing != true && activity?.isChangingConfigurations != true) {
+            resumeCaptureIfNeeded()
+        }
         super.onDestroy()
         if (isVideo) {
             mixinPlayer.release()
@@ -118,6 +121,8 @@ class EditFragment : VisionFragment() {
     private var _binding: FragmentEditBinding? = null
     private val binding get() = requireNotNull(_binding)
     private var resumedCaptureOnExit = false
+    internal val isExiting: Boolean
+        get() = resumedCaptureOnExit
 
     override fun onCreateView(
         inflater: LayoutInflater,
