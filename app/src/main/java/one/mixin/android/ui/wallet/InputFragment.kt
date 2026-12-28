@@ -265,8 +265,14 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     @Inject
     lateinit var rpc: Rpc
 
+    private var pendingTransferPop = false
+
     override fun onResume() {
         super.onResume()
+        if (pendingTransferPop) {
+            pendingTransferPop = false
+            finishTransferFlow()
+        }
         bindingOrNull()?.root?.hideKeyboard()
     }
 
@@ -2305,7 +2311,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         val hostActivity = activity ?: return
         if (!isAdded || hostActivity.isFinishing || hostActivity.isDestroyed) return
         val fragmentManager = parentFragmentManager
-        if (fragmentManager.isDestroyed || fragmentManager.isStateSaved) return
+        if (fragmentManager.isDestroyed) return
         val navController = runCatching { findNavController() }.getOrNull() ?: return
         val backStackEntryCount = fragmentManager.backStackEntryCount
         val currentDestination = navController.currentDestination?.id
@@ -2314,6 +2320,10 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
 
         if (isStartDestination) {
             hostActivity.finish()
+            return
+        }
+        if (fragmentManager.isStateSaved) {
+            pendingTransferPop = true
             return
         }
         if (!navController.popBackStack(R.id.transfer_destination_input_fragment, true)) {
