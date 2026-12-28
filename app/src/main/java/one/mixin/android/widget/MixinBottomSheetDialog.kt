@@ -31,6 +31,7 @@ import one.mixin.android.extension.enableWideColorGamutIfSupported
 import one.mixin.android.extension.findFragmentActivityOrNull
 import one.mixin.android.extension.isActivityEmbedded
 import one.mixin.android.extension.isTablet
+import one.mixin.android.extension.windowHeight
 import one.mixin.android.extension.windowWidth
 import one.mixin.android.util.avoidBottomSheetFolds
 import kotlin.math.abs
@@ -159,12 +160,29 @@ class MixinBottomSheetDialog(
         } catch (ignored: Exception) {
         }
         if (!::sheetContainer.isInitialized) return
-
-        sheetContainer.measure(
-            View.MeasureSpec.makeMeasureSpec(context.displayMetrics.widthPixels, View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(context.displayMetrics.heightPixels, View.MeasureSpec.AT_MOST),
-        )
+        // A lifecycle show after hide must not cancel the pending dismissal.
+        if (isDismissed && curSheetAnimation != null) return
+        isDismissed = false
         if (isShown) return
+        cancelSheetAnimation()
+        if (sheetContainer.measuredHeight == 0) {
+            val windowWidth = context.windowWidth().takeIf { it > 0 } ?: context.displayMetrics.widthPixels
+            val windowHeight = context.windowHeight().takeIf { it > 0 } ?: context.displayMetrics.heightPixels
+            val sheetWidth =
+                sheetContainer.layoutParams?.width?.takeIf { it > 0 }
+                    ?: if (context.isExpandedSheetScreen()) {
+                        minOf(
+                            windowWidth,
+                            context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width),
+                        )
+                    } else {
+                        windowWidth
+                    }
+            sheetContainer.measure(
+                View.MeasureSpec.makeMeasureSpec(sheetWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(windowHeight, View.MeasureSpec.AT_MOST),
+            )
+        }
         backDrawable.alpha = 0
         sheetContainer.translationY = sheetContainer.measuredHeight.toFloat()
         startAnimationRunnable =
@@ -240,8 +258,8 @@ class MixinBottomSheetDialog(
             object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     if (curSheetAnimation != null && curSheetAnimation == animation) {
-                        curSheetAnimation = null
                         sheetContainer.post {
+                            curSheetAnimation = null
                             superDismiss()
                         }
                     }
@@ -254,8 +272,8 @@ class MixinBottomSheetDialog(
                 }
             },
         )
-        animatorSet.start()
         curSheetAnimation = animatorSet
+        animatorSet.start()
     }
 
     private fun superDismiss() {
