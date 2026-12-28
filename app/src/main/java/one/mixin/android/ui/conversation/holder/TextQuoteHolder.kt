@@ -26,8 +26,6 @@ import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.vo.MessageItem
 import one.mixin.android.vo.QuoteMessageItem
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
 
 class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) :
@@ -89,7 +87,6 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) :
                     )
                 }
             }
-            ChatBubbleStyle.applyBubbleColor(binding.chatContentLayout, isMe)
         }
 
         private var onItemListener: MessageAdapter.OnItemListener? = null
@@ -190,8 +187,6 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) :
                 }
             }
 
-            val isMe = meId == messageItem.userId
-            ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
             if (messageItem.mentions?.isNotBlank() == true) {
                 val mentionRenderContext =
                     MentionRenderCache.singleton.getMentionRenderContext(
@@ -202,6 +197,7 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) :
                 binding.chatTv.renderMessage(messageItem.content, keyword)
             }
 
+            val isMe = meId == messageItem.userId
             if (isFirst && !isMe) {
                 binding.chatName.visibility = View.VISIBLE
                 binding.chatName.setMessageName(messageItem)
@@ -218,7 +214,6 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) :
                 messageItem.isPin ?: false,
                 isRepresentative = isRepresentative,
                 isSecret = messageItem.isSecret(),
-                style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
             )
             binding.chatContentLayout.setOnClickListener {
                 if (!hasSelect) {
@@ -233,7 +228,7 @@ class TextQuoteHolder constructor(val binding: ItemChatTextQuoteBinding) :
                     messageItem.quoteContent,
                     QuoteMessageItem::class.java,
                 )
-            binding.chatQuote.bind(quoteMessage, isOnBrand = isMe)
+            binding.chatQuote.bind(quoteMessage)
 
             binding.chatQuote.setOnClickListener {
                 if (!hasSelect) {

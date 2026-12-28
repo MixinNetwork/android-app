@@ -32,8 +32,6 @@ import one.mixin.android.vo.isSecret
 import one.mixin.android.vo.isSticker
 import one.mixin.android.vo.isTranscript
 import one.mixin.android.vo.isVideo
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
     BaseViewHolder(binding.root),
@@ -100,7 +98,6 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
                     )
                 }
             }
-            ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         }
 
         fun bind(
@@ -118,16 +115,15 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
             } else {
                 itemView.setBackgroundColor(Color.TRANSPARENT)
             }
-            val isMe = meId == messageItem.userId
             val nightMode = itemView.context.isNightMode()
-            ChatBubbleStyle.applyPrimaryTextColor(binding.chatTitle, onBrand = isMe)
-            if (isMe) {
-                binding.chatTv.textColorResource = R.color.chat_bubble_on_brand_transcript_text
-                binding.chatTv.setBackgroundResource(R.drawable.bg_transcript_shadow_on_brand)
+            if (nightMode) {
+                if (isMe) {
+                    binding.chatTv.textColorResource = R.color.textTranscriptNight
+                } else {
+                    binding.chatTv.textColorResource = R.color.textTranscriptNightOther
+                }
             } else {
-                binding.chatTv.textColorResource =
-                    if (nightMode) R.color.textTranscriptNightOther else R.color.textTranscript
-                binding.chatTv.setBackgroundResource(R.drawable.bg_transcript_shadow)
+                binding.chatTv.textColorResource = R.color.textTranscript
             }
             binding.chatTv.setOnLongClickListener {
                 if (!hasSelect) {
@@ -229,6 +225,7 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
                 }
             }
 
+            val isMe = meId == messageItem.userId
             if (isFirst && !isMe) {
                 binding.chatName.visibility = View.VISIBLE
                 binding.chatName.setMessageName(messageItem)
@@ -245,7 +242,7 @@ class TranscriptHolder constructor(val binding: ItemChatTranscriptBinding) :
                 messageItem.isPin ?: false,
                 isRepresentative = isRepresentative,
                 isSecret = messageItem.isSecret(),
-                style = TimeStyle.ON_MEDIA,
+                isWhite = true,
             )
             chatJumpLayout(binding.chatJump, isMe, messageItem.expireIn, messageItem.expireAt, R.id.chat_layout)
             chatLayout(isMe, isLast)

@@ -343,6 +343,8 @@ object Constants {
         const val USDC_ASSET_BEP_ID = "3d3d69f1-6742-34cf-95fe-3f8964e6d307"
         const val USDC_ASSET_OP_ID = "2adae45c-5077-3b96-b810-0da15bcc3097"
         const val USDC_ASSET_ARB_ID = "d2d80f2c-0ac5-3d8c-82c2-e0a1aa25f928"
+        const val USDC_ASSET_HYPEREVM_ID = "1e01fede-51fa-3791-9b06-5c18801b272c"
+        const val USDC_ASSET_ARC_ID = ChainId.Arc
 
         val usdcAssets =
             mapOf(
@@ -353,6 +355,8 @@ object Constants {
                 USDC_ASSET_BEP_ID to "BSC",
                 USDC_ASSET_OP_ID to "Optimism",
                 USDC_ASSET_ARB_ID to "Arbitrum",
+                USDC_ASSET_HYPEREVM_ID to "HyperEVM",
+                USDC_ASSET_ARC_ID to "Arc",
             )
 
         val usdtAssets =

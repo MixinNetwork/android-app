@@ -12,16 +12,13 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.doOnPreDraw
 import com.google.android.material.bottomsheet.BottomSheetBehavior
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import one.mixin.android.R
 import one.mixin.android.extension.booleanFromAttribute
-import one.mixin.android.extension.enableWideColorGamutIfSupported
 import one.mixin.android.extension.roundTopOrBottom
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.SyncOutputJob
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.widget.AdaptiveBottomSheetDialog
-import one.mixin.android.widget.applyBottomSheetContainerInsets
 import one.mixin.android.widget.isExpandedSheetScreen
 import javax.inject.Inject
 import one.mixin.android.extension.dp as dip
@@ -56,21 +53,7 @@ abstract class MixinComposeBottomSheetDialogFragment : SchemeBottomSheet() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
-        if (requireContext().isExpandedSheetScreen()) {
-            AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen)
-        } else {
-            object : BottomSheetDialog(requireContext(), theme) {
-                override fun onCreate(savedInstanceState: Bundle?) {
-                    super.onCreate(savedInstanceState)
-                    window?.enableWideColorGamutIfSupported()
-                }
-
-                override fun onAttachedToWindow() {
-                    super.onAttachedToWindow()
-                    applyBottomSheetContainerInsets()
-                }
-            }
-        }
+        AdaptiveBottomSheetDialog(requireContext(), theme, centerOnExpandedScreen)
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -105,10 +88,13 @@ abstract class MixinComposeBottomSheetDialogFragment : SchemeBottomSheet() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (!requireContext().isExpandedSheetScreen()) return
         view?.doOnPreDraw { content ->
+            val expanded = requireContext().isExpandedSheetScreen()
+            if (expanded) {
+                behavior?.maxWidth = resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width)
+            }
             (dialog as? AdaptiveBottomSheetDialog)?.updatePosition()
-            if (!centerOnExpandedScreen || !requireContext().isExpandedSheetScreen()) {
+            if (!centerOnExpandedScreen || !expanded) {
                 behavior?.peekHeight = requireContext().resolveBottomSheetPeekHeight(content, getBottomSheetHeight(content))
             }
             behavior?.isDraggable = false
@@ -116,10 +102,8 @@ abstract class MixinComposeBottomSheetDialogFragment : SchemeBottomSheet() {
     }
 
     override fun onDestroyView() {
-        if (requireContext().isExpandedSheetScreen()) {
-            behavior?.removeBottomSheetCallback(internalBottomSheetBehaviorCallback)
-            behavior = null
-        }
+        behavior?.removeBottomSheetCallback(internalBottomSheetBehaviorCallback)
+        behavior = null
         super.onDestroyView()
     }
 

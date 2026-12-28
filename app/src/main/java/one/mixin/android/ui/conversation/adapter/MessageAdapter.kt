@@ -127,7 +127,6 @@ class MessageAdapter(
     private val isBot: Boolean = false,
     private val isSecret: Boolean = true,
     var keyword: String? = null,
-    private val miniMarkwonOnBrand: Markwon = miniMarkwon,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), MixinStickyRecyclerHeadersAdapter<TimeHolder> {
     var canEditDisappearingMessages: Boolean = !isGroup
         set(value) {
@@ -331,7 +330,6 @@ class MessageAdapter(
                         isRepresentative(it),
                         onItemListener,
                         miniMarkwon,
-                        miniMarkwonOnBrand,
                     )
                 }
 

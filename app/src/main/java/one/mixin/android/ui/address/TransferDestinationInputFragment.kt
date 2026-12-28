@@ -90,6 +90,7 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
         private const val ARGS_ADDRESS_BOOK_CHAIN_ID = "args_address_book_chain_id"
         private const val ARGS_ADDRESS_BOOK_WALLET_ID = "args_address_book_wallet_id"
         private const val STATE_ADDRESS_BOOK_TOKEN = "state_address_book_token"
+        private const val STATE_CURRENT_SCAN_TYPE = "state_current_scan_type"
 
         // walletId limits the switchable networks to the chains of a common wallet, null for the privacy wallet
         fun newInstanceForAddressBook(chainId: String, walletId: String?) = TransferDestinationInputFragment().apply {
@@ -185,6 +186,13 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
         SendMemo,
         Memo,
         Label
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        currentScanType = savedInstanceState
+            ?.getString(STATE_CURRENT_SCAN_TYPE)
+            ?.let { name -> ScanType.entries.firstOrNull { it.name == name } }
     }
 
     override fun onViewCreated(
@@ -747,6 +755,7 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putParcelable(STATE_ADDRESS_BOOK_TOKEN, addressBookToken)
+        outState.putString(STATE_CURRENT_SCAN_TYPE, currentScanType?.name)
         super.onSaveInstanceState(outState)
     }
 
@@ -763,17 +772,19 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
     }
 
     private fun handleScanResult(data: Intent?, isAddr: Boolean = true) {
+        val scanType = currentScanType
+        currentScanType = null
         if (data == null) return
 
         data.getStringExtra(CaptureActivity.ARGS_FOR_SCAN_RESULT)?.let { result ->
-            if (result.isLightningUrl() || result.isExternalTransferUrl()) {
+            if (scanType == ScanType.TRANSFER_DEST && (result.isLightningUrl() || result.isExternalTransferUrl())) {
                 LinkBottomSheetDialogFragment.newInstance(result).show(
                     parentFragmentManager,
                     LinkBottomSheetDialogFragment.TAG
                 )
                 return@let
             }
-            when (currentScanType) {
+            when (scanType) {
                 ScanType.ADDRESS -> {
                     scannedAddress = if (isIcapAddress(result)) {
                         decodeICAP(result)
@@ -788,7 +799,6 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
                 null -> Unit
             }
         }
-        currentScanType = null
     }
 
     private fun handleClick() {
@@ -804,6 +814,7 @@ class TransferDestinationInputFragment() : BaseFragment(R.layout.fragment_addres
                         )
                     )
                 } else {
+                    currentScanType = null
                     context?.openPermissionSetting()
                 }
             }

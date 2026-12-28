@@ -228,7 +228,6 @@ import one.mixin.android.util.SINGLE_DB_THREAD
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.debug.debugLongClick
 import one.mixin.android.util.markdown.MarkwonUtil.Companion.getMiniMarkwon
-import one.mixin.android.util.markdown.MarkwonUtil.Companion.getMiniMarkwonOnBrand
 import one.mixin.android.util.mention.mentionDisplay
 import one.mixin.android.util.mention.mentionEnd
 import one.mixin.android.util.mention.mentionReplace
@@ -1342,6 +1341,7 @@ class ConversationFragment() :
                     withContext(Dispatchers.IO) {
                         OpusAudioRecorder.getAudioPreview(requireContext(), conversationId)
                     } ?: return@launch
+                if (viewDestroyed()) return@launch
                 this@ConversationFragment.previewAudio(
                     previewAudio.messageId,
                     File(previewAudio.path),
@@ -1352,14 +1352,11 @@ class ConversationFragment() :
         }
     }
 
-    override fun onStop() {
-        markRead()
-        val draftText = binding.chatControl.chatEt.text?.toString() ?: ""
-        chatRoomHelper.saveDraft(conversationId, draftText)
-        saveQuoteDraft()
-
+    internal fun stopRecordingOnFocusLoss(notifyPreview: Boolean = true) {
+        activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (viewDestroyed()) return
         if (OpusAudioRecorder.state != STATE_NOT_INIT) {
-            OpusAudioRecorder.get(conversationId).stopRecording(AudioEndStatus.PREVIEW, vibrate = false, false)
+            OpusAudioRecorder.get(conversationId).stopRecording(AudioEndStatus.PREVIEW, vibrate = false, notify = notifyPreview)
         }
         if (binding.chatControl.isRecording) {
             binding.chatControl.cancelExternal()
@@ -1370,7 +1367,15 @@ class ConversationFragment() :
         if (aodWakeLock.isHeld) {
             aodWakeLock.release()
         }
-        activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun onStop() {
+        markRead()
+        val draftText = binding.chatControl.chatEt.text?.toString() ?: ""
+        chatRoomHelper.saveDraft(conversationId, draftText)
+        saveQuoteDraft()
+
+        stopRecordingOnFocusLoss(notifyPreview = false)
         snackBar?.dismiss()
         binding.messageRv.let { rv ->
             rv.children.forEach {
@@ -2136,7 +2141,6 @@ class ConversationFragment() :
                     isBot = isBot,
                     isSecret = encryptCategory() != EncryptCategory.PLAIN,
                     keyword = keyword,
-                    miniMarkwonOnBrand = getMiniMarkwonOnBrand(requireActivity()),
                 )
             binding.messageRv.adapter = messageAdapter
             if (isGroup) {
@@ -2416,6 +2420,7 @@ class ConversationFragment() :
         if (duration < 500) {
             file.deleteOnExit()
         } else {
+            if (viewDestroyed()) return
             audioFile = file
             binding.chatControl.previewAudio(conversationId, file, waveForm, duration) {
                 sendAudio(messageId, file, duration, waveForm)

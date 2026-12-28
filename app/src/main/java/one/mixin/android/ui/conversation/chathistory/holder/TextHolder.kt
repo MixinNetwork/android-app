@@ -22,8 +22,6 @@ import one.mixin.android.util.mention.MentionRenderCache
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.isSecret
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 import one.mixin.android.widget.linktext.AutoLinkMode
 
 class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(binding.root) {
@@ -79,8 +77,6 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
-        ChatBubbleStyle.alignSenderName(binding.chatName, binding.chatLayout)
     }
 
     fun bind(
@@ -89,8 +85,6 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(
         isFirst: Boolean = false,
         onItemListener: ChatHistoryAdapter.OnItemListener,
     ) {
-        val isMe = messageItem.userId == Session.getAccountId()
-        ChatBubbleStyle.applyAutoLinkStyle(binding.chatTv, onBrand = isMe)
         if (messageItem.mentions?.isNotBlank() == true) {
             val mentionRenderContext =
                 MentionRenderCache.singleton.getMentionRenderContext(
@@ -147,6 +141,7 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(
         }
         binding.chatLayout.listener = textGestureListener
 
+        val isMe = messageItem.userId == Session.getAccountId()
         if (isFirst && !isMe) {
             binding.chatName.visibility = View.VISIBLE
             binding.chatName.setMessageName(messageItem)
@@ -163,7 +158,6 @@ class TextHolder constructor(val binding: ItemChatTextBinding) : BaseViewHolder(
             isPin = false,
             isRepresentative = false,
             isSecret = messageItem.isSecret(),
-            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
         chatLayout(isMe, isLast)
 
