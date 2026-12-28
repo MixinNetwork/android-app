@@ -109,6 +109,9 @@ class EditFragment : VisionFragment() {
     }
 
     override fun onDestroy() {
+        if (isRemoving && activity?.isFinishing != true && activity?.isChangingConfigurations != true) {
+            resumeCaptureIfNeeded()
+        }
         super.onDestroy()
         if (isVideo) {
             mixinPlayer.release()
@@ -117,6 +120,9 @@ class EditFragment : VisionFragment() {
 
     private var _binding: FragmentEditBinding? = null
     private val binding get() = requireNotNull(_binding)
+    private var resumedCaptureOnExit = false
+    internal val isExiting: Boolean
+        get() = resumedCaptureOnExit
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -128,6 +134,9 @@ class EditFragment : VisionFragment() {
     }
 
     override fun onDestroyView() {
+        if (isRemoving && activity?.isFinishing != true && activity?.isChangingConfigurations != true) {
+            resumeCaptureIfNeeded()
+        }
         super.onDestroyView()
         _binding = null
     }
@@ -214,9 +223,15 @@ class EditFragment : VisionFragment() {
     }
 
     override fun onBackPressed(): Boolean {
+        resumeCaptureIfNeeded()
+        return super.onBackPressed()
+    }
+
+    private fun resumeCaptureIfNeeded() {
+        if (resumedCaptureOnExit) return
+        resumedCaptureOnExit = true
         val captureFragment = activity?.supportFragmentManager?.findFragmentByTag(CaptureFragment.TAG) as? CaptureFragment
         captureFragment?.startImageAnalysisIfNeeded()
-        return super.onBackPressed()
     }
 
     private fun scan() =

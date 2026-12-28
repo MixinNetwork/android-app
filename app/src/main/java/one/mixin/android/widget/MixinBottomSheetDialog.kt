@@ -15,9 +15,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import androidx.coordinatorlayout.widget.CoordinatorLayout
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updateLayoutParams
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -28,7 +29,9 @@ import one.mixin.android.extension.backgroundDrawable
 import one.mixin.android.extension.displayMetrics
 import one.mixin.android.extension.enableWideColorGamutIfSupported
 import one.mixin.android.extension.findFragmentActivityOrNull
+import one.mixin.android.extension.isActivityEmbedded
 import one.mixin.android.extension.isTablet
+import one.mixin.android.extension.windowWidth
 import one.mixin.android.util.avoidBottomSheetFolds
 import kotlin.math.abs
 
@@ -53,6 +56,67 @@ class MixinBottomSheetDialog(
 
     private lateinit var container: View
     private lateinit var sheetContainer: View
+    private val containerLayoutListener =
+        View.OnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) {
+                updateSheetWidth()
+                updateFoldObserver()
+            }
+        }
+
+    private fun updateSheetWidth() {
+        if (!::sheetContainer.isInitialized) return
+        val adaptiveMaxWidth = context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width)
+        val targetWidth =
+            when {
+                context.isExpandedSheetScreen() || context.isActivityEmbedded() -> {
+                    if (behavior.maxWidth != adaptiveMaxWidth) {
+                        behavior.maxWidth = adaptiveMaxWidth
+                    }
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                }
+                context.isWideScreen() -> {
+                    val widthPx = context.windowWidth().takeIf { it > 0 } ?: context.displayMetrics.widthPixels
+                    (widthPx * 0.5).toInt()
+                }
+                context.isTablet() -> {
+                    val widthPx = context.windowWidth().takeIf { it > 0 } ?: context.displayMetrics.widthPixels
+                    (widthPx * 0.8).toInt()
+                }
+                else -> ViewGroup.LayoutParams.MATCH_PARENT
+            }
+        var changed = false
+        val params = sheetContainer.layoutParams
+        if (params.width != targetWidth) {
+            params.width = targetWidth
+            changed = true
+        }
+        if (params is CoordinatorLayout.LayoutParams &&
+            (params.gravity and Gravity.HORIZONTAL_GRAVITY_MASK) != Gravity.CENTER_HORIZONTAL
+        ) {
+            params.gravity = (params.gravity and Gravity.HORIZONTAL_GRAVITY_MASK.inv()) or Gravity.CENTER_HORIZONTAL
+            changed = true
+        }
+        if (changed) {
+            sheetContainer.layoutParams = params
+            sheetContainer.requestLayout()
+        }
+    }
+
+    private fun updateFoldObserver() {
+        if (context.isExpandedSheetScreen()) {
+            if (foldJob == null) {
+                context.findFragmentActivityOrNull()?.let { activity ->
+                    findViewById<View>(com.google.android.material.R.id.container)?.let { containerView ->
+                        foldJob = activity.avoidBottomSheetFolds(activity, containerView, allowTabletop)
+                    }
+                }
+            }
+        } else if (foldJob != null) {
+            foldJob?.cancel()
+            foldJob = null
+        }
+    }
 
     override fun setContentView(view: View) {
         super.setContentView(view)
@@ -61,30 +125,19 @@ class MixinBottomSheetDialog(
         container.backgroundDrawable = backDrawable
         backDrawable.alpha = 0
         sheetContainer = window!!.findViewById(com.google.android.material.R.id.design_bottom_sheet)
-        if (context.isExpandedSheetScreen()) {
-            behavior.maxWidth = context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width)
-        } else {
-            sheetContainer.updateLayoutParams<ViewGroup.LayoutParams> {
-                width =
-                    when {
-                        context.isWideScreen() -> (context.displayMetrics.widthPixels * 0.5).toInt()
-                        context.isTablet() -> (context.displayMetrics.widthPixels * 0.8).toInt()
-                        else -> width
-                    }
-            }
-        }
+        updateSheetWidth()
         behavior.isGestureInsetBottomIgnored = true
         behavior.addBottomSheetCallback(bottomSheetBehaviorCallback)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        context.takeIf { it.isExpandedSheetScreen() }?.findFragmentActivityOrNull()?.let { activity ->
-            findViewById<View>(com.google.android.material.R.id.container)?.let { container ->
-                foldJob?.cancel()
-                foldJob = activity.avoidBottomSheetFolds(activity, container, allowTabletop)
-            }
+        if (::container.isInitialized) {
+            container.removeOnLayoutChangeListener(containerLayoutListener)
+            container.addOnLayoutChangeListener(containerLayoutListener)
         }
+        updateSheetWidth()
+        updateFoldObserver()
         applyBottomSheetContainerInsets(
             transparentStatusBar = transparentStatusBar,
             applyBottomInsetToSheet = applyBottomInsetToSheet,
@@ -92,6 +145,9 @@ class MixinBottomSheetDialog(
     }
 
     override fun onDetachedFromWindow() {
+        if (::container.isInitialized) {
+            container.removeOnLayoutChangeListener(containerLayoutListener)
+        }
         foldJob?.cancel()
         foldJob = null
         super.onDetachedFromWindow()
@@ -270,34 +326,48 @@ internal class AdaptiveBottomSheetDialog(
         }
     }
 
+    private fun updateFoldObserver() {
+        if (context.isExpandedSheetScreen()) {
+            if (foldJob == null) {
+                val activity = context.findFragmentActivityOrNull() ?: return
+                findViewById<View>(com.google.android.material.R.id.container)?.let { container ->
+                    foldJob = activity.avoidBottomSheetFolds(activity, container)
+                }
+            }
+        } else if (foldJob != null) {
+            foldJob?.cancel()
+            foldJob = null
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         applyBottomSheetContainerInsets()
-        if (!context.isExpandedSheetScreen()) return
-        val activity = context.findFragmentActivityOrNull() ?: return
-        findViewById<View>(com.google.android.material.R.id.container)?.let { container ->
-            foldJob = activity.avoidBottomSheetFolds(activity, container)
-        }
-        if (!centerOnExpandedScreen) return
+        updateFoldObserver()
         sheet = findViewById(com.google.android.material.R.id.design_bottom_sheet)
         coordinator = findViewById(com.google.android.material.R.id.coordinator)
         originalPeekHeight = behavior.peekHeight
         originalFitToContents = behavior.isFitToContents
         originalDraggable = behavior.isDraggable
         originalPaddingBottom = sheet?.paddingBottom ?: 0
+        sheet?.removeOnLayoutChangeListener(layoutListener)
         sheet?.addOnLayoutChangeListener(layoutListener)
+        coordinator?.removeOnLayoutChangeListener(layoutListener)
         coordinator?.addOnLayoutChangeListener(layoutListener)
-        coordinator?.viewTreeObserver?.addOnPreDrawListener(preDrawListener)
-        sheet?.let { card ->
-            ViewCompat.setOnApplyWindowInsetsListener(card) { view, insets ->
-                val bottom = if (context.isExpandedSheetScreen()) {
-                    0
-                } else {
-                    originalPaddingBottom + insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom
+        if (centerOnExpandedScreen) {
+            coordinator?.viewTreeObserver?.removeOnPreDrawListener(preDrawListener)
+            coordinator?.viewTreeObserver?.addOnPreDrawListener(preDrawListener)
+            sheet?.let { card ->
+                ViewCompat.setOnApplyWindowInsetsListener(card) { view, insets ->
+                    val bottom = if (context.isExpandedSheetScreen()) {
+                        0
+                    } else {
+                        originalPaddingBottom + resolveBottomSheetBottomInset(context, insets)
+                    }
+                    view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
+                    view.post { updatePosition() }
+                    insets
                 }
-                view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottom)
-                view.post { updatePosition() }
-                insets
             }
         }
         updatePosition()
@@ -312,10 +382,19 @@ internal class AdaptiveBottomSheetDialog(
     }
 
     fun updatePosition() {
-        if (!centerOnExpandedScreen) return
+        updateFoldObserver()
         val card = sheet ?: return
         val parent = coordinator ?: return
+        ensureHorizontalCenterGravity(card)
         val expanded = context.isExpandedSheetScreen()
+        val adaptiveMaxWidth = context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width)
+        if (!centerOnExpandedScreen) {
+            if (expanded && behavior.maxWidth != adaptiveMaxWidth) {
+                behavior.maxWidth = adaptiveMaxWidth
+                card.requestLayout()
+            }
+            return
+        }
         if (!expanded) {
             if (isCentered) {
                 isCentered = false
@@ -325,12 +404,13 @@ internal class AdaptiveBottomSheetDialog(
                 card.clipToOutline = false
                 behavior.isFitToContents = originalFitToContents
                 behavior.isDraggable = originalDraggable
-                behavior.maxWidth = context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width)
+                behavior.maxWidth = adaptiveMaxWidth
                 behavior.maxHeight = -1
                 behavior.peekHeight = originalPeekHeight
                 card.layoutParams = card.layoutParams.apply { width = ViewGroup.LayoutParams.MATCH_PARENT }
                 ViewCompat.requestApplyInsets(card)
                 behavior.state = BottomSheetBehavior.STATE_COLLAPSED
+                card.requestLayout()
             }
             return
         }
@@ -359,27 +439,65 @@ internal class AdaptiveBottomSheetDialog(
         parent.getWindowVisibleDisplayFrame(visible)
         val location = IntArray(2)
         parent.getLocationOnScreen(location)
-        val left = (visible.left - location[0]).coerceIn(0, parent.width)
-        val right = (visible.right - location[0]).coerceIn(left, parent.width)
-        val top = (visible.top - location[1]).coerceIn(0, parent.height)
-        val bottom = (visible.bottom - location[1]).coerceIn(top, parent.height)
-        val margin = context.resources.getDimensionPixelSize(R.dimen.centered_sheet_margin)
-        val width = minOf(context.resources.getDimensionPixelSize(R.dimen.centered_sheet_max_width), (right - left - 2 * margin).coerceAtLeast(0))
-        val height = (bottom - top - 2 * margin).coerceAtLeast(0)
-        if (behavior.maxWidth != width) behavior.maxWidth = width
-        if (behavior.maxHeight != height) {
-            behavior.maxHeight = height
+        val decorView = window?.decorView
+        val decorLocation = IntArray(2)
+        decorView?.getLocationOnScreen(decorLocation)
+        val safeInsets =
+            ViewCompat.getRootWindowInsets(parent)
+                ?.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout() or
+                        WindowInsetsCompat.Type.ime(),
+                )
+                ?: Insets.NONE
+        val frame = computeCenteredSheetBounds(
+            parentWidth = parent.width,
+            parentHeight = parent.height,
+            parentLocationOnScreenX = location[0],
+            parentLocationOnScreenY = location[1],
+            visibleDisplayFrame = visible,
+            decorLocationOnScreenX = decorLocation[0],
+            decorLocationOnScreenY = decorLocation[1],
+            decorWidth = decorView?.width ?: 0,
+            decorHeight = decorView?.height ?: 0,
+            safeInsets = safeInsets,
+            margin = context.resources.getDimensionPixelSize(R.dimen.centered_sheet_margin),
+            maxWidth = context.resources.getDimensionPixelSize(R.dimen.centered_sheet_max_width),
+            cardHeight = card.height,
+        )
+        var layoutChanged = false
+        if (behavior.maxWidth != frame.width) {
+            behavior.maxWidth = frame.width
+            layoutChanged = true
+        }
+        if (behavior.maxHeight != frame.maxHeight) {
+            behavior.maxHeight = frame.maxHeight
+            layoutChanged = true
+        }
+        if (card.layoutParams.width != frame.width) {
+            card.layoutParams = card.layoutParams.apply { this.width = frame.width }
+            layoutChanged = true
+        }
+        if (layoutChanged) {
             card.requestLayout()
         }
-        if (card.layoutParams.width != width) card.layoutParams = card.layoutParams.apply { this.width = width }
-        val offset = top + (bottom - top - card.height.coerceAtMost(height)) / 2
-        if (behavior.expandedOffset != offset) behavior.expandedOffset = offset
+        if (behavior.expandedOffset != frame.top) behavior.expandedOffset = frame.top
         if (behavior.state != BottomSheetBehavior.STATE_HIDDEN) {
             if (behavior.state != BottomSheetBehavior.STATE_EXPANDED && behavior.state != BottomSheetBehavior.STATE_SETTLING) {
                 behavior.state = BottomSheetBehavior.STATE_EXPANDED
             }
-            card.offsetTopAndBottom(offset - card.top)
-            card.offsetLeftAndRight(left + (right - left - card.width) / 2 - card.left)
+            card.offsetTopAndBottom(frame.top - card.top)
+            val cardWidth = card.width.takeIf { it > 0 } ?: frame.width
+            val targetLeft = frame.left + (frame.width - cardWidth) / 2
+            card.offsetLeftAndRight(targetLeft - card.left)
+        }
+    }
+
+    private fun ensureHorizontalCenterGravity(card: View) {
+        val params = card.layoutParams as? CoordinatorLayout.LayoutParams ?: return
+        if ((params.gravity and Gravity.HORIZONTAL_GRAVITY_MASK) != Gravity.CENTER_HORIZONTAL) {
+            params.gravity = (params.gravity and Gravity.HORIZONTAL_GRAVITY_MASK.inv()) or Gravity.CENTER_HORIZONTAL
+            card.layoutParams = params
         }
     }
 
@@ -405,4 +523,57 @@ internal class AdaptiveBottomSheetDialog(
         foldJob = null
         super.onDetachedFromWindow()
     }
+}
+
+internal data class CenteredSheetFrame(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val maxHeight: Int,
+)
+
+internal fun computeCenteredSheetBounds(
+    parentWidth: Int,
+    parentHeight: Int,
+    parentLocationOnScreenX: Int,
+    parentLocationOnScreenY: Int,
+    visibleDisplayFrame: Rect?,
+    decorLocationOnScreenX: Int,
+    decorLocationOnScreenY: Int,
+    decorWidth: Int,
+    decorHeight: Int,
+    safeInsets: Insets,
+    margin: Int,
+    maxWidth: Int,
+    cardHeight: Int,
+): CenteredSheetFrame {
+    val hasVisibleFrame = visibleDisplayFrame != null && !visibleDisplayFrame.isEmpty
+    val hasDecorBounds = decorWidth > 0 && decorHeight > 0
+    val safeLeftScreen = if (hasDecorBounds) decorLocationOnScreenX + safeInsets.left else parentLocationOnScreenX + safeInsets.left
+    val safeTopScreen = if (hasDecorBounds) decorLocationOnScreenY + safeInsets.top else parentLocationOnScreenY + safeInsets.top
+    val safeRightScreen = if (hasDecorBounds) decorLocationOnScreenX + decorWidth - safeInsets.right else parentLocationOnScreenX + parentWidth - safeInsets.right
+    val safeBottomScreen = if (hasDecorBounds) decorLocationOnScreenY + decorHeight - safeInsets.bottom else parentLocationOnScreenY + parentHeight - safeInsets.bottom
+
+    val effectiveLeftScreen = if (hasVisibleFrame) maxOf(visibleDisplayFrame.left, safeLeftScreen) else safeLeftScreen
+    val effectiveTopScreen = if (hasVisibleFrame) maxOf(visibleDisplayFrame.top, safeTopScreen) else safeTopScreen
+    val effectiveRightScreen = if (hasVisibleFrame) minOf(visibleDisplayFrame.right, safeRightScreen) else safeRightScreen
+    val effectiveBottomScreen = if (hasVisibleFrame) minOf(visibleDisplayFrame.bottom, safeBottomScreen) else safeBottomScreen
+
+    val left = (effectiveLeftScreen - parentLocationOnScreenX).coerceIn(0, parentWidth)
+    val right = (effectiveRightScreen - parentLocationOnScreenX).coerceIn(left, parentWidth)
+    val top = (effectiveTopScreen - parentLocationOnScreenY).coerceIn(0, parentHeight)
+    val bottom = (effectiveBottomScreen - parentLocationOnScreenY).coerceIn(top, parentHeight)
+
+    val availableWidth = (right - left - 2 * margin).coerceAtLeast(0)
+    val availableHeight = (bottom - top - 2 * margin).coerceAtLeast(0)
+    val width = minOf(maxWidth, availableWidth)
+    val clampedHeight = cardHeight.coerceAtMost(availableHeight)
+    val centeredTop = top + margin + (availableHeight - clampedHeight) / 2
+    val centeredLeft = left + (right - left - width) / 2
+    return CenteredSheetFrame(
+        left = centeredLeft,
+        top = centeredTop,
+        width = width,
+        maxHeight = availableHeight,
+    )
 }

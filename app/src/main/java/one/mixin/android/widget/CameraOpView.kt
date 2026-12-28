@@ -58,10 +58,7 @@ class CameraOpView : View, GestureDetector.OnGestureListener {
                     if (curSweepAngle > 360) {
                         curSweepAngle = 360f
                         invalidate()
-                        stop()
-                        time = curSweepAngle / progressInterval / 10
-                        callback?.onProgressStop(time)
-                        clean()
+                        stopProgress()
                     } else {
                         invalidate()
                     }
@@ -83,6 +80,7 @@ class CameraOpView : View, GestureDetector.OnGestureListener {
 
     private fun stop() {
         mHandler.removeCallbacks(task)
+        mHandler.removeMessages(1)
     }
 
     private val ringPaint =
@@ -163,12 +161,9 @@ class CameraOpView : View, GestureDetector.OnGestureListener {
         }
         when (event.action) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (mode == Mode.PROGRESS) {
-                    stop()
-                    time = curSweepAngle / progressInterval / 10
-                    callback?.onProgressStop(time)
+                if (!stopProgress()) {
+                    clean()
                 }
-                clean()
                 return true
             }
         }
@@ -224,6 +219,31 @@ class CameraOpView : View, GestureDetector.OnGestureListener {
 
     fun startProgress() {
         start()
+    }
+
+    fun stopProgress(): Boolean {
+        if (mode != Mode.PROGRESS) {
+            return false
+        }
+        stop()
+        time = if (progressInterval > 0f) curSweepAngle / progressInterval / 10 else 0f
+        val finalTime = time
+        clean()
+        callback?.onProgressStop(finalTime)
+        return true
+    }
+
+    fun cancelProgress() {
+        if (mode == Mode.NONE) {
+            return
+        }
+        stop()
+        clean()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        stop()
     }
 
     fun setMaxDuration(duration: Int) {

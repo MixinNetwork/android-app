@@ -68,6 +68,14 @@ class ConversationActivity : BlazeBaseActivity() {
         showConversation(intent)
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) {
+            (supportFragmentManager.findFragmentByTag(ConversationFragment.TAG) as? ConversationFragment)
+                ?.stopRecordingOnFocusLoss()
+        }
+    }
+
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_ESCAPE && event != null && !event.isCanceled && event.hasNoModifiers()) {
             onBackPressedDispatcher.onBackPressed()
