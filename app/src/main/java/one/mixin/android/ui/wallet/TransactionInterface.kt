@@ -93,6 +93,14 @@ interface TransactionInterface {
                 clickAvatar(fragment, tokenItem, snapshotItem.inscriptionHash)
             }
             updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, tokenItem, snapshotItem)
+            if (snapshotItem.label.isNullOrBlank() && snapshotItem.withdrawal != null) {
+                lifecycleScope.launch {
+                    val mapped = walletViewModel.mapSnapshotItem(snapshotItem, tokenItem.chainId)
+                    if (!mapped.label.isNullOrBlank() && !checkDestroyed(fragment)) {
+                        updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, tokenItem, mapped)
+                    }
+                }
+            }
             fetchThatTimePrice(
                 fragment,
                 lifecycleScope,
@@ -490,9 +498,15 @@ interface TransactionInterface {
     ) {
         if (snapshot.isDataIncomplete()) {
             lifecycleScope.launch {
-                walletViewModel.refreshSnapshot(snapshot.snapshotId)?.let {
-                    it.label = snapshot.label // Saving temporary variables
-                    updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, asset, it)
+                resolveRefreshedSnapshot(
+                    snapshot = snapshot,
+                    asset = asset,
+                    refreshSnapshot = walletViewModel::refreshSnapshot,
+                    mapSnapshot = walletViewModel::mapSnapshotItem,
+                )?.let { resolved ->
+                    if (!checkDestroyed(fragment)) {
+                        updateUI(fragment, contentBinding, lifecycleScope, walletViewModel, asset, resolved)
+                    }
                 }
             }
         }
@@ -509,4 +523,15 @@ interface TransactionInterface {
         const val POS_PB = 0
         const val POS_TEXT = 1
     }
+}
+
+internal suspend fun resolveRefreshedSnapshot(
+    snapshot: SnapshotItem,
+    asset: TokenItem,
+    refreshSnapshot: suspend (String) -> SnapshotItem?,
+    mapSnapshot: suspend (SnapshotItem, String) -> SnapshotItem,
+): SnapshotItem? {
+    if (!snapshot.isDataIncomplete()) return null
+    val refreshed = refreshSnapshot(snapshot.snapshotId) ?: return null
+    return mapSnapshot(refreshed, asset.chainId)
 }

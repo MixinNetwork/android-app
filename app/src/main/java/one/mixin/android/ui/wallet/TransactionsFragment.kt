@@ -271,20 +271,7 @@ class TransactionsFragment : BaseFragment(R.layout.fragment_transactions), OnSna
                 bottomRl.isVisible = list.isEmpty()
                 if (snapshotItems != list) {
                     viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-                        val items = list.map {
-                            if (!it.withdrawal?.receiver.isNullOrBlank()) {
-                                val receiver = it.withdrawal.receiver
-                                val index: Int = receiver.indexOf(":")
-                                if (index == -1) {
-                                    it.label = walletViewModel.findAddressByReceiver(receiver, "", asset.chainId)
-                                } else {
-                                    val destination: String = receiver.substring(0, index)
-                                    val tag: String = receiver.substring(index + 1)
-                                    it.label = walletViewModel.findAddressByReceiver(destination, tag, asset.chainId)
-                                }
-                            }
-                            it
-                        }
+                        val items = list.map { walletViewModel.mapSnapshotItem(it, asset.chainId) }
                         withContext(Dispatchers.Main) {
                             snapshotItems = items
                             transactionsRv.list = items

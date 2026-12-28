@@ -128,6 +128,7 @@ import kotlin.math.abs
 class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet), HeaderAdapter.OnItemListener {
     companion object {
         const val TAG = "WalletHomeClassicFragment"
+        private const val STATE_WALLET_ID = "state_wallet_id"
 
         fun newInstance(): WalletHomeClassicFragment = WalletHomeClassicFragment()
     }
@@ -230,6 +231,22 @@ class WalletHomeClassicFragment : BaseFragment(R.layout.fragment_privacy_wallet)
             } else {
                 web3ViewModel.recentWeb3Transactions(id)
             }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (walletId.isEmpty()) {
+            savedInstanceState?.getString(STATE_WALLET_ID)?.takeIf { it.isNotEmpty() }?.let { restoredWalletId ->
+                walletId = restoredWalletId
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (walletId.isNotEmpty()) {
+            outState.putString(STATE_WALLET_ID, walletId)
         }
     }
 
