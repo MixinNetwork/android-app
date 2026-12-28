@@ -1321,8 +1321,17 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
                     },
                 )
         } else if (intent.hasExtra(WALLET_CONNECT)) {
-            val wcUrl = requireNotNull(intent.getStringExtra(WALLET_CONNECT))
-            WalletConnect.connect(wcUrl)
+            val wcUrl = intent.getStringExtra(WALLET_CONNECT)
+            clearCodeAfterConsume(intent, WALLET_CONNECT)
+            if (!wcUrl.isNullOrBlank()) {
+                try {
+                    WalletConnect.connect(wcUrl)
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to handle WalletConnect url")
+                    reportException("MainActivity WalletConnect.connect failed", e)
+                    reportException(e)
+                }
+            }
         }
     }
 
