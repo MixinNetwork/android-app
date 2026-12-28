@@ -59,12 +59,17 @@ class AvatarActivity : BaseActivity() {
 
     override fun getDefaultThemeId(): Int = R.style.AppTheme_Blur
 
-    private val url: String by lazy { intent.getStringExtra(ARGS_URL) as String }
+    private val url: String? by lazy { intent.getStringExtra(ARGS_URL) }
 
     private lateinit var binding: ActivityAvatarBinding
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val avatarUrl = url
+        if (avatarUrl.isNullOrBlank()) {
+            super.finish()
+            return
+        }
         postponeEnterTransition()
         SystemUIManager.setSafePadding(window, Color.TRANSPARENT)
         SystemUIManager.fullScreen(window)
@@ -79,7 +84,7 @@ class AvatarActivity : BaseActivity() {
             })
         }
 
-        binding.avatar.loadImage(url, onSuccess = { _, result ->
+        binding.avatar.loadImage(avatarUrl, onSuccess = { _, result ->
             binding.avatar.doOnPreDraw {
                 val bitmap = result.image.toBitmap()
                 val avatarTransform = AvatarTransform(bitmap).apply { addTarget(binding.avatar) }
@@ -99,6 +104,10 @@ class AvatarActivity : BaseActivity() {
     }
 
     override fun finish() {
+        if (!::binding.isInitialized) {
+            super.finish()
+            return
+        }
         AnimatorSet().apply {
             playTogether(
                 ObjectAnimator.ofFloat(binding.avatar, View.SCALE_X, 0f),
