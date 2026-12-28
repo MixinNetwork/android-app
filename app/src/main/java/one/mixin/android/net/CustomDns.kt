@@ -11,9 +11,10 @@ import org.xbill.DNS.Type
 import java.net.InetAddress
 import java.net.UnknownHostException
 
-class CustomDns(val dnsHostname: String) : Dns {
+class CustomDns(val dnsHostname: String, private val timeoutSeconds: Int? = null) : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         val resolver: Resolver = SimpleResolver(dnsHostname)
+        timeoutSeconds?.let(resolver::setTimeout)
         val lookup: Lookup = doLookup(hostname)
         lookup.setResolver(resolver)
         val records: Array<Record>? =
