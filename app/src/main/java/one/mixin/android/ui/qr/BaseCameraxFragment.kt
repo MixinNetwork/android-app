@@ -105,6 +105,9 @@ abstract class BaseCameraxFragment : VisionFragment() {
     private var displayId: Int = -1
     private var boundAspectRatio: Int? = null
     private var cameraPausedForMultiWindow = false
+    private var pendingViewportRebind = false
+    protected val isCameraPausedForMultiWindow: Boolean
+        get() = cameraPausedForMultiWindow
     private lateinit var displayManager: DisplayManager
     private var downEventTimestamp = 0L
     private var upEvent: MotionEvent? = null
@@ -276,21 +279,40 @@ abstract class BaseCameraxFragment : VisionFragment() {
         if (!hasTopFocus) {
             if (cameraPausedForMultiWindow) return
             cameraPausedForMultiWindow = true
+            pendingViewportRebind = false
             onPauseForMultiWindow()
+            imageAnalysis?.clearAnalyzer()
+            imageAnalysis = null
             cameraProvider?.unbindAll()
             camera = null
         } else if (cameraPausedForMultiWindow || camera == null) {
             cameraPausedForMultiWindow = false
+            pendingViewportRebind = false
             bindCameraUseCase()
         }
     }
 
     protected open fun onPauseForMultiWindow() {}
 
+    protected open fun isRecordingVideo(): Boolean = false
+
     private fun rebindForViewportChange() {
+        if (isRecordingVideo()) {
+            pendingViewportRebind = true
+            return
+        }
+        pendingViewportRebind = false
         imageAnalysis?.clearAnalyzer()
         imageAnalysis = null
         bindCameraUseCase()
+    }
+
+    protected fun applyPendingViewportRebindIfNeeded(): Boolean {
+        if (!pendingViewportRebind || isRecordingVideo() || viewDestroyed() || cameraPausedForMultiWindow) {
+            return false
+        }
+        rebindForViewportChange()
+        return true
     }
 
     protected fun buildCameraResolutionSelector(): ResolutionSelector {
@@ -376,11 +398,14 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     protected fun bindUseCases(vararg useCases: UseCase) {
+        if (viewDestroyed() || cameraPausedForMultiWindow) return
+        val provider = cameraProvider ?: return
+        val selector = cameraSelector ?: return
         try {
             camera =
-                cameraProvider?.bindToLifecycle(
+                provider.bindToLifecycle(
                     this as LifecycleOwner,
-                    cameraSelector!!,
+                    selector,
                     *useCases,
                 )
         } catch (e: Exception) {
@@ -412,12 +437,16 @@ abstract class BaseCameraxFragment : VisionFragment() {
     }
 
     protected fun startImageAnalysis() {
+        if (viewDestroyed() || cameraPausedForMultiWindow) return
+        val provider = cameraProvider ?: return
+        val selector = cameraSelector ?: return
         val localImageAnalysis = getImageAnalysis()
+        if (provider.isBound(localImageAnalysis)) return
         try {
             camera =
-                cameraProvider?.bindToLifecycle(
+                provider.bindToLifecycle(
                     this as LifecycleOwner,
-                    cameraSelector!!,
+                    selector,
                     localImageAnalysis,
                 )
         } catch (e: Exception) {
