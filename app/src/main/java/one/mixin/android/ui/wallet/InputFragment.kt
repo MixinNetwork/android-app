@@ -148,6 +148,7 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
         const val ARGS_CASH_BALANCE = "args_cash_balance"
         const val ARGS_CASH_MIN_AMOUNT = "args_cash_min_amount"
         const val ARGS_CASH_REWARD_APY = "args_cash_reward_apy"
+        private const val STATE_PENDING_TRANSFER_POP = "pending_transfer_pop"
         private const val CASH_ACCOUNT_QUOTE_DELAY_MS = 350L
         private const val CASH_ACCOUNT_QUOTE_SOURCE = "mixin"
         private const val CASH_ACCOUNT_RECEIVE_SYMBOL = "USD"
@@ -266,11 +267,33 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
     lateinit var rpc: Rpc
 
     private var pendingTransferPop = false
+    private val transferSheetTag get() = "$TAG:$tag:transfer"
+    private val transferSheet
+        get() = parentFragmentManager.findFragmentByTag(transferSheetTag) as? TransferBottomSheetDialogFragment
+    private val transferCallback = object : TransferBottomSheetDialogFragment.Callback() {
+        override fun onDismiss(success: Boolean) {
+            if (success) finishTransferFlow()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) return
+        pendingTransferPop = savedInstanceState.getBoolean(STATE_PENDING_TRANSFER_POP)
+        // The snapshot can predate the dismiss callback while the sheet is animating out.
+        if (!pendingTransferPop) transferSheet?.setCallback(transferCallback)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_PENDING_TRANSFER_POP, pendingTransferPop)
+    }
 
     override fun onResume() {
         super.onResume()
         if (pendingTransferPop) {
             pendingTransferPop = false
+            transferSheet?.dismissAllowingStateLoss()
             finishTransferFlow()
         }
         bindingOrNull()?.root?.hideKeyboard()
@@ -2297,14 +2320,8 @@ class InputFragment : BaseFragment(R.layout.fragment_input), OnReceiveSelectionC
             }
             AnalyticsTracker.trackAssetSendPreview()
             TransferBottomSheetDialogFragment.newInstance(t).apply {
-                setCallback(object : TransferBottomSheetDialogFragment.Callback() {
-                    override fun onDismiss(success: Boolean) {
-                        if (success) {
-                            finishTransferFlow()
-                        }
-                    }
-                })
-            }.show(parentFragmentManager, TransferBottomSheetDialogFragment.TAG)
+                setCallback(transferCallback)
+            }.show(parentFragmentManager, transferSheetTag)
         }
 
     private fun finishTransferFlow() {
