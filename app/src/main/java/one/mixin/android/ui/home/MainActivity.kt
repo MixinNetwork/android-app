@@ -155,6 +155,7 @@ import one.mixin.android.job.RefreshUserJob
 import one.mixin.android.job.RefreshWeb3Job
 import one.mixin.android.job.RestoreTransactionJob
 import one.mixin.android.job.SyncOutputJob
+import one.mixin.android.job.SyncPrivacyBalanceHistoryJob
 import one.mixin.android.job.TranscriptAttachmentMigrationJob
 import one.mixin.android.repository.AccountRepository
 import one.mixin.android.repository.ReferralRepository
@@ -879,6 +880,7 @@ class MainActivity : BlazeBaseActivity(), WalletMissingBtcAddressFragment.Callba
             jobManager.addJobInBackground(CleanupMarketJob())
 
             jobManager.addJobInBackground(RefreshWeb3Job())
+            jobManager.addJobInBackground(SyncPrivacyBalanceHistoryJob())
         }
 
     private suspend fun updateSessionIfNeeded() {
