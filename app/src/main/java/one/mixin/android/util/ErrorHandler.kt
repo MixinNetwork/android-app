@@ -13,6 +13,8 @@ import one.mixin.android.api.NetworkException
 import one.mixin.android.api.ServerErrorException
 import one.mixin.android.extension.runOnUiThread
 import one.mixin.android.extension.toast
+import one.mixin.android.tip.exception.PinIncorrectException
+import one.mixin.android.tip.exception.TipNetworkException
 import one.mixin.android.tip.exception.TipNodeException
 import one.mixin.android.tip.getTipExceptionMsg
 import one.mixin.android.ui.common.biometric.UtxoException
@@ -59,6 +61,12 @@ open class ErrorHandler {
                         }
                     is CancellationException -> {
                         // ignore kotlin coroutine job cancellation exception
+                    }
+                    is TipNetworkException -> {
+                        toast(ctx.getMixinErrorStringByCode(throwable.error.code, throwable.error.description))
+                    }
+                    is PinIncorrectException -> {
+                        toast(R.string.PIN_incorrect)
                     }
                     is TipNodeException -> {
                         toast(throwable.getTipExceptionMsg(ctx))
@@ -114,6 +122,14 @@ open class ErrorHandler {
 
                 is UtxoException -> {
                     throwable.getUtxoExceptionMsg(ctx)
+                }
+
+                is TipNetworkException -> {
+                    ctx.getMixinErrorStringByCode(throwable.error.code, throwable.error.description)
+                }
+
+                is PinIncorrectException -> {
+                    ctx.getString(R.string.PIN_incorrect)
                 }
 
                 is TipNodeException -> {

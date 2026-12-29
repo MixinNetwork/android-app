@@ -43,7 +43,6 @@ import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.extension.toast
 import one.mixin.android.extension.withArgs
 import one.mixin.android.tip.Tip
-import one.mixin.android.tip.exception.TipNetworkException
 import one.mixin.android.tip.wc.WCChangeEvent
 import one.mixin.android.tip.wc.WCSessionDeleteEvent
 import one.mixin.android.tip.wc.WalletConnect
@@ -548,9 +547,6 @@ class WalletConnectBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
     private fun handleException(e: Exception) {
         errorInfo =
             when (e) {
-                is TipNetworkException -> {
-                    "code: ${e.error.code}, message: ${e.error.description}"
-                }
                 is WalletConnectException -> {
                     "code: ${e.code}, message: ${e.message}"
                 }
@@ -679,11 +675,7 @@ fun showWalletConnectBottomSheetDialogFragment(
                         }
                     } $errorInfo",
                 )
-                return@setOnPinComplete if (e is TipNetworkException) {
-                    "code: ${e.error.code}, message: ${e.error.description}"
-                } else {
-                    e?.let { ErrorHandler.getErrorMessage(it) }
-                }
+                return@setOnPinComplete e?.let { ErrorHandler.getErrorMessage(it) }
             }
         }
     }

@@ -50,6 +50,7 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import com.google.gson.JsonElement
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.launchIn
@@ -87,6 +88,7 @@ import one.mixin.android.extension.stripAmountZero
 import one.mixin.android.extension.updatePinCheck
 import one.mixin.android.extension.withArgs
 import one.mixin.android.session.Session
+import one.mixin.android.tip.exception.TipNetworkException
 import one.mixin.android.tip.getTipExceptionMsg
 import one.mixin.android.tip.isTipNodeException
 import one.mixin.android.tip.wc.internal.Chain
@@ -1038,6 +1040,23 @@ class LimitTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFrag
 
     private fun handleException(t: Throwable) {
         Timber.e(t)
+        if (t is TipNetworkException) {
+            lifecycleScope.launch {
+                if (!isAdded) return@launch
+                val message =
+                    try {
+                        handleError(t.error) ?: ErrorHandler.getErrorMessage(t)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        ErrorHandler.getErrorMessage(t)
+                    }
+                if (!isAdded) return@launch
+                errorInfo = message
+                step = Step.Error
+            }
+            return
+        }
         errorInfo = if (t.isTipNodeException()) {
             t.getTipExceptionMsg(requireContext(), null)
         } else if (t.isUtxoException()) {
