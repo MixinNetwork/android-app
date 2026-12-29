@@ -48,6 +48,7 @@ import one.mixin.android.Constants.AssetId.XIN_ASSET_ID
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.R
 import one.mixin.android.RxBus
+import one.mixin.android.api.ClientErrorException
 import one.mixin.android.api.request.web3.EstimateFeeRequest
 import one.mixin.android.api.request.web3.GaslessTxRequest
 import one.mixin.android.api.request.web3.SwapRequest
@@ -121,7 +122,9 @@ import one.mixin.android.web3.solanaRecipientAccountState
 import one.mixin.android.web3.solanaTransferAmountRange
 import one.mixin.android.web3.swap.SwapTokenListBottomSheetDialogFragment
 import one.mixin.android.web3.swap.filterSwapTokensByWalletChains
+import retrofit2.HttpException
 import timber.log.Timber
+import java.io.IOException
 import java.math.BigDecimal
 import javax.inject.Inject
 
@@ -1457,10 +1460,7 @@ class TradeFragment : BaseFragment() {
             },
             requestSession = { swapViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
             failureBlock = { r ->
-                if (r.errorCode == 401) {
-                    swapViewModel.getBotPublicKey(ROUTE_BOT_USER_ID, true)
-                    refreshStocks(chainIds)
-                } else if (r.errorCode == ErrorHandler.OLD_VERSION) {
+                if (r.errorCode == ErrorHandler.OLD_VERSION) {
                     showUpdateMixinDialog()
                 }
                 return@requestRouteAPI true
@@ -1486,19 +1486,31 @@ class TradeFragment : BaseFragment() {
         requestRouteAPI(
             invokeNetwork = { swapViewModel.web3Tokens(getSource()) },
             successBlock = { resp ->
+                shouldRetry = false
                 resp.data
             },
             requestSession = { swapViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
             failureBlock = { r ->
+                shouldRetry = isTransientErrorCode(r.errorCode)
                 if (r.errorCode == ErrorHandler.OLD_VERSION) {
-                    shouldRetry = false
                     showUpdateMixinDialog()
                 }
                 return@requestRouteAPI true
             },
-            exceptionBlock = { isRetry },
+            exceptionBlock = { t ->
+                shouldRetry = when (t) {
+                    is HttpException -> isTransientErrorCode(t.code())
+                    is ClientErrorException -> false
+                    else -> t is IOException
+                }
+                if (t is ClientErrorException && t.code == ErrorHandler.OLD_VERSION) {
+                    showUpdateMixinDialog()
+                    true
+                } else {
+                    isRetry && shouldRetry
+                }
+            },
         )?.let { remote: List<SwapToken> ->
-            shouldRetry = false
             val filteredRemote: List<SwapToken> =
                 filterSwapTokensByWalletChains(remote, chainIdSet, inMixin())
             if (!inMixin()) {
@@ -1561,6 +1573,9 @@ class TradeFragment : BaseFragment() {
         }
         return shouldRetry
     }
+
+    private fun isTransientErrorCode(code: Int): Boolean =
+        code == ErrorHandler.TOO_MANY_REQUEST || code in 500..599
 
     private suspend fun refreshTokensPrice(tokens: List<SwapToken>): List<SwapToken> {
         if (inMixin()) {
