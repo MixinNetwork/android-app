@@ -1173,6 +1173,7 @@
     <string name="up_to_apy">最大 %1$s APY</string>
     <string name="perps_add_position_title">%1$s %2$s にポジションを追加</string>
     <string name="max_removable">最大減少量 %1$s</string>
+    <string name="perps_no_reducible_margin">減らせる証拠金がありません</string>
     <string name="perps_added_position">ポジション追加</string>
     <string name="perps_added_margin">証拠金追加</string>
     <string name="perps_reduced_margin">証拠金減額</string>

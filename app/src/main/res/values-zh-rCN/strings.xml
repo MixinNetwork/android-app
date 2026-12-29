@@ -2639,6 +2639,7 @@
     <string name="up_to_apy">最高年化 %1$s</string>
     <string name="perps_add_position_title">%1$s %2$s 增加仓位</string>
     <string name="max_removable">最多减少 %1$s</string>
+    <string name="perps_no_reducible_margin">当前没有可减少的保证金</string>
     <string name="perps_added_position">加仓</string>
     <string name="perps_added_margin">增加保证金</string>
     <string name="perps_reduced_margin">减少保证金</string>

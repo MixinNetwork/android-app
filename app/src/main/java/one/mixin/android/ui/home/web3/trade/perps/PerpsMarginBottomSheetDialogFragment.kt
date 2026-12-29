@@ -178,6 +178,7 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
         var error by remember { mutableStateOf<String?>(null) }
         var availableMargin by remember(currentPosition.margin, currentPosition.quantity) { mutableStateOf<BigDecimal?>(null) }
         var maximumReductionError by remember(currentPosition.margin, currentPosition.quantity) { mutableStateOf<String?>(null) }
+        var maximumReductionRetryable by remember(currentPosition.margin, currentPosition.quantity) { mutableStateOf(false) }
         var maximumReductionRetry by remember { mutableStateOf(0) }
         var maximumReductionLoading by remember { mutableStateOf(false) }
         fun changeAmount(value: String) {
@@ -189,6 +190,7 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
         }
         val marginValue = currentPosition.margin?.toBigDecimalOrNull()?.takeIf { it >= BigDecimal.ZERO }
         val maximumReduction = marginValue?.let { margin -> availableMargin?.min(margin) }
+        val noReducibleMargin = !increase && maximumReduction != null && maximumReduction <= BigDecimal.ZERO
         val amountValue = if (increase) marginAdjustmentAmount(amount) else reduceMarginAmount(maximumReduction?.toPlainString(), amount, inputIsPercentage)
         val normalizedAmount = amountValue?.stripTrailingZeros()?.toPlainString().orEmpty()
         val liquidationState = remember(currentPosition.positionId, normalizedAmount, increase) { LiquidationPriceState() }
@@ -216,37 +218,51 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
             if (increase) {
                 selectedToken?.assetId in acceptedAssets && tokenBalance != null && !insufficientBalance
             } else {
-                maximumReduction != null && amountValue != null && amountValue <= maximumReduction
+                maximumReduction != null && maximumReduction > BigDecimal.ZERO && amountValue != null && amountValue <= maximumReduction
             }
 
         LaunchedEffect(increase, currentPosition.positionId, currentPosition.margin, currentPosition.quantity, maximumReductionRetry) {
             if (increase) return@LaunchedEffect
             val margin = marginValue ?: run {
                 maximumReductionError = getString(R.string.Data_error)
+                maximumReductionRetryable = false
                 return@LaunchedEffect
             }
             maximumReductionError = null
+            maximumReductionRetryable = false
             maximumReductionLoading = true
             try {
-                availableMargin = requestMaximumMarginReduction(
-                    margin = margin,
-                    onFailure = { maximumReductionError = it ?: getString(R.string.Data_error) },
+                when (
+                    val result = requestMaximumMarginReduction(margin = margin) {
+                        viewModel.estimateLiquidationPrice(
+                            amount = margin.stripTrailingZeros().toPlainString(),
+                            positionId = currentPosition.positionId,
+                            action = "decrease_margin",
+                        )
+                    }
                 ) {
-                    viewModel.estimateLiquidationPrice(
-                        amount = margin.stripTrailingZeros().toPlainString(),
-                        positionId = currentPosition.positionId,
-                        action = "decrease_margin",
-                    )
+                    is MaximumMarginReductionResult.Available -> {
+                        availableMargin = result.maximum
+                    }
+                    is MaximumMarginReductionResult.Failure -> {
+                        availableMargin = null
+                        maximumReductionError = result.message ?: if (result.retryable) {
+                            getString(R.string.error_server_5xx_code, ErrorHandler.SERVER)
+                        } else {
+                            getString(R.string.Data_error)
+                        }
+                        maximumReductionRetryable = result.retryable
+                    }
                 }
             } finally {
                 maximumReductionLoading = false
             }
         }
 
-        LaunchedEffect(normalizedAmount, increase, currentPosition.updatedAt, exceedsReductionLimit) {
+        LaunchedEffect(normalizedAmount, increase, currentPosition.updatedAt, exceedsReductionLimit, noReducibleMargin) {
             liquidationError = null
             liquidationPriceLimit = null
-            if (totalMargin == null || exceedsReductionLimit) {
+            if (totalMargin == null || exceedsReductionLimit || noReducibleMargin) {
                 liquidationState.price = null
                 return@LaunchedEffect
             }
@@ -255,9 +271,13 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                 requestLiquidationPrice(
                     onFailure = { liquidationError = it ?: getString(R.string.Data_error) },
                     onLimitExceeded = { liquidationPriceLimit = it },
-                    onMarginExceeded = if (increase) null else { available ->
-                        availableMargin = available
-                        liquidationError = if (available == null) getString(R.string.Data_error) else null
+                    onMarginExceeded = if (increase) null else { available, message ->
+                        if (available != null) {
+                            availableMargin = available
+                            liquidationError = null
+                        } else {
+                            liquidationError = message ?: getString(R.string.Data_error)
+                        }
                     },
                 ) {
                     viewModel.estimateLiquidationPrice(
@@ -346,8 +366,13 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                         }
                         dismiss()
                     } else if (!increase && response.errorCode == 10653) {
-                        availableMargin = availableMarginFromError(response.error?.extra)
-                        error = if (availableMargin == null) requireContext().getMixinErrorStringByCode(response.errorCode, response.errorDescription) else null
+                        val parsedAvailableMargin = availableMarginFromError(response.error?.extra)
+                        if (parsedAvailableMargin != null) {
+                            availableMargin = parsedAvailableMargin
+                            error = null
+                        } else {
+                            error = requireContext().getMixinErrorStringByCode(response.errorCode, response.errorDescription)
+                        }
                     } else {
                         error = if (response.isSuccess) getString(R.string.Data_error) else
                             requireContext().getMixinErrorStringByCode(response.errorCode, response.errorDescription)
@@ -376,12 +401,16 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
             }
         }
         MixinAppTheme {
-            val reductionLimitError = if (exceedsReductionLimit && maximumReduction != null) {
+            val noReducibleMarginError = if (noReducibleMargin) stringResource(R.string.perps_no_reducible_margin) else null
+            val reductionLimitError = if (!noReducibleMargin && exceedsReductionLimit && maximumReduction != null) {
                 val limit = formatPerpsMarginLimit(maximumReduction, reduceByPercent)
                 stringResource(R.string.max_removable, limit)
             } else null
-            val errorText = if (insufficientBalance) stringResource(R.string.insufficient_balance) else
-                error ?: maximumReductionError ?: liquidationPriceLimit?.errorMessage(requireContext(), selectedToken?.symbol.orEmpty()) ?: liquidationError
+            val errorText = when {
+                insufficientBalance -> stringResource(R.string.insufficient_balance)
+                noReducibleMarginError != null -> noReducibleMarginError
+                else -> error ?: maximumReductionError ?: liquidationPriceLimit?.errorMessage(requireContext(), selectedToken?.symbol.orEmpty()) ?: liquidationError
+            }
             val onSubmit = {
                 if (increase) {
                     submit(normalizedAmount)
@@ -520,7 +549,7 @@ class PerpsMarginBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                             error = null
                         },
                     )
-                    if (!maximumReductionLoading && (maximumReduction == null || maximumReduction <= BigDecimal.ZERO)) {
+                    if (!maximumReductionLoading && maximumReduction == null && maximumReductionRetryable) {
                         Text(
                             text = stringResource(R.string.Retry),
                             color = MixinAppTheme.colors.accent,

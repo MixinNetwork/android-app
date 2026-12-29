@@ -1165,6 +1165,7 @@
     <string name="up_to_apy">До %1$s APY</string>
     <string name="perps_add_position_title">Увеличить позицию в %1$s %2$s</string>
     <string name="max_removable">Максимально можно уменьшить на %1$s</string>
+    <string name="perps_no_reducible_margin">Нет маржи, доступной для уменьшения</string>
     <string name="perps_added_position">Позиция увеличена</string>
     <string name="perps_added_margin">Маржа добавлена</string>
     <string name="perps_reduced_margin">Маржа уменьшена</string>

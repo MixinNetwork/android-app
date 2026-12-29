@@ -2725,6 +2725,7 @@
     <string name="up_to_apy">Up to %1$s APY</string>
     <string name="perps_add_position_title">Add Position to %1$s %2$s</string>
     <string name="max_removable">Max removable %1$s</string>
+    <string name="perps_no_reducible_margin">No margin available to reduce</string>
     <string name="perps_added_position">Added Position</string>
     <string name="perps_added_margin">Added Margin</string>
     <string name="perps_reduced_margin">Reduced Margin</string>
