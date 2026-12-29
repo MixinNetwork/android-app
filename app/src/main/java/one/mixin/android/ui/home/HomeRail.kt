@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import one.mixin.android.R
+import one.mixin.android.db.HomeUnseenCounts
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.extension.isActivityEmbedded
 import one.mixin.android.extension.isPhoneLandscape
@@ -84,6 +85,7 @@ fun HomeRail(
     MixinAppTheme {
         val hairline = with(LocalDensity.current) { 1.toDp() }
         val border = MixinAppTheme.colors.borderPrimary
+        val homeUnseen by remember(viewModel) { viewModel.observeHomeUnseenCounts() }.observeAsState(HomeUnseenCounts())
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -104,7 +106,7 @@ fun HomeRail(
                         iconRes = if (sectionId == R.id.nav_chat) R.drawable.ic_tab_chat_selected else R.drawable.ic_tab_chat_unselected,
                         contentDescription = stringResource(R.string.Chat_bottom),
                         selected = sectionId == R.id.nav_chat,
-                        showDot = rememberUnseen(viewModel, ConversationFilter.All),
+                        showDot = homeUnseen.allCount > 0,
                         onClick = { onSectionSelected(R.id.nav_chat) },
                     )
                     RailDestinations(sectionId, showWalletBadge, showMoreBadge, onSectionSelected, bottomPadding = 0.dp)
@@ -112,7 +114,12 @@ fun HomeRail(
                 return@Box
             }
             val currentFilter by viewModel.filter.collectAsState()
-            val circles by remember { viewModel.observeCircles() }.observeAsState(emptyList<ConversationCircleItem>())
+            val circles by remember(viewModel) { viewModel.observeCircles() }.observeAsState(emptyList<ConversationCircleItem>())
+            val circleUnseenList by remember(viewModel) { viewModel.observeCircleUnseenCounts() }.observeAsState(emptyList())
+            val unseenCircleIds =
+                remember(circleUnseenList) {
+                    circleUnseenList.asSequence().filter { it.count > 0 }.mapTo(HashSet()) { it.circleId }
+                }
             val chatsActive = sectionId == R.id.nav_chat
             Column(modifier = Modifier.fillMaxSize()) {
                 Column(
@@ -129,7 +136,7 @@ fun HomeRail(
                             iconRes = spec.iconRes,
                             contentDescription = stringResource(spec.labelRes),
                             selected = chatsActive && currentFilter == spec.filter,
-                            showDot = rememberUnseen(viewModel, spec.filter),
+                            showDot = hasUnseenForFilter(homeUnseen, spec.filter),
                             onClick = { onFilterSelected(spec.filter) },
                         )
                     }
@@ -147,7 +154,7 @@ fun HomeRail(
                                 iconRes = R.drawable.ic_rail_circle,
                                 contentDescription = circle.name,
                                 selected = chatsActive && currentFilter == filter,
-                                showDot = rememberUnseen(viewModel, filter),
+                                showDot = unseenCircleIds.contains(circle.circleId),
                                 tint = Color(getCircleColor(circle.circleId)),
                                 onClick = { onFilterSelected(filter) },
                             )
@@ -239,8 +246,15 @@ private fun RailItem(
     }
 }
 
-@Composable
-private fun rememberUnseen(viewModel: HomeFilterViewModel, filter: ConversationFilter): Boolean {
-    val count by remember(filter) { viewModel.observeUnseenCount(filter) }.observeAsState(0)
-    return count > 0
-}
+private fun hasUnseenForFilter(
+    counts: HomeUnseenCounts,
+    filter: ConversationFilter,
+): Boolean =
+    when (filter) {
+        ConversationFilter.All -> counts.allCount > 0
+        ConversationFilter.Contacts -> counts.contactsCount > 0
+        ConversationFilter.Groups -> counts.groupsCount > 0
+        ConversationFilter.Bots -> counts.botsCount > 0
+        ConversationFilter.Strangers -> counts.strangersCount > 0
+        is ConversationFilter.Circle -> false
+    }

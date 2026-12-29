@@ -23,7 +23,9 @@ import one.mixin.android.api.service.ConversationService
 import one.mixin.android.api.service.UserService
 import one.mixin.android.db.AppDao
 import one.mixin.android.db.CircleConversationDao
+import one.mixin.android.db.CircleUnseenCount
 import one.mixin.android.db.ConversationDao
+import one.mixin.android.db.HomeUnseenCounts
 import one.mixin.android.db.ConversationExtDao
 import one.mixin.android.db.JobDao
 import one.mixin.android.db.MessageDao
@@ -51,6 +53,7 @@ import one.mixin.android.job.GenerateAvatarJob
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.RefreshConversationJob
 import one.mixin.android.job.RefreshUserJob
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.session.Session
 import one.mixin.android.ui.home.ConversationFilter
 import one.mixin.android.util.SINGLE_DB_THREAD
@@ -100,6 +103,7 @@ class ConversationRepository
         private val userService: UserService,
         private val jobManager: MixinJobManager,
         private val ftsDbHelper: FtsDatabase,
+        private val receiveMetadataCache: ReceiveMetadataCache,
     ) {
         private val messageDataSource = MessageDataSource(appDatabase)
 
@@ -133,6 +137,10 @@ class ConversationRepository
                 ConversationFilter.Strangers -> conversationDao.observeStrangersUnseenCount()
                 is ConversationFilter.Circle -> conversationDao.observeCircleUnseenCount(filter.circleId)
             }
+
+        fun observeHomeUnseenCounts(): LiveData<HomeUnseenCounts> = conversationDao.observeHomeUnseenCounts()
+
+        fun observeCircleUnseenCounts(): LiveData<List<CircleUnseenCount>> = conversationDao.observeCircleUnseenCounts()
 
         suspend fun successConversationList(): List<ConversationMinimal> =
             conversationDao.successConversationList()
@@ -668,6 +676,7 @@ class ConversationRepository
             data: List<UserSession>,
         ) {
             participantSessionDao.deleteByStatus(conversationId)
+            receiveMetadataCache.evictParticipantSessionsByConversation(conversationId)
             val remote =
                 data.map {
                     ParticipantSession(conversationId, it.userId, it.sessionId, publicKey = it.publicKey)

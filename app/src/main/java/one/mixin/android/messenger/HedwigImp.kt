@@ -44,6 +44,7 @@ class HedwigImp(
     private val callState: CallStateLiveData,
     private val ftsIndexer: FtsIndexer,
     private val receiveMetadataCache: ReceiveMetadataCache,
+    private val pendingMessageCounter: PendingMessageCounter,
     private val lifecycleScope: CoroutineScope,
 ) : Hedwig {
     companion object {
@@ -58,11 +59,26 @@ class HedwigImp(
     private val hasLegacyPendingMessages = AtomicBoolean(true)
 
     override fun takeOff() {
+        initializePendingCounter()
         // Initialize FTS rowid cursor synchronously BEFORE starting consumers so first-boot commits cannot be skipped
         ftsIndexer.ensureCursorInitialized()
         ftsIndexer.start(lifecycleScope)
         startLegacyPendingDrain()
         startFloodConsumer()
+    }
+
+    private fun initializePendingCounter() {
+        val scopeVersion = currentUserScopeManager.getScopeVersion()
+        if (pendingMessageCounter.isInitializedForScope(scopeVersion)) return
+        try {
+            val db = pendingDatabase()
+            val initialCount =
+                db.floodMessageDao().countFloodMessagesSync() +
+                    db.pendingMessageDao().countPendingMessagesSync()
+            pendingMessageCounter.initialize(scopeVersion, initialCount)
+        } catch (e: MissingAccountScopeException) {
+            Timber.i(e, "Skip pending counter initialization without an active account scope")
+        }
     }
 
     override fun land() {
@@ -73,6 +89,7 @@ class HedwigImp(
     }
 
     override fun onFloodMessagesInserted(count: Int) {
+        pendingMessageCounter.onEnqueued(count)
         floodSignalChannel.trySend(Unit)
     }
 
@@ -138,6 +155,9 @@ class HedwigImp(
         while (true) {
             val messages = db.findFloodMessages(FLOOD_BATCH_SIZE)
             if (messages.isEmpty()) {
+                if (!hasLegacyPendingMessages.get()) {
+                    pendingMessageCounter.resetToZero()
+                }
                 receiveMetadataCache.flushPendingUserRefreshes(jobManager)
                 return
             }
@@ -147,6 +167,7 @@ class HedwigImp(
                 hasLegacyPending = hasLegacyPendingMessages.get(),
                 callMessageDecrypt = callMessageDecrypt,
             )
+            pendingMessageCounter.onDequeued(messages.size)
             if (messages.size < FLOOD_BATCH_SIZE) {
                 receiveMetadataCache.flushPendingUserRefreshes(jobManager)
             }
@@ -198,6 +219,7 @@ class HedwigImp(
                             ftsIndexer.notifyMessagesCommitted()
                         }
                         db.deletePendingMessageByIds(list.map { it.messageId })
+                        pendingMessageCounter.onDequeued(list.size)
                         if (list.size < LEGACY_PENDING_BATCH_SIZE) {
                             hasLegacyPendingMessages.set(false)
                             break

@@ -63,6 +63,7 @@ import one.mixin.android.crypto.PrivacyPreference.clearPrivacyPreferences
 import one.mixin.android.crypto.RatchetSenderKeyCache
 import one.mixin.android.crypto.db.SignalDatabase
 import one.mixin.android.fts.FtsIndexer
+import one.mixin.android.job.NotificationGenerator
 import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.crypto.removeValueFromEncryptedPreferences
 import one.mixin.android.db.MixinDatabase
@@ -756,6 +757,7 @@ open class MixinApplication :
         receiveRuntime.getFtsIndexer().stop()
         receiveRuntime.getReceiveMetadataCache().clear()
         receiveRuntime.getRatchetSenderKeyCache().clear()
+        NotificationGenerator.clearBurstState()
         identityNumber?.let { scopedIdentity ->
             MixinDatabase.getDatabase(this, scopedIdentity).participantSessionDao().clearKey(sessionId)
         }

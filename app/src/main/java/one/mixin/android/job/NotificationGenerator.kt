@@ -26,8 +26,7 @@ import coil3.request.transformations
 import coil3.toBitmap
 import coil3.transform.CircleCropTransformation
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.extension.dp
@@ -95,8 +94,16 @@ internal inline fun publishConversationNotification(
 }
 
 object NotificationGenerator : Injector() {
+    internal const val BURST_COALESCE_WINDOW_MS = 350L
+
     private val notificationManager: NotificationManager by lazy {
         MixinApplication.appContext.notificationManager
+    }
+
+    private val burstCoalescer = NotificationBurstCoalescer(BURST_COALESCE_WINDOW_MS)
+
+    fun clearBurstState() {
+        burstCoalescer.clear()
     }
 
     fun generate(
@@ -105,21 +112,36 @@ object NotificationGenerator : Injector() {
         userMap: Map<String, String>? = null,
         force: Boolean = false,
         isSilent: Boolean = false,
-    ) = lifecycleScope.launch(Dispatchers.IO) {
+    ): Job =
+        burstCoalescer.submit(
+            scope = lifecycleScope,
+            conversationId = message.conversationId,
+            force = force,
+            isSilent = isSilent,
+        ) { dispatchForce, dispatchSilent ->
+            generateInternal(message, userMap, dispatchForce, dispatchSilent)
+        }
+
+    private suspend fun generateInternal(
+        message: Message,
+        userMap: Map<String, String>? = null,
+        force: Boolean = false,
+        isSilent: Boolean = false,
+    ) {
         ensureSessionInjection()
         ChannelManager.updateChannelSound(MixinApplication.appContext)
 
         val context = MixinApplication.appContext
-        val user = syncUser(message.userId) ?: return@launch
+        val user = syncUser(message.userId, forceSync = true) ?: return
         if (user.relationship == UserRelationship.BLOCKING.name) {
-            return@launch
+            return
         }
-        val conversation = conversationDao.getConversationItem(message.conversationId) ?: return@launch
+        val conversation = conversationDao.getConversationItem(message.conversationId) ?: return
         if (conversation.category == null) {
-            return@launch
+            return
         }
         if (!force && conversation.isMute()) {
-            return@launch
+            return
         }
         val mainIntent = MainActivity.getSingleIntent(context)
         val conversationIntent =
@@ -164,7 +186,7 @@ object NotificationGenerator : Injector() {
             if (user.isBot() && user.appId != null) {
                 app = appDao.findAppById(requireNotNull(user.appId) { "Required appId was null." })
             } else if (message.isRepresentativeMessage(conversation)) {
-                val representativeUser = syncUser(conversation.ownerId)
+                val representativeUser = syncUser(conversation.ownerId, forceSync = true)
                 if (representativeUser == null) {
                     isBot = false
                 } else if (representativeUser.appId != null) {
@@ -381,13 +403,13 @@ object NotificationGenerator : Injector() {
                 }
             }
             message.type == MessageCategory.SYSTEM_CONVERSATION.name -> {
-                val self = Session.getAccountId() ?: return@launch
+                val self = Session.getAccountId() ?: return
                 val participantId = message.participantId ?: ""
                 val participantFullName =
                     if (participantId.isEmpty()) {
                         ""
                     } else {
-                        syncUser(participantId)?.fullName ?: ""
+                        syncUser(participantId, forceSync = true)?.fullName ?: ""
                     }
                 val content =
                     when (message.action) {
@@ -449,7 +471,7 @@ object NotificationGenerator : Injector() {
                             context.getString(R.string.group_role)
                         }
                         SystemConversationAction.EXPIRE.name -> {
-                            val timeInterval = message.content?.toLongOrNull() ?: return@launch
+                            val timeInterval = message.content?.toLongOrNull() ?: return
                             when {
                                 timeInterval <= 0 -> {
                                     String.format(
@@ -470,7 +492,7 @@ object NotificationGenerator : Injector() {
                             // No support
                             null
                         }
-                    } ?: return@launch
+                    } ?: return
                 notificationBuilder.setContentTitle(user.fullName)
                 notificationBuilder.setTicker(content)
                 contentText = content
@@ -481,7 +503,7 @@ object NotificationGenerator : Injector() {
             }
             else -> {
                 // No support
-                return@launch
+                return
             }
         }
         val time = System.currentTimeMillis()
@@ -527,7 +549,8 @@ object NotificationGenerator : Injector() {
                 .setStyle(messagingStyle)
         })
 
-        val bitmap = loadBitmap(context, conversation.iconUrl())
+        val iconUrl = conversation.iconUrl()
+        val bitmap = loadBitmap(context, iconUrl)
         val resource =
             bitmap ?: BitmapFactory.decodeResource(
                 context.resources,
@@ -538,7 +561,7 @@ object NotificationGenerator : Injector() {
 
         val bubbleIcon =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                createBubbleIcon(context, conversation.conversationId, resource)
+                createBubbleIcon(context, conversation.conversationId, iconUrl, resource)
             } else {
                 IconCompat.createWithBitmap(resource)
             }
@@ -553,7 +576,7 @@ object NotificationGenerator : Injector() {
                     notificationManager.notify(conversationNotificationId(conversationId), notification)
                 }
             }
-        if (!posted) return@launch
+        if (!posted) return
 
         supportsNougat {
             val summaryNotification =
@@ -638,14 +661,19 @@ object NotificationGenerator : Injector() {
     private fun createBubbleIcon(
         context: Context,
         conversationId: String,
+        iconUrl: String?,
         bitmap: Bitmap,
     ): IconCompat {
         val dir = File(context.cacheDir, BUBBLE_ICON_DIR)
         if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory) {
             return IconCompat.createWithBitmap(bitmap)
         }
-        val key = conversationId.md5()
+        val convHash = conversationId.md5()
+        val key = "${convHash}_${(iconUrl ?: "").md5()}"
         val targetFile = File(dir, "$key.png")
+        if (targetFile.exists() && targetFile.length() > 0L) {
+            return IconCompat.createWithContentUri(context.getUriForFile(targetFile))
+        }
         var tempFile: File? = null
         return try {
             tempFile = File.createTempFile("$key-", ".tmp", dir)
@@ -656,6 +684,11 @@ object NotificationGenerator : Injector() {
             if (!compressed || !tempFile.renameTo(targetFile)) {
                 tempFile.delete()
                 return IconCompat.createWithBitmap(bitmap)
+            }
+            dir.listFiles()?.forEach { stale ->
+                if (stale.name.startsWith("${convHash}_") && stale.name != targetFile.name) {
+                    stale.delete()
+                }
             }
             IconCompat.createWithContentUri(context.getUriForFile(targetFile))
         } catch (_: Exception) {

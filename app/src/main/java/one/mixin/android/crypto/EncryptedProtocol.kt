@@ -6,6 +6,24 @@ import one.mixin.android.extension.toLeByteArray
 import java.util.UUID
 
 class EncryptedProtocol {
+    private val keyCacheLock = Any()
+    private var cachedEdPrivateKey: ByteArray? = null
+    private var cachedCurvePrivateKey: ByteArray? = null
+
+    private fun getCurve25519PrivateKey(edPrivateKey: ByteArray): ByteArray {
+        synchronized(keyCacheLock) {
+            val cachedEd = cachedEdPrivateKey
+            val cachedCurve = cachedCurvePrivateKey
+            if (cachedEd != null && cachedCurve != null && cachedEd.contentEquals(edPrivateKey)) {
+                return cachedCurve
+            }
+            val derived = privateKeyToCurve25519(edPrivateKey)
+            cachedEdPrivateKey = edPrivateKey.copyOf()
+            cachedCurvePrivateKey = derived
+            return derived
+        }
+    }
+
     fun encryptMessage(
         keyPair: EdKeyPair,
         plaintext: ByteArray,
@@ -40,7 +58,7 @@ class EncryptedProtocol {
         publicKey: ByteArray,
         aesGcmKey: ByteArray,
     ): ByteArray {
-        val private = privateKeyToCurve25519(privateKey)
+        val private = getCurve25519PrivateKey(privateKey)
         val sharedSecret = calculateAgreement(publicKey, private)
         return aesEncrypt(sharedSecret, aesGcmKey)
     }
@@ -51,7 +69,7 @@ class EncryptedProtocol {
         iv: ByteArray,
         ciphertext: ByteArray,
     ): ByteArray {
-        val private = privateKeyToCurve25519(privateKey)
+        val private = getCurve25519PrivateKey(privateKey)
         val sharedSecret = calculateAgreement(publicKey, private)
         return aesDecrypt(sharedSecret, iv, ciphertext)
     }
@@ -61,22 +79,33 @@ class EncryptedProtocol {
         sessionId: ByteArray,
         ciphertext: ByteArray,
     ): ByteArray {
-        val sessionSize = leByteArrayToInt(ciphertext.slice(IntRange(1, 2)).toByteArray()).toInt()
-        val senderPublicKey = ciphertext.slice(IntRange(3, 34)).toByteArray()
-        var key: ByteArray? = null
-        repeat(sessionSize) {
-            val offset = it * 64
-            val sid = ciphertext.slice(IntRange(35 + offset, 50 + offset)).toByteArray()
-            if (sessionId.contentEquals(sid)) {
-                key = ciphertext.slice(IntRange(51 + offset, 98 + offset)).toByteArray()
+        val sessionSize = leByteArrayToInt(ciphertext.copyOfRange(1, 3)).toInt()
+        val senderPublicKey = ciphertext.copyOfRange(3, 35)
+        var keyOffset = -1
+        for (i in 0 until sessionSize) {
+            val offset = i * 64
+            if (regionEquals(ciphertext, 35 + offset, sessionId)) {
+                keyOffset = 51 + offset
             }
         }
-        val messageKey = requireNotNull(key)
-        val message = ciphertext.slice(IntRange(35 + 64 * sessionSize, ciphertext.size - 1)).toByteArray()
-        val iv = messageKey.slice(IntRange(0, 15)).toByteArray()
-        val content = messageKey.slice(IntRange(16, messageKey.size - 1)).toByteArray()
+        require(keyOffset >= 0) { "Session key not found in encrypted message" }
+        val iv = ciphertext.copyOfRange(keyOffset, keyOffset + 16)
+        val content = ciphertext.copyOfRange(keyOffset + 16, keyOffset + 48)
+        val message = ciphertext.copyOfRange(35 + 64 * sessionSize, ciphertext.size)
         val decodedMessageKey = decryptCipherMessageKey(keyPair.privateKey, senderPublicKey, iv, content)
 
         return aesGcmDecrypt(message, decodedMessageKey)
+    }
+
+    private fun regionEquals(
+        source: ByteArray,
+        sourceOffset: Int,
+        target: ByteArray,
+    ): Boolean {
+        if (target.size != 16 || sourceOffset + 16 > source.size) return false
+        for (i in 0 until 16) {
+            if (source[sourceOffset + i] != target[i]) return false
+        }
+        return true
     }
 }

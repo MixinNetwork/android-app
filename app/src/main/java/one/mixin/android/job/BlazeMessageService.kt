@@ -67,6 +67,7 @@ import one.mixin.android.fts.deleteByMessageIds
 import one.mixin.android.job.BaseJob.Companion.PRIORITY_ACK_MESSAGE
 import one.mixin.android.messenger.Hedwig
 import one.mixin.android.messenger.HedwigImp
+import one.mixin.android.messenger.PendingMessageCounter
 import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.receiver.ExitBroadcastReceiver
 import one.mixin.android.session.CurrentUserScopeManager
@@ -213,6 +214,9 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     @Inject
     lateinit var receiveMetadataCache: ReceiveMetadataCache
 
+    @Inject
+    lateinit var pendingMessageCounter: PendingMessageCounter
+
     private fun mixinDatabase(): MixinDatabase = currentUserScopeManager.getMixinDatabase()
 
     private fun pendingDatabase(): PendingDatabase = currentUserScopeManager.getPendingDatabase()
@@ -250,6 +254,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
             callState,
             ftsIndexer,
             receiveMetadataCache,
+            pendingMessageCounter,
             lifecycleScope,
         )
     }
@@ -357,6 +362,7 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         webSocket.disconnect()
         webSocket.setFloodSignalListener(null)
         webSocket.setWebSocketObserver(null)
+        NotificationGenerator.clearBurstState()
         networkUtil.unregisterListener()
         disposable?.dispose()
         disposable = null
