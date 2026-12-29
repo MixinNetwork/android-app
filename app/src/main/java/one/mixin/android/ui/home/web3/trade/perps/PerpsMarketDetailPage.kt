@@ -4,14 +4,10 @@ import android.content.SharedPreferences
 import android.text.Layout
 import android.util.TypedValue
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +42,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +51,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -64,7 +58,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -75,7 +68,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -97,6 +89,7 @@ import one.mixin.android.extension.putInt
 import one.mixin.android.extension.toast
 import one.mixin.android.session.Session
 import one.mixin.android.ui.home.web3.components.PageScaffold
+import one.mixin.android.ui.home.web3.components.SegmentedPillSelector
 import one.mixin.android.ui.home.web3.market.MarketFavoriteAnimationIntent
 import one.mixin.android.ui.home.web3.market.MarketFavoriteIcon
 import one.mixin.android.ui.home.web3.market.shouldClearFavoriteAnimationIntent
@@ -112,9 +105,6 @@ import one.mixin.android.widget.components.MixinButton
 import org.threeten.bp.Instant
 import java.math.BigDecimal
 import java.util.Locale
-import kotlin.math.max
-import kotlin.math.roundToInt
-import androidx.compose.ui.layout.Layout as ComposeLayout
 
 private const val DEFAULT_TIME_FRAME_INDEX = 2
 private const val CLOSED_POSITION_PREVIEW_LIMIT = 100
@@ -1180,187 +1170,11 @@ private fun MarketDetailCard(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        TimeFrameSelector(
+        SegmentedPillSelector(
             labels = timeFrameLabels,
             selectedIndex = selectedTimeFrame,
             onSelect = onTimeFrameChange,
         )
-    }
-}
-
-private val TimeFrameIndicatorSpec = spring(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessMediumLow,
-    visibilityThreshold = 0.001f,
-)
-
-/**
- * Pill position for [TimeFrameSelector]. Item geometry is written by the selector's measure pass into plain
- * fields, so layout never feeds back into composition; [targetIndex] and [progress] are only read during layout.
- */
-private class TimeFrameIndicatorState(selectedIndex: Int) {
-    var itemLefts = IntArray(0)
-        private set
-    var itemWidths = IntArray(0)
-        private set
-    var targetIndex by mutableIntStateOf(selectedIndex)
-        private set
-    val progress = Animatable(1f)
-    var displayedLeft = 0f
-    var displayedWidth = 0f
-    var measured = false
-    private var fromLeft = 0f
-    private var fromWidth = 0f
-
-    fun ensureCapacity(count: Int) {
-        if (itemLefts.size != count) {
-            itemLefts = IntArray(count)
-            itemWidths = IntArray(count)
-        }
-    }
-
-    fun itemCenter(index: Int): Float? =
-        if (measured && index in itemLefts.indices) itemLefts[index] + itemWidths[index] / 2f else null
-
-    /** Interpolates from where the pill was when the selection changed toward the target item. */
-    fun resolve(targetLeft: Int, targetWidth: Int, fraction: Float) {
-        displayedLeft = fromLeft + (targetLeft - fromLeft) * fraction
-        displayedWidth = fromWidth + (targetWidth - fromWidth) * fraction
-    }
-
-    suspend fun animateTo(index: Int) {
-        if (index != targetIndex) {
-            fromLeft = displayedLeft
-            fromWidth = displayedWidth
-            // Reset progress before moving the target so no frame shows the pill at the new item early.
-            progress.snapTo(if (measured) 0f else 1f)
-            targetIndex = index
-        }
-        progress.animateTo(1f, TimeFrameIndicatorSpec)
-    }
-}
-
-/** Segmented time-frame picker: a grey track with a pill that slides to the selected option. */
-@Composable
-private fun TimeFrameSelector(
-    labels: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-) {
-    val density = LocalDensity.current
-    val scrollState = rememberScrollState()
-    val indicator = remember { TimeFrameIndicatorState(selectedIndex) }
-
-    LaunchedEffect(selectedIndex) {
-        launch {
-            snapshotFlow { scrollState.viewportSize to scrollState.maxValue }
-                .collectLatest { (viewportWidth, maxScroll) ->
-                    if (viewportWidth <= 0) return@collectLatest
-                    val center = indicator.itemCenter(selectedIndex) ?: return@collectLatest
-                    val centeredOffset = center + with(density) { 3.dp.toPx() } - viewportWidth / 2f
-                    scrollState.animateScrollTo(centeredOffset.roundToInt().coerceIn(0, maxScroll))
-                }
-        }
-        indicator.animateTo(selectedIndex)
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(21.dp))
-            .background(MixinAppTheme.colors.backgroundWindow),
-    ) {
-        // fillMaxWidth before horizontalScroll keeps the viewport width as the content's minWidth,
-        // so items can share the track evenly within the same measure pass.
-        ComposeLayout(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(scrollState)
-                .padding(3.dp),
-            content = {
-                Box(
-                    modifier = Modifier
-                        .height(36.dp)
-                        .background(MixinAppTheme.colors.background, RoundedCornerShape(18.dp))
-                )
-                labels.forEachIndexed { index, label ->
-                    Box(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { onSelect(index) }
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 14.sp,
-                            fontWeight = if (index == selectedIndex) FontWeight.SemiBold else FontWeight.Medium,
-                            color = MixinAppTheme.colors.textPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                for (index in 1 until labels.size) {
-                    // Hide the divider next to the selected pill.
-                    val showDivider = index != selectedIndex && index - 1 != selectedIndex
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(12.dp)
-                            .background(if (showDivider) MixinAppTheme.colors.borderColor else Color.Transparent)
-                    )
-                }
-            },
-        ) { measurables, constraints ->
-            val count = labels.size
-            val dividerPlaceables = List(max(count - 1, 0)) { measurables[1 + count + it].measure(Constraints(maxHeight = constraints.maxHeight)) }
-            val dividersWidth = dividerPlaceables.sumOf { it.width }
-            // Share the track evenly when all options fit; narrower screens or large fonts fall back to horizontal scroll.
-            val itemMinWidth = if (count > 0) ((constraints.minWidth - dividersWidth) / count).coerceAtLeast(0) else 0
-            val itemConstraints = Constraints(minWidth = itemMinWidth, maxHeight = constraints.maxHeight)
-            val itemPlaceables = List(count) { measurables[1 + it].measure(itemConstraints) }
-
-            indicator.ensureCapacity(count)
-            var x = 0
-            var height = constraints.minHeight
-            for (i in 0 until count) {
-                if (i > 0) {
-                    height = max(height, dividerPlaceables[i - 1].height)
-                    x += dividerPlaceables[i - 1].width
-                }
-                indicator.itemLefts[i] = x
-                indicator.itemWidths[i] = itemPlaceables[i].width
-                height = max(height, itemPlaceables[i].height)
-                x += itemPlaceables[i].width
-            }
-            val width = max(x, constraints.minWidth)
-
-            val indicatorPlaceable = if (count > 0) {
-                val target = indicator.targetIndex.coerceIn(0, count - 1)
-                indicator.resolve(indicator.itemLefts[target], indicator.itemWidths[target], indicator.progress.value)
-                indicator.measured = true
-                val indicatorWidth = indicator.displayedWidth.roundToInt().coerceAtLeast(0)
-                measurables[0].measure(Constraints(minWidth = indicatorWidth, maxWidth = indicatorWidth, maxHeight = constraints.maxHeight))
-            } else {
-                null
-            }
-
-            layout(width, height) {
-                indicatorPlaceable?.placeRelative(indicator.displayedLeft.roundToInt(), 0)
-                for (i in 0 until count) {
-                    if (i > 0) {
-                        val divider = dividerPlaceables[i - 1]
-                        divider.placeRelative(indicator.itemLefts[i] - divider.width, (height - divider.height) / 2)
-                    }
-                    val item = itemPlaceables[i]
-                    item.placeRelative(indicator.itemLefts[i], (height - item.height) / 2)
-                }
-            }
-        }
     }
 }
 
