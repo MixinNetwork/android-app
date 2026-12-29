@@ -44,7 +44,6 @@ import one.mixin.android.extension.addToList
 import one.mixin.android.extension.appCompatActionBarHeight
 import one.mixin.android.extension.containsIgnoreCase
 import one.mixin.android.extension.defaultSharedPreferences
-import one.mixin.android.extension.equalsIgnoreCase
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.hideKeyboard
 import one.mixin.android.extension.indeterminateProgressDialog
@@ -53,8 +52,11 @@ import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.MixinBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.components.RecentTokens
 import one.mixin.android.util.TronTokenType
+import one.mixin.android.util.assetListComparator
 import one.mixin.android.util.resolveTronTokenType
 import one.mixin.android.util.viewBinding
+import one.mixin.android.vo.safe.TokenItem
+import one.mixin.android.vo.safe.resolvedTokenLevel
 import one.mixin.android.widget.BottomSheet
 import timber.log.Timber
 import java.math.BigDecimal
@@ -79,6 +81,35 @@ internal fun shouldIncludeRemoteWeb3Token(
         if (tronType != TronTokenType.NATIVE_TRX && tronType != TronTokenType.TRC20) return false
     }
     return true
+}
+
+internal fun mergeRemoteWeb3SearchToken(
+    walletId: String,
+    item: TokenItem,
+    local: Web3TokenItem?,
+): Web3TokenItem? {
+    if (local != null && local.hidden == true && local.level < Constants.AssetLevel.UNKNOWN) {
+        return null
+    }
+    return Web3TokenItem(
+        walletId = walletId,
+        assetId = item.assetId,
+        chainId = item.chainId,
+        name = item.name,
+        assetKey = item.assetKey ?: local?.assetKey ?: "",
+        symbol = item.symbol,
+        iconUrl = item.iconUrl,
+        precision = local?.precision ?: item.precision,
+        kernelAssetId = "",
+        balance = local?.balance ?: item.balance,
+        priceUsd = item.priceUsd,
+        changeUsd = item.changeUsd,
+        chainIcon = item.chainIconUrl ?: local?.chainIcon,
+        chainName = item.chainName ?: local?.chainName,
+        chainSymbol = item.chainSymbol ?: local?.chainSymbol,
+        hidden = local?.hidden ?: item.hidden,
+        level = resolvedTokenLevel(item.level, local?.level) ?: Constants.AssetLevel.UNKNOWN,
+    )
 }
 
 @AndroidEntryPoint
@@ -332,7 +363,7 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                                                     chainName = tokenItem.chainName,
                                                     chainSymbol = tokenItem.chainSymbol,
                                                     hidden = false,
-                                                    level = Constants.AssetLevel.VERIFIED
+                                                    level = tokenItem.level ?: Constants.AssetLevel.UNKNOWN
                                                 )
                                             }
                                         }
@@ -387,15 +418,21 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 defaultAssets.toMutableList()
 
             val total = search(s, assetList)
-            adapter.tokens = ArrayList(total.filter {
-                it.name.containsIgnoreCase(s) || 
-                it.symbol.containsIgnoreCase(s) || 
-                (it.chainName?.containsIgnoreCase(s) ?: false) ||
-                it.getChainDisplayName().containsIgnoreCase(s) ||
-                (it.chainId == TRON_CHAIN_ID && it.assetKey == s)
-            }.sortedByDescending { 
-                it.name.equalsIgnoreCase(s) || it.symbol.equalsIgnoreCase(s) 
-            })
+            adapter.tokens = ArrayList(
+                if (s.isBlank()) {
+                    total.sortedWith(
+                        assetListComparator(
+                            balance = { it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO },
+                            price = { it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO },
+                            level = { it.level },
+                            name = { it.name },
+                            chainName = { it.chainName.orEmpty() },
+                        ),
+                    )
+                } else {
+                    total
+                },
+            )
             if (!isAdded) {
                 return@launch
             }
@@ -417,7 +454,13 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         query: String,
         localTokens: MutableList<Web3TokenItem>
     ): List<Web3TokenItem> {
-        if (query.isBlank() || TYPE_FROM_SEND == type) return localTokens
+        if (query.isBlank()) return localTokens
+        val filteredLocal = localTokens.filter {
+            (it.chainId == TRON_CHAIN_ID && it.assetKey == query) ||
+                it.name.containsIgnoreCase(query) ||
+                it.symbol.containsIgnoreCase(query)
+        }
+        if (TYPE_FROM_SEND == type) return filteredLocal
         binding.pb.isVisible = true
         val fuzzyResults = bottomViewModel.queryAsset(walletId = walletId, query = query, web3 = true)
         val hasLitecoinAddress = walletId?.let {
@@ -434,43 +477,21 @@ class Web3TokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                 hasLitecoinAddress = hasLitecoinAddress,
                 hasTronAddress = hasTronAddress,
             )
-        }.map { item ->
-            bottomViewModel.web3TokenItemById(walletId ?: "", item.assetId).let { local ->
-                if (local != null && (local.level >= 10 || local.hidden == false)) {
-                    local
-                } else {
-                    Web3TokenItem(
-                        walletId = walletId ?: "",
-                        assetId = item.assetId,
-                        chainId = item.chainId,
-                        name = item.name,
-                        assetKey = item.assetKey ?: "",
-                        symbol = item.symbol,
-                        iconUrl = item.iconUrl,
-                        precision = item.precision,
-                        kernelAssetId = "",
-                        balance = item.balance,
-                        priceUsd = item.priceUsd,
-                        changeUsd = item.changeUsd,
-                        chainIcon = item.chainIconUrl,
-                        chainName = item.chainName,
-                        chainSymbol = item.chainSymbol,
-                        hidden = item.hidden,
-                        level = Constants.AssetLevel.VERIFIED
-                    )
-                }
-            }
+        }.mapNotNull { item ->
+            val currentWalletId = walletId ?: ""
+            mergeRemoteWeb3SearchToken(
+                walletId = currentWalletId,
+                item = item,
+                local = bottomViewModel.web3TokenItemById(currentWalletId, item.assetId),
+            )
         }
 
         binding.pb.isVisible = false
 
-        return localTokens.plus(
-            remoteAssets.filterNot { r ->
-                localTokens.any { l ->
-                    l.chainId == r.chainId && l.assetId == r.assetId
-                }
-            }).sortedByDescending {
-            (it.balance.toBigDecimalOrNull() ?: BigDecimal.ZERO).multiply(it.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO)
+        return remoteAssets + filteredLocal.filterNot { local ->
+            remoteAssets.any { remote ->
+                remote.chainId == local.chainId && remote.assetId == local.assetId
+            }
         }
     }
 

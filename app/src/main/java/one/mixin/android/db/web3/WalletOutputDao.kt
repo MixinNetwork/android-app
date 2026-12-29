@@ -40,6 +40,21 @@ interface WalletOutputDao: BaseDao<WalletOutput> {
     @Query("DELETE FROM outputs WHERE address = :address AND asset_id = :assetId")
     suspend fun deleteByAddress(address: String, assetId: String)
 
+    @Query(
+        """
+        DELETE FROM outputs
+        WHERE EXISTS (
+            SELECT 1 FROM addresses a
+            WHERE a.wallet_id = :walletId AND a.destination = outputs.address
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM addresses a
+            WHERE a.wallet_id != :walletId AND a.destination = outputs.address
+        )
+        """,
+    )
+    suspend fun deleteByWalletId(walletId: String)
+
     @Query("SELECT output_id FROM outputs WHERE output_id IN (:ids) AND status = 'signed'")
     suspend fun findSignedOutputIds(ids: List<String>): List<String>
 

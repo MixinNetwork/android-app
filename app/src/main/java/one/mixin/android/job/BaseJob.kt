@@ -85,7 +85,8 @@ import one.mixin.android.db.web3.Web3TokensExtraDao
 import one.mixin.android.db.web3.Web3TransactionDao
 import one.mixin.android.db.web3.Web3WalletDao
 import one.mixin.android.db.web3.vo.Web3Token
-import one.mixin.android.db.web3.vo.isWatch
+import one.mixin.android.db.web3.vo.isClassic
+import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.di.ApplicationScope
 import one.mixin.android.fts.FtsDatabase
 import one.mixin.android.repository.ConversationRepository
@@ -464,8 +465,8 @@ abstract class BaseJob(params: Params) : Job(params) {
 
     protected suspend fun refreshUtxoTokenAmountByOutputs(walletId: String, address: String, assetId: String) {
         if (walletId.isBlank() || address.isBlank() || assetId !in Constants.Web3UtxoChainIds) return
-        val wallet = web3WalletDao.getWalletById(walletId) ?:return
-        if (wallet.isWatch()) return
+        val wallet = web3WalletDao.getWalletById(walletId) ?: return
+        if (!wallet.isClassic() && !wallet.isImported()) return
         val totalAmount: BigDecimal = walletOutputDao.sumPendingAndUnspentAmount(address, assetId)
         val amount: String = totalAmount.stripTrailingZeros().toPlainString()
         web3TokenDao.updateTokenAmount(walletId, assetId, amount)
@@ -483,6 +484,8 @@ abstract class BaseJob(params: Params) : Job(params) {
 
     protected suspend fun applyUtxoTokenBalanceBeforeInsert(walletId: String, token: Web3Token): Web3Token {
         if (token.assetId !in Constants.Web3UtxoChainIds) return token
+        val wallet = web3WalletDao.getWalletById(walletId) ?: return token
+        if (!wallet.isClassic() && !wallet.isImported()) return token
         val address: String = web3AddressDao.getAddressesByChainId(walletId, token.assetId)?.destination ?: return token
         val amounts: List<String> = walletOutputDao.findPendingAndUnspentAmounts(address, token.assetId)
         if (amounts.isEmpty()) return token
@@ -493,8 +496,8 @@ abstract class BaseJob(params: Params) : Job(params) {
 
     protected suspend fun applyUtxoTokenBalanceBeforeInsert(walletId: String, tokens: List<Web3Token>): List<Web3Token> {
         if (tokens.none { it.assetId in Constants.Web3UtxoChainIds }) return tokens
-        val wallet = web3WalletDao.getWalletById(walletId) ?:return tokens
-        if (wallet.isWatch()) return tokens
+        val wallet = web3WalletDao.getWalletById(walletId) ?: return tokens
+        if (!wallet.isClassic() && !wallet.isImported()) return tokens
         return tokens.map { token ->
             if (token.assetId !in Constants.Web3UtxoChainIds) {
                 token
@@ -509,6 +512,13 @@ abstract class BaseJob(params: Params) : Job(params) {
 
     protected suspend fun applyUtxoTokenBalanceBeforeInsertByDestination(destination: String, token: Web3Token): Web3Token {
         if (token.assetId !in Constants.Web3UtxoChainIds) return token
+        val walletId: String? = token.walletId
+        val wallet = if (!walletId.isNullOrBlank()) {
+            web3WalletDao.getWalletById(walletId)
+        } else {
+            web3AddressDao.getWalletByDestination(destination)
+        } ?: return token
+        if (!wallet.isClassic() && !wallet.isImported()) return token
         val amounts: List<String> = walletOutputDao.findPendingAndUnspentAmounts(destination, token.assetId)
         if (amounts.isEmpty()) return token
         val totalAmount: BigDecimal = walletOutputDao.sumPendingAndUnspentAmount(destination, token.assetId)

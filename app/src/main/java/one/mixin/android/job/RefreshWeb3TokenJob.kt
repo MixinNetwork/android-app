@@ -6,6 +6,8 @@ import one.mixin.android.Constants
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.db.web3.vo.Web3Chain
 import one.mixin.android.db.web3.vo.Web3TokensExtra
+import one.mixin.android.db.web3.vo.isClassic
+import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.db.web3.vo.isWatch
 import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
 import timber.log.Timber
@@ -61,12 +63,15 @@ class RefreshWeb3TokenJob(
                     if (extrasToInsert.isNotEmpty()) {
                         web3TokensExtraDao.insertList(extrasToInsert)
                     }
-                    assets.map { it.assetId }
-                        .filter { it in Constants.Web3UtxoChainIds }
-                        .distinct()
-                        .forEach { assetId ->
-                            jobManager.addJobInBackground(RefreshWeb3UtxoJob(walletId, assetId))
-                        }
+                    val wallet = web3WalletDao.getWalletById(walletId)
+                    if (wallet != null && (wallet.isImported() || wallet.isClassic())) {
+                        assets.map { it.assetId }
+                            .filter { it in Constants.Web3UtxoChainIds }
+                            .distinct()
+                            .forEach { assetId ->
+                                jobManager.addJobInBackground(RefreshWeb3UtxoJob(walletId, assetId))
+                            }
+                    }
                     val tokensToInsert = applyUtxoTokenBalanceBeforeInsert(walletId, assets)
                     web3TokenDao.insertList(tokensToInsert)
                     fetchChain(assets.map { it.chainId }.distinct())
