@@ -261,7 +261,10 @@ class AddressLastUsedTest {
 
         val migrated = Room.databaseBuilder(context, MixinDatabase::class.java, mainDbFile.absolutePath)
             .setDriver(AndroidSQLiteDriver())
-            .addMigrations(MixinDatabaseMigrations.MIGRATION_73_74)
+            .addMigrations(
+                MixinDatabaseMigrations.MIGRATION_73_74,
+                MixinDatabaseMigrations.MIGRATION_74_75,
+            )
             .allowMainThreadQueries()
             .build()
         try {
