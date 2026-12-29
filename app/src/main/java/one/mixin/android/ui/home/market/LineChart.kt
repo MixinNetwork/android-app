@@ -17,10 +17,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -42,8 +45,8 @@ import org.threeten.bp.format.DateTimeFormatter
 import java.math.BigDecimal
 import java.util.Locale
 
-internal fun lineChartGradientColors(color: Color): List<Color> =
-    listOf(color.copy(alpha = 0.7f), color.copy(alpha = 0f))
+internal fun lineChartGradientColors(color: Color, startAlpha: Float = 0.7f): List<Color> =
+    listOf(color.copy(alpha = startAlpha), color.copy(alpha = 0f))
 
 @Composable
 fun normalizeValues(values: List<Float>, minRange: Float = 0.2f, normalizedMaxRange: Float? = null): Triple<List<Float>, Int, Int> {
@@ -85,6 +88,14 @@ fun LineChart(
     type: String? = null,
     onHighlightChange: ((Int) -> Unit)? = null,
     showMinMaxMarkers: Boolean = onHighlightChange != null,
+    smooth: Boolean = true,
+    valueFormatter: ((Float) -> String)? = null,
+    isRisingOverride: Boolean? = null,
+    gradientStartAlpha: Float = 0.7f,
+    strokeWidth: Dp = 1.5.dp,
+    strokeCap: StrokeCap = StrokeCap.Butt,
+    strokeJoin: StrokeJoin = StrokeJoin.Miter,
+    leftFadeWidth: Dp = 0.dp,
 ) {
     val (dataPoints, minIndex, maxIndex) = normalizeValues(dataPointsData, normalizedMaxRange = if (showMinMaxMarkers) null else 1f)
     MixinAppTheme {
@@ -94,11 +105,10 @@ fun LineChart(
         val context = LocalContext.current
         val quoteColorPref = context.defaultSharedPreferences
             .getBoolean(Constants.Account.PREF_QUOTE_COLOR, false)
-        val isRising = dataPointsData.isEmpty() || dataPointsData.last() >= dataPointsData.first()
+        val isRising = isRisingOverride ?: (dataPointsData.isEmpty() || dataPointsData.last() >= dataPointsData.first())
         val color = if (isRising != quoteColorPref) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         val textColor = if (isRising != quoteColorPref) MixinAppTheme.colors.marketGreen else MixinAppTheme.colors.marketRed
         val circleColor = MixinAppTheme.colors.background
-        val lineWidth = Dp(1.5f)
         val timeFormatter = remember(type) { timestampFormatter(type) }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -109,10 +119,11 @@ fun LineChart(
                 .then(if (onHighlightChange != null) {
                     Modifier
                         .pointerInput(Unit) {
-                            detectDragGestures(onDragEnd = {
+                            val clearHighlight: () -> Unit = {
                                 highlightPointIndex = -1
-                                onHighlight?.invoke(highlightPointIndex)
-                            }) { change, _ ->
+                                onHighlight?.invoke(-1)
+                            }
+                            detectDragGestures(onDragEnd = clearHighlight, onDragCancel = clearHighlight) { change, _ ->
                                 if (pointCount < 2 || size.width == 0) return@detectDragGestures
                                 val spacing = size.width.toFloat() / (pointCount - 1)
                                 val draggedIndex = (change.position.x.div(spacing)).toInt()
@@ -141,8 +152,19 @@ fun LineChart(
                     val pathBefore = Path()
                     val pathAfter = Path()
                     val gradientPath = Path()
-                    val gradientBrush = Brush.verticalGradient(colors = lineChartGradientColors(color), endY = size.height)
-                    val lineStroke = Stroke(width = lineWidth.toPx())
+                    val gradientBrush = Brush.verticalGradient(colors = lineChartGradientColors(color, gradientStartAlpha), endY = size.height)
+                    val strokePx = strokeWidth.toPx()
+                    val lineStroke = Stroke(width = strokePx, cap = strokeCap, join = strokeJoin)
+                    val leftFadePx = leftFadeWidth.toPx()
+                    val leftFadeBrush = if (leftFadePx > 0f) {
+                        Brush.horizontalGradient(
+                            colors = listOf(background, background.copy(alpha = 0f)),
+                            startX = 0f,
+                            endX = leftFadePx,
+                        )
+                    } else {
+                        null
+                    }
                     val dashPathEffect = PathEffect.dashPathEffect(floatArrayOf(15f, 15f), 0f)
                     onDrawBehind {
                         if (dataPoints.size < 2) return@onDrawBehind
@@ -162,11 +184,18 @@ fun LineChart(
                             val y2 = size.height * dataPoints[i + 1]
                             val controlX = (x1 + x2) / 2
                             if (index == -1 || i <= index) {
-                                pathBefore.cubicTo(controlX, y1, controlX, y2, x2, y2)
-                                gradientPath.cubicTo(controlX, y1, controlX, y2, x2, y2)
+                                if (smooth) {
+                                    pathBefore.cubicTo(controlX, y1, controlX, y2, x2, y2)
+                                    gradientPath.cubicTo(controlX, y1, controlX, y2, x2, y2)
+                                } else {
+                                    pathBefore.lineTo(x2, y2)
+                                    gradientPath.lineTo(x2, y2)
+                                }
                                 if (i == index) pathAfter.moveTo(x2, y2)
-                            } else {
+                            } else if (smooth) {
                                 pathAfter.cubicTo(controlX, y1, controlX, y2, x2, y2)
+                            } else {
+                                pathAfter.lineTo(x2, y2)
                             }
                         }
 
@@ -177,6 +206,13 @@ fun LineChart(
 
                         drawPath(path = gradientPath, brush = gradientBrush)
                         drawPath(path = pathBefore, color = color, style = lineStroke)
+                        if (leftFadeBrush != null) {
+                            drawRect(
+                                brush = leftFadeBrush,
+                                topLeft = Offset(-strokePx, -strokePx),
+                                size = Size(leftFadePx + strokePx, size.height + strokePx * 2f),
+                            )
+                        }
 
                         if (index != -1) {
                             drawPath(
@@ -234,11 +270,13 @@ fun LineChart(
             if (showMinMaxMarkers && minIndex != -1 && maxIndex != -1 && dataPoints.size >= 2) {
                 val rate = Fiats.getRate()
                 val symbol = Fiats.getSymbol()
-                val minText = remember(dataPointsData, minIndex, rate, symbol) {
-                    symbol + BigDecimal(dataPointsData[minIndex].toDouble()).multiply(BigDecimal(rate)).marketPriceFormat()
+                val minText = remember(dataPointsData, minIndex, rate, symbol, valueFormatter) {
+                    valueFormatter?.invoke(dataPointsData[minIndex])
+                        ?: (symbol + BigDecimal(dataPointsData[minIndex].toDouble()).multiply(BigDecimal(rate)).marketPriceFormat())
                 }
-                val maxText = remember(dataPointsData, maxIndex, rate, symbol) {
-                    symbol + BigDecimal(dataPointsData[maxIndex].toDouble()).multiply(BigDecimal(rate)).marketPriceFormat()
+                val maxText = remember(dataPointsData, maxIndex, rate, symbol, valueFormatter) {
+                    valueFormatter?.invoke(dataPointsData[maxIndex])
+                        ?: (symbol + BigDecimal(dataPointsData[maxIndex].toDouble()).multiply(BigDecimal(rate)).marketPriceFormat())
                 }
                 Layout(
                     content = {
@@ -271,7 +309,6 @@ fun LineChart(
                     val minYPosition = chartHeight * dataPoints[minIndex]
                     val maxXPosition = maxIndex * spacing
                     val maxYPosition = chartHeight * dataPoints[maxIndex]
-
                     val minTextWidth = minTextPlaceable.width.toFloat()
                     val minTextHeight = minTextPlaceable.height.toFloat()
 
@@ -365,15 +402,15 @@ fun LineChart(
     }
 }
 
-private fun timestampFormatter(type: String?): DateTimeFormatter? {
+private fun timestampFormatter(type: String?): DateTimeFormatter {
     val pattern = when (type) {
-        "1D" -> "HH:mm"
+        "1H", "1D" -> "HH:mm"
         "1W", "1M" -> "M/d, HH:mm"
-        "1Y", "ALL" -> "M/d, yyyy"
-        else -> return null
+        "1Y", "ALL", "All" -> "M/d, yyyy"
+        else -> "M/d, HH:mm"
     }
     return DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
 }
 
-private fun formatTimestamp(unix: Long, formatter: DateTimeFormatter?): String =
-    formatter?.format(Instant.ofEpochMilli(unix).atZone(ZoneId.systemDefault())) ?: "Invalid type"
+private fun formatTimestamp(unix: Long, formatter: DateTimeFormatter): String =
+    formatter.format(Instant.ofEpochMilli(unix).atZone(ZoneId.systemDefault()))
