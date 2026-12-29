@@ -11,7 +11,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +36,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -286,6 +286,26 @@ class PositionHealthBottomSheetDialogFragment : MixinComposeBottomSheetDialogFra
     override fun showError(error: String) = Unit
 }
 
+internal enum class PositionHealthActionDestination {
+    TAKE_PROFIT,
+    STOP_LOSS,
+    ADD_POSITION,
+    REDUCE_POSITION,
+    ADD_MARGIN,
+}
+
+internal fun resolvePositionHealthActionDestination(
+    action: PositionHealthAction,
+): PositionHealthActionDestination =
+    when (action) {
+        PositionHealthAction.TAKE_PROFIT -> PositionHealthActionDestination.TAKE_PROFIT
+        PositionHealthAction.STOP_LOSS -> PositionHealthActionDestination.STOP_LOSS
+        PositionHealthAction.ADD_POSITION -> PositionHealthActionDestination.ADD_POSITION
+        PositionHealthAction.REDUCE_POSITION,
+        PositionHealthAction.ADJUST_POSITION -> PositionHealthActionDestination.REDUCE_POSITION
+        PositionHealthAction.ADD_MARGIN -> PositionHealthActionDestination.ADD_MARGIN
+    }
+
 /**
  * Connects all 6 [PositionHealthAction] callbacks to existing perpetual position flows.
  */
@@ -299,8 +319,8 @@ internal fun FragmentActivity.handlePositionHealthAction(
 ) {
     if (position.state != PerpsPosition.STATE_OPEN) return
     val isLong = position.side.equals("long", ignoreCase = true)
-    when (action) {
-        PositionHealthAction.TAKE_PROFIT -> {
+    when (resolvePositionHealthActionDestination(action)) {
+        PositionHealthActionDestination.TAKE_PROFIT -> {
             showPositionHealthTpSl(
                 mode = PerpsTpSlBottomSheetDialogFragment.Mode.TAKE_PROFIT,
                 position = position,
@@ -309,7 +329,7 @@ internal fun FragmentActivity.handlePositionHealthAction(
                 viewModel = viewModel,
             )
         }
-        PositionHealthAction.STOP_LOSS -> {
+        PositionHealthActionDestination.STOP_LOSS -> {
             showPositionHealthTpSl(
                 mode = PerpsTpSlBottomSheetDialogFragment.Mode.STOP_LOSS,
                 position = position,
@@ -318,7 +338,8 @@ internal fun FragmentActivity.handlePositionHealthAction(
                 viewModel = viewModel,
             )
         }
-        PositionHealthAction.ADD_POSITION -> {
+        PositionHealthActionDestination.ADD_POSITION -> {
+            if (supportFragmentManager.findFragmentByTag(PerpsAddBottomSheetDialogFragment.TAG) != null) return
             onAddPositionBusyChange(true)
             showPerpsAddPosition(
                 viewModel = viewModel,
@@ -328,14 +349,13 @@ internal fun FragmentActivity.handlePositionHealthAction(
                 onDismiss = { onAddPositionBusyChange(false) },
             )
         }
-        PositionHealthAction.REDUCE_POSITION,
-        PositionHealthAction.ADJUST_POSITION -> {
+        PositionHealthActionDestination.REDUCE_POSITION -> {
             if (supportFragmentManager.findFragmentByTag(PerpsReduceBottomSheetDialogFragment.TAG) != null) return
             AnalyticsTracker.trackPerpsCloseStart(AnalyticsTracker.PerpsCloseType.SINGLE)
             PerpsReduceBottomSheetDialogFragment.newInstance(position)
                 .show(supportFragmentManager, PerpsReduceBottomSheetDialogFragment.TAG)
         }
-        PositionHealthAction.ADD_MARGIN -> {
+        PositionHealthActionDestination.ADD_MARGIN -> {
             if (supportFragmentManager.findFragmentByTag(PerpsMarginBottomSheetDialogFragment.TAG) != null) return
             val initialMargin = recommendedMargin?.takeIf { it > BigDecimal.ZERO }
                 ?.stripTrailingZeros()
@@ -525,11 +545,13 @@ internal fun PositionHealthBottomSheetContent(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 visibleGuideCards.forEachIndexed { index, card ->
-                    PositionHealthGuideCardItem(
-                        card = card,
-                        onClose = { onDismissGuideCard(card) },
-                        onActionClick = { onAction(card.action) },
-                    )
+                    key(card) {
+                        PositionHealthGuideCardItem(
+                            card = card,
+                            onClose = { onDismissGuideCard(card) },
+                            onActionClick = { onAction(card.action) },
+                        )
+                    }
                     if (index != visibleGuideCards.lastIndex) {
                         Spacer(modifier = Modifier.height(10.dp))
                     }
@@ -863,7 +885,9 @@ private fun PositionHealthDistanceHint(
         fontSize = 13.sp,
         lineHeight = 18.sp,
         color = MixinAppTheme.colors.textAssist,
-        modifier = Modifier.padding(horizontal = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
     )
 }
 
@@ -887,7 +911,7 @@ private fun PositionHealthGuideCardItem(
         ) {
             PositionHealthGuideIcon(spec.iconType)
             Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f).padding(end = 20.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 24.dp)) {
                 Text(
                     text = stringResource(spec.titleRes),
                     fontSize = 16.sp,
@@ -917,22 +941,14 @@ private fun PositionHealthGuideCardItem(
             }
         }
 
-        Box(
+        IconButton(
+            onClick = onClose,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 8.dp)
-                .size(28.dp)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onClose,
-                ),
-            contentAlignment = Alignment.Center,
+                .size(40.dp),
         ) {
             Icon(
-                painter = painterResource(id = R.drawable.ic_close_grey),
+                painter = painterResource(id = R.drawable.ic_wallet_close),
                 contentDescription = stringResource(R.string.close),
                 tint = Color.Unspecified,
                 modifier = Modifier.size(12.dp),
@@ -1082,21 +1098,21 @@ private fun PositionHealthBottomBar(
     }
 }
 
-private enum class GuideCardIconType {
+internal enum class GuideCardIconType {
     TAKE_PROFIT,
     STOP_LOSS,
     ADD_POSITION,
     REDUCE_POSITION,
 }
 
-private data class GuideCardUiSpec(
+internal data class GuideCardUiSpec(
     @param:StringRes val titleRes: Int,
     @param:StringRes val descriptionRes: Int,
     @param:StringRes val actionRes: Int,
     val iconType: GuideCardIconType,
 )
 
-private fun guideCardUiSpec(card: PositionHealthGuideCard): GuideCardUiSpec =
+internal fun guideCardUiSpec(card: PositionHealthGuideCard): GuideCardUiSpec =
     when (card) {
         PositionHealthGuideCard.HEALTHY_PROFIT_TAKE_PROFIT -> GuideCardUiSpec(
             titleRes = R.string.perps_health_guide_tp_title,

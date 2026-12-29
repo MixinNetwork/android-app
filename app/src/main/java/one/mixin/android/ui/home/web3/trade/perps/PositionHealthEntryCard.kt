@@ -47,19 +47,19 @@ enum class PositionHealthTier(
     val colorSemantic: PositionHealthColorSemantic,
 ) {
     HEALTHY(
-        scoreRangeLabel = "60-100",
+        scoreRangeLabel = "60 - 100",
         labelRes = R.string.perps_health_healthy,
         descriptionRes = R.string.perps_health_tier_healthy_description,
         colorSemantic = PositionHealthColorSemantic.GREEN,
     ),
     MODERATE(
-        scoreRangeLabel = "30-59",
+        scoreRangeLabel = "30 - 59",
         labelRes = R.string.perps_health_moderate,
         descriptionRes = R.string.perps_health_tier_moderate_description,
         colorSemantic = PositionHealthColorSemantic.ORANGE,
     ),
     CRITICAL(
-        scoreRangeLabel = "0-29",
+        scoreRangeLabel = "0 - 29",
         labelRes = R.string.perps_health_critical,
         descriptionRes = R.string.perps_health_tier_critical_description,
         colorSemantic = PositionHealthColorSemantic.RED,

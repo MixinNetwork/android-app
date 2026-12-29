@@ -207,7 +207,8 @@ fun PerpsMarketDetailPage(
     val onPositionHealthAction by rememberUpdatedState { actionName: String, recommendedMarginRaw: String? ->
         val position = currentPosition
         val action = PositionHealthAction.entries.firstOrNull { it.name == actionName }
-        if (activity != null && position != null && action != null && !isAddingProcessing) {
+        val isBlockedByAddPosition = action == PositionHealthAction.ADD_POSITION && isAddingProcessing
+        if (activity != null && position != null && action != null && !isBlockedByAddPosition) {
             activity.handlePositionHealthAction(
                 action = action,
                 position = position,
