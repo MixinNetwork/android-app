@@ -9,62 +9,137 @@
 
     <integer-array name="currency_flags">
         <item>@drawable/ic_flag_aed</item>
+        <item>@drawable/ic_flag_ars</item>
         <item>@drawable/ic_flag_aud</item>
+        <item>@drawable/ic_flag_bdt</item>
+        <item>@drawable/ic_flag_bhd</item>
+        <item>@drawable/ic_flag_bmd</item>
+        <item>@drawable/ic_flag_brl</item>
         <item>@drawable/ic_flag_cad</item>
+        <item>@drawable/ic_flag_chf</item>
+        <item>@drawable/ic_flag_clp</item>
         <item>@drawable/ic_flag_cny</item>
+        <item>@drawable/ic_flag_czk</item>
+        <item>@drawable/ic_flag_dkk</item>
         <item>@drawable/ic_flag_eur</item>
         <item>@drawable/ic_flag_gbp</item>
+        <item>@drawable/ic_flag_gel</item>
         <item>@drawable/ic_flag_hkd</item>
+        <item>@drawable/ic_flag_huf</item>
         <item>@drawable/ic_flag_idr</item>
+        <item>@drawable/ic_flag_ils</item>
         <item>@drawable/ic_flag_inr</item>
         <item>@drawable/ic_flag_jpy</item>
         <item>@drawable/ic_flag_krw</item>
+        <item>@drawable/ic_flag_kwd</item>
+        <item>@drawable/ic_flag_lkr</item>
+        <item>@drawable/ic_flag_mxn</item>
         <item>@drawable/ic_flag_myr</item>
+        <item>@drawable/ic_flag_ngn</item>
+        <item>@drawable/ic_flag_nok</item>
+        <item>@drawable/ic_flag_nzd</item>
         <item>@drawable/ic_flag_php</item>
+        <item>@drawable/ic_flag_pln</item>
+        <item>@drawable/ic_flag_rub</item>
+        <item>@drawable/ic_flag_sar</item>
+        <item>@drawable/ic_flag_sek</item>
         <item>@drawable/ic_flag_sgd</item>
+        <item>@drawable/ic_flag_thb</item>
         <item>@drawable/ic_flag_try</item>
         <item>@drawable/ic_flag_twd</item>
+        <item>@drawable/ic_flag_uah</item>
         <item>@drawable/ic_flag_vnd</item>
+        <item>@drawable/ic_flag_zar</item>
         <item>@drawable/ic_flag_usd</item>
     </integer-array>
     <string-array name="currency_names">
         <item>AED</item>
+        <item>ARS</item>
         <item>AUD</item>
+        <item>BDT</item>
+        <item>BHD</item>
+        <item>BMD</item>
+        <item>BRL</item>
         <item>CAD</item>
+        <item>CHF</item>
+        <item>CLP</item>
         <item>CNY</item>
+        <item>CZK</item>
+        <item>DKK</item>
         <item>EUR</item>
         <item>GBP</item>
+        <item>GEL</item>
         <item>HKD</item>
+        <item>HUF</item>
         <item>IDR</item>
+        <item>ILS</item>
         <item>INR</item>
         <item>JPY</item>
         <item>KRW</item>
+        <item>KWD</item>
+        <item>LKR</item>
+        <item>MXN</item>
         <item>MYR</item>
+        <item>NGN</item>
+        <item>NOK</item>
+        <item>NZD</item>
         <item>PHP</item>
+        <item>PLN</item>
+        <item>RUB</item>
+        <item>SAR</item>
+        <item>SEK</item>
         <item>SGD</item>
+        <item>THB</item>
         <item>TRY</item>
         <item>TWD</item>
+        <item>UAH</item>
         <item>VND</item>
+        <item>ZAR</item>
         <item>USD</item>
     </string-array>
     <string-array name="currency_symbols">
         <item>AED&#160;</item>
+        <item>AR$</item>
         <item>A$</item>
+        <item>৳</item>
+        <item>BHD&#160;</item>
+        <item>BD$</item>
+        <item>R$</item>
         <item>C$</item>
+        <item>CHF&#160;</item>
+        <item>CL$</item>
         <item>¥</item>
+        <item>Kč</item>
+        <item>kr</item>
         <item>€</item>
         <item>£</item>
+        <item>₾</item>
         <item>HK$</item>
+        <item>Ft</item>
         <item>Rp</item>
+        <item>₪</item>
         <item>₹</item>
         <item>¥</item>
         <item>₩</item>
+        <item>KWD&#160;</item>
+        <item>Rs</item>
+        <item>MX$</item>
         <item>RM</item>
+        <item>₦</item>
+        <item>kr</item>
+        <item>NZ$</item>
         <item>₱</item>
+        <item>zł</item>
+        <item>₽</item>
+        <item>SAR&#160;</item>
+        <item>kr</item>
         <item>S$</item>
+        <item>฿</item>
         <item>₺</item>
         <item>NT$</item>
+        <item>₴</item>
         <item>₫</item>
+        <item>R</item>
         <item>$</item>
     </string-array>
 
