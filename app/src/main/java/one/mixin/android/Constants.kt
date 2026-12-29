@@ -143,6 +143,9 @@ object Constants {
         const val PREF_HAS_USED_ADD_WALLET = "pref_has_used_add_wallet"
 
         const val PREF_WALLET_CATEGORY_FILTER = "pref_wallet_category_filter"
+        const val PREF_WALLET_BALANCE_CHART_MODE = "pref_wallet_balance_chart_mode"
+        const val PREF_WALLET_BALANCE_CHART_RANGE = "pref_wallet_balance_chart_range"
+        const val PREF_WALLET_BALANCE_CHART_EXPANDED = "pref_wallet_balance_chart_expanded"
 
         const val PREF_TO_SWAP = "pref_to_swap"
         const val PREF_FROM_SWAP = "pref_from_swap"

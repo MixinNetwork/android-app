@@ -741,6 +741,8 @@ open class MixinApplication :
             runBlocking {
                 mixinDb.privacyBalanceHistoryDao().clearAll()
             }
+            defaultSharedPreferences.remove(Constants.Account.PREF_WALLET_BALANCE_CHART_RANGE)
+            defaultSharedPreferences.remove(Constants.Account.PREF_WALLET_BALANCE_CHART_EXPANDED)
             WalletBalanceHistoryRepository.clearSessionState()
         }
         runBlocking {

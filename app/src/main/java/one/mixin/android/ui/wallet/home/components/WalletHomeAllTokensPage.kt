@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import one.mixin.android.R
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.ui.wallet.alert.components.cardBackground
+import one.mixin.android.ui.wallet.components.WalletBalanceChartController
 import one.mixin.android.ui.wallet.home.PrivacyWalletTokenItem
 import one.mixin.android.ui.wallet.home.WalletHomeCallbacks
 import one.mixin.android.ui.wallet.home.WalletHomeCardType
@@ -38,6 +39,7 @@ import one.mixin.android.ui.wallet.home.Web3WalletTokenItem
 fun WalletHomeAllTokensPage(
     state: WalletHomeState,
     callbacks: WalletHomeCallbacks,
+    balanceChart: WalletBalanceChartController? = null,
 ) {
     MixinAppTheme {
         val isPrivacy = state.walletType == WalletHomeType.PRIVACY
@@ -55,7 +57,13 @@ fun WalletHomeAllTokensPage(
                     .background(backgroundColor),
             ) {
                 Spacer(modifier = Modifier.height(10.dp))
-                WalletHomeCard(WalletHomeCardType.BALANCE, state, callbacks)
+                WalletHomeCard(
+                    card = WalletHomeCardType.BALANCE,
+                    state = state,
+                    callbacks = callbacks,
+                    balanceChart = balanceChart,
+                    showCategoryBreakdown = false,
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(
                     modifier = Modifier
@@ -79,7 +87,13 @@ fun WalletHomeAllTokensPage(
                 item(key = "balance", contentType = "balance_card") {
                     Column {
                         Spacer(modifier = Modifier.height(10.dp))
-                        WalletHomeCard(WalletHomeCardType.BALANCE, state, callbacks)
+                        WalletHomeCard(
+                            card = WalletHomeCardType.BALANCE,
+                            state = state,
+                            callbacks = callbacks,
+                            balanceChart = balanceChart,
+                            showCategoryBreakdown = false,
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
