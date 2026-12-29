@@ -470,12 +470,14 @@ fun String.numberFormat8(): String {
     }
 }
 
-fun String.numberFormat2(): String {
+fun String.numberFormat2(): String = numberFormat(2)
+
+fun String.numberFormat(maxDecimals: Int): String {
     if (this.isEmpty()) return this
 
     return try {
         val big = BigDecimal(this)
-        DecimalFormat(",###.##").format(big)
+        DecimalFormat(",###.${"#".repeat(maxDecimals)}").format(big)
     } catch (e: NumberFormatException) {
         this
     } catch (e: IllegalArgumentException) {

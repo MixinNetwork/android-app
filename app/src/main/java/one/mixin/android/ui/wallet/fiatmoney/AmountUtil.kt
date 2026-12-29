@@ -22,6 +22,10 @@ object AmountUtil {
             "XPF",
         )
 
+    private val three_decimal_currency = listOf("BHD", "KWD")
+
+    fun decimalPlaces(currency: String): Int = if (currency in three_decimal_currency) 3 else 2
+
     fun fullCurrency(currency: String): Boolean {
         return full_currency.contains(currency)
     }
@@ -67,7 +71,7 @@ object AmountUtil {
         return if (full_currency.contains(currency)) {
             !text.matches(Regex("^\\d{1,9}\$"))
         } else {
-            return !text.matches(Regex("^\\d{1,7}(\\.\\d{0,2})?\$"))
+            return !text.matches(Regex("^\\d{1,7}(\\.\\d{0,${decimalPlaces(currency)}})?\$"))
         }
     }
 }
