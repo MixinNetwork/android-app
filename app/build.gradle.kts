@@ -132,7 +132,6 @@ val bcVersion = rootProject.extra["bcVersion"] as String
 val jsonVersion = rootProject.extra["jsonVersion"] as String
 val sol4kVersion = rootProject.extra["sol4kVersion"] as String
 val kotsonVersion = rootProject.extra["kotsonVersion"] as String
-val lottieComposeVersion = rootProject.extra["lottieComposeVersion"] as String
 val composeBomVersion = rootProject.extra["composeBomVersion"] as String
 val reownBomVersion = rootProject.extra["reownBomVersion"] as String
 val playServicesMapsVersion = rootProject.extra["playServicesMapsVersion"] as String
@@ -698,8 +697,6 @@ dependencies {
     implementation("org.sol4k:sol4k:$sol4kVersion")
 
     implementation("com.github.salomonbrys.kotson:kotson:$kotsonVersion")
-
-    implementation("com.airbnb.android:lottie-compose:$lottieComposeVersion")
 
     testImplementation("org.jetbrains.kotlin:kotlin-test")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit")

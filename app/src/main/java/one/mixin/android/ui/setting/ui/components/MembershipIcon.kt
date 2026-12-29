@@ -5,12 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
-import com.airbnb.lottie.compose.rememberLottieComposition
 import one.mixin.android.R
 import one.mixin.android.vo.Plan
+import one.mixin.android.widget.lottie.TlottieAnimation
 
 @Composable
 fun MembershipIcon(plan: Plan, modifier: Modifier = Modifier) {
@@ -58,12 +55,9 @@ private fun EliteIcon(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ProsperityAnimation(modifier: Modifier = Modifier) {
-    val composition = rememberLottieComposition(
-        spec = LottieCompositionSpec.RawRes(R.raw.prosperity)
-    )
-    LottieAnimation(
-        composition = composition.value,
-        iterations = LottieConstants.IterateForever,
-        modifier = modifier
+    TlottieAnimation(
+        rawRes = R.raw.prosperity,
+        iterations = Int.MAX_VALUE,
+        modifier = modifier,
     )
 }
