@@ -62,6 +62,7 @@ class NshActivity : AppCompatActivity() {
 
     @Inject lateinit var wallets: Web3Repository
     private lateinit var page: NshView
+    private lateinit var network: NetworkHost
     private var foreground = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +72,7 @@ class NshActivity : AppCompatActivity() {
         page = NshView(this)
         page.setErrorListener { Timber.e("NSH %s: %s", module, it) }
         installMixinHost(module)
+        network = NetworkHost(page, lifecycleScope)
         val walletHost = WalletHost(this, page, wallets, requireNotNull(intent.getStringExtra(WALLET_ID)))
         walletHost.installSecureStorage(this, module)
         walletHost.installSigning(this)
@@ -90,6 +92,7 @@ class NshActivity : AppCompatActivity() {
                 "locale" to resources.configuration.locales[0].toLanguageTag(),
                 "theme" to themeName(),
                 "nativeImage" to true,
+                "hostNetwork" to true,
             ),
         )
         onBackPressedDispatcher.addCallback(this) {
@@ -159,6 +162,7 @@ class NshActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        network.close()
         page.destroy()
         super.onDestroy()
     }

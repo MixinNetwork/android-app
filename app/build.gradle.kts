@@ -705,6 +705,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit")
 
     testImplementation("junit:junit:$junitVersion")
+    testImplementation("com.squareup.okhttp3:mockwebserver3:$okhttpVersion")
     testImplementation("androidx.test:core:$testCoreVersion")
     testImplementation("org.mockito:mockito-core:$mockitoVersion")
     androidTestImplementation("org.mockito:mockito-core:$mockitoVersion")
