@@ -2,10 +2,21 @@ package one.mixin.android.util
 
 import one.mixin.android.extension.numberFormat
 import one.mixin.android.ui.wallet.fiatmoney.AmountUtil
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
+import java.util.Locale
 import kotlin.test.assertEquals
 
 class AmountTest {
+    private val defaultLocale = Locale.getDefault()
+
+    @Before
+    fun setUp() = Locale.setDefault(Locale.US)
+
+    @After
+    fun tearDown() = Locale.setDefault(defaultLocale)
+
     @Test
     fun testAmount() {
         assertEquals(AmountUtil.illegal("1.23", "JPY"), true)
@@ -43,5 +54,27 @@ class AmountTest {
         assertEquals("1234.125".numberFormat(2), "1,234.12")
         assertEquals(AmountUtil.decimalPlaces("USD"), 2)
         assertEquals(AmountUtil.decimalPlaces("JPY"), 2)
+    }
+
+    @Test
+    fun testFormatInputKeepsTypedDecimals() {
+        mapOf(
+            "0" to "0",
+            "0." to "0.",
+            "0.0" to "0.0",
+            "0.05" to "0.05",
+            "10." to "10.",
+            "10.0" to "10.0",
+            "10.00" to "10.00",
+            "10.000" to "10.000",
+            "10.10" to "10.10",
+            "10.100" to "10.100",
+            "10.125" to "10.125",
+            "1234567.10" to "1,234,567.10",
+        ).forEach { (value, expected) ->
+            assertEquals(expected, AmountUtil.formatInput(value))
+        }
+        Locale.setDefault(Locale.GERMANY)
+        assertEquals("1.234,10", AmountUtil.formatInput("1234.10"))
     }
 }

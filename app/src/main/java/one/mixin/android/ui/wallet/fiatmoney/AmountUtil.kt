@@ -1,5 +1,8 @@
 package one.mixin.android.ui.wallet.fiatmoney
 
+import java.math.BigDecimal
+import java.text.DecimalFormat
+
 object AmountUtil {
     private val full_currency =
         listOf(
@@ -25,6 +28,15 @@ object AmountUtil {
     private val three_decimal_currency = listOf("BHD", "KWD")
 
     fun decimalPlaces(currency: String): Int = if (currency in three_decimal_currency) 3 else 2
+
+    // Keep the decimals exactly as typed, including trailing zeros and a trailing separator
+    fun formatInput(value: String): String =
+        DecimalFormat(",##0").apply {
+            val typedDecimals = value.substringAfter('.', "").length
+            minimumFractionDigits = typedDecimals
+            maximumFractionDigits = typedDecimals
+            isDecimalSeparatorAlwaysShown = value.contains('.')
+        }.format(BigDecimal(value))
 
     fun fullCurrency(currency: String): Boolean {
         return full_currency.contains(currency)
