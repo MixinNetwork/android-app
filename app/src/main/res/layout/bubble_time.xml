@@ -36,6 +36,7 @@
         android:id="@+id/chat_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:fontFamily="@font/roboto_light"
         android:textColor="@color/color_chat_date"
         android:textSize="@dimen/chat_date_size"
         android:layout_marginEnd="2dp"

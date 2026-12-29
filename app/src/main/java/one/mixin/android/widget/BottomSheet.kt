@@ -55,8 +55,7 @@ import one.mixin.android.extension.enableWideColorGamutIfSupported
 import one.mixin.android.extension.dp
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.getSystemWindowBottom
-import one.mixin.android.extension.getSystemWindowLeft
-import one.mixin.android.extension.getSystemWindowRight
+import one.mixin.android.extension.isActivityEmbedded
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.isNotchScreen
 import one.mixin.android.extension.isPhoneLandscape
@@ -64,6 +63,7 @@ import one.mixin.android.extension.appCompatActionBarHeight
 import one.mixin.android.extension.isTablet
 import one.mixin.android.extension.notNullWithElse
 import one.mixin.android.extension.windowHeight
+import one.mixin.android.extension.windowWidth
 import one.mixin.android.extension.statusBarHeight
 import one.mixin.android.util.SystemUIManager
 import one.mixin.android.util.avoidBottomSheetFolds
@@ -190,12 +190,22 @@ class BottomSheet(
             }
         }
 
+    private fun updateFoldObserver() {
+        if (context.isExpandedSheetScreen()) {
+            if (foldJob == null) {
+                context.findFragmentActivityOrNull()?.let { activity ->
+                    foldJob = activity.avoidBottomSheetFolds(activity, container)
+                }
+            }
+        } else if (foldJob != null) {
+            foldJob?.cancel()
+            foldJob = null
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        context.takeIf { it.isExpandedSheetScreen() }?.findFragmentActivityOrNull()?.let { activity ->
-            foldJob?.cancel()
-            foldJob = activity.avoidBottomSheetFolds(activity, container)
-        }
+        updateFoldObserver()
 
         findViewById<View>(com.google.android.material.R.id.container)?.apply {
             fitsSystemWindows = false
@@ -276,9 +286,10 @@ class BottomSheet(
             widthMeasureSpec: Int,
             heightMeasureSpec: Int,
         ) {
-            var width = MeasureSpec.getSize(widthMeasureSpec)
+            val width = MeasureSpec.getSize(widthMeasureSpec)
             var height = MeasureSpec.getSize(heightMeasureSpec)
             updateLandscapeWindow()
+            updateFoldObserver()
             if (hasUsedLandscapeWindow) {
                 placeholder?.let { view ->
                     val insets = lastInsets?.let {
@@ -342,29 +353,41 @@ class BottomSheet(
                     0
                 }
             sheetContainer.setBottomBarFill(bottomNavInset)
-            if (lastInsets != null) {
-                width -= lastInsets.getSystemWindowLeft() + lastInsets.getSystemWindowRight()
-            }
             setMeasuredDimension(width, height)
-            if (context.isExpandedSheetScreen()) {
+            val horizontalInsets = lastInsets?.let {
+                WindowInsetsCompat.toWindowInsetsCompat(it, container).getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                )
+            } ?: Insets.NONE
+            val expanded = context.isExpandedSheetScreen()
+            val leftBound = if (expanded) max(paddingLeft, horizontalInsets.left) else horizontalInsets.left
+            val rightBound = if (expanded) max(paddingRight, horizontalInsets.right) else horizontalInsets.right
+            val availableWidth = (width - leftBound - rightBound).coerceAtLeast(0)
+            if (expanded) {
                 val widthSpec = MeasureSpec.makeMeasureSpec(
-                    min((width - paddingLeft - paddingRight).coerceAtLeast(0), context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width)),
+                    min(availableWidth, context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width)),
                     MeasureSpec.EXACTLY,
                 )
                 sheetContainer.measure(widthSpec, MeasureSpec.makeMeasureSpec((height - paddingTop - paddingBottom).coerceAtLeast(0), AT_MOST))
             } else {
-                val isPortrait = width < height
+                val isPortrait = availableWidth < height
                 val widthSpec =
                     when {
+                        context.isActivityEmbedded() -> {
+                            MeasureSpec.makeMeasureSpec(availableWidth, MeasureSpec.EXACTLY)
+                        }
                         context.isTablet() -> {
                             MeasureSpec.makeMeasureSpec(
-                                (minOf(context.displayMetrics.widthPixels, context.displayMetrics.heightPixels) * 0.8f).toInt(),
+                                min(
+                                    (minOf(context.displayMetrics.widthPixels, context.displayMetrics.heightPixels) * 0.8f).toInt(),
+                                    availableWidth,
+                                ),
                                 MeasureSpec.EXACTLY,
                             )
                         }
                         else -> {
                             MeasureSpec.makeMeasureSpec(
-                                if (isPortrait) width else max((width * 0.6f).toInt(), min(dp(480f), width)),
+                                if (isPortrait) availableWidth else max((availableWidth * 0.6f).toInt(), min(dp(480f), availableWidth)),
                                 MeasureSpec.EXACTLY,
                             )
                         }
@@ -394,16 +417,16 @@ class BottomSheet(
                 sheetContainer.layout(l, t, l + sheetContainer.measuredWidth, t + sheetContainer.measuredHeight)
                 return
             }
-            val t = (bottom - top) - (if (context.isExpandedSheetScreen()) paddingBottom else 0) - sheetContainer.measuredHeight
-            var l = if (context.isExpandedSheetScreen()) {
-                paddingLeft + (right - left - paddingLeft - paddingRight - sheetContainer.measuredWidth) / 2
-            } else {
-                (right - left - sheetContainer.measuredWidth) / 2
-            }
-            val lastInsets = this@BottomSheet.lastInsets
-            if (lastInsets != null) {
-                l += lastInsets.getSystemWindowLeft()
-            }
+            val expanded = context.isExpandedSheetScreen()
+            val horizontalInsets = lastInsets?.let {
+                WindowInsetsCompat.toWindowInsetsCompat(it, container).getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                )
+            } ?: Insets.NONE
+            val leftBound = if (expanded) max(paddingLeft, horizontalInsets.left) else horizontalInsets.left
+            val rightBound = if (expanded) max(paddingRight, horizontalInsets.right) else horizontalInsets.right
+            val t = (bottom - top) - (if (expanded) paddingBottom else 0) - sheetContainer.measuredHeight
+            val l = leftBound + (right - left - leftBound - rightBound - sheetContainer.measuredWidth) / 2
             sheetContainer.layout(l, t, l + sheetContainer.measuredWidth, t + sheetContainer.measuredHeight)
         }
     }
@@ -495,6 +518,21 @@ class BottomSheet(
         }
     }
 
+    private fun initialSheetWidth(): Int {
+        val width = context.windowWidth().takeIf { it > 0 } ?: context.displayMetrics.widthPixels
+        val height = context.windowHeight().takeIf { it > 0 } ?: context.displayMetrics.heightPixels
+        return when {
+            context.isPhoneLandscape() ->
+                max((width * 0.6f).toInt(), min(dp(480f), width))
+            context.isExpandedSheetScreen() ->
+                min(width, context.resources.getDimensionPixelSize(R.dimen.adaptive_sheet_max_width))
+            context.isTablet() ->
+                (minOf(context.displayMetrics.widthPixels, context.displayMetrics.heightPixels) * 0.8f).toInt()
+            width < height -> width
+            else -> max((width * 0.6f).toInt(), min(dp(480f), width))
+        }
+    }
+
     override fun show() {
         try {
             super.show()
@@ -504,12 +542,15 @@ class BottomSheet(
             window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         isDismissed = false
-        cancelSheetAnimation()
-        sheetContainer.measure(
-            View.MeasureSpec.makeMeasureSpec(context.displayMetrics.widthPixels, AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(context.displayMetrics.heightPixels, AT_MOST),
-        )
         if (isShown) return
+        cancelSheetAnimation()
+        if (!isCentered && sheetContainer.measuredHeight == 0) {
+            val height = context.windowHeight().takeIf { it > 0 } ?: context.displayMetrics.heightPixels
+            sheetContainer.measure(
+                View.MeasureSpec.makeMeasureSpec(initialSheetWidth(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, AT_MOST),
+            )
+        }
         backDrawable.alpha = 0
         sheetContainer.translationY = if (isCentered) 0f else sheetContainer.measuredHeight.toFloat()
         startAnimationRunnable =

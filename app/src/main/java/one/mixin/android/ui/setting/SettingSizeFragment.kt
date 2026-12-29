@@ -32,8 +32,6 @@ import one.mixin.android.ui.conversation.chathistory.holder.TextHolder
 import one.mixin.android.ui.conversation.holder.TimeHolder
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.MessageStatus
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 @AndroidEntryPoint
 class SettingSizeFragment : BaseFragment(R.layout.fragment_size) {
@@ -114,7 +112,6 @@ class SettingSizeFragment : BaseFragment(R.layout.fragment_size) {
                                 lp.horizontalBias = 0f
                                 binding.chatName.isVisible = false
                                 binding.chatTv.text = requireContext().getString(R.string.how_are_you)
-                                ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = false)
                                 binding.chatTime.load(
                                     false,
                                     nowInUtc(),
@@ -122,7 +119,6 @@ class SettingSizeFragment : BaseFragment(R.layout.fragment_size) {
                                     isPin = false,
                                     isRepresentative = false,
                                     isSecret = false,
-                                    style = TimeStyle.DEFAULT,
                                 )
                                 binding.chatTime.changeSize(textSize - 4f)
                                 binding.chatTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, textSize)
@@ -131,7 +127,6 @@ class SettingSizeFragment : BaseFragment(R.layout.fragment_size) {
                                     R.drawable.chat_bubble_other_last,
                                     R.drawable.chat_bubble_other_last_night,
                                 )
-                                ChatBubbleStyle.applyBubbleColor(binding.chatLayout, false)
                             }
 
                         2 ->
@@ -146,18 +141,15 @@ class SettingSizeFragment : BaseFragment(R.layout.fragment_size) {
                                     isPin = false,
                                     isRepresentative = false,
                                     isSecret = false,
-                                    style = TimeStyle.ON_BRAND,
                                 )
                                 binding.chatTime.changeSize(textSize - 4f)
                                 binding.chatTv.text = requireContext().getString(R.string.i_am_good)
-                                ChatBubbleStyle.applyPrimaryTextColor(binding.chatTv, onBrand = true)
                                 binding.chatTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, textSize)
                                 setItemBackgroundResource(
                                     binding.chatLayout,
                                     R.drawable.chat_bubble_me_last,
                                     R.drawable.chat_bubble_me_last_night,
                                 )
-                                ChatBubbleStyle.applyBubbleColor(binding.chatLayout, true)
                             }
 
                         else ->

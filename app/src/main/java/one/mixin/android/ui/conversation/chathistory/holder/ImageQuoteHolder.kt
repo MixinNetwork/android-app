@@ -16,7 +16,6 @@ import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.absolutePath
-import one.mixin.android.widget.bubble.ChatBubbleStyle
 import kotlin.math.min
 
 class ImageQuoteHolder constructor(val binding: ItemChatImageQuoteBinding) : MediaHolder(binding.root), MediaThumbViewHolder {
@@ -76,7 +75,6 @@ class ImageQuoteHolder constructor(val binding: ItemChatImageQuoteBinding) : Med
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 
     private var onItemListener: ChatHistoryAdapter.OnItemListener? = null
@@ -174,7 +172,7 @@ class ImageQuoteHolder constructor(val binding: ItemChatImageQuoteBinding) : Med
             isWhite = true,
         )
 
-        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent), isOnBrand = isMe)
+        binding.chatQuote.bind(fromJsonQuoteMessage(messageItem.quoteContent))
 
         binding.chatQuote.setOnClickListener {
             onItemListener.onQuoteMessageClick(messageItem.messageId, messageItem.quoteId)

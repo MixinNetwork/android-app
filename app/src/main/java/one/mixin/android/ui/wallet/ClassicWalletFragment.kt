@@ -51,6 +51,7 @@ import one.mixin.android.ui.common.PendingTransactionRefreshHelper
 import one.mixin.android.ui.common.recyclerview.HeaderAdapter
 import one.mixin.android.ui.home.reminder.RecoveryReminderBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.Web3ViewModel
+import one.mixin.android.ui.nsh.perpsAction
 import one.mixin.android.ui.home.web3.trade.SwapActivity
 import one.mixin.android.ui.wallet.adapter.WalletWeb3TokenAdapter
 import one.mixin.android.util.analytics.AnalyticsTracker
@@ -330,6 +331,9 @@ class ClassicWalletFragment : BaseFragment(R.layout.fragment_privacy_wallet), He
             if (id.isNotEmpty()) {
                 lifecycleScope.launch {
                     val wallet = web3ViewModel.findWalletById(id)
+                    val perps = web3ViewModel.perpsAction(context ?: return@launch, wallet)
+                    if (walletId != id || _headBinding == null) return@launch
+                    _headBinding?.sendReceiveView?.enablePerps(perps)
                     _headBinding?.sendReceiveView?.isVisible = wallet?.isWatch() == false
                     _headBinding?.watchLayout?.isVisible = wallet?.isWatch() == true
 

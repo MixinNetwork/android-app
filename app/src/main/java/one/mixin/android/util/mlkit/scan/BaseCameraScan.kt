@@ -26,11 +26,14 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.MutableLiveData
 import com.google.common.util.concurrent.ListenableFuture
+import one.mixin.android.extension.windowHeight
+import one.mixin.android.extension.windowWidth
 import one.mixin.android.util.mlkit.scan.analyze.AnalyzeResult
 import one.mixin.android.util.mlkit.scan.analyze.Analyzer
 import one.mixin.android.util.mlkit.scan.analyze.Analyzer.OnAnalyzeListener
 import one.mixin.android.util.mlkit.scan.camera.CameraScan
 import one.mixin.android.util.mlkit.scan.camera.config.CameraConfig
+import one.mixin.android.util.mlkit.scan.camera.config.resolveCameraAspectRatio
 import one.mixin.android.util.mlkit.scan.manager.AmbientLightManager
 import one.mixin.android.util.mlkit.scan.manager.AmbientLightManager.OnLightSensorEventListener
 import one.mixin.android.util.mlkit.scan.manager.BeepManager
@@ -47,13 +50,36 @@ class BaseCameraScan<T> : CameraScan<T> {
     private var cameraGeneration = 0
     private var previewUseCase: Preview? = null
     private var analysisUseCase: ImageAnalysis? = null
+    private var boundDisplayId: Int = -1
+    private var boundAspectRatio: Int? = null
+    private var cameraActive = false
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
-            if (previewView.display?.displayId == displayId) updateTargetRotation()
+            val currentDisplay = previewView.display ?: return
+            if (currentDisplay.displayId == displayId) {
+                updateTargetRotation()
+                if (cameraActive && boundDisplayId != -1 && boundDisplayId != displayId) {
+                    startCamera()
+                }
+            }
         }
     }
+    private val previewLayoutListener =
+        View.OnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (!cameraActive) return@OnLayoutChangeListener
+            val width = right - left
+            val height = bottom - top
+            if (width <= 0 || height <= 0) return@OnLayoutChangeListener
+            val sizeChanged = width != oldRight - oldLeft || height != oldBottom - oldTop
+            val currentDisplayId = v.display?.displayId ?: boundDisplayId
+            val displayChanged = boundDisplayId != -1 && currentDisplayId != boundDisplayId
+            val nextAspectRatio = resolveCameraAspectRatio(width, height)
+            if (displayChanged || (sizeChanged && boundAspectRatio != null && nextAspectRatio != boundAspectRatio)) {
+                startCamera()
+            }
+        }
 
     private fun updateTargetRotation() {
         val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
@@ -224,13 +250,18 @@ class BaseCameraScan<T> : CameraScan<T> {
     }
 
     override fun startCamera() {
+        cameraActive = true
         val generation = ++cameraGeneration
         initConfig()
         val cameraConfig = mCameraConfig ?: return
         mCameraProviderFuture = ProcessCameraProvider.getInstance(context)
         mCameraProviderFuture!!.addListener({
-            if (generation != cameraGeneration) return@addListener
+            if (generation != cameraGeneration || !cameraActive) return@addListener
             try {
+                boundDisplayId = previewView.display?.displayId ?: -1
+                val boundWidth = previewView.width.takeIf { it > 0 } ?: context.windowWidth()
+                val boundHeight = previewView.height.takeIf { it > 0 } ?: context.windowHeight()
+                boundAspectRatio = resolveCameraAspectRatio(boundWidth, boundHeight)
                 val preview = cameraConfig.options(Preview.Builder())
 
                 val cameraSelector = cameraConfig.options(CameraSelector.Builder())
@@ -245,6 +276,8 @@ class BaseCameraScan<T> : CameraScan<T> {
                     )
                 analysisUseCase = imageAnalysis
                 updateTargetRotation()
+                previewView.removeOnLayoutChangeListener(previewLayoutListener)
+                previewView.addOnLayoutChangeListener(previewLayoutListener)
                 (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).apply {
                     unregisterDisplayListener(displayListener)
                     registerDisplayListener(displayListener, android.os.Handler(android.os.Looper.getMainLooper()))
@@ -279,10 +312,13 @@ class BaseCameraScan<T> : CameraScan<T> {
     }
 
     override fun stopCamera() {
+        cameraActive = false
         cameraGeneration++
+        previewView.removeOnLayoutChangeListener(previewLayoutListener)
         (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener)
         previewUseCase = null
         analysisUseCase = null
+        mCamera = null
         if (mCameraProviderFuture != null) {
             try {
                 mCameraProviderFuture!!.get().unbindAll()

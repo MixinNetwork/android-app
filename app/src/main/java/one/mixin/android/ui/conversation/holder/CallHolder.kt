@@ -11,8 +11,6 @@ import one.mixin.android.ui.conversation.holder.base.BaseViewHolder
 import one.mixin.android.ui.conversation.holder.base.Terminable
 import one.mixin.android.vo.MessageCategory
 import one.mixin.android.vo.MessageItem
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 
 class CallHolder constructor(val binding: ItemChatCallBinding) :
     BaseViewHolder(binding.root),
@@ -27,8 +25,6 @@ class CallHolder constructor(val binding: ItemChatCallBinding) :
             val ctx = itemView.context
             val isMe = meId == messageItem.userId
             chatLayout(isMe, isLast)
-            ChatBubbleStyle.applyPrimaryTextColor(binding.callTv, onBrand = isMe)
-            ChatBubbleStyle.applyCompoundDrawableTint(binding.callTv, onBrand = isMe)
             binding.chatTime.load(
                 isMe,
                 messageItem.createdAt,
@@ -36,7 +32,6 @@ class CallHolder constructor(val binding: ItemChatCallBinding) :
                 isPin = false,
                 isRepresentative = false,
                 isSecret = false,
-                style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
             )
             binding.callTv.text =
                 when (messageItem.type) {
@@ -143,6 +138,5 @@ class CallHolder constructor(val binding: ItemChatCallBinding) :
                     )
                 }
             }
-            ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
         }
     }

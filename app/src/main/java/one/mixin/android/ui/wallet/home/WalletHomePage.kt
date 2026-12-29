@@ -57,6 +57,10 @@ fun WalletHomePage(
                 }
             }
 
+            if (callbacks.perpsAction != null && WalletHomeCardType.EMPTY_GUIDE in state.cards) {
+                WalletHomeCard(WalletHomeCardType.BALANCE, state, callbacks)
+                Spacer(modifier = Modifier.height(10.dp))
+            }
             state.cards.forEachIndexed { index, card ->
                 when (card) {
                     WalletHomeCardType.BANNER -> BannerPager(state, callbacks)

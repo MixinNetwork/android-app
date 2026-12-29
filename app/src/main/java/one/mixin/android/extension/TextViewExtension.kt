@@ -13,7 +13,6 @@ import android.text.method.LinkMovementMethod
 import android.text.style.CharacterStyle
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
-import android.text.style.UnderlineSpan
 import android.text.style.StyleSpan
 import android.text.style.TextAppearanceSpan
 import android.view.View
@@ -36,7 +35,6 @@ fun TextView.highlightStarTag(
     links: Array<String>,
     @ColorInt color: Int = ContextCompat.getColor(context, R.color.colorBlue),
     onItemListener: MessageAdapter.OnItemListener? = null,
-    underline: Boolean = false,
 ) {
     val spannableStringBuilder =
         try {
@@ -58,9 +56,6 @@ fun TextView.highlightStarTag(
             for (i in 0 until targets.count() / 2) {
                 spannableStringBuilder.setSpan(NoUnderLineSpan(links[i], onItemListener), targets[i * 2], targets[i * 2 + 1], Spannable.SPAN_INCLUSIVE_EXCLUSIVE)
                 spannableStringBuilder.setSpan(ForegroundColorSpan(color), targets[i * 2], targets[i * 2 + 1], Spannable.SPAN_INCLUSIVE_EXCLUSIVE)
-                if (underline) {
-                    spannableStringBuilder.setSpan(UnderlineSpan(), targets[i * 2], targets[i * 2 + 1], Spannable.SPAN_INCLUSIVE_EXCLUSIVE)
-                }
             }
             spannableStringBuilder
         } catch (e: Exception) {

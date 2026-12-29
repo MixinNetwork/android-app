@@ -125,8 +125,17 @@ class ScanFragment : BaseCameraScanFragment<BarcodeResult>() {
     override fun initCameraScan() {
         super.initCameraScan()
         cameraScan.setPlayBeep(false)
-            .setCameraConfig(AspectRatioCameraConfig(requireContext()))
+            .setCameraConfig(AspectRatioCameraConfig(requireContext()) { if (::previewView.isInitialized) previewView else null })
             .setVibrate(true)
+    }
+
+    internal fun onMultiWindowFocusChanged(hasTopFocus: Boolean) {
+        if (viewDestroyed() || !::cameraScan.isInitialized) return
+        if (hasTopFocus) {
+            cameraScan.startCamera()
+        } else {
+            cameraScan.stopCamera()
+        }
     }
 
     override fun onScanResultCallback(result: AnalyzeResult<BarcodeResult>) {

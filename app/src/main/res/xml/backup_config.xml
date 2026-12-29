@@ -6,6 +6,11 @@
         <exclude domain="sharedpref" path="keystore_*" />
         <exclude domain="sharedpref" path="encrypted_*" />
         <exclude domain="sharedpref" path="device_identity.xml" />
+        <exclude domain="sharedpref" path="wc_key_store.xml" />
+        <exclude domain="sharedpref" path="db_key_store.xml" />
+        <exclude domain="database" path="WalletConnectAndroidCore.db" />
+        <exclude domain="database" path="WalletConnectV2.db" />
+        <exclude domain="database" path="WalletConnectV2_notify.db" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="appsflyer-data"/>
@@ -13,6 +18,11 @@
         <exclude domain="sharedpref" path="keystore_*" />
         <exclude domain="sharedpref" path="encrypted_*" />
         <exclude domain="sharedpref" path="device_identity.xml" />
+        <exclude domain="sharedpref" path="wc_key_store.xml" />
+        <exclude domain="sharedpref" path="db_key_store.xml" />
+        <exclude domain="database" path="WalletConnectAndroidCore.db" />
+        <exclude domain="database" path="WalletConnectV2.db" />
+        <exclude domain="database" path="WalletConnectV2_notify.db" />
     </device-transfer>
 </data-extraction-rules>
 

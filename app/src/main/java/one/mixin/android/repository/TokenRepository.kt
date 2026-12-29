@@ -4,6 +4,7 @@ package one.mixin.android.repository
 
 import android.os.CancellationSignal
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.asLiveData
 import androidx.paging.ExperimentalPagingApi
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
@@ -63,6 +64,7 @@ import one.mixin.android.db.MarketFavoredDao
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.OrderDao
 import one.mixin.android.db.OutputDao
+import one.mixin.android.extension.escapeSql
 import one.mixin.android.db.RawTransactionDao
 import one.mixin.android.db.SafeSnapshotDao
 import one.mixin.android.db.TokenDao
@@ -135,6 +137,7 @@ import one.mixin.android.vo.route.OrderItem
 import one.mixin.android.vo.safe.DepositEntry
 import one.mixin.android.vo.safe.Output
 import one.mixin.android.vo.safe.RawTransaction
+import one.mixin.android.vo.safe.RawTransactionType
 import one.mixin.android.vo.safe.SafeCollectible
 import one.mixin.android.vo.safe.SafeCollection
 import one.mixin.android.vo.safe.SafeSnapshot
@@ -142,6 +145,7 @@ import one.mixin.android.vo.safe.SafeSnapshotType
 import one.mixin.android.vo.safe.SafeWithdrawal
 import one.mixin.android.vo.safe.Token
 import one.mixin.android.vo.safe.TokenSearchUpdate
+import one.mixin.android.vo.safe.resolvedTokenLevel
 import one.mixin.android.vo.safe.toSearchUpdate
 import one.mixin.android.vo.safe.TokenItem
 import one.mixin.android.vo.safe.TokensExtra
@@ -468,19 +472,25 @@ class TokenRepository
 
         fun snapshotsLimit(id: String) = safeSnapshotDao.snapshotsLimit(id)
 
-        fun recentSnapshotsLimit() = safeSnapshotDao.recentSnapshotsLimit()
+        @OptIn(ExperimentalCoroutinesApi::class)
+        fun recentSnapshotsLimit(): LiveData<List<SnapshotItem>> =
+            appDatabase.invalidationTracker.createFlow(
+                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses", "raw_transactions",
+            ).mapLatest {
+                safeSnapshotDao.recentSnapshotsLimit().map { mapSnapshotItem(it) }
+            }.flowOn(Dispatchers.IO).asLiveData()
 
         suspend fun snapshotLocal(
             assetId: String,
             snapshotId: String,
         ) =
-            safeSnapshotDao.snapshotLocal(assetId, snapshotId)
+            safeSnapshotDao.snapshotLocal(assetId, snapshotId)?.let { mapSnapshotItem(it) }
 
         suspend fun findAddressByDestination(receiver: String, tag: String, chainId: String?): String? {
             return if (chainId == null) {
-                addressDao.findAddressByDestination(receiver, tag)
+                addressDao.findAddressByDestination(receiver, tag, Constants.Web3EvmChainIds)
             } else {
-                addressDao.findAddressByDestination(receiver, tag, chainId)
+                addressDao.findAddressByDestination(receiver, tag, chainId, chainId in Constants.Web3EvmChainIds)
             }
         }
 
@@ -552,11 +562,7 @@ class TokenRepository
         fun walletHomeTokenSummary() = tokenDao.walletHomeTokenSummary()
 
         fun assetItemsNotHiddenRaw() = tokenDao.assetItemsNotHiddenRaw(
-            RoomRawQuery(
-            "$PREFIX_ASSET_ITEM $POSTFIX_ASSET_ITEM_NOT_HIDDEN", onBindStatement = {
-                    it.bindText(1, Constants.DEFAULT_ICON_URL)
-                }
-        ))
+            RoomRawQuery("$PREFIX_ASSET_ITEM $POSTFIX_ASSET_ITEM_NOT_HIDDEN"))
 
         fun assetItems() = tokenDao.assetItems()
 
@@ -612,25 +618,58 @@ class TokenRepository
         @OptIn(ExperimentalCoroutinesApi::class)
         fun recentAddressTransactions(address: Address): Flow<List<SnapshotItem>> =
             appDatabase.invalidationTracker.createFlow(
-                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses",
+                "safe_snapshots", "tokens", "users", "inscription_items", "inscription_collections", "addresses", "raw_transactions",
             ).mapLatest {
                 safeSnapshotDao.snapshotItems(FilterParams(address = address).buildQuery(limit = 11))
-                    .map { mapSnapshotItem(it) }
+                    .map { mapSnapshotItem(it, address.chainId) }
             }.flowOn(Dispatchers.IO)
 
-        suspend fun mapSnapshotItem(item: SnapshotItem): SnapshotItem = withContext(Dispatchers.IO) {
-            if (!item.withdrawal?.receiver.isNullOrBlank()) {
-                val receiver = item.withdrawal.receiver
-                val index: Int = receiver.indexOf(":")
-                if (index == -1) {
-                    item.label = findAddressByDestination(receiver, "", null)
+        suspend fun mapSnapshotItem(
+            item: SnapshotItem,
+            chainId: String? = null,
+        ): SnapshotItem = withContext(Dispatchers.IO) {
+            val receiver = resolveWithdrawalReceiver(item)
+            if (receiver.isNullOrBlank()) {
+                return@withContext if (item.label == null) item else item.copy(label = null)
+            }
+            val resolvedChainId = chainId ?: tokenDao.findChainIdByAssetId(item.assetId)
+            val label =
+                if (resolvedChainId.isNullOrBlank()) {
+                    null
                 } else {
-                    val destination: String = receiver.substring(0, index)
-                    val tag: String = receiver.substring(index + 1)
-                    item.label = findAddressByDestination(destination, tag, null)
+                    findAddressLabelByReceiver(receiver, resolvedChainId)
+                }
+            if (label == item.label) item else item.copy(label = label)
+        }
+
+        private fun resolveWithdrawalReceiver(item: SnapshotItem): String? {
+            val withdrawal = item.withdrawal ?: return null
+            if (item.type == SafeSnapshotType.withdrawal.name) {
+                val traceId = item.traceId
+                if (!traceId.isNullOrBlank()) {
+                    val rawReceiver = rawTransactionDao.findRawTransaction(traceId, RawTransactionType.WITHDRAWAL.value)?.receiverId
+                    if (!rawReceiver.isNullOrBlank()) {
+                        return rawReceiver
+                    }
                 }
             }
-            item
+            return withdrawal.receiver.takeIf { it.isNotBlank() }
+        }
+
+        private suspend fun findAddressLabelByReceiver(
+            receiver: String,
+            chainId: String,
+        ): String? {
+            findAddressByDestination(receiver, "", chainId)?.let { return it }
+            var separator = receiver.indexOf(':')
+            while (separator >= 0) {
+                val tag = receiver.substring(separator + 1)
+                if (tag.isNotEmpty()) {
+                    findAddressByDestination(receiver.substring(0, separator), tag, chainId)?.let { return it }
+                }
+                separator = receiver.indexOf(':', separator + 1)
+            }
+            return null
         }
 
         suspend fun deleteAllWeb3Transactions() {
@@ -670,7 +709,7 @@ class TokenRepository
 
         suspend fun queryAsset(walletId: String?, query: String, web3: Boolean = false): List<TokenItem> {
             val localLike = if (web3) {
-                web3TokenDao.fuzzySearchAsset(walletId ?: "", query).map { t -> t.toTokenItem() }
+                web3TokenDao.fuzzySearchAsset(walletId ?: "", query.escapeSql()).map { t -> t.toTokenItem() }
             } else emptyList()
 
             val response =
@@ -694,22 +733,30 @@ class TokenRepository
                     asset.toAssetItem(chainIconUrl)
                 }
                 val localTokens = if (web3) emptyMap() else tokenDao.suspendFindAssetsByIds(assetList.map { it.assetId }).associateBy { it.assetId }
-                val onlyRemoteItems = arrayListOf<TokenItem>()
                 val updates = arrayListOf<TokenSearchUpdate>()
                 tokenItemList.forEach {
                     val exists = localTokens[it.assetId]
                     if (exists != null) {
-                        updates.add(it.toSearchUpdate(exists.primitiveAssetId))
-                    } else {
-                        onlyRemoteItems.add(it)
+                        updates.add(it.toSearchUpdate(exists.primitiveAssetId, exists.level))
                     }
                 }
 
-                val result = if (updates.isNotEmpty()) {
+                if (updates.isNotEmpty()) {
                     tokenDao.updateSearchResults(updates)
-                    onlyRemoteItems + tokenDao.suspendFindAssetsByIds(localTokens.keys.toList())
-                } else {
-                    tokenItemList
+                }
+                val result = tokenItemList.map { remote ->
+                    localTokens[remote.assetId]?.let { local ->
+                        remote.copy(
+                            balance = local.balance,
+                            hidden = local.hidden,
+                            chainIconUrl = remote.chainIconUrl ?: local.chainIconUrl,
+                            chainSymbol = local.chainSymbol,
+                            chainName = local.chainName,
+                            withdrawalMemoPossibility = local.withdrawalMemoPossibility,
+                            primitiveAssetId = remote.primitiveAssetId ?: local.primitiveAssetId,
+                            level = resolvedTokenLevel(remote.level, local.level),
+                        )
+                    } ?: remote
                 }
                 return if (web3) {
                     (result + localLike

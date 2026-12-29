@@ -14,8 +14,6 @@ import one.mixin.android.util.AudioPlayer
 import one.mixin.android.vo.ChatHistoryMessageItem
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageStatus
-import one.mixin.android.widget.bubble.ChatBubbleStyle
-import one.mixin.android.widget.bubble.TimeStyle
 import kotlin.math.min
 
 class AudioHolder constructor(val binding: ItemChatAudioBinding) : BaseViewHolder(binding.root) {
@@ -73,20 +71,12 @@ class AudioHolder constructor(val binding: ItemChatAudioBinding) : BaseViewHolde
             false,
             isRepresentative = false,
             isSecret = false,
-            style = if (isMe) TimeStyle.ON_BRAND else TimeStyle.DEFAULT,
         )
-
-        ChatBubbleStyle.applyCircleProgressStyle(binding.audioProgress, onBrand = isMe)
-        ChatBubbleStyle.applyWaveformStyle(binding.audioWaveform, onBrand = isMe)
-        ChatBubbleStyle.applyIconTint(binding.audioExpired, onBrand = isMe)
 
         messageItem.mediaWaveform?.let {
             binding.audioWaveform.setWaveform(it)
         }
-        if (isMe) {
-            ChatBubbleStyle.applySecondaryTextColor(binding.audioDuration, onBrand = true)
-            binding.audioWaveform.isFresh = false
-        } else if (messageItem.mediaStatus != MediaStatus.READ.name) {
+        if (!isMe && messageItem.mediaStatus != MediaStatus.READ.name) {
             binding.audioDuration.setTextColor(itemView.context.getColor(R.color.colorBlue))
             binding.audioWaveform.isFresh = true
         } else {
@@ -223,6 +213,5 @@ class AudioHolder constructor(val binding: ItemChatAudioBinding) : BaseViewHolde
                 )
             }
         }
-        ChatBubbleStyle.applyBubbleColor(binding.chatLayout, isMe)
     }
 }
