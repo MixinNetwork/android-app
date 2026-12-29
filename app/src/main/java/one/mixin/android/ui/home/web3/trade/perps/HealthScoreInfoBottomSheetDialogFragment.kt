@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
@@ -79,9 +80,9 @@ internal fun HealthScoreInfoContent(
             painter = painterResource(R.drawable.ic_perps_health_heart_outline),
             contentDescription = null,
             tint = colors.walletGreen,
-            modifier = Modifier.size(64.dp),
+            modifier = Modifier.size(70.dp),
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = stringResource(R.string.perps_health_score),
             fontSize = 18.sp,
@@ -93,7 +94,7 @@ internal fun HealthScoreInfoContent(
         Text(
             text = stringResource(R.string.perps_health_score_description),
             fontSize = 14.sp,
-            lineHeight = 20.sp,
+            lineHeight = 21.sp,
             color = colors.textMinor,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -109,14 +110,15 @@ internal fun HealthScoreInfoContent(
         Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = stringResource(R.string.perps_health_score_disclaimer),
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
             color = colors.textAssist,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(40.dp))
         MixinButton(
             onClick = onDismiss,
+            shape = RoundedCornerShape(40.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp),
@@ -151,15 +153,15 @@ private fun HealthScoreTierRow(
             Text(
                 text = stringResource(tier.labelRes),
                 fontSize = 14.sp,
-                lineHeight = 18.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.W500,
-                color = colors.textPrimary,
+                color = colors.textMinor,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = stringResource(tier.descriptionRes),
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
                 color = colors.textAssist,
             )
         }
@@ -167,7 +169,7 @@ private fun HealthScoreTierRow(
         Text(
             text = tier.scoreRangeLabel,
             fontSize = 14.sp,
-            lineHeight = 18.sp,
+            lineHeight = 20.sp,
             fontWeight = FontWeight.W500,
             color = tier.colorSemantic.textColor(colors),
             maxLines = 1,

@@ -96,6 +96,35 @@ class PositionHealthGuidePreferencesTest {
     }
 
     @Test
+    fun hidesTakeProfitOrStopLossCardWhenAlreadyConfigured() {
+        val store = PositionHealthGuideStore(FakeTimestampStorage(), clock = { 1_700_000_000_000L })
+
+        val profitWithTp = store.visibleCards(
+            level = PositionHealthLevel.HEALTHY,
+            unrealizedPnl = BigDecimal("10"),
+            hasTakeProfit = true,
+            hasStopLoss = false,
+        )
+        assertEquals(listOf(PositionHealthGuideCard.HEALTHY_PROFIT_ADD_POSITION), profitWithTp)
+
+        val moderateWithSl = store.visibleCards(
+            level = PositionHealthLevel.MODERATE,
+            unrealizedPnl = BigDecimal("-10"),
+            hasTakeProfit = false,
+            hasStopLoss = true,
+        )
+        assertEquals(listOf(PositionHealthGuideCard.MODERATE_ADJUST_POSITION), moderateWithSl)
+
+        val criticalWithSl = store.visibleCards(
+            level = PositionHealthLevel.CRITICAL,
+            unrealizedPnl = BigDecimal("-10"),
+            hasTakeProfit = false,
+            hasStopLoss = true,
+        )
+        assertEquals(listOf(PositionHealthGuideCard.CRITICAL_REDUCE_POSITION), criticalWithSl)
+    }
+
+    @Test
     fun allGuideCardsHaveUniquePreferenceKeys() {
         val keys = PositionHealthGuideCard.entries.map(::getPositionHealthGuidePreferenceKey)
         assertEquals(keys.size, keys.distinct().size)

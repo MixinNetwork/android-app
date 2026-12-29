@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import one.mixin.android.R
@@ -96,6 +98,11 @@ import java.math.BigDecimal
 import kotlin.math.roundToInt
 
 private const val POSITION_HEALTH_REFRESH_INTERVAL_MS = 3_000L
+
+private sealed interface ObservedPositionState {
+    data object Loading : ObservedPositionState
+    data class Loaded(val position: PerpsPositionItem?) : ObservedPositionState
+}
 
 @AndroidEntryPoint
 class PositionHealthBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment() {
@@ -159,11 +166,21 @@ class PositionHealthBottomSheetDialogFragment : MixinComposeBottomSheetDialogFra
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
         val viewModel = hiltViewModel<PerpetualViewModel>()
-        val observedPosition by remember(initialPosition.positionId) {
+        val observedState by remember(initialPosition.positionId) {
             viewModel.observePosition(initialPosition.positionId)
-        }.collectAsStateWithLifecycle(initialValue = initialPosition)
+                .map<PerpsPositionItem?, ObservedPositionState> { ObservedPositionState.Loaded(it) }
+        }.collectAsStateWithLifecycle(initialValue = ObservedPositionState.Loading)
+        val observedPosition = (observedState as? ObservedPositionState.Loaded)?.position
+        val shouldDismissClosedPosition = observedState is ObservedPositionState.Loaded &&
+            (observedPosition == null || observedPosition.state != PerpsPosition.STATE_OPEN)
         val currentPosition = observedPosition ?: initialPosition
         var liveMarket by remember(currentPosition.marketId) { mutableStateOf<PerpsMarket?>(null) }
+
+        LaunchedEffect(shouldDismissClosedPosition) {
+            if (shouldDismissClosedPosition) {
+                dismiss()
+            }
+        }
 
         LaunchedEffect(currentPosition.positionId, currentPosition.marketId, lifecycleOwner) {
             liveMarket = viewModel.getMarketFromDb(currentPosition.marketId)
@@ -193,12 +210,27 @@ class PositionHealthBottomSheetDialogFragment : MixinComposeBottomSheetDialogFra
             PositionHealthGuideStore(context.defaultSharedPreferences)
         }
         var dismissalVersion by remember { mutableIntStateOf(0) }
-        val visibleGuideCards = remember(metrics?.level, metrics?.unrealizedPnl, dismissalVersion) {
-            metrics?.let { guideStore.visibleCards(it.level, it.unrealizedPnl) }.orEmpty()
+        val hasTakeProfit = !currentPosition.takeProfitPrice.isNullOrBlank()
+        val hasStopLoss = !currentPosition.stopLossPrice.isNullOrBlank()
+        val visibleGuideCards = remember(
+            metrics?.level,
+            metrics?.unrealizedPnl,
+            hasTakeProfit,
+            hasStopLoss,
+            dismissalVersion,
+        ) {
+            metrics?.let {
+                guideStore.visibleCards(
+                    level = it.level,
+                    unrealizedPnl = it.unrealizedPnl,
+                    hasTakeProfit = hasTakeProfit,
+                    hasStopLoss = hasStopLoss,
+                )
+            }.orEmpty()
         }
 
         MixinAppTheme {
-            if (metrics == null) {
+            if (shouldDismissClosedPosition || metrics == null) {
                 LaunchedEffect(Unit) { dismiss() }
                 return@MixinAppTheme
             }
@@ -386,8 +418,9 @@ internal fun PositionHealthBottomSheetContent(
     val sliderAnimatable = remember { Animatable(actualFraction) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var isReturningFromDrag by remember { mutableStateOf(false) }
+    var dragReturnTrigger by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(actualFraction, isDraggingSlider) {
+    LaunchedEffect(actualFraction, isDraggingSlider, dragReturnTrigger) {
         if (!isDraggingSlider) {
             try {
                 sliderAnimatable.animateTo(
@@ -417,6 +450,7 @@ internal fun PositionHealthBottomSheetContent(
 
     val displayLevel = previewState.displayLevel
     val displayColor = healthLevelColor(displayLevel)
+    val displayTextColor = healthLevelTextColor(displayLevel)
     val sideText = stringResource(if (metrics.isLong) R.string.Long else R.string.Short)
     val marketSymbol = position.displaySymbol?.takeIf { it.isNotBlank() }
         ?: position.tokenSymbol?.takeIf { it.isNotBlank() }?.let { "$it - USD" }
@@ -432,25 +466,25 @@ internal fun PositionHealthBottomSheetContent(
             .fillMaxSize()
             .background(MixinAppTheme.colors.background),
     ) {
+        PositionHealthHeader(
+            iconUrl = position.iconUrl,
+            subtitle = subtitle,
+            onClose = onClose,
+            modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 12.dp),
+        )
+
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp),
         ) {
-            PositionHealthHeader(
-                iconUrl = position.iconUrl,
-                subtitle = subtitle,
-                onClose = onClose,
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
             PositionHealthScoreCard(
                 displayScore = previewState.displayScore,
                 displayLevel = displayLevel,
                 displayColor = displayColor,
+                displayTextColor = displayTextColor,
                 sliderFraction = sliderAnimatable.value,
                 markPriceText = formatPerpsPrice(metrics.markPrice, priceScale),
                 entryPriceText = metrics.entryPrice?.let { formatPerpsPrice(it, priceScale) } ?: "--",
@@ -467,27 +501,29 @@ internal fun PositionHealthBottomSheetContent(
                 onDragEnd = {
                     isReturningFromDrag = true
                     isDraggingSlider = false
+                    dragReturnTrigger += 1
                 },
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             PositionHealthDistanceHint(
                 level = displayLevel,
                 distanceText = previewState.displayDistancePercentText,
-                accentColor = displayColor,
+                accentColor = displayTextColor,
             )
 
             if (shouldShowPositionHealthGuideSection(visibleGuideCards)) {
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(30.dp))
                 Text(
                     text = stringResource(R.string.perps_health_manage_position),
-                    fontSize = 14.sp,
+                    fontSize = 16.sp,
+                    lineHeight = 20.sp,
                     fontWeight = FontWeight.W500,
                     color = MixinAppTheme.colors.textAssist,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 visibleGuideCards.forEachIndexed { index, card ->
                     PositionHealthGuideCardItem(
                         card = card,
@@ -495,7 +531,7 @@ internal fun PositionHealthBottomSheetContent(
                         onActionClick = { onAction(card.action) },
                     )
                     if (index != visibleGuideCards.lastIndex) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                 }
             }
@@ -517,16 +553,17 @@ private fun PositionHealthHeader(
     iconUrl: String?,
     subtitle: String,
     onClose: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CoilImage(
             model = iconUrl,
             placeholder = R.drawable.ic_avatar_place_holder,
             modifier = Modifier
-                .size(36.dp)
+                .size(30.dp)
                 .clip(CircleShape),
             contentScale = ContentScale.Crop,
         )
@@ -536,7 +573,7 @@ private fun PositionHealthHeader(
                 text = stringResource(R.string.perps_health_title),
                 fontSize = 16.sp,
                 lineHeight = 20.sp,
-                fontWeight = FontWeight.W600,
+                fontWeight = FontWeight.W500,
                 color = MixinAppTheme.colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -567,6 +604,7 @@ private fun PositionHealthScoreCard(
     displayScore: Int,
     displayLevel: PositionHealthLevel,
     displayColor: Color,
+    displayTextColor: Color,
     sliderFraction: Float,
     markPriceText: String,
     entryPriceText: String,
@@ -581,7 +619,7 @@ private fun PositionHealthScoreCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 20.dp),
     ) {
         PerpsInfoLabel(
             text = stringResource(R.string.perps_health_score),
@@ -589,23 +627,23 @@ private fun PositionHealthScoreCard(
             fontSize = 14.sp,
             color = MixinAppTheme.colors.textMinor,
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = displayScore.toString(),
-            fontSize = 34.sp,
-            lineHeight = 40.sp,
-            fontWeight = FontWeight.W700,
+            fontSize = 28.sp,
+            lineHeight = 34.sp,
+            fontWeight = FontWeight.Bold,
             color = displayColor,
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = stringResource(healthLevelStatusRes(displayLevel)),
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.W500,
-            color = displayColor,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.W400,
+            color = displayTextColor,
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         PositionHealthSegmentedSlider(
             fraction = sliderFraction,
             thumbColor = displayColor,
@@ -621,20 +659,22 @@ private fun PositionHealthScoreCard(
             Text(
                 text = stringResource(R.string.perps_health_high_risk),
                 fontSize = 12.sp,
+                lineHeight = 16.sp,
                 color = MixinAppTheme.colors.textAssist,
             )
             Text(
                 text = stringResource(R.string.perps_health_low_risk),
                 fontSize = 12.sp,
+                lineHeight = 16.sp,
                 color = MixinAppTheme.colors.textAssist,
             )
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Divider(
             color = MixinAppTheme.colors.borderColor,
             thickness = 0.5.dp,
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         PositionHealthPriceRow(
             label = stringResource(R.string.perps_mark_price),
             value = markPriceText,
@@ -669,7 +709,7 @@ private fun PositionHealthSegmentedSlider(
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     var trackWidthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    val thumbHalfInsetPx = with(density) { (7.dp / 2 + 2.dp).toPx() }
+    val thumbHalfInsetPx = with(density) { (8.dp / 2 + 2.dp).toPx() }
     fun xToFraction(x: Float): Float {
         if (trackWidthPx <= 0) return 0f
         val minCenter = thumbHalfInsetPx
@@ -681,7 +721,7 @@ private fun PositionHealthSegmentedSlider(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(24.dp)
             .onSizeChanged { trackWidthPx = it.width }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -710,7 +750,7 @@ private fun PositionHealthSegmentedSlider(
             val totalWidth = size.width
             if (totalWidth <= 0f) return@Canvas
             val centerY = size.height / 2f
-            val trackHeight = 7.dp.toPx()
+            val trackHeight = 8.dp.toPx()
             val trackTop = centerY - trackHeight / 2f
             val cornerRadius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
             val gapPx = 4.dp.toPx()
@@ -740,8 +780,8 @@ private fun PositionHealthSegmentedSlider(
                 cornerRadius = cornerRadius,
             )
 
-            val thumbWidth = 7.dp.toPx()
-            val thumbHeight = 18.dp.toPx()
+            val thumbWidth = 8.dp.toPx()
+            val thumbHeight = 20.dp.toPx()
             val thumbStroke = 2.dp.toPx()
             val minCenter = thumbWidth / 2f + thumbStroke
             val maxCenter = (totalWidth - thumbWidth / 2f - thumbStroke).coerceAtLeast(minCenter)
@@ -783,12 +823,14 @@ private fun PositionHealthPriceRow(
         Text(
             text = label,
             fontSize = 14.sp,
+            lineHeight = 18.sp,
             color = MixinAppTheme.colors.textAssist,
         )
         Text(
             text = value,
             fontSize = 14.sp,
-            fontWeight = FontWeight.W500,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.W400,
             color = MixinAppTheme.colors.textPrimary,
         )
     }
@@ -819,9 +861,9 @@ private fun PositionHealthDistanceHint(
             }
         },
         fontSize = 13.sp,
-        lineHeight = 19.sp,
+        lineHeight = 18.sp,
         color = MixinAppTheme.colors.textAssist,
-        modifier = Modifier.padding(horizontal = 4.dp),
+        modifier = Modifier.padding(horizontal = 12.dp),
     )
 }
 
@@ -836,25 +878,28 @@ private fun PositionHealthGuideCardItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .cardBackground(MixinAppTheme.colors.background, MixinAppTheme.colors.borderColor),
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+        ) {
             PositionHealthGuideIcon(spec.iconType)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f).padding(end = 24.dp)) {
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f).padding(end = 20.dp)) {
                 Text(
                     text = stringResource(spec.titleRes),
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     lineHeight = 20.sp,
-                    fontWeight = FontWeight.W600,
+                    fontWeight = FontWeight.W400,
                     color = MixinAppTheme.colors.textPrimary,
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stringResource(spec.descriptionRes),
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
                     color = MixinAppTheme.colors.textAssist,
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -875,7 +920,8 @@ private fun PositionHealthGuideCardItem(
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .size(24.dp)
+                .padding(top = 8.dp, end = 8.dp)
+                .size(28.dp)
                 .clip(CircleShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -883,13 +929,13 @@ private fun PositionHealthGuideCardItem(
                     role = Role.Button,
                     onClick = onClose,
                 ),
-            contentAlignment = Alignment.TopEnd,
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(id = R.drawable.ic_close_grey),
                 contentDescription = stringResource(R.string.close),
                 tint = Color.Unspecified,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(12.dp),
             )
         }
     }
@@ -933,7 +979,7 @@ private fun TintedCircleIcon(
     Box(
         modifier = Modifier
             .padding(top = 2.dp)
-            .size(40.dp)
+            .size(42.dp)
             .clip(CircleShape)
             .background(tint.copy(alpha = 0.1f)),
         contentAlignment = Alignment.Center,
@@ -942,7 +988,7 @@ private fun TintedCircleIcon(
             painter = painterResource(id = iconRes),
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -964,7 +1010,7 @@ private fun PositionHealthBottomBar(
         else -> stringResource(R.string.perps_add_margin)
     }
     val titleColor = if (level == PositionHealthLevel.CRITICAL) {
-        MixinAppTheme.colors.walletRed
+        MixinAppTheme.colors.badgeRed
     } else {
         MixinAppTheme.colors.textPrimary
     }
@@ -982,7 +1028,8 @@ private fun PositionHealthBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MixinAppTheme.colors.background),
+            .background(MixinAppTheme.colors.background)
+            .navigationBarsPadding(),
     ) {
         Divider(
             color = MixinAppTheme.colors.borderColor,
@@ -991,7 +1038,7 @@ private fun PositionHealthBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1000,7 +1047,7 @@ private fun PositionHealthBottomBar(
                     text = titleText,
                     fontSize = 16.sp,
                     lineHeight = 20.sp,
-                    fontWeight = FontWeight.W600,
+                    fontWeight = FontWeight.W500,
                     color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1022,13 +1069,13 @@ private fun PositionHealthBottomBar(
                     .height(44.dp),
                 backgroundColor = MixinAppTheme.colors.accent,
                 contentColor = Color.White,
-                shape = RoundedCornerShape(32.dp),
+                shape = RoundedCornerShape(40.dp),
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
             ) {
                 Text(
                     text = buttonText,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.W500,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.W400,
                 )
             }
         }
@@ -1107,6 +1154,14 @@ private fun healthLevelColor(level: PositionHealthLevel): Color =
         PositionHealthLevel.HEALTHY -> MixinAppTheme.colors.walletGreen
         PositionHealthLevel.MODERATE -> MixinAppTheme.colors.warning
         PositionHealthLevel.CRITICAL -> MixinAppTheme.colors.walletRed
+    }
+
+@Composable
+private fun healthLevelTextColor(level: PositionHealthLevel): Color =
+    when (level) {
+        PositionHealthLevel.HEALTHY -> MixinAppTheme.colors.walletGreen
+        PositionHealthLevel.MODERATE -> MixinAppTheme.colors.warning
+        PositionHealthLevel.CRITICAL -> MixinAppTheme.colors.badgeRed
     }
 
 @StringRes

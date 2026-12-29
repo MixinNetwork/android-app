@@ -45,18 +45,29 @@ internal class PositionHealthGuideStore(
     fun visibleCards(
         level: PositionHealthLevel,
         unrealizedPnl: java.math.BigDecimal,
+        hasTakeProfit: Boolean = false,
+        hasStopLoss: Boolean = false,
         now: Long = clock(),
     ): List<PositionHealthGuideCard> =
         filterVisiblePositionHealthGuideCards(
             cards = resolvePositionHealthGuideCards(level, unrealizedPnl),
+            hasTakeProfit = hasTakeProfit,
+            hasStopLoss = hasStopLoss,
             isDismissed = { card -> isDismissed(card, now) },
         )
 }
 
 internal fun filterVisiblePositionHealthGuideCards(
     cards: List<PositionHealthGuideCard>,
+    hasTakeProfit: Boolean = false,
+    hasStopLoss: Boolean = false,
     isDismissed: (PositionHealthGuideCard) -> Boolean,
-): List<PositionHealthGuideCard> = cards.filterNot(isDismissed)
+): List<PositionHealthGuideCard> =
+    cards.filterNot { card ->
+        (hasTakeProfit && card.action == PositionHealthAction.TAKE_PROFIT) ||
+            (hasStopLoss && card.action == PositionHealthAction.STOP_LOSS) ||
+            isDismissed(card)
+    }
 
 internal fun shouldShowPositionHealthGuideSection(
     visibleCards: List<PositionHealthGuideCard>,

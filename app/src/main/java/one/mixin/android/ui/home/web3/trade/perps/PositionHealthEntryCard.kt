@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -124,9 +124,9 @@ internal fun PositionHealthColorSemantic.textColor(colors: AppColors): Color =
 
 internal fun PositionHealthColorSemantic.badgeBackgroundColor(colors: AppColors): Color =
     when (this) {
-        PositionHealthColorSemantic.GREEN -> colors.walletGreen.copy(alpha = 0.12f)
-        PositionHealthColorSemantic.ORANGE -> colors.warning.copy(alpha = 0.12f)
-        PositionHealthColorSemantic.RED -> colors.walletRed.copy(alpha = 0.12f)
+        PositionHealthColorSemantic.GREEN -> colors.walletGreen.copy(alpha = 0.1f)
+        PositionHealthColorSemantic.ORANGE -> colors.warning.copy(alpha = 0.1f)
+        PositionHealthColorSemantic.RED -> colors.walletRed.copy(alpha = 0.1f)
     }
 
 @Composable
@@ -143,23 +143,32 @@ fun PositionHealthEntryCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 50.dp)
             .clip(RoundedCornerShape(8.dp))
             .cardBackground(colors.background, colors.borderColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_perps_health_heart),
-            contentDescription = null,
-            tint = uiState.colorSemantic.iconColor(colors),
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(modifier = Modifier.width(10.dp))
+        Box(modifier = Modifier.size(24.dp)) {
+            Icon(
+                painter = painterResource(R.drawable.ic_perps_health_heart),
+                contentDescription = null,
+                tint = uiState.colorSemantic.iconColor(colors),
+                modifier = Modifier.matchParentSize(),
+            )
+            Icon(
+                painter = painterResource(R.drawable.ic_perps_health_heart_pulse),
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = stringResource(R.string.perps_health_title),
             fontSize = 14.sp,
-            lineHeight = 17.sp,
+            lineHeight = 18.sp,
             fontWeight = FontWeight.W400,
             color = colors.textMinor,
             maxLines = 1,
@@ -171,27 +180,25 @@ fun PositionHealthEntryCard(
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
                 .background(uiState.colorSemantic.badgeBackgroundColor(colors))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = uiState.formatBadgeText(tierLabel),
-                fontSize = 13.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.W500,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.W400,
                 color = uiState.colorSemantic.textColor(colors),
                 maxLines = 1,
                 softWrap = false,
             )
         }
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Icon(
             painter = painterResource(R.drawable.ic_arrow_gray_right),
             contentDescription = null,
             tint = Color.Unspecified,
-            modifier = Modifier
-                .size(16.dp)
-                .offset(x = 4.dp),
+            modifier = Modifier.size(16.dp),
         )
     }
 }
