@@ -629,6 +629,7 @@
     <string name="days_count_long">%1$d jours</string>
     <string name="weeks_count_short">%1$dS</string>
     <string name="months_count_short">%1$dM</string>
+    <string name="years_count_short">%1$dA</string>
     <string name="ytd">1A</string>
     <string name="how_are_you">Bonjour, comment allez-vous ?</string>
     <string name="i_am_good">Je vais bien.</string>

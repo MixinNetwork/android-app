@@ -1256,4 +1256,8 @@
     <string name="sentiment_neutral">Нейтрально</string>
     <string name="sentiment_greed">Жадность</string>
     <string name="sentiment_extreme_greed">Крайняя жадность</string>
+    <string name="years_count_short">%1$dY</string>
+    <string name="wallet_balance_no_data">История баланса недоступна</string>
+    <string name="Today_PnL">PnL за сегодня</string>
+    <string name="today_pnl_desc">Изменение стоимости ваших активов по сравнению с 00:00 сегодняшнего дня по местному часовому поясу, включая входящие и исходящие переводы.\n\nПримечание: Денежный счет, Счёт Earn, позиции и коллекционные предметы не учитываются в расчёте PnL за сегодня.</string>
 </resources>
