@@ -66,6 +66,7 @@ fun parseMentionData(
     userDao: UserDao,
     messageMentionDao: MessageMentionDao,
     userId: String,
+    onMentionInsert: ((MessageMention) -> Unit)? = null,
     resolveMissingUsers: (Set<String>) -> List<MentionUser> = { emptyList() },
 ): Pair<List<MentionUser>?, Boolean> {
     val matcher = mentionNumberPattern.matcher(text)
@@ -92,7 +93,12 @@ fun parseMentionData(
     }
     val mentionData = GsonHelper.customGson.toJson(mentions)
     val mentionMe = userId != account?.userId && numbers.contains(account?.identityNumber)
-    messageMentionDao.insert(MessageMention(messageId, conversationId, mentionData, !mentionMe))
+    val mention = MessageMention(messageId, conversationId, mentionData, !mentionMe)
+    if (onMentionInsert != null) {
+        onMentionInsert(mention)
+    } else {
+        messageMentionDao.insert(mention)
+    }
     return Pair(mentions, mentionMe)
 }
 

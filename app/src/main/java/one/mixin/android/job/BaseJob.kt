@@ -30,6 +30,7 @@ import one.mixin.android.api.service.UserService
 import one.mixin.android.api.service.UtxoService
 import one.mixin.android.crypto.EncryptedProtocol
 import one.mixin.android.crypto.JobSenderKey
+import one.mixin.android.crypto.RatchetSenderKeyCache
 import one.mixin.android.crypto.SignalProtocol
 import one.mixin.android.crypto.db.RatchetSenderKeyDao
 import one.mixin.android.db.AddressDao
@@ -450,6 +451,19 @@ abstract class BaseJob(params: Params) : Job(params) {
     @Inject
     @Transient
     lateinit var ratchetSenderKeyDao: RatchetSenderKeyDao
+
+    @Inject
+    @Transient
+    lateinit var ratchetSenderKeyCache: RatchetSenderKeyCache
+
+    protected fun evictRatchetSenderKeyCache(
+        groupId: String,
+        senderId: String,
+    ) {
+        if (::ratchetSenderKeyCache.isInitialized) {
+            ratchetSenderKeyCache.evict(groupId, senderId)
+        }
+    }
 
     open fun shouldRetry(throwable: Throwable): Boolean {
         if (throwable is MissingAccountScopeException) {

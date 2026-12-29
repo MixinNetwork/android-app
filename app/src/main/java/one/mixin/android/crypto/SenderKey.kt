@@ -25,6 +25,7 @@ import one.mixin.android.job.MessageResult
 import one.mixin.android.job.MixinJob
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.SendPlaintextJob
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.session.Session
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.reportException
@@ -59,7 +60,8 @@ class JobSenderKey(
     private val chatWebSocket: ChatWebSocket,
     private val linkState: LinkState,
     private val messageHistoryDao: MessageHistoryDao,
-) : SenderKey(participantSessionDao, signalProtocol, conversationApi, participantDao, chatWebSocket) {
+    receiveMetadataCache: ReceiveMetadataCache? = null,
+) : SenderKey(participantSessionDao, signalProtocol, conversationApi, participantDao, chatWebSocket, receiveMetadataCache) {
     override fun getJsonElement(blazeMessage: BlazeMessage): JsonElement? {
         return signalKeysChannel(blazeMessage)
     }
@@ -98,8 +100,9 @@ class GroupCallSenderKey(
     conversationApi: ConversationService,
     participantDao: ParticipantDao,
     chatWebSocket: ChatWebSocket,
+    receiveMetadataCache: ReceiveMetadataCache? = null,
     private val webSocketChannel: (blazeMessage: BlazeMessage) -> BlazeMessage?,
-) : SenderKey(participantSessionDao, signalProtocol, conversationApi, participantDao, chatWebSocket) {
+) : SenderKey(participantSessionDao, signalProtocol, conversationApi, participantDao, chatWebSocket, receiveMetadataCache) {
     override fun getJsonElement(blazeMessage: BlazeMessage): JsonElement? {
         return webSocketChannel(blazeMessage)?.data
     }
@@ -111,6 +114,7 @@ open class SenderKey(
     private val conversationApi: ConversationService,
     private val participantDao: ParticipantDao,
     private val chatWebSocket: ChatWebSocket,
+    private val receiveMetadataCache: ReceiveMetadataCache? = null,
 ) {
     fun checkSessionSenderKey(conversationId: String) {
         val participants =
@@ -288,6 +292,7 @@ open class SenderKey(
         data: List<UserSession>,
     ) {
         participantSessionDao.deleteByStatus(conversationId)
+        receiveMetadataCache?.evictParticipantSessionsByConversation(conversationId)
         val remote =
             data.map {
                 ParticipantSession(conversationId, it.userId, it.sessionId, publicKey = it.publicKey)
@@ -329,6 +334,7 @@ internal fun requestResendKey(
     recipientId: String,
     messageId: String?,
     sessionId: String?,
+    ratchetSenderKeyCache: RatchetSenderKeyCache? = null,
 ) {
     val plainText =
         gson.toJson(
@@ -343,5 +349,9 @@ internal fun requestResendKey(
 
     val address = SignalProtocolAddress(recipientId, sessionId.getDeviceId())
     val ratchet = RatchetSenderKey(conversationId, address.toString(), RatchetStatus.REQUESTING.name, bm.params?.message_id, nowInUtc())
-    ratchetSenderKeyDao.insert(ratchet)
+    if (ratchetSenderKeyCache != null) {
+        ratchetSenderKeyCache.put(ratchetSenderKeyDao, ratchet)
+    } else {
+        ratchetSenderKeyDao.insert(ratchet)
+    }
 }

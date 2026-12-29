@@ -6,4 +6,6 @@ interface Hedwig {
 
     // Stop a loop task
     fun land()
+
+    fun onFloodMessagesInserted(count: Int = 1)
 }

@@ -60,7 +60,10 @@ import one.mixin.android.crypto.CryptoWalletHelper
 import one.mixin.android.crypto.clearPendingImportMnemonic
 import one.mixin.android.crypto.MixinSignalProtocolLogger
 import one.mixin.android.crypto.PrivacyPreference.clearPrivacyPreferences
+import one.mixin.android.crypto.RatchetSenderKeyCache
 import one.mixin.android.crypto.db.SignalDatabase
+import one.mixin.android.fts.FtsIndexer
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.crypto.removeValueFromEncryptedPreferences
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.di.NetworkDispatcherRegistry
@@ -161,6 +164,20 @@ open class MixinApplication :
     private fun getJobManager() = EntryPointAccessors.fromApplication(this, MixinJobManagerEntryPoint::class.java).getMixinJobManager()
 
     private fun getCallState() = EntryPointAccessors.fromApplication(this, CallStateLiveDataEntryPoint::class.java).getCallStateLiveData()
+
+    @InstallIn(SingletonComponent::class)
+    @EntryPoint
+    interface ReceiveRuntimeEntryPoint {
+        fun getRatchetSenderKeyCache(): RatchetSenderKeyCache
+
+        fun getReceiveMetadataCache(): ReceiveMetadataCache
+
+        fun getFtsIndexer(): FtsIndexer
+
+        fun getChatWebSocket(): ChatWebSocket
+    }
+
+    private fun getReceiveRuntime() = EntryPointAccessors.fromApplication(this, ReceiveRuntimeEntryPoint::class.java)
 
     private fun getNetworkRuntime() = EntryPointAccessors.fromApplication(this, NetworkRuntimeEntryPoint::class.java)
 
@@ -734,12 +751,18 @@ open class MixinApplication :
         jobManager.cancelAllJob()
         jobManager.clear()
         clearPrivacyPreferences(this)
+        val receiveRuntime = getReceiveRuntime()
+        receiveRuntime.getChatWebSocket().disconnect()
+        receiveRuntime.getFtsIndexer().stop()
+        receiveRuntime.getReceiveMetadataCache().clear()
+        receiveRuntime.getRatchetSenderKeyCache().clear()
         identityNumber?.let { scopedIdentity ->
             MixinDatabase.getDatabase(this, scopedIdentity).participantSessionDao().clearKey(sessionId)
         }
         runBlocking {
             SignalDatabase.getDatabase(this@MixinApplication).clearAllTables()
         }
+        receiveRuntime.getRatchetSenderKeyCache().clear()
         removeValueFromEncryptedPreferences(this, Constants.Tip.MNEMONIC)
         clearPendingImportMnemonic(this)
     }

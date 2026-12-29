@@ -136,7 +136,7 @@ class TerminableHoldersTest {
     fun receivedInvalidButtonUsesStoredExpirationWithoutEnablingSwipeToReply() = withMessageHandler { db, handler, events ->
         val incoming = button("incoming", "bot")
         handler.onRun(incoming.copy(messageId = "valid", data = buttonContent("green")))
-        assertEquals(MessageStatus.DELIVERED.name, handler.pendingMessagesDao.findMessageById("valid")?.status)
+        assertEquals(MessageStatus.DELIVERED.name, db.messageDao().findMessageById("valid")?.status)
         handler.onRun(incoming)
 
         assertEquals(MessageStatus.UNKNOWN.name, db.messageDao().findMessageById(incoming.messageId)?.status)

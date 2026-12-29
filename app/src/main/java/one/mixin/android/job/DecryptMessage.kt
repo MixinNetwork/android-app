@@ -6,21 +6,22 @@ import androidx.collection.arrayMapOf
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.gson.JsonSyntaxException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import one.mixin.android.Constants
 import one.mixin.android.MixinApplication
 import one.mixin.android.RxBus
 import one.mixin.android.api.handleMixinResponse
-import one.mixin.android.api.response.SignalKeyCount
 import one.mixin.android.crypto.Base64
 import one.mixin.android.crypto.SignalProtocol
 import one.mixin.android.crypto.requestResendKey
 import one.mixin.android.crypto.vo.RatchetStatus
+import one.mixin.android.db.commitReceiveBatch
 import one.mixin.android.db.flow.MessageFlow
+import one.mixin.android.db.insertAndNotifyConversation
 import one.mixin.android.db.insertMessage
 import one.mixin.android.db.insertNoReplace
-import one.mixin.android.db.pending.PendingMessage
+import one.mixin.android.db.pending.PendingDatabase
 import one.mixin.android.event.CircleDeleteEvent
 import one.mixin.android.event.ExpiredEvent
 import one.mixin.android.event.PinMessageEvent
@@ -32,6 +33,7 @@ import one.mixin.android.extension.autoDownloadDocument
 import one.mixin.android.extension.autoDownloadPhoto
 import one.mixin.android.extension.autoDownloadVideo
 import one.mixin.android.extension.base64RawURLEncode
+import one.mixin.android.extension.createAtToLong
 import one.mixin.android.extension.currentTimeSeconds
 import one.mixin.android.extension.decodeBase64
 import one.mixin.android.extension.decodeBase64UrlOrStd
@@ -45,9 +47,15 @@ import one.mixin.android.extension.postOptimize
 import one.mixin.android.extension.putString
 import one.mixin.android.extension.toByteArray
 import one.mixin.android.extension.toSeconds
-import one.mixin.android.fts.deleteByMessageId
+import one.mixin.android.fts.FtsIndexEntry
+import one.mixin.android.fts.deleteByMessageIdDirect
 import one.mixin.android.fts.insertFts4
 import one.mixin.android.fts.insertOrReplaceMessageFts4
+import one.mixin.android.fts.toFtsIndexEntry
+import one.mixin.android.messenger.PendingNotification
+import one.mixin.android.messenger.ReceiveBatchBuffer
+import one.mixin.android.messenger.ReceiveBatchCommitCoordinator
+import one.mixin.android.util.FTS_THREAD
 import one.mixin.android.job.BaseJob.Companion.PRIORITY_SEND_ATTACHMENT_MESSAGE
 import one.mixin.android.session.Session
 import one.mixin.android.ui.transfer.TransferActivity
@@ -70,6 +78,8 @@ import one.mixin.android.vo.CircleConversation
 import one.mixin.android.vo.ConversationStatus
 import one.mixin.android.vo.ExpiredMessage
 import one.mixin.android.vo.Account
+import one.mixin.android.vo.FloodMessage
+import one.mixin.android.vo.Hyperlink
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.Message
 import one.mixin.android.vo.MessageCategory
@@ -82,6 +92,7 @@ import one.mixin.android.vo.ParticipantSession
 import one.mixin.android.vo.PinMessage
 import one.mixin.android.vo.PinMessageMinimal
 import one.mixin.android.vo.QuoteMessageItem
+import one.mixin.android.vo.RemoteMessageStatus
 import one.mixin.android.vo.ResendSessionMessage
 import one.mixin.android.vo.SYSTEM_USER
 import one.mixin.android.vo.Snapshot
@@ -110,6 +121,7 @@ import one.mixin.android.vo.isContact
 import one.mixin.android.vo.isData
 import one.mixin.android.vo.isIllegalMessageCategory
 import one.mixin.android.vo.isImage
+import one.mixin.android.vo.isMine
 import one.mixin.android.vo.isPost
 import one.mixin.android.vo.isSignal
 import one.mixin.android.vo.isSticker
@@ -144,11 +156,8 @@ import one.mixin.android.websocket.SystemSessionMessagePayload
 import one.mixin.android.websocket.SystemUserMessageAction
 import one.mixin.android.websocket.SystemUserMessagePayload
 import one.mixin.android.websocket.checkLocationData
-import one.mixin.android.websocket.createCountSignalKeys
 import one.mixin.android.websocket.createParamBlazeMessage
 import one.mixin.android.websocket.createPlainJsonParam
-import one.mixin.android.websocket.createSyncSignalKeys
-import one.mixin.android.websocket.createSyncSignalKeysParam
 import one.mixin.android.websocket.invalidData
 import org.threeten.bp.ZonedDateTime
 import org.whispersystems.libsignal.NoSessionException
@@ -167,6 +176,9 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
     private var refreshKeyMap = arrayMapOf<String, Long?>()
     private val gson = GsonHelper.customGson
 
+    private var activeBatch: ReceiveBatchBuffer? = null
+    private var activePendingDatabase: PendingDatabase? = null
+
     private val accountId: String?
         get() = Session.getAccountId()
 
@@ -179,8 +191,337 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         processMessage(data)
     }
 
+    fun onRunBatch(
+        floodMessages: List<FloodMessage>,
+        pendingDatabase: PendingDatabase,
+        hasLegacyPending: Boolean,
+        callMessageDecrypt: DecryptCallMessage,
+    ) {
+        if (floodMessages.isEmpty()) return
+        ensureSessionInjection()
+
+        val parsed = ArrayList<Pair<FloodMessage, BlazeMessageData?>>(floodMessages.size)
+        val candidateIds = ArrayList<String>(floodMessages.size)
+        for (floodMessage in floodMessages) {
+            val data =
+                try {
+                    gson.fromJson(floodMessage.data, BlazeMessageData::class.java)
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to parse flood message ${floodMessage.messageId}")
+                    null
+                }
+            parsed.add(floodMessage to data)
+            if (data != null) {
+                candidateIds.add(data.messageId)
+            }
+        }
+
+        val existingIds = HashSet<String>()
+        if (candidateIds.isNotEmpty()) {
+            candidateIds.chunked(500).forEach { chunk ->
+                existingIds.addAll(messageDao.findExistingMessageIds(chunk))
+                existingIds.addAll(messageHistoryDao.findExistingMessageIds(chunk))
+                if (hasLegacyPending) {
+                    existingIds.addAll(pendingMessagesDao.findExistingMessageIds(chunk))
+                }
+            }
+        }
+
+        val batch = ReceiveBatchBuffer()
+        activePendingDatabase = pendingDatabase
+        signalProtocol.beginBatch()
+        try {
+            for ((floodMessage, data) in parsed) {
+                if (data == null) {
+                    batch.floodMessageIdsToDelete.add(floodMessage.messageId)
+                    batch.ackJobs.add(
+                        createAckJob(
+                            ACKNOWLEDGE_MESSAGE_RECEIPTS,
+                            BlazeAckMessage(floodMessage.messageId, MessageStatus.DELIVERED.name),
+                        ),
+                    )
+                    continue
+                }
+
+                if (!existingIds.add(data.messageId)) {
+                    batch.ackJobs.add(
+                        createAckJob(
+                            ACKNOWLEDGE_MESSAGE_RECEIPTS,
+                            BlazeAckMessage(data.messageId, MessageStatus.DELIVERED.name),
+                        ),
+                    )
+                    batch.floodMessageIdsToDelete.add(floodMessage.messageId)
+                    batch.processedMessageIds.add(data.messageId)
+                    continue
+                }
+
+                if (data.category == MessageCategory.SIGNAL_KEY.name) {
+                    flushNormalBatch(batch, pendingDatabase)
+                    processSignalKeyBoundary(floodMessage, data, pendingDatabase)
+                    continue
+                }
+
+                if (isBarrierMessage(data, batch)) {
+                    flushNormalBatch(batch, pendingDatabase)
+                    activeBatch = null
+                    if (data.category.startsWith("WEBRTC_") || data.category.startsWith("KRAKEN_")) {
+                        callMessageDecrypt.onRun(data)
+                    } else {
+                        processMessage(data)
+                    }
+                    signalProtocol.flushBatch()
+                    pendingDatabase.deleteFloodMessage(floodMessage)
+                    pendingMessageStatusLruCache.remove(data.messageId)
+                    continue
+                }
+
+                activeBatch = batch
+                processMessage(data)
+                if (activeBatch === batch) {
+                    batch.floodMessageIdsToDelete.add(floodMessage.messageId)
+                    batch.processedMessageIds.add(data.messageId)
+                } else {
+                    // Flushed mid-item (e.g. SIGNAL resend message); flush its signal writes & delete flood row now.
+                    signalProtocol.flushBatch()
+                    pendingDatabase.deleteFloodMessage(floodMessage)
+                    pendingMessageStatusLruCache.remove(data.messageId)
+                }
+            }
+            flushNormalBatch(batch, pendingDatabase)
+        } finally {
+            activeBatch = null
+            activePendingDatabase = null
+            signalProtocol.endBatch()
+        }
+    }
+
+    private fun isBarrierMessage(
+        data: BlazeMessageData,
+        batch: ReceiveBatchBuffer,
+    ): Boolean {
+        val cat = data.category
+        if (cat.startsWith("WEBRTC_") || cat.startsWith("KRAKEN_")) return true
+        if (cat == MessageCategory.MESSAGE_RECALL.name ||
+            cat == MessageCategory.MESSAGE_PIN.name ||
+            cat == MessageCategory.PLAIN_JSON.name ||
+            cat == MessageCategory.SYSTEM_SESSION.name ||
+            cat == MessageCategory.SYSTEM_CIRCLE.name ||
+            cat == MessageCategory.SYSTEM_CONVERSATION.name ||
+            cat == MessageCategory.SYSTEM_USER.name
+        ) {
+            return true
+        }
+        if (batch.containsBufferedMessage(data.quoteMessageId)) return true
+        return false
+    }
+
+    private fun flushNormalBatch(
+        batch: ReceiveBatchBuffer,
+        pendingDatabase: PendingDatabase,
+    ) {
+        if (!batch.hasWork() && !signalProtocol.hasPendingBatchWrites()) return
+
+        var insertedByConversation: Map<String, List<String>> = emptyMap()
+        ReceiveBatchCommitCoordinator.commitNormalBatch(
+            commitMixinDb = {
+                if (batch.hasMixinWrites()) {
+                    insertedByConversation = database.commitReceiveBatch(batch, accountId)
+                }
+            },
+            commitSignalDb = {
+                signalProtocol.flushBatch()
+            },
+            commitPendingDb = {
+                if (batch.hasPendingWrites()) {
+                    pendingDatabase.deleteFloodMessagesAndInsertJobs(
+                        batch.floodMessageIdsToDelete,
+                        batch.ackJobs,
+                    )
+                }
+            },
+            discardSignalDb = {
+                signalProtocol.discardBatch()
+            },
+        )
+
+        dispatchPostCommitEffects(batch, insertedByConversation)
+        batch.clear()
+    }
+
+    private fun dispatchPostCommitEffects(
+        batch: ReceiveBatchBuffer,
+        insertedByConversation: Map<String, List<String>>,
+    ) {
+        val scopeVersion = currentScopeVersion()
+        val cache = metadataCache()
+        batch.pendingConversationStatuses.forEach { (conversationId, status) ->
+            cache.putConversationStatus(scopeVersion, conversationId, status)
+        }
+        batch.pendingParticipantSessionKeys.forEach { (conversationId, userId, sessionId) ->
+            cache.markParticipantSessionKnown(scopeVersion, conversationId, userId, sessionId)
+        }
+        for (id in batch.processedMessageIds) {
+            pendingMessageStatusLruCache.remove(id)
+        }
+        insertedByConversation.forEach { (conversationId, ids) ->
+            if (ids.isNotEmpty()) {
+                MessageFlow.insert(conversationId, ids)
+            }
+        }
+        val indexer = ftsIndexerOrNull()
+        if (indexer != null) {
+            if (batch.ftsEntries.isNotEmpty()) {
+                indexer.enqueueBatch(batch.ftsEntries)
+            }
+            if (insertedByConversation.isNotEmpty()) {
+                indexer.notifyMessagesCommitted()
+            }
+        }
+        for (event in batch.rxBusEvents) {
+            RxBus.publish(event)
+        }
+        for (action in batch.backgroundActions) {
+            action()
+        }
+        for (notif in batch.notifications) {
+            NotificationGenerator.generate(
+                lifecycleScope,
+                notif.message,
+                notif.userMap,
+                notif.force,
+                notif.isSilent,
+            )
+        }
+    }
+
+    private fun processSignalKeyBoundary(
+        floodMessage: FloodMessage,
+        data: BlazeMessageData,
+        pendingDatabase: PendingDatabase,
+    ) {
+        activeBatch = null
+        val deviceId = data.sessionId.getDeviceId()
+        val address = SignalProtocolAddress(data.userId, deviceId)
+        val ackJob = createAckJob(ACKNOWLEDGE_MESSAGE_RECEIPTS, BlazeAckMessage(data.messageId, MessageStatus.READ.name))
+        try {
+            syncConversation(data)
+            checkSession(data)
+            val (keyType, cipherText, resendMessageId) = SignalProtocol.decodeMessageData(data.data)
+            var publishSenderKeyChange = false
+            try {
+                signalProtocol.decrypt(
+                    data.conversationId,
+                    data.userId,
+                    keyType,
+                    cipherText,
+                    data.category,
+                    data.sessionId,
+                ) {
+                    if (data.userId != accountId) {
+                        publishSenderKeyChange = true
+                    }
+                }
+
+                // STRICT Crash-Safety Order for SIGNAL_KEY:
+                // (1) SignalDatabase (SenderKey) -> (2) MixinDatabase (messages_history) -> (3) PendingDatabase (delete flood + READ ACK)
+                ReceiveBatchCommitCoordinator.commitSignalKeyBoundary(
+                    commitSignalDb = { signalProtocol.flushBatch() },
+                    commitMixinDb = {
+                        messageHistoryDao.insertIgnore(MessageHistory(data.messageId))
+                    },
+                    commitPendingDb = {
+                        pendingDatabase.deleteFloodMessagesAndInsertJobs(
+                            listOf(floodMessage.messageId),
+                            listOf(ackJob),
+                        )
+                    },
+                    discardSignalDb = {
+                        signalProtocol.discardBatch()
+                    },
+                )
+
+                pendingMessageStatusLruCache.remove(data.messageId)
+                if (publishSenderKeyChange) {
+                    RxBus.publish(SenderKeyChange(data.conversationId, data.userId, data.sessionId))
+                }
+                val status = ratchetCache().getStatus(ratchetSenderKeyDao, data.conversationId, address.toString(), currentScopeVersion())
+                if (status == RatchetStatus.REQUESTING.name) {
+                    requestResendMessage(data.conversationId, data.userId, data.sessionId)
+                }
+            } catch (e: Exception) {
+                signalProtocol.discardBatch()
+                Timber.e(e, "decrypt failed " + data.messageId)
+                reportDecryptFailed(data, e, resendMessageId)
+                if (resendMessageId == null) {
+                    refreshSignalKeys(data.conversationId)
+                    ratchetCache().delete(ratchetSenderKeyDao, data.conversationId, address.toString(), currentScopeVersion())
+                }
+                messageHistoryDao.insertIgnore(MessageHistory(data.messageId))
+                pendingDatabase.deleteFloodMessagesAndInsertJobs(
+                    listOf(floodMessage.messageId),
+                    listOf(ackJob),
+                )
+                pendingMessageStatusLruCache.remove(data.messageId)
+            }
+        } catch (e: Exception) {
+            signalProtocol.discardBatch()
+            Timber.e("Process SIGNAL_KEY error: $e")
+            messageHistoryDao.insertIgnore(MessageHistory(data.messageId))
+            pendingDatabase.deleteFloodMessagesAndInsertJobs(
+                listOf(floodMessage.messageId),
+                listOf(ackJob),
+            )
+            pendingMessageStatusLruCache.remove(data.messageId)
+        }
+    }
+
     override fun isExistMessage(messageId: String): Boolean {
         return pendingMessagesDao.findMessageIdById(messageId) != null || super.isExistMessage(messageId)
+    }
+
+    private fun syncConversationInBatchOrDirect(data: BlazeMessageData) {
+        val batch = activeBatch
+        if (batch == null) {
+            syncConversation(data)
+            return
+        }
+        if (data.conversationId == SYSTEM_USER || data.conversationId == accountId) {
+            return
+        }
+        val scopeVersion = currentScopeVersion()
+        val cache = metadataCache()
+        val cachedStatus =
+            cache.getConversationStatus(scopeVersion, data.conversationId)
+                ?: batch.pendingConversationStatuses[data.conversationId]
+        if (cachedStatus != null) {
+            if (cachedStatus == ConversationStatus.START.ordinal) {
+                runOrDeferPostCommit {
+                    jobManagerOrNull()?.let { cache.enqueueConversationRefreshIfNeeded(scopeVersion, data.conversationId, it) }
+                }
+            }
+            return
+        }
+        val conversation = conversationDao.findConversationById(data.conversationId)
+        val status = conversation?.status ?: ConversationStatus.START.ordinal
+        if (conversation == null) {
+            batch.placeholderConversations.putIfAbsent(data.conversationId, data.userId)
+        }
+        // Populate ReceiveMetadataCache only in dispatchPostCommitEffects after commitReceiveBatch succeeds
+        batch.pendingConversationStatuses[data.conversationId] = status
+        if (status == ConversationStatus.START.ordinal) {
+            runOrDeferPostCommit {
+                jobManagerOrNull()?.let { cache.enqueueConversationRefreshIfNeeded(scopeVersion, data.conversationId, it) }
+            }
+        }
+    }
+
+    private fun runOrDeferPostCommit(action: () -> Unit) {
+        val batch = activeBatch
+        if (batch != null) {
+            batch.backgroundActions.add(action)
+        } else {
+            action()
+        }
     }
 
     private fun processMessage(data: BlazeMessageData) {
@@ -197,7 +538,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                             data.createdAt,
                             MessageStatus.UNKNOWN.name,
                         )
-                    syncConversation(data)
+                    syncConversationInBatchOrDirect(data)
                     insertMessage(message, data)
                 }
                 updateRemoteMessageStatus(data.messageId, MessageStatus.DELIVERED)
@@ -205,7 +546,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             }
 
             if (data.category != MessageCategory.SYSTEM_CONVERSATION.name) {
-                syncConversation(data)
+                syncConversationInBatchOrDirect(data)
             }
             checkSession(data)
             if (data.category.startsWith("SYSTEM_")) {
@@ -236,9 +577,27 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         if (data.conversationId == SYSTEM_USER || data.conversationId == accountId || data.userId == SYSTEM_USER) {
             return
         }
+        val scopeVersion = currentScopeVersion()
+        val cache = metadataCache()
+        val batch = activeBatch
+        if (cache.isParticipantSessionKnown(scopeVersion, data.conversationId, data.userId, data.sessionId) ||
+            batch?.hasPendingParticipantSession(data.conversationId, data.userId, data.sessionId) == true
+        ) {
+            return
+        }
         val p = participantSessionDao.getParticipantSession(data.conversationId, data.userId, data.sessionId)
         if (p == null) {
-            participantSessionDao.insert(ParticipantSession(data.conversationId, data.userId, data.sessionId))
+            val ps = ParticipantSession(data.conversationId, data.userId, data.sessionId)
+            if (batch != null) {
+                batch.participantSessions.add(ps)
+            } else {
+                participantSessionDao.insert(ps)
+            }
+        }
+        if (batch != null) {
+            batch.pendingParticipantSessionKeys.add(Triple(data.conversationId, data.userId, data.sessionId))
+        } else {
+            cache.markParticipantSessionKnown(scopeVersion, data.conversationId, data.userId, data.sessionId)
         }
     }
 
@@ -266,7 +625,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         if (!data.representativeId.isNullOrBlank()) {
             data.userId = data.representativeId
         }
-        syncUser(data.userId)
+        ensureUserExists(data.userId, scope = lifecycleScope)
         val message =
             createMessage(
                 data.messageId,
@@ -279,6 +638,8 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             )
         val appCardData = gson.fromJson(message.content, AppCardData::class.java)
         appCardData.description?.let { description ->
+            val missingNumbers = mutableSetOf<String>()
+            val batch = activeBatch
             parseMentionData(
                 description,
                 data.messageId,
@@ -286,37 +647,75 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 userDao,
                 messageMentionDao,
                 data.userId,
+                onMentionInsert = batch?.let { b -> { b.messageMentions.add(it) } },
             ) { identityNumbers ->
-                resolveMentionUsers(identityNumbers, userApi, userDao, appDao)
+                missingNumbers.addAll(identityNumbers)
+                emptyList()
+            }
+            if (missingNumbers.isNotEmpty()) {
+                val messageId = data.messageId
+                val conversationId = data.conversationId
+                val senderId = data.userId
+                lifecycleScope.launch(Dispatchers.IO) {
+                    try {
+                        val resolved = resolveMentionUsers(missingNumbers, userApi, userDao, appDao)
+                        if (resolved.isNotEmpty()) {
+                            parseMentionData(
+                                description,
+                                messageId,
+                                conversationId,
+                                userDao,
+                                messageMentionDao,
+                                senderId,
+                            )
+                            MessageFlow.update(conversationId, messageId)
+                        }
+                    } catch (e: Exception) {
+                        Timber.e(e, "Async resolve mention users failed for app card $messageId")
+                    }
+                }
             }
         }
         appCardData.appId?.let { id ->
-            runBlocking {
-                var app = appDao.findAppById(id)
-                if (app?.updatedAt != appCardData.updatedAt) {
-                    app =
-                        handleMixinResponse(
-                            invokeNetwork = {
-                                userApi.getUserByIdSuspend(id)
-                            },
-                            defaultErrorHandle = {},
-                            defaultExceptionHandle = {},
-                            successBlock = {
-                                it.data?.let { u ->
-                                    userDao.insertUpdate(u, appDao)
-                                    u.app?.let { app -> replaceApp(app) }
-                                    return@handleMixinResponse u.app
-                                }
-                            },
-                        )
-                    if (app == null) {
+            val scopeVersion = currentScopeVersion()
+            if (metadataCache().shouldEnqueueAppRefresh(scopeVersion, id, appCardData.updatedAt)) {
+                val conversationId = data.conversationId
+                val messageId = data.messageId
+                lifecycleScope.launch(Dispatchers.IO) {
+                    try {
+                        val app = appDao.findAppById(id)
+                        if (app?.updatedAt != appCardData.updatedAt) {
+                            val fetched =
+                                handleMixinResponse(
+                                    invokeNetwork = {
+                                        userApi.getUserByIdSuspend(id)
+                                    },
+                                    defaultErrorHandle = {},
+                                    defaultExceptionHandle = {},
+                                    successBlock = {
+                                        it.data?.let { u ->
+                                            userDao.insertUpdate(u, appDao)
+                                            metadataCache().markUserKnown(scopeVersion, u.userId)
+                                            u.app?.let { fetchedApp -> replaceApp(fetchedApp) }
+                                            return@handleMixinResponse u.app
+                                        }
+                                    },
+                                )
+                            if (fetched == null) {
+                                jobManager.addJobInBackground(RefreshUserJob(listOf(id)))
+                            } else {
+                                MessageFlow.update(conversationId, messageId)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Timber.e(e, "Async refresh app failed for $id")
                         jobManager.addJobInBackground(RefreshUserJob(listOf(id)))
                     }
                 }
             }
         }
         insertMessage(message, data)
-        ftsDatabase.insertOrReplaceMessageFts4(message)
+        enqueueFts(message)
         updateRemoteMessageStatus(data.messageId, MessageStatus.DELIVERED)
         generateNotification(message, data)
     }
@@ -423,7 +822,8 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                                 MessageStatus.READ.name,
                             )
                         // Locally generated messages are inserted directly
-                        pendingMessagesDao.insert(PendingMessage(m))
+                        database.insertMessage(m)
+                        MessageFlow.insert(data.conversationId, mid)
                     }
                     if (index == transferPinData.messageIds.size - 1) {
                         RxBus.publish(PinMessageEvent(data.conversationId, messageId))
@@ -447,11 +847,19 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 messageDao.insert(it)
             }
             messageDao.findMessageById(transferRecallData.messageId)?.let { msg ->
-                syncUser(data.userId, data.conversationId)
+                ensureUserExists(data.userId, data.conversationId, lifecycleScope)
                 RxBus.publish(RecallEvent(msg.messageId))
                 messageDao.recallFailedMessage(msg.messageId)
                 messageDao.recallMessage(msg.messageId, data.userId)
-                ftsDatabase.deleteByMessageId(msg.messageId)
+                val recallId = msg.messageId
+                val indexer = ftsIndexerOrNull()
+                if (indexer != null) {
+                    indexer.deleteByMessageId(recallId)
+                } else {
+                    lifecycleScope.launch(FTS_THREAD) {
+                        ftsDatabase.deleteByMessageIdDirect(recallId)
+                    }
+                }
                 messageDao.recallPinMessage(msg.messageId, msg.conversationId)
                 pinMessageDao.deleteByMessageId(msg.messageId)
                 messageMentionDao.deleteMessage(msg.messageId)
@@ -501,7 +909,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             } else if (plainData.action == PlainDataAction.RESEND_MESSAGES.name) {
                 processResendMessage(data, plainData)
             } else if (plainData.action == PlainDataAction.NO_KEY.name) {
-                ratchetSenderKeyDao.delete(data.conversationId, SignalProtocolAddress(data.userId, data.sessionId.getDeviceId()).toString())
+                ratchetCache().delete(ratchetSenderKeyDao, data.conversationId, SignalProtocolAddress(data.userId, data.sessionId.getDeviceId()).toString(), currentScopeVersion())
             } else if (plainData.action == PlainDataAction.DEVICE_TRANSFER.name) {
                 val content = plainData.content ?: return
                 val command = gson.fromJson(content, TransferCommand::class.java)
@@ -695,7 +1103,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         data: BlazeMessageData,
         plainText: String,
     ) {
-        syncUser(data.userId)
+        ensureUserExists(data.userId, scope = lifecycleScope)
         when {
             data.category.endsWith("_TEXT") -> {
                 val plain = tryDecodePlain(data.category == MessageCategory.PLAIN_TEXT.name, plainText)
@@ -715,13 +1123,24 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                             ).apply {
                                 this.content?.findLastUrl()?.let {
                                     this.hyperlink = it
-                                    parseHyperlink(it, hyperlinkDao)
+                                    val batch = activeBatch
+                                    if (batch != null) {
+                                        batch.hyperlinks.add(Hyperlink(it, "", "", "", null))
+                                    } else {
+                                        parseHyperlink(it, hyperlinkDao)
+                                    }
                                 }
                             }
                         } else {
                             if (quoteMessageItem.userId == accountId && data.userId != accountId) {
                                 quoteMe = true
-                                messageMentionDao.insert(MessageMention(data.messageId, data.conversationId, "", false))
+                                val mention = MessageMention(data.messageId, data.conversationId, "", false)
+                                val batch = activeBatch
+                                if (batch != null) {
+                                    batch.messageMentions.add(mention)
+                                } else {
+                                    messageMentionDao.insert(mention)
+                                }
                             }
                             createReplyTextMessage(
                                 data.messageId,
@@ -736,9 +1155,19 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                             )
                         }
                     }
-                val (mentions, mentionMe) = parseMentionData(plain, data.messageId, data.conversationId, userDao, messageMentionDao, data.userId)
+                val batch = activeBatch
+                val (mentions, mentionMe) =
+                    parseMentionData(
+                        plain,
+                        data.messageId,
+                        data.conversationId,
+                        userDao,
+                        messageMentionDao,
+                        data.userId,
+                        onMentionInsert = batch?.let { b -> { b.messageMentions.add(it) } },
+                    )
                 insertMessage(message, data)
-                ftsDatabase.insertOrReplaceMessageFts4(message)
+                enqueueFts(message)
                 val userMap = mentions?.associate { it.identityNumber to it.fullName }
                 generateNotification(message, data, userMap, quoteMe || mentionMe)
             }
@@ -756,7 +1185,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                         data.status,
                     )
                 insertMessage(message, data)
-                ftsDatabase.insertOrReplaceMessageFts4(message)
+                enqueueFts(message)
                 generateNotification(message, data)
             }
             data.category.endsWith("_LOCATION") -> {
@@ -803,9 +1232,11 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                         )
                     }
                 insertMessage(message, data)
-                lifecycleScope.launch {
-                    MixinApplication.appContext.autoDownload(autoDownloadPhoto) {
-                        jobManager.addJobInBackground(AttachmentDownloadJob(message))
+                runOrDeferPostCommit {
+                    lifecycleScope.launch {
+                        MixinApplication.appContext.autoDownload(autoDownloadPhoto) {
+                            jobManager.addJobInBackground(AttachmentDownloadJob(message))
+                        }
                     }
                 }
 
@@ -848,9 +1279,11 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                         )
                     }
                 insertMessage(message, data)
-                lifecycleScope.launch {
-                    MixinApplication.appContext.autoDownload(autoDownloadVideo) {
-                        jobManager.addJobInBackground(AttachmentDownloadJob(message))
+                runOrDeferPostCommit {
+                    lifecycleScope.launch {
+                        MixinApplication.appContext.autoDownload(autoDownloadVideo) {
+                            jobManager.addJobInBackground(AttachmentDownloadJob(message))
+                        }
                     }
                 }
                 generateNotification(message, data)
@@ -883,10 +1316,12 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                         )
                     }
                 insertMessage(message, data)
-                ftsDatabase.insertOrReplaceMessageFts4(message)
-                lifecycleScope.launch {
-                    MixinApplication.appContext.autoDownload(autoDownloadDocument) {
-                        jobManager.addJobInBackground(AttachmentDownloadJob(message))
+                enqueueFts(message)
+                runOrDeferPostCommit {
+                    lifecycleScope.launch {
+                        MixinApplication.appContext.autoDownload(autoDownloadDocument) {
+                            jobManager.addJobInBackground(AttachmentDownloadJob(message))
+                        }
                     }
                 }
                 generateNotification(message, data)
@@ -919,7 +1354,9 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                         )
                     }
                 insertMessage(message, data)
-                jobManager.addJobInBackground(AttachmentDownloadJob(message))
+                runOrDeferPostCommit {
+                    jobManager.addJobInBackground(AttachmentDownloadJob(message))
+                }
                 generateNotification(message, data)
             }
             data.category.endsWith("_STICKER") -> {
@@ -956,7 +1393,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                         String(plainText.decodeBase64UrlOrStd())
                     }
                 val contactData = gson.fromJson(decoded, ContactMessagePayload::class.java)
-                val user = syncUser(contactData.userId)
+                val user = syncUser(contactData.userId, scope = lifecycleScope)
                 val message =
                     generateQuoteMessageItem(data) { quoteMessageItem ->
                         createContactMessage(
@@ -976,7 +1413,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 insertMessage(message, data)
                 val fullName = user?.fullName
                 if (!fullName.isNullOrBlank()) {
-                    ftsDatabase.insertOrReplaceMessageFts4(message)
+                    enqueueFts(message)
                 }
                 generateNotification(message, data)
             }
@@ -1076,7 +1513,11 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                     }
                 }
             }
-        ftsDatabase.insertFts4(stringBuilder.toString(), data.conversationId, targetMessageId, data.category, data.userId, data.createdAt)
+        if (resendMessageId != null) {
+            ftsDatabase.insertFts4(stringBuilder.toString(), data.conversationId, targetMessageId, data.category, data.userId, data.createdAt)
+        } else {
+            enqueueTranscriptFts(stringBuilder.toString(), data.conversationId, targetMessageId, data.category, data.userId, data.createdAt)
+        }
 
         transcripts.filter { t -> t.isSticker() || t.isContact() }.forEach { transcript ->
             transcript.stickerId?.let { stickerId ->
@@ -1086,7 +1527,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 }
             }
             transcript.sharedUserId?.let { userId ->
-                syncUser(userId)
+                ensureUserExists(userId, scope = lifecycleScope)
             }
         }
         var mediaSize = 0L
@@ -1096,10 +1537,40 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             transcript.mediaSize?.let {
                 mediaSize += it
             }
-            lifecycleScope.launch {
-                when {
-                    transcript.isImage() -> {
-                        MixinApplication.appContext.autoDownload(autoDownloadPhoto) {
+            runOrDeferPostCommit {
+                lifecycleScope.launch {
+                    when {
+                        transcript.isImage() -> {
+                            MixinApplication.appContext.autoDownload(autoDownloadPhoto) {
+                                jobManager.addJobInBackground(
+                                    TranscriptAttachmentDownloadJob(
+                                        data.conversationId,
+                                        transcript,
+                                    ),
+                                )
+                            }
+                        }
+                        transcript.isVideo() -> {
+                            MixinApplication.appContext.autoDownload(autoDownloadVideo) {
+                                jobManager.addJobInBackground(
+                                    TranscriptAttachmentDownloadJob(
+                                        data.conversationId,
+                                        transcript,
+                                    ),
+                                )
+                            }
+                        }
+                        transcript.isData() -> {
+                            MixinApplication.appContext.autoDownload(autoDownloadDocument) {
+                                jobManager.addJobInBackground(
+                                    TranscriptAttachmentDownloadJob(
+                                        data.conversationId,
+                                        transcript,
+                                    ),
+                                )
+                            }
+                        }
+                        transcript.isAudio() -> {
                             jobManager.addJobInBackground(
                                 TranscriptAttachmentDownloadJob(
                                     data.conversationId,
@@ -1107,34 +1578,6 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                                 ),
                             )
                         }
-                    }
-                    transcript.isVideo() -> {
-                        MixinApplication.appContext.autoDownload(autoDownloadVideo) {
-                            jobManager.addJobInBackground(
-                                TranscriptAttachmentDownloadJob(
-                                    data.conversationId,
-                                    transcript,
-                                ),
-                            )
-                        }
-                    }
-                    transcript.isData() -> {
-                        MixinApplication.appContext.autoDownload(autoDownloadDocument) {
-                            jobManager.addJobInBackground(
-                                TranscriptAttachmentDownloadJob(
-                                    data.conversationId,
-                                    transcript,
-                                ),
-                            )
-                        }
-                    }
-                    transcript.isAudio() -> {
-                        jobManager.addJobInBackground(
-                            TranscriptAttachmentDownloadJob(
-                                data.conversationId,
-                                transcript,
-                            ),
-                        )
                     }
                 }
             }
@@ -1155,16 +1598,21 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 data.createdAt,
                 data.status,
             )
-        transcriptMessageDao.insertList(
-            transcripts.filter { t ->
-                transcriptMessageDao.getTranscriptByIdSync(t.transcriptId, t.messageId) == null
-            },
-        )
+        val batch = activeBatch
+        if (batch != null && resendMessageId == null) {
+            batch.transcriptMessages.addAll(transcripts)
+        } else {
+            transcriptMessageDao.insertList(
+                transcripts.filter { t ->
+                    transcriptMessageDao.getTranscriptByIdSync(t.transcriptId, t.messageId) == null
+                },
+            )
+        }
         if (!transcripts.any { t -> t.isAttachment() }) {
             message.mediaStatus = MediaStatus.DONE.name
         }
         transcripts.mapNotNull { it.userId }.distinct().forEach { userId ->
-            syncUser(userId, forceSync = false)
+            ensureUserExists(userId, scope = lifecycleScope)
         }
         return message
     }
@@ -1191,6 +1639,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             Session.deleteExtensionSessionId()
             signalProtocol.deleteSession(systemSession.userId)
             participantSessionDao.deleteByUserIdAndSessionId(systemSession.userId, systemSession.sessionId)
+            metadataCache().evictParticipantSessions(currentScopeVersion(), systemSession.userId, systemSession.sessionId)
             RxBus.publish(SessionEvent(SystemSessionMessageAction.DESTROY))
         }
     }
@@ -1212,10 +1661,18 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 null,
                 snapshot.snapshotId,
             )
-        snapshot.transactionHash?.let {
-            snapshotDao.deletePendingSnapshotByHash(it)
+        val batch = activeBatch
+        if (batch != null) {
+            snapshot.transactionHash?.let {
+                batch.pendingSnapshotHashesToDelete.add(it)
+            }
+            batch.snapshots.add(snapshot)
+        } else {
+            snapshot.transactionHash?.let {
+                snapshotDao.deletePendingSnapshotByHash(it)
+            }
+            snapshotDao.insert(snapshot)
         }
-        snapshotDao.insert(snapshot)
         insertMessage(message, data)
         jobManager.addJobInBackground(RefreshAssetsJob(snapshot.assetId))
 
@@ -1241,16 +1698,30 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 null,
                 snapshot.snapshotId,
             )
+        val batch = activeBatch
         if (!snapshot.depositHash.isNullOrEmpty()) {
-            safeSnapshotDao.deletePendingSnapshotByHash(snapshot.depositHash)
-            safeSnapshotDao.insert(snapshot.copy(type = SafeSnapshotType.snapshot.name, deposit = SafeDeposit(snapshot.depositHash, "")))
+            val normalized = snapshot.copy(type = SafeSnapshotType.snapshot.name, deposit = SafeDeposit(snapshot.depositHash, ""))
+            if (batch != null) {
+                batch.pendingSafeSnapshotHashesToDelete.add(snapshot.depositHash)
+                batch.safeSnapshots.add(normalized)
+            } else {
+                safeSnapshotDao.deletePendingSnapshotByHash(snapshot.depositHash)
+                safeSnapshotDao.insert(normalized)
+            }
         } else {
-            safeSnapshotDao.insert(snapshot.copy(type = SafeSnapshotType.snapshot.name))
+            val normalized = snapshot.copy(type = SafeSnapshotType.snapshot.name)
+            if (batch != null) {
+                batch.safeSnapshots.add(normalized)
+            } else {
+                safeSnapshotDao.insert(normalized)
+            }
         }
 
         insertMessage(message, data)
-        jobManager.addJobInBackground(RefreshTokensJob(snapshot.assetId, data.conversationId, data.messageId))
-        jobManager.addJobInBackground(SyncOutputJob())
+        runOrDeferPostCommit {
+            jobManager.addJobInBackground(RefreshTokensJob(snapshot.assetId, data.conversationId, data.messageId))
+            jobManager.addJobInBackground(SyncOutputJob())
+        }
 
         if (snapshot.amount.toFloat() > 0) {
             generateNotification(message, data)
@@ -1274,9 +1745,16 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             )
 
         insertMessage(message, data)
-        safeSnapshotDao.insert(snapshot)
-        jobManager.addJobInBackground(SyncInscriptionMessageJob(data.conversationId, data.messageId, snapshot.inscriptionHash, snapshot.snapshotId))
-        jobManager.addJobInBackground(SyncOutputJob())
+        val batch = activeBatch
+        if (batch != null) {
+            batch.safeSnapshots.add(snapshot)
+        } else {
+            safeSnapshotDao.insert(snapshot)
+        }
+        runOrDeferPostCommit {
+            jobManager.addJobInBackground(SyncInscriptionMessageJob(data.conversationId, data.messageId, snapshot.inscriptionHash, snapshot.snapshotId))
+            jobManager.addJobInBackground(SyncOutputJob())
+        }
         if (snapshot.amount.toFloat() > 0) {
             generateNotification(message, data)
         }
@@ -1323,13 +1801,13 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 } else {
                     jobManager.addJobInBackground(RefreshSessionJob(data.conversationId, arrayListOf(systemMessage.participantId)))
                 }
-                syncUser(systemMessage.participantId, data.conversationId)
+                ensureUserExists(systemMessage.participantId, data.conversationId, lifecycleScope)
             }
         } else if (systemMessage.action == SystemConversationAction.REMOVE.name || systemMessage.action == SystemConversationAction.EXIT.name) {
             if (systemMessage.participantId == accountId) {
                 conversationDao.updateConversationStatusById(data.conversationId, ConversationStatus.QUIT.ordinal)
             }
-            syncUser(systemMessage.participantId!!)
+            ensureUserExists(systemMessage.participantId!!, scope = lifecycleScope)
             jobManager.addJobInBackground(GenerateAvatarJob(data.conversationId))
             jobManager.addJobInBackground(SendProcessSignalKeyJob(data, ProcessSignalKeyAction.REMOVE_PARTICIPANT, systemMessage.participantId))
         } else if (systemMessage.action == SystemConversationAction.CREATE.name) {
@@ -1374,7 +1852,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
                 }
                 val circleConversation = CircleConversation(conversationId, systemMessage.circleId, systemMessage.userId, data.updatedAt, null)
                 systemMessage.userId?.let { userId ->
-                    syncUser(userId)
+                    ensureUserExists(userId, scope = lifecycleScope)
                 }
                 circleConversationDao.insertUpdate(circleConversation)
             }
@@ -1415,6 +1893,16 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
     }
 
     private fun processSignalMessage(data: BlazeMessageData) {
+        val deviceId = data.sessionId.getDeviceId()
+        val (keyType, cipherText, resendMessageId) = SignalProtocol.decodeMessageData(data.data)
+        if (resendMessageId != null) {
+            val batch = activeBatch
+            val pendingDb = activePendingDatabase
+            if (batch != null && pendingDb != null) {
+                flushNormalBatch(batch, pendingDb)
+                activeBatch = null
+            }
+        }
         if (data.category == MessageCategory.SIGNAL_KEY.name) {
             updateRemoteMessageStatus(data.messageId, MessageStatus.READ)
             pendingMessageStatusLruCache.remove(data.messageId)
@@ -1422,8 +1910,6 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         } else {
             updateRemoteMessageStatus(data.messageId, MessageStatus.DELIVERED)
         }
-        val deviceId = data.sessionId.getDeviceId()
-        val (keyType, cipherText, resendMessageId) = SignalProtocol.decodeMessageData(data.data)
         try {
             signalProtocol.decrypt(
                 data.conversationId,
@@ -1453,9 +1939,14 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             }
 
             val address = SignalProtocolAddress(data.userId, deviceId)
-            val status = ratchetSenderKeyDao.getRatchetSenderKey(data.conversationId, address.toString())?.status
+            val status = ratchetCache().getStatus(ratchetSenderKeyDao, data.conversationId, address.toString(), currentScopeVersion())
             if (status == RatchetStatus.REQUESTING.name) {
-                requestResendMessage(data.conversationId, data.userId, data.sessionId)
+                val convId = data.conversationId
+                val senderId = data.userId
+                val sessId = data.sessionId
+                runOrDeferPostCommit {
+                    requestResendMessage(convId, senderId, sessId)
+                }
             }
         } catch (e: Exception) {
             Timber.e(e, "decrypt failed " + data.messageId)
@@ -1466,13 +1957,13 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             }
             refreshSignalKeys(data.conversationId)
             if (data.category == MessageCategory.SIGNAL_KEY.name) {
-                ratchetSenderKeyDao.delete(data.conversationId, SignalProtocolAddress(data.userId, deviceId).toString())
+                ratchetCache().delete(ratchetSenderKeyDao, data.conversationId, SignalProtocolAddress(data.userId, deviceId).toString(), currentScopeVersion())
             } else {
                 insertFailedMessage(data)
                 val address = SignalProtocolAddress(data.userId, deviceId)
-                val status = ratchetSenderKeyDao.getRatchetSenderKey(data.conversationId, address.toString())?.status
+                val status = ratchetCache().getStatus(ratchetSenderKeyDao, data.conversationId, address.toString(), currentScopeVersion())
                 if (status == null) {
-                    requestResendKey(gson, jobManager, ratchetSenderKeyDao, data.conversationId, data.userId, data.messageId, data.sessionId)
+                    requestResendKey(gson, jobManager, ratchetSenderKeyDao, data.conversationId, data.userId, data.messageId, data.sessionId, ratchetCache())
                 }
             }
         }
@@ -1500,8 +1991,13 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
     private fun insertInvalidMessage(data: BlazeMessageData) {
         if (!persistExpiredMessage(data)) return
         val message = createMessage(data.messageId, data.conversationId, data.userId, data.category, data.data, data.createdAt, MessageStatus.UNKNOWN.name)
-        database.insertMessage(message)
-        MessageFlow.insert(data.conversationId, data.messageId)
+        val batch = activeBatch
+        if (batch != null) {
+            batch.addMessage(message)
+        } else {
+            database.insertMessage(message)
+            MessageFlow.insert(data.conversationId, data.messageId)
+        }
     }
 
     private fun insertFailedMessage(data: BlazeMessageData) {
@@ -1625,7 +2121,7 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
             val contactData = gson.fromJson(String(decoded), ContactMessagePayload::class.java)
             pendingMessagesDao.updateContactMessage(contactData.userId, data.status, messageId)
             messageDao.updateContactMessage(contactData.userId, data.status, messageId)
-            syncUser(contactData.userId)
+            ensureUserExists(contactData.userId, scope = lifecycleScope)
             MessageFlow.update(data.conversationId, data.messageId)
         } else if (data.category == MessageCategory.SIGNAL_LIVE.name) {
             val decoded = Base64.decode(plainText)
@@ -1662,37 +2158,75 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         val plainText = gson.toJson(PlainJsonMessagePayload(PlainDataAction.RESEND_MESSAGES.name, messages.reversed()))
         val bm = createParamBlazeMessage(createPlainJsonParam(conversationId, userId, plainText.base64RawURLEncode(), sessionId))
         jobManager.addJobInBackground(SendPlaintextJob(bm))
-        ratchetSenderKeyDao.delete(conversationId, SignalProtocolAddress(userId, sessionId.getDeviceId()).toString())
+        ratchetCache().delete(ratchetSenderKeyDao, conversationId, SignalProtocolAddress(userId, sessionId.getDeviceId()).toString(), currentScopeVersion())
     }
 
     private fun updateRemoteMessageStatus(
         messageId: String,
         status: MessageStatus = MessageStatus.DELIVERED,
     ) {
-        jobDao.insertNoReplace(createAckJob(ACKNOWLEDGE_MESSAGE_RECEIPTS, BlazeAckMessage(messageId, status.name)))
+        val ackJob = createAckJob(ACKNOWLEDGE_MESSAGE_RECEIPTS, BlazeAckMessage(messageId, status.name))
+        val batch = activeBatch
+        if (batch != null) {
+            batch.ackJobs.add(ackJob)
+        } else {
+            jobDao.insertNoReplace(ackJob)
+        }
     }
 
     private fun refreshSignalKeys(conversationId: String) {
-        val start = refreshKeyMap[conversationId] ?: 0.toLong()
+        val start = refreshKeyMap[conversationId] ?: 0L
         val current = System.currentTimeMillis()
-        if (start == 0.toLong()) {
-            refreshKeyMap[conversationId] = current
-        }
         if (current - start < 1000 * 60) {
             return
         }
         refreshKeyMap[conversationId] = current
-        val blazeMessage = createCountSignalKeys()
-        val data = signalKeysChannel(blazeMessage) ?: return
-        val count = gson.fromJson(data, SignalKeyCount::class.java)
-        if (count.preKeyCount >= RefreshOneTimePreKeysJob.PREKEY_MINI_NUM) {
+        jobManager.addJobInBackground(RefreshOneTimePreKeysJob())
+    }
+
+    private fun enqueueFts(message: Message) {
+        val batch = activeBatch
+        if (batch != null) {
+            message.toFtsIndexEntry()?.let { batch.ftsEntries.add(it) }
             return
         }
+        val indexer = ftsIndexerOrNull()
+        if (indexer != null) {
+            indexer.enqueue(message)
+        } else {
+            ftsDatabase.insertOrReplaceMessageFts4(message)
+        }
+    }
 
-        val bm = createSyncSignalKeys(createSyncSignalKeysParam(RefreshOneTimePreKeysJob.generateKeys()))
-        val result = signalKeysChannel(bm)
-        if (result == null) {
-            Timber.tag(TAG).w("Registering new pre keys...")
+    private fun enqueueTranscriptFts(
+        content: String,
+        conversationId: String,
+        messageId: String,
+        category: String,
+        userId: String,
+        createdAt: String,
+    ) {
+        val batch = activeBatch
+        if (batch != null) {
+            if (content.isNotBlank()) {
+                batch.ftsEntries.add(
+                    FtsIndexEntry(
+                        content = content,
+                        conversationId = conversationId,
+                        messageId = messageId,
+                        category = category,
+                        userId = userId,
+                        createdAt = createdAt.createAtToLong(),
+                    ),
+                )
+            }
+            return
+        }
+        val indexer = ftsIndexerOrNull()
+        if (indexer != null) {
+            indexer.enqueueTranscript(content, conversationId, messageId, category, userId, createdAt)
+        } else {
+            ftsDatabase.insertFts4(content, conversationId, messageId, category, userId, createdAt)
         }
     }
 
@@ -1738,7 +2272,12 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         if (message.userId == accountId) {
             return
         }
-        NotificationGenerator.generate(lifecycleScope, message, userMap, force, data.silent ?: false)
+        val batch = activeBatch
+        if (batch != null) {
+            batch.notifications.add(PendingNotification(message, userMap, force, data.silent ?: false))
+        } else {
+            NotificationGenerator.generate(lifecycleScope, message, userMap, force, data.silent ?: false)
+        }
     }
 
     private fun insertMessage(
@@ -1746,23 +2285,54 @@ class DecryptMessage(private val lifecycleScope: CoroutineScope) : Injector() {
         data: BlazeMessageData,
     ) {
         if (!persistExpiredMessage(data)) return
-        pendingMessageStatusLruCache.remove(message.messageId)?.let { status ->
-            message.status = status
+        val batch = activeBatch
+        if (batch != null) {
+            val cachedStatus = pendingMessageStatusLruCache[message.messageId]
+            if (cachedStatus != null) {
+                message.status = cachedStatus
+            }
+            batch.addMessage(message)
+            if (!message.isMine() && message.status != MessageStatus.READ.name && cachedStatus != MessageStatus.READ.name) {
+                batch.remoteStatuses.add(
+                    RemoteMessageStatus(message.messageId, message.conversationId, MessageStatus.DELIVERED.name),
+                )
+            }
+            return
         }
 
-        pendingMessagesDao.insert(PendingMessage(message))
+        val cachedStatus = pendingMessageStatusLruCache.remove(message.messageId)
+        if (cachedStatus != null) {
+            message.status = cachedStatus
+        }
+        if (message.conversationId != SYSTEM_USER && message.conversationId != accountId) {
+            database.insertAndNotifyConversation(message)
+            ftsIndexerOrNull()?.notifyMessagesCommitted()
+        }
     }
 
     private fun persistExpiredMessage(data: BlazeMessageData): Boolean {
         val expireIn = data.expireIn
         if (data.status == MessageStatus.FAILED.name || expireIn == null || expireIn <= 0) return true
+        val batch = activeBatch
         if (data.userId == accountId) {
             val expiredAt = data.createdAt.toSeconds() + expireIn
             if (expiredAt <= currentTimeSeconds()) return false
-            expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, expiredAt))
-            RxBus.publish(ExpiredEvent(data.messageId, null, expiredAt))
+            val expired = ExpiredMessage(data.messageId, expireIn, expiredAt)
+            val event = ExpiredEvent(data.messageId, null, expiredAt)
+            if (batch != null) {
+                batch.expiredMessages.add(expired)
+                batch.rxBusEvents.add(event)
+            } else {
+                expiredMessageDao.insert(expired)
+                RxBus.publish(event)
+            }
         } else {
-            expiredMessageDao.insert(ExpiredMessage(data.messageId, expireIn, null))
+            val expired = ExpiredMessage(data.messageId, expireIn, null)
+            if (batch != null) {
+                batch.expiredMessages.add(expired)
+            } else {
+                expiredMessageDao.insert(expired)
+            }
         }
         return true
     }

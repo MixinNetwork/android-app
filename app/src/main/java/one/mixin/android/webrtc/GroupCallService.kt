@@ -18,7 +18,9 @@ import one.mixin.android.api.response.UserSession
 import one.mixin.android.api.service.ConversationService
 import one.mixin.android.crypto.GroupCallSenderKey
 import one.mixin.android.crypto.requestResendKey as requestResendKeyCrypto
+import one.mixin.android.crypto.RatchetSenderKeyCache
 import one.mixin.android.crypto.db.RatchetSenderKeyDao
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.db.ParticipantDao
 import one.mixin.android.db.ParticipantSessionDao
 import one.mixin.android.db.insertAndNotifyConversation
@@ -82,6 +84,12 @@ class GroupCallService : CallService() {
     lateinit var ratchetSenderKeyDao: RatchetSenderKeyDao
 
     @Inject
+    lateinit var ratchetSenderKeyCache: RatchetSenderKeyCache
+
+    @Inject
+    lateinit var receiveMetadataCache: ReceiveMetadataCache
+
+    @Inject
     lateinit var conversationApi: ConversationService
 
     private var disposable: Disposable? = null
@@ -99,6 +107,7 @@ class GroupCallService : CallService() {
                 conversationApi,
                 participantDao,
                 chatWebSocket,
+                receiveMetadataCache,
             ) {
                 return@GroupCallSenderKey webSocketChannel(it)
             }
@@ -735,7 +744,7 @@ class GroupCallService : CallService() {
         callState.conversationId?.let { cid ->
             val deviceId = sessionId.getDeviceId()
             val address = SignalProtocolAddress(userId, deviceId)
-            val status = ratchetSenderKeyDao.getRatchetSenderKey(cid, address.toString())?.status
+            val status = ratchetSenderKeyCache.getStatus(ratchetSenderKeyDao, cid, address.toString())
             if (status == null) {
                 requestResendKeyCrypto(
                     gson,
@@ -745,6 +754,7 @@ class GroupCallService : CallService() {
                     userId,
                     null,
                     sessionId,
+                    ratchetSenderKeyCache,
                 )
             }
         }

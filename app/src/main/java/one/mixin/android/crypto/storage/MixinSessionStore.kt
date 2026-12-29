@@ -12,56 +12,170 @@ import org.whispersystems.libsignal.state.SessionStore
 import timber.log.Timber
 import java.io.IOException
 
-class MixinSessionStore(context: Context) : SessionStore {
-    private val sessionDao: SessionDao = SignalDatabase.getDatabase(context).sessionDao()
+class MixinSessionStore(
+    private val sessionDao: SessionDao,
+    private val batchGate: SignalBatchGate = SignalBatchGate(),
+) : SessionStore {
+    constructor(context: Context, batchGate: SignalBatchGate = SignalBatchGate()) : this(
+        SignalDatabase.getDatabase(context).sessionDao(),
+        batchGate,
+    )
 
-    override fun loadSession(address: SignalProtocolAddress): SessionRecord {
-        synchronized(FILE_LOCK) {
-            val session = sessionDao.getSession(address.name, address.deviceId)
-            if (session != null) {
+    private data class SessionKey(
+        val address: String,
+        val device: Int,
+    )
+
+    data class SessionKeySnapshot(
+        val address: String,
+        val device: Int,
+    )
+
+    private val sessionCache = HashMap<SessionKey, ByteArray?>()
+    private val dirtySessions = LinkedHashMap<SessionKey, Session>()
+
+    fun beginBatch() {
+        batchGate.beginBatch {
+            clearBuffersLocked()
+        }
+    }
+
+    internal fun clearBuffersLocked() {
+        sessionCache.clear()
+        dirtySessions.clear()
+    }
+
+    fun hasPendingWrites(): Boolean =
+        batchGate.withBatchOwnerLock {
+            dirtySessions.isNotEmpty()
+        }
+
+    internal fun snapshotPendingWritesLocked(): Map<SessionKeySnapshot, Session> {
+        if (dirtySessions.isEmpty()) return emptyMap()
+        return dirtySessions.entries.associate { (k, v) -> SessionKeySnapshot(k.address, k.device) to v }
+    }
+
+    internal fun writePendingWritesLocked(pending: Collection<Session>) {
+        if (pending.isEmpty()) return
+        sessionDao.insertList(ArrayList(pending))
+    }
+
+    internal fun clearFlushedWritesLocked(flushed: Map<SessionKeySnapshot, Session>) {
+        if (flushed.isEmpty()) return
+        flushed.forEach { (k, v) ->
+            val key = SessionKey(k.address, k.device)
+            if (dirtySessions[key] === v) {
+                dirtySessions.remove(key)
+            }
+        }
+    }
+
+    fun flushPendingWritesLocked(): Int =
+        batchGate.withBatchOwnerLock {
+            val pending = snapshotPendingWritesLocked()
+            if (pending.isEmpty()) return@withBatchOwnerLock 0
+            writePendingWritesLocked(pending.values)
+            clearFlushedWritesLocked(pending)
+            pending.size
+        }
+
+    fun discardBatch() {
+        batchGate.endBatch {
+            clearBuffersLocked()
+        }
+    }
+
+    fun endBatch() {
+        batchGate.endBatch {
+            clearBuffersLocked()
+        }
+    }
+
+    fun evictAddress(address: String) {
+        batchGate.withStoreAccess { isBatchOwner ->
+            if (isBatchOwner) {
+                sessionCache.keys.removeAll { it.address == address }
+                dirtySessions.keys.removeAll { it.address == address }
+            }
+        }
+    }
+
+    override fun loadSession(address: SignalProtocolAddress): SessionRecord =
+        batchGate.withStoreAccess { isBatchOwner ->
+            val key = SessionKey(address.name, address.deviceId)
+            val recordBytes =
+                if (isBatchOwner) {
+                    if (sessionCache.containsKey(key)) {
+                        sessionCache[key]
+                    } else {
+                        val loaded = sessionDao.getSession(address.name, address.deviceId)?.record
+                        sessionCache[key] = loaded
+                        loaded
+                    }
+                } else {
+                    sessionDao.getSession(address.name, address.deviceId)?.record
+                }
+            if (recordBytes != null) {
                 try {
-                    return SessionRecord(session.record)
+                    return@withStoreAccess SessionRecord(recordBytes)
                 } catch (e: IOException) {
                     Timber.tag(TAG).w("No existing session information found.")
                 }
             }
-            return SessionRecord()
+            SessionRecord()
         }
-    }
 
-    override fun getSubDeviceSessions(name: String): List<Int> {
-        synchronized(FILE_LOCK) {
-            return sessionDao.getSubDevice(name)
+    override fun getSubDeviceSessions(name: String): List<Int> =
+        batchGate.withStoreAccess {
+            sessionDao.getSubDevice(name)
         }
-    }
 
     override fun storeSession(
         address: SignalProtocolAddress,
         record: SessionRecord,
     ) {
-        synchronized(FILE_LOCK) {
-            val session = sessionDao.getSession(address.name, address.deviceId)
-            if (session == null) {
-                sessionDao.insert(Session(address.name, address.deviceId, record.serialize(), System.currentTimeMillis()))
-                return
+        val serialized = record.serialize()
+        val now = System.currentTimeMillis()
+        batchGate.withStoreAccess { isBatchOwner ->
+            val key = SessionKey(address.name, address.deviceId)
+            if (isBatchOwner) {
+                val existing = sessionCache[key]
+                if (existing != null && existing.contentEquals(serialized)) {
+                    return@withStoreAccess
+                }
+                sessionCache[key] = serialized
+                dirtySessions[key] = Session(address.name, address.deviceId, serialized, now)
+                return@withStoreAccess
             }
-            if (!session.record.contentEquals(record.serialize())) {
-                sessionDao.insert(Session(address.name, address.deviceId, record.serialize(), System.currentTimeMillis()))
-            }
+            sessionDao.insert(Session(address.name, address.deviceId, serialized, now))
         }
     }
 
-    override fun containsSession(address: SignalProtocolAddress): Boolean {
-        synchronized(FILE_LOCK) {
-            sessionDao.getSession(address.name, address.deviceId) ?: return false
-            val sessionRecord = loadSession(address)
-
-            return sessionRecord.sessionState.hasSenderChain() && sessionRecord.sessionState.sessionVersion == CiphertextMessage.CURRENT_VERSION
+    override fun containsSession(address: SignalProtocolAddress): Boolean =
+        batchGate.withStoreAccess { isBatchOwner ->
+            val key = SessionKey(address.name, address.deviceId)
+            val recordBytes =
+                if (isBatchOwner && sessionCache.containsKey(key)) {
+                    sessionCache[key]
+                } else {
+                    sessionDao.getSession(address.name, address.deviceId)?.record
+                } ?: return@withStoreAccess false
+            val sessionRecord =
+                try {
+                    SessionRecord(recordBytes)
+                } catch (_: IOException) {
+                    return@withStoreAccess false
+                }
+            sessionRecord.sessionState.hasSenderChain() && sessionRecord.sessionState.sessionVersion == CiphertextMessage.CURRENT_VERSION
         }
-    }
 
     override fun deleteSession(address: SignalProtocolAddress) {
-        synchronized(FILE_LOCK) {
+        batchGate.withStoreAccess { isBatchOwner ->
+            val key = SessionKey(address.name, address.deviceId)
+            if (isBatchOwner) {
+                dirtySessions.remove(key)
+                sessionCache[key] = null
+            }
             val session = sessionDao.getSession(address.name, address.deviceId)
             if (session != null) {
                 sessionDao.delete(session)
@@ -70,7 +184,7 @@ class MixinSessionStore(context: Context) : SessionStore {
     }
 
     override fun deleteAllSessions(name: String) {
-        synchronized(FILE_LOCK) {
+        batchGate.withStoreAccess {
             val devices = getSubDeviceSessions(name)
 
             deleteSession(SignalProtocolAddress(name, SignalProtocol.DEFAULT_DEVICE_ID))
@@ -78,19 +192,35 @@ class MixinSessionStore(context: Context) : SessionStore {
             for (device in devices) {
                 deleteSession(SignalProtocolAddress(name, device))
             }
+            evictAddress(name)
         }
     }
 
     fun archiveSiblingSessions(address: SignalProtocolAddress) {
-        synchronized(FILE_LOCK) {
+        batchGate.withStoreAccess { isBatchOwner ->
+            val devicesToArchive = LinkedHashMap<Int, ByteArray>()
             val sessions = sessionDao.getSessions(address.name)
-            try {
-                for (row in sessions) {
-                    if (row.device != address.deviceId) {
-                        val record = SessionRecord(row.record)
-                        record.archiveCurrentState()
-                        storeSession(SignalProtocolAddress(row.address, row.device), record)
+            for (row in sessions) {
+                if (row.device != address.deviceId) {
+                    devicesToArchive[row.device] = row.record
+                }
+            }
+            if (isBatchOwner) {
+                for ((key, bytes) in sessionCache) {
+                    if (key.address == address.name && key.device != address.deviceId) {
+                        if (bytes != null) {
+                            devicesToArchive[key.device] = bytes
+                        } else {
+                            devicesToArchive.remove(key.device)
+                        }
                     }
+                }
+            }
+            try {
+                for ((device, recordBytes) in devicesToArchive) {
+                    val record = SessionRecord(recordBytes)
+                    record.archiveCurrentState()
+                    storeSession(SignalProtocolAddress(address.name, device), record)
                 }
             } catch (e: IOException) {
                 Timber.tag(TAG).w("archiveSiblingSessions new SessionRecord failed")
@@ -100,6 +230,5 @@ class MixinSessionStore(context: Context) : SessionStore {
 
     companion object {
         private val TAG = MixinSessionStore::class.java.simpleName
-        private val FILE_LOCK = Any()
     }
 }
