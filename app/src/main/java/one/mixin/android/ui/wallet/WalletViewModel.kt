@@ -504,6 +504,7 @@ internal constructor(
             val response = web3Repository.destroyWallet(walletId)
             if (response.isSuccess) {
                 web3Repository.deleteTransactionsByWalletId(walletId)
+                web3Repository.deleteOutputsByWalletId(walletId)
                 web3Repository.deleteAddressesByWalletId(walletId)
                 web3Repository.deleteAssetsByWalletId(walletId)
                 web3Repository.deleteHiddenTokens(walletId)

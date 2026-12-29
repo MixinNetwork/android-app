@@ -8,6 +8,8 @@ import one.mixin.android.RxBus
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.db.web3.vo.Web3Chain
 import one.mixin.android.db.web3.vo.Web3TokensExtra
+import one.mixin.android.db.web3.vo.isClassic
+import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.event.WalletOperationType
 import one.mixin.android.event.WalletRefreshedEvent
 import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
@@ -100,12 +102,14 @@ class RefreshSingleWalletJob(
                     }
                     val tokensToInsert = applyUtxoTokenBalanceBeforeInsert(wallet.id, assets)
                     web3TokenDao.insertList(tokensToInsert)
-                    assets.map { it.assetId }
-                        .filter { it in Constants.Web3UtxoChainIds }
-                        .distinct()
-                        .forEach { assetId ->
-                            jobManager.addJobInBackground(RefreshWeb3UtxoJob(walletId, assetId))
-                        }
+                    if (wallet.isImported() || wallet.isClassic()) {
+                        assets.map { it.assetId }
+                            .filter { it in Constants.Web3UtxoChainIds }
+                            .distinct()
+                            .forEach { assetId ->
+                                jobManager.addJobInBackground(RefreshWeb3UtxoJob(walletId, assetId))
+                            }
+                    }
                     fetchChain(assets.map { it.chainId }.distinct())
                     Timber.d("Inserted ${assets.size} tokens into database")
                 } else {

@@ -48,7 +48,8 @@ import one.mixin.android.db.web3.vo.Web3TokensExtra
 import one.mixin.android.db.web3.vo.Web3TransactionItem
 import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.db.web3.vo.WalletItem
-import one.mixin.android.db.web3.vo.isWatch
+import one.mixin.android.db.web3.vo.isClassic
+import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.extension.nowInUtc
@@ -109,8 +110,8 @@ constructor(
 
     suspend fun refreshUtxoTokenAmount(walletId: String, address: String, assetId: String) {
         if (walletId.isBlank() || address.isBlank() || assetId !in Constants.Web3UtxoChainIds) return
-        val wallet = web3WalletDao.getWalletById(walletId) ?:return
-        if (wallet.isWatch()) return
+        val wallet = web3WalletDao.getWalletById(walletId) ?: return
+        if (!wallet.isClassic() && !wallet.isImported()) return
         val totalAmount: BigDecimal = walletOutputDao.sumPendingAndUnspentAmount(address, assetId)
         val amount: String = totalAmount.stripTrailingZeros().toPlainString()
         web3TokenDao.updateTokenAmount(walletId, assetId, amount)
@@ -416,6 +417,8 @@ constructor(
     suspend fun deleteHiddenTokens(walletId: String) = web3TokensExtraDao.deleteHiddenTokens(walletId)
 
     suspend fun deleteTransactionsByWalletId(walletId: String) = web3TransactionDao.deleteByWalletId(walletId)
+
+    suspend fun deleteOutputsByWalletId(walletId: String) = walletOutputDao.deleteByWalletId(walletId)
 
     suspend fun getAddressesByChainId(walletId: String, chainId: String): Web3Address? {
         val address = web3AddressDao.getAddressesByChainId(walletId, chainId)
