@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -35,6 +36,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import one.mixin.android.Constants
 import one.mixin.android.Constants.Account
 import one.mixin.android.Constants.Account.PREF_LIMIT_SWAP_LAST_PAIR
@@ -156,6 +158,8 @@ class TradeFragment : BaseFragment() {
 
         const val maxLeftAmount = 0.01
 
+        private const val TOKEN_LIST_RETRY_INTERVAL_MS = 3_000L
+
         const val PREF_TRADE_SELECTED_TAB_PREFIX: String = "pref_trade_selected_tab_"
         const val PREF_TRADE_SPOT_GUIDE_SHOWN: String = "pref_trade_spot_guide_shown"
         const val PREF_TRADE_PERPETUAL_GUIDE_SHOWN: String = "pref_trade_perpetual_guide_shown"
@@ -246,20 +250,25 @@ class TradeFragment : BaseFragment() {
         savedInstanceState: Bundle?,
     ): View {
         initAmount()
-        lifecycleScope.launch(coroutineErrorHandler) {
+        viewLifecycleOwner.lifecycleScope.launch(coroutineErrorHandler) {
             val chainIds = walletId?.let { it ->
                 swapViewModel.getAddresses(it).map {
                     it.chainId
                 }
             }
             initFromTo()
-            coroutineScope {
+            supervisorScope {
                 launch {
                     refreshRecommendedMarkets()
                 }
                 launch {
-                    refreshTokens(chainIds)
-                    refreshStocks(chainIds)
+                    var shouldRetry = refreshTokens(chainIds)
+                    launch { refreshStocks(chainIds) }
+                    while (shouldRetry) {
+                        delay(TOKEN_LIST_RETRY_INTERVAL_MS)
+                        viewLifecycleOwner.lifecycle.withStarted { }
+                        shouldRetry = refreshTokens(chainIds, isRetry = true)
+                    }
                 }
             }
         }
@@ -1471,7 +1480,8 @@ class TradeFragment : BaseFragment() {
             }
         }
     }
-    private suspend fun refreshTokens(chainIds: List<String>?) {
+    private suspend fun refreshTokens(chainIds: List<String>?, isRetry: Boolean = false): Boolean {
+        var shouldRetry = true
         val chainIdSet: Set<String>? = chainIds?.toSet()?.takeIf { it.isNotEmpty() }
         requestRouteAPI(
             invokeNetwork = { swapViewModel.web3Tokens(getSource()) },
@@ -1480,15 +1490,15 @@ class TradeFragment : BaseFragment() {
             },
             requestSession = { swapViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
             failureBlock = { r ->
-                if (r.errorCode == 401) {
-                    swapViewModel.getBotPublicKey(ROUTE_BOT_USER_ID, true)
-                    refreshTokens(chainIds)
-                } else if (r.errorCode == ErrorHandler.OLD_VERSION) {
+                if (r.errorCode == ErrorHandler.OLD_VERSION) {
+                    shouldRetry = false
                     showUpdateMixinDialog()
                 }
                 return@requestRouteAPI true
             },
+            exceptionBlock = { isRetry },
         )?.let { remote: List<SwapToken> ->
+            shouldRetry = false
             val filteredRemote: List<SwapToken> =
                 filterSwapTokensByWalletChains(remote, chainIdSet, inMixin())
             if (!inMixin()) {
@@ -1549,6 +1559,7 @@ class TradeFragment : BaseFragment() {
                 refreshTokensPrice(listOfNotNull(fromToken, toToken, limitFromToken, limitToToken).distinct())
             }
         }
+        return shouldRetry
     }
 
     private suspend fun refreshTokensPrice(tokens: List<SwapToken>): List<SwapToken> {
