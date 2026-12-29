@@ -95,7 +95,12 @@ internal fun calculateLiquidationDistance(
     markPrice: BigDecimal,
     liquidationPrice: BigDecimal,
 ): BigDecimal? {
-    if (markPrice <= BigDecimal.ZERO || liquidationPrice <= BigDecimal.ZERO) return null
+    if (markPrice <= BigDecimal.ZERO) return null
+    if (isLong) {
+        if (liquidationPrice < BigDecimal.ZERO) return null
+    } else if (liquidationPrice <= BigDecimal.ZERO) {
+        return null
+    }
     val numerator = if (isLong) {
         markPrice.subtract(liquidationPrice)
     } else {
@@ -138,7 +143,12 @@ internal fun calculateAddMarginForTargetDistance(
     targetDistance: BigDecimal = POSITION_HEALTH_TARGET_DISTANCE,
 ): BigDecimal? {
     val absQuantity = quantity.abs()
-    if (absQuantity <= BigDecimal.ZERO || markPrice <= BigDecimal.ZERO || liquidationPrice <= BigDecimal.ZERO) {
+    if (absQuantity <= BigDecimal.ZERO || markPrice <= BigDecimal.ZERO) {
+        return null
+    }
+    if (isLong) {
+        if (liquidationPrice < BigDecimal.ZERO) return null
+    } else if (liquidationPrice <= BigDecimal.ZERO) {
         return null
     }
     if (targetDistance <= BigDecimal.ZERO) return BigDecimal.ZERO

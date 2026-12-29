@@ -73,8 +73,13 @@ class PositionHealthCalculatorTest {
         assertEquals(0, BigDecimal("-0.02").compareTo(shortPastLiq))
         assertEquals(0, calculatePositionHealthScore(shortPastLiq!!))
 
+        val longZeroLiq = calculateLiquidationDistance(true, BigDecimal("100"), BigDecimal.ZERO)
+        assertEquals(0, BigDecimal.ONE.compareTo(longZeroLiq))
+        assertEquals(100, calculatePositionHealthScore(longZeroLiq!!))
+
         assertNull(calculateLiquidationDistance(true, BigDecimal.ZERO, BigDecimal("100")))
-        assertNull(calculateLiquidationDistance(true, BigDecimal("100"), BigDecimal.ZERO))
+        assertNull(calculateLiquidationDistance(true, BigDecimal("100"), BigDecimal("-1")))
+        assertNull(calculateLiquidationDistance(false, BigDecimal("100"), BigDecimal.ZERO))
         assertNull(calculateLiquidationDistance(false, BigDecimal("-10"), BigDecimal("100")))
         assertNull(calculateLiquidationDistance(false, BigDecimal("100"), BigDecimal("-1")))
     }
@@ -169,6 +174,17 @@ class PositionHealthCalculatorTest {
         assertEquals(80, overridden.score)
         assertEquals(PositionHealthLevel.HEALTHY, overridden.level)
         assertEquals(BigDecimal("8.00"), overridden.liquidationDistancePercent)
+
+        // Fully collateralized 1x long with liquidationPrice == 0 -> 100% distance, score 100, no add margin
+        val oneXLong = calculatePositionHealth(position.copy(leverage = 1, liquidationPrice = "0"))
+        assertNotNull(oneXLong)
+        assertEquals(100, oneXLong.score)
+        assertEquals(PositionHealthLevel.HEALTHY, oneXLong.level)
+        assertEquals(BigDecimal("100.00"), oneXLong.liquidationDistancePercent)
+        assertNull(oneXLong.recommendedAddMarginDisplay)
+
+        // Short with zero liquidation price remains invalid
+        assertNull(calculatePositionHealth(position.copy(side = "short", liquidationPrice = "0")))
 
         // Missing liquidation price returns null
         assertNull(calculatePositionHealth(position.copy(liquidationPrice = null)))
