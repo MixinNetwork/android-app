@@ -51,6 +51,8 @@ data class BlazeMessageParam(
     @SerializedName("expire_in")
     val expire_in: Long? = null,
 ) : Serializable {
+    internal var data: String? = null
+
     companion object {
         private const val serialVersionUID: Long = 6L
     }

@@ -67,6 +67,9 @@
 -keepclassmembers,allowoptimization class one.mixin.android.** extends java.lang.Throwable {
     !transient <fields>;
 }
+-keepclassmembers class one.mixin.android.websocket.BlazeMessageParam {
+    java.lang.String data;
+}
 
 # Kotlin reads label reflectively to recover coroutine stack trace line numbers.
 -keepclassmembers,allowoptimization class one.mixin.android.** extends kotlin.coroutines.jvm.internal.BaseContinuationImpl {
