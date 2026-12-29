@@ -9,12 +9,12 @@ import one.mixin.android.db.deleteMessageByIds
 import one.mixin.android.db.withRoomTransaction
 import one.mixin.android.db.flow.MessageFlow
 import one.mixin.android.extension.getFilePath
-import one.mixin.android.fts.FtsDatabase
-import one.mixin.android.fts.deleteByMessageIds
+import one.mixin.android.fts.FtsIndexer
 import one.mixin.android.job.AttachmentDeleteJob
 import one.mixin.android.job.MessageDeleteJob
 import one.mixin.android.job.MixinJobManager
 import one.mixin.android.job.TranscriptDeleteJob
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.vo.MediaMessageMinimal
 import one.mixin.android.vo.MediaStatus
 import one.mixin.android.vo.MessageItem
@@ -32,23 +32,30 @@ class CleanMessageHelper
         private val messageDao: MessageDao,
         private val conversationDao: ConversationDao,
         private val conversationExtDao: ConversationExtDao,
-        private val ftsDatabase: FtsDatabase,
+        private val ftsIndexer: FtsIndexer,
+        private val receiveMetadataCache: ReceiveMetadataCache,
     ) {
         suspend fun deleteMessageByConversationId(
             conversationId: String,
             deleteConversation: Boolean = false,
         ) {
+            var deletedConversation = false
             val lastRowId = appDatabase.withRoomTransaction {
                 if (messageDao.findLastMessageId(conversationId) == null) {
                     if (deleteConversation) {
                         conversationDao.deleteConversationById(conversationId)
                         conversationExtDao.deleteConversationById(conversationId)
+                        deletedConversation = true
                     }
                     null
                 } else {
                     messageDao.getLastMessageRowId()
                 }
-            } ?: return
+            }
+            if (deletedConversation) {
+                receiveMetadataCache.evictConversation(conversationId)
+            }
+            if (lastRowId == null) return
             jobManager.addJobInBackground(
                 MessageDeleteJob(conversationId, lastRowId, deleteConversation),
             )
@@ -86,7 +93,7 @@ class CleanMessageHelper
         private fun deleteMessages(conversationId: String, messageIds: List<String>) {
             messageIds.chunked(500).forEach { ids ->
                 appDatabase.deleteMessageByIds(ids)
-                ftsDatabase.deleteByMessageIds(ids)
+                ftsIndexer.deleteByMessageIds(ids)
                 MessageFlow.delete(conversationId, ids)
             }
         }

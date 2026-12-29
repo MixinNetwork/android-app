@@ -22,7 +22,15 @@ val PENDING_DB_THREAD by lazy {
 }
 
 val FLOOD_THREAD by lazy {
-    Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    Executors.newSingleThreadExecutor { r -> Thread(r, "FLOOD_THREAD") }.asCoroutineDispatcher()
+}
+
+val FLOOD_WRITE_THREAD by lazy {
+    Executors.newSingleThreadExecutor { r -> Thread(r, "FLOOD_WRITE_THREAD") }.asCoroutineDispatcher()
+}
+
+val WS_PARSE_THREAD by lazy {
+    Executors.newSingleThreadExecutor { r -> Thread(r, "WS_PARSE_THREAD") }.asCoroutineDispatcher()
 }
 
 val SINGLE_THREAD by lazy {

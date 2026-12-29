@@ -90,6 +90,8 @@ import one.mixin.android.db.web3.vo.isClassic
 import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.di.ApplicationScope
 import one.mixin.android.fts.FtsDatabase
+import one.mixin.android.fts.FtsIndexer
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.repository.ConversationRepository
 import one.mixin.android.repository.PerpsMarketRepository
 import one.mixin.android.repository.TokenRepository
@@ -119,6 +121,14 @@ abstract class BaseJob(params: Params) : Job(params) {
     @Inject
     @Transient
     lateinit var ftsDatabase: FtsDatabase
+
+    @Inject
+    @Transient
+    lateinit var ftsIndexer: FtsIndexer
+
+    @Inject
+    @Transient
+    lateinit var receiveMetadataCache: ReceiveMetadataCache
 
     @Inject
     @Transient

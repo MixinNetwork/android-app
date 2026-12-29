@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.Transaction
 import one.mixin.android.Constants.MARK_REMOTE_LIMIT
+import one.mixin.android.vo.MessageStatus
 import one.mixin.android.vo.RemoteMessageStatus
 import one.mixin.android.vo.StatusMessage
 
@@ -42,9 +43,32 @@ interface RemoteMessageStatusDao : BaseDao<RemoteMessageStatus> {
     fun insertDelivered(conversationId: String, messages: List<RemoteMessageStatus>) {
         if (messages.isEmpty()) return
         val uniqueMessages = messages.distinctBy { it.messageId }
-        val existingCount = countDelivered(uniqueMessages.map { it.messageId })
-        insertIgnoreList(uniqueMessages)
-        incrementUnseen(conversationId, countDelivered(uniqueMessages.map { it.messageId }) - existingCount)
+        val results = insertIgnoreListReturn(uniqueMessages)
+        var insertedDelivered = 0
+        for (i in results.indices) {
+            if (results[i] != -1L && uniqueMessages[i].status == MessageStatus.DELIVERED.name) {
+                insertedDelivered++
+            }
+        }
+        if (insertedDelivered > 0) {
+            incrementUnseen(conversationId, insertedDelivered)
+        }
+    }
+
+    fun insertDeliveredBatch(messages: List<RemoteMessageStatus>) {
+        if (messages.isEmpty()) return
+        val uniqueMessages = messages.distinctBy { it.messageId }
+        val results = insertIgnoreListReturn(uniqueMessages)
+        val deltaByConversation = HashMap<String, Int>()
+        for (i in results.indices) {
+            val msg = uniqueMessages[i]
+            if (results[i] != -1L && msg.status == MessageStatus.DELIVERED.name) {
+                deltaByConversation[msg.conversationId] = (deltaByConversation[msg.conversationId] ?: 0) + 1
+            }
+        }
+        deltaByConversation.forEach { (conversationId, delta) ->
+            incrementUnseen(conversationId, delta)
+        }
     }
 
     @Query("SELECT count(1) FROM remote_messages_status WHERE conversation_id = :conversationId AND status == 'DELIVERED'")

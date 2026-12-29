@@ -144,6 +144,7 @@ class ConversationJob(
                 oldConversationId?.let {
                     conversationDao.deleteConversationByConversationId(it)
                     participantDao.deleteByConversationId(it)
+                    receiveMetadataCache.evictConversation(it)
                 }
                 conversationRepo.insertOrUpdateConversation(cr)
                 val participants = mutableListOf<Participant>()
