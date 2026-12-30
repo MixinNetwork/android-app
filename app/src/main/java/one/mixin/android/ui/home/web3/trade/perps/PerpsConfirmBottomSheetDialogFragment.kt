@@ -83,6 +83,7 @@ import one.mixin.android.ui.common.biometric.BiometricInfo
 import one.mixin.android.ui.common.biometric.buildTransferBiometricItem
 import one.mixin.android.ui.home.web3.components.ActionBottom
 import one.mixin.android.ui.tip.wc.compose.ItemWalletContent
+import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.ui.wallet.ItemUserContent
 import one.mixin.android.ui.wallet.components.WalletLabel
 import one.mixin.android.util.ErrorHandler
@@ -707,6 +708,13 @@ class PerpsConfirmBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
             }
         } catch (e: Exception) {
             handleException(e)
+        }
+    }
+
+    override fun onDetach() {
+        super.onDetach()
+        if (activity is UrlInterpreterActivity && parentFragmentManager.fragments.isEmpty()) {
+            activity?.finish()
         }
     }
 

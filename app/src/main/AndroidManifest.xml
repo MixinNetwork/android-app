@@ -143,6 +143,7 @@
                 <data android:pathPrefix="/scheme" />
                 <data android:pathPrefix="/tip" />
                 <data android:pathPrefix="/swap" />
+                <data android:pathPrefix="/trade" />
                 <data android:pathPrefix="/wc" />
                 <data android:pathPrefix="/referrals" />
                 <data android:pathPrefix="/buy" />

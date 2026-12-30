@@ -12,6 +12,7 @@ import one.mixin.android.crypto.hasPendingImportMnemonic
 import one.mixin.android.session.Session
 import one.mixin.android.ui.common.BlazeBaseActivity
 import one.mixin.android.ui.landing.LandingActivity
+import one.mixin.android.ui.nsh.NshActivity
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.vo.WalletCategory
 import timber.log.Timber
@@ -26,6 +27,7 @@ class WalletSecurityActivity : BlazeBaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val hasAccount = Session.getAccount() != null
         super.onCreate(if (hasAccount) savedInstanceState else null)
+        NshActivity.onPageCreated()
         if (!hasAccount) {
             LandingActivity.show(this)
             finish()

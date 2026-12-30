@@ -100,6 +100,7 @@ import one.mixin.android.ui.home.web3.trade.limitTradeInputDecimalPlaces
 import one.mixin.android.ui.home.web3.trade.perps.formatPerpsPrice
 import one.mixin.android.ui.home.web3.trade.perps.formatPerpsQuantity
 import one.mixin.android.ui.home.web3.trade.perps.formatPerpsUsdDecimal
+import one.mixin.android.ui.url.UrlInterpreterActivity
 import one.mixin.android.ui.wallet.AddFeeBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.TokenListBottomSheetDialogFragment
 import one.mixin.android.ui.wallet.WalletActivity
@@ -151,6 +152,9 @@ class PerpsAddBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment(
 
     private var onAddAction: ((TokenItem, String, String?, PerpsMarket?) -> Unit)? = null
     private var onDestroyAction: (() -> Unit)? = null
+
+    // The sheet closes before the request returns, and the confirm sheet still needs the host.
+    internal var isRequestPending = false
 
     fun setOnAdd(callback: (TokenItem, String, String?, PerpsMarket?) -> Unit): PerpsAddBottomSheetDialogFragment {
         onAddAction = callback
@@ -271,6 +275,13 @@ class PerpsAddBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment(
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
         onDestroyAction?.invoke()
+    }
+
+    override fun onDetach() {
+        super.onDetach()
+        if (!isRequestPending) {
+            activity?.finishEmptyUrlInterpreter()
+        }
     }
 
     override fun dismiss() {
@@ -937,6 +948,12 @@ private fun calculateEstimatedLiquidationPrice(
     return estimatedPrice.stripTrailingZeros().toPlainString()
 }
 
+private fun FragmentActivity.finishEmptyUrlInterpreter() {
+    if (this is UrlInterpreterActivity && supportFragmentManager.fragments.isEmpty()) {
+        finish()
+    }
+}
+
 internal fun FragmentActivity.showPerpsAddPosition(
     viewModel: PerpetualViewModel,
     position: PerpsPositionItem,
@@ -947,11 +964,12 @@ internal fun FragmentActivity.showPerpsAddPosition(
     onOrderCreated: () -> Unit = {},
     onDismiss: () -> Unit = {},
 ) {
-    PerpsAddBottomSheetDialogFragment.newInstance(position, source, initialMargin = initialMargin)
-        .setOnDestroy(onDismiss)
+    val sheet = PerpsAddBottomSheetDialogFragment.newInstance(position, source, initialMargin = initialMargin)
+    sheet.setOnDestroy(onDismiss)
         .setOnAdd { token, amount, liquidationPrice, latestMarket ->
             val currentMarket = latestMarket ?: market
             val referencePrice = currentMarket?.last ?: position.markPrice ?: position.entryPrice
+            sheet.isRequestPending = true
             viewModel.increasePerpsPosition(
                 positionId = position.positionId,
                 assetId = token.assetId,
@@ -999,6 +1017,8 @@ internal fun FragmentActivity.showPerpsAddPosition(
                         }
                     } else {
                         toast(message)
+                        sheet.isRequestPending = false
+                        finishEmptyUrlInterpreter()
                     }
                 },
             )

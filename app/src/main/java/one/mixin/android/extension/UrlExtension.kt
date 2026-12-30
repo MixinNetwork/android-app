@@ -39,6 +39,7 @@ import one.mixin.android.ui.home.web3.trade.TRADE_INPUT_MAX_DECIMAL_PLACES
 import one.mixin.android.ui.home.web3.trade.TradeFragment.Companion.PREF_TRADE_SELECTED_TAB_PREFIX
 import one.mixin.android.ui.home.web3.trade.TradeFragment.Companion.TAB_PERPETUAL
 import one.mixin.android.ui.home.web3.trade.perps.PerpsActivity
+import one.mixin.android.ui.nsh.NshActivity
 import one.mixin.android.ui.setting.SettingActivity
 import one.mixin.android.ui.setting.member.MixinMemberUpgradeBottomSheetDialogFragment
 import one.mixin.android.ui.url.UrlInterpreterActivity
@@ -419,6 +420,20 @@ internal data class SpotTradeAction(
     val openLimit: Boolean,
 )
 
+internal fun String.isPerpsProTradeUrl(): Boolean {
+    if (!startsWith(Constants.Scheme.HTTPS_TRADE, true) && !startsWith(Constants.Scheme.MIXIN_TRADE, true)) {
+        return false
+    }
+    val query = runCatching { URI(this).rawQuery }.getOrNull() ?: return false
+    return query.queryParameter("type").equals("perps-pro", true)
+}
+
+internal fun String.toPerpsProMarketId(): String? {
+    if (!isPerpsProTradeUrl()) return null
+    val query = runCatching { URI(this).rawQuery }.getOrNull() ?: return null
+    return query.queryParameter("market")?.takeIf { it.isUUID() }
+}
+
 internal fun String.toPerpsTradeAction(): PerpsTradeAction? {
     if (!startsWith(Constants.Scheme.HTTPS_TRADE, true) && !startsWith(Constants.Scheme.MIXIN_TRADE, true)) {
         return null
@@ -486,7 +501,7 @@ internal fun String.toSpotTradeAction(): SpotTradeAction? {
 
     val query = runCatching { URI(this).rawQuery }.getOrElse { return null }
     val type = query?.queryParameter("type")
-    if (type.equals("perps", true) || type.equals("perpetual", true)) {
+    if (type.equals("perps", true) || type.equals("perpetual", true) || type.equals("perps-pro", true)) {
         return null
     }
 
@@ -505,6 +520,12 @@ internal fun String.toSpotTradeAction(): SpotTradeAction? {
 }
 
 internal suspend fun String.openLocalMixinTradeAction(context: Context): Boolean {
+    if (isPerpsProTradeUrl()) {
+        if (!NshActivity.openPerpsPro(context, toPerpsProMarketId())) return false
+        closeSourceWebActivityIfNeeded(context)
+        return true
+    }
+
     val perpsTradeAction = toPerpsTradeAction()
     if (perpsTradeAction != null) {
         return openLocalPerpsTradeAction(context, perpsTradeAction)

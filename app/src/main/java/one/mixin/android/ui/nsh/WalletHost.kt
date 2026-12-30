@@ -17,7 +17,6 @@ import one.mixin.android.db.web3.vo.isClassic
 import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
-import one.mixin.android.web3.js.Web3Signer
 
 internal const val ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
 internal val evmAddress = Regex("0x[0-9a-fA-F]{40}")
@@ -33,7 +32,14 @@ internal class WalletRequest<T>(private val walletRef: String, private val param
     }
 }
 
-internal data class Owner(val user: String, val wallet: String, val address: String, val name: String)
+internal data class Owner(
+    val user: String,
+    val wallet: String,
+    val address: String,
+    val name: String,
+    val category: String,
+    val path: String,
+)
 
 internal suspend fun WalletItem.signableEvmAddress(lookup: suspend (String, String) -> String?): String? {
     if (!isClassic() && !(isImported() && hasLocalPrivateKey)) return null
@@ -71,10 +77,11 @@ internal class WalletHost(
 
     private suspend fun resolve(): Owner? {
         val wallet = repository.findWalletById(walletId) ?: return null
+        var path = ""
         val address = wallet.signableEvmAddress { id, chain ->
-            repository.getAddressesByChainId(id, chain)?.destination
+            repository.getAddressesByChainId(id, chain)?.also { path = it.path.orEmpty() }?.destination
         } ?: return null
-        return Owner(user ?: return null, wallet.id, address, wallet.name)
+        return Owner(user ?: return null, wallet.id, address, wallet.name, wallet.category, path)
     }
 
     private fun checkSession() {
@@ -85,12 +92,9 @@ internal class WalletHost(
     }
 
     inner class WalletSession(val owner: Owner) {
-        /** The signing key comes from the wallet selected in the app, which must still be the module's. */
-        suspend fun checkSelected() {
-            if (Web3Signer.currentWalletIdSnapshot() != owner.wallet ||
-                !Web3Signer.addressByChainId(Constants.ChainId.ETHEREUM_CHAIN_ID).equals(owner.address, true) ||
-                resolve() != owner
-            ) fail("STALE_SESSION")
+        /** The module's wallet must still be the one it was opened for, whichever wallet the app has selected. */
+        suspend fun checkOwner() {
+            if (resolve() != owner) fail("STALE_SESSION")
             checkSession()
         }
     }
