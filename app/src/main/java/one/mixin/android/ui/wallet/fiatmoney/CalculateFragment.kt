@@ -27,7 +27,7 @@ import one.mixin.android.extension.colorFromAttribute
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.loadImage
-import one.mixin.android.extension.numberFormat2
+import one.mixin.android.extension.numberFormat
 import one.mixin.android.extension.numberFormat8
 import one.mixin.android.extension.openCustomerService
 import one.mixin.android.extension.openWebBottomSheet
@@ -56,6 +56,7 @@ import one.mixin.android.widget.Keyboard
 import timber.log.Timber
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.Locale
 
 @AndroidEntryPoint
 class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
@@ -360,7 +361,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                             } else {
                                 if (v == "0" && value != ".") {
                                     v = value
-                                } else if (isTwoDecimal(v)) {
+                                } else if (hasMaxDecimals(v, currencyName)) {
                                     // do nothing
                                     return
                                 } else if (value == "." && (v.contains(".") || AmountUtil.fullCurrency(
@@ -421,7 +422,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                             val assetPrice = fiatMoneyViewModel.calculateState?.assetPrice ?: 1f
                             val amount =
                                 if (fiatMoneyViewModel.isReverse) {
-                                    getPayAmount(value.toFloat(), assetPrice, feePercent)
+                                    getPayAmount(value.toFloat(), assetPrice, feePercent, AmountUtil.decimalPlaces(fiatMoneyViewModel.currency?.name.orEmpty()))
                                 } else {
                                     value
                                 }
@@ -514,8 +515,8 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
         }
     }
 
-    private fun isTwoDecimal(string: String): Boolean {
-        return string.matches(Regex("\\d+\\.\\d{2}"))
+    private fun hasMaxDecimals(value: String, currency: String): Boolean {
+        return value.substringAfter('.', "").length >= AmountUtil.decimalPlaces(currency)
     }
 
     private var v = "0"
@@ -565,6 +566,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
         }
         val feePercent = fiatMoneyViewModel.calculateState?.feePercent ?: 0f
         if (!isAdded) return
+        val decimals = AmountUtil.decimalPlaces(currency.name)
         binding.apply {
             val value =
                 if (v.endsWith(".")) {
@@ -578,9 +580,9 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     primaryTv.text = "0"
                     minorTv.text = "0 ${currency.name}"
                 } else {
-                    primaryTv.text = getNumberFormat(value)
+                    primaryTv.text = AmountUtil.formatInput(value)
                     minorTv.text =
-                        "≈ ${getNumberFormat(String.format("%.2f", currentValue))} ${currency.name}"
+                        "≈ ${String.format(Locale.US, "%.${decimals}f", currentValue).numberFormat(decimals)} ${currency.name}"
                 }
                 updateContinueEnabled(currentValue >= state.minimum)
                 info.setTextColor(requireContext().colorFromAttribute(R.attr.text_assist))
@@ -590,7 +592,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     primaryTv.text = "0"
                     minorTv.text = "0 ${asset.symbol}"
                 } else {
-                    primaryTv.text = getNumberFormat(value)
+                    primaryTv.text = AmountUtil.formatInput(value)
                     minorTv.text =
                         "≈ ${BigDecimal((currentValue / state.assetPrice).toDouble()).numberFormat8()} ${asset.symbol}"
                 }
@@ -603,20 +605,6 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                 state.minimum,
                 currency.name,
             )
-        }
-    }
-
-    private fun getNumberFormat(value: String): String {
-        return value.numberFormat2().let {
-            if (v.endsWith(".")) {
-                "$it."
-            } else if (v.endsWith(".00")) {
-                "$it.00"
-            } else if (v.endsWith(".0")) {
-                "$it.0"
-            } else {
-                it
-            }
         }
     }
 
@@ -639,13 +627,14 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
         assetAmount: Float,
         assetPrice: Float,
         feePercent: Float,
+        decimals: Int,
     ): String {
         val merchant = assetAmount * assetPrice
         val total = merchant / (1 - feePercent)
         val fee = total - merchant
-        val roundedFee = BigDecimal(fee.toDouble()).setScale(2, RoundingMode.UP)
+        val roundedFee = BigDecimal(fee.toDouble()).setScale(decimals, RoundingMode.UP)
         val payingAmount =
-            roundedFee.plus(BigDecimal(merchant.toDouble())).setScale(2, RoundingMode.UP)
+            roundedFee.plus(BigDecimal(merchant.toDouble())).setScale(decimals, RoundingMode.UP)
         return payingAmount.toPlainString()
     }
 
