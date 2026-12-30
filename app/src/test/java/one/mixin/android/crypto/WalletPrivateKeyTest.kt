@@ -24,6 +24,7 @@ import org.robolectric.util.ReflectionHelpers
 import org.web3j.crypto.ECKeyPair
 import org.web3j.crypto.Keys
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -95,6 +96,14 @@ class WalletPrivateKeyTest {
                 CryptoWalletHelper.getWalletPrivateKey(context, spendKey, chainId, wallet.id, wallet.category.value, wallet.path),
             )
         }
+    }
+
+    @Test
+    fun emptyPathMeansTheFirstAccountForClassicAndNoKeyForMnemonic() {
+        fun key(id: String, category: WalletCategory) =
+            CryptoWalletHelper.getWalletPrivateKey(context, spendKey, chainId, id, category.value, "")
+        assertAddress(privateKeyToAddress(spendKey, chainId, 0), key("classic-0", WalletCategory.CLASSIC))
+        assertNull(key("mnemonic", WalletCategory.IMPORTED_MNEMONIC))
     }
 
     @Test
