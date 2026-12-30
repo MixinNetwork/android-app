@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +18,8 @@ import java.net.URI
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import one.mixin.android.BuildConfig
@@ -57,7 +60,18 @@ class NshActivity : AppCompatActivity() {
         private const val MODULE = "module"
         private const val WALLET_ID = "wallet_id"
         private const val MARKET_ID = "market_id"
-        private var opened: NshActivity? = null
+        private const val LAUNCH_TIMEOUT_MS = 5_000L
+        private val opened = mutableSetOf<NshActivity>()
+        private val openMutex = Mutex()
+        private var launchedAt: Long? = null
+
+        // A started page may never be created, so a pending launch only counts for a short time.
+        private fun isOpen(): Boolean =
+            opened.any { !it.isFinishing } || launchedAt?.let { SystemClock.elapsedRealtime() - it < LAUNCH_TIMEOUT_MS } == true
+
+        internal fun onPageCreated() {
+            launchedAt = null
+        }
 
         private fun hasBundle(context: Context, module: NshModule): Boolean {
             if (BuildConfig.DEBUG) return true
@@ -65,8 +79,11 @@ class NshActivity : AppCompatActivity() {
             return assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))
         }
 
-        internal suspend fun openPerpsPro(context: Context, marketId: String? = null): Boolean {
-            if (opened?.isFinishing == false) return true
+        // Later calls wait for the first one, because a caller may finish its page as soon as this returns.
+        internal suspend fun openPerpsPro(context: Context, marketId: String? = null): Boolean =
+            openMutex.withLock { isOpen() || startPerpsPro(context, marketId) }
+
+        private suspend fun startPerpsPro(context: Context, marketId: String?): Boolean {
             val identityNumber = Session.getAccount()?.identityNumber?.takeIf { it.isNotBlank() } ?: return false
             val walletId = withContext(Dispatchers.IO) {
                 WalletDatabase.getDatabase(context, identityNumber).web3WalletDao().getClassicWalletId()
@@ -74,6 +91,7 @@ class NshActivity : AppCompatActivity() {
             if (walletId == null) {
                 val activity = context as? Activity ?: return false
                 WalletSecurityActivity.show(activity, WalletSecurityActivity.Mode.CREATE_WALLET)
+                launchedAt = SystemClock.elapsedRealtime()
                 return true
             }
             val selection = withContext(Dispatchers.IO) {
@@ -116,6 +134,7 @@ class NshActivity : AppCompatActivity() {
                     .putExtra(WALLET_ID, walletId)
                     .putExtra(MARKET_ID, marketId),
             )
+            launchedAt = SystemClock.elapsedRealtime()
         }
     }
 
@@ -126,7 +145,8 @@ class NshActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        opened = this
+        opened.add(this)
+        onPageCreated()
         val module = NshModule.valueOf(requireNotNull(intent.getStringExtra(MODULE)))
         configureSystemBars()
         page = NshView(this)
@@ -223,7 +243,7 @@ class NshActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (opened === this) opened = null
+        opened.remove(this)
         network.close()
         page.destroy()
         super.onDestroy()

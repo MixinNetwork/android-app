@@ -2,7 +2,20 @@ package one.mixin.android.extension
 
 import android.app.Activity
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import androidx.fragment.app.FragmentController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.savedstate.SavedStateRegistryController
+import com.longbridge.nsh.NshView
+import java.time.Duration
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import one.mixin.android.Constants
 import one.mixin.android.MixinApplication
@@ -10,6 +23,7 @@ import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.session.Session
+import one.mixin.android.ui.nsh.NetworkHost
 import one.mixin.android.ui.nsh.NshActivity
 import one.mixin.android.ui.wallet.WalletSecurityActivity
 import one.mixin.android.ui.wallet.components.WalletDestination
@@ -28,9 +42,11 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 import androidx.test.core.app.ApplicationProvider
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -64,7 +80,8 @@ class PerpsProLinkTest {
 
     @After
     fun tearDown() = runBlocking {
-        ReflectionHelpers.setStaticField(NshActivity::class.java, "opened", null)
+        setOpened()
+        NshActivity.onPageCreated()
         clearWallets()
         Web3Signer.setWallet("", WalletCategory.CLASSIC.value) { emptyList() }
         appContext.defaultSharedPreferences.edit().clear().commit()
@@ -139,6 +156,7 @@ class PerpsProLinkTest {
             "https://mixin.one/trade?type=perps-pro&market=invalid" to null,
         )
         for ((link, expectedMarketId) in links) {
+            expireLaunch()
             Web3Signer.setWallet(importedWallet.id, importedWallet.category) { listOf(importedAddress) }
             appContext.defaultSharedPreferences.putString(
                 Constants.Account.PREF_USED_WALLET,
@@ -194,6 +212,7 @@ class PerpsProLinkTest {
         assertEquals(WalletSecurityActivity.Mode.CREATE_WALLET.ordinal, httpsCreateIntent.getIntExtra(WalletSecurityActivity.EXTRA_MODE, -1))
         assertNull(shadowOf(hostActivity).nextStartedActivity)
 
+        expireLaunch()
         assertTrue("mixin://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
         val mixinCreateIntent = shadowOf(hostActivity).nextStartedActivity
         assertEquals(WalletSecurityActivity::class.java.name, mixinCreateIntent.component?.className)
@@ -289,7 +308,7 @@ class PerpsProLinkTest {
         )
 
         val nshActivity = Robolectric.buildActivity(NshActivity::class.java).get()
-        ReflectionHelpers.setStaticField(NshActivity::class.java, "opened", nshActivity)
+        setOpened(nshActivity)
         assertTrue("https://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
         assertNull(shadowOf(hostActivity).nextStartedActivity)
         assertEquals(importedWallet.id, Web3Signer.currentWalletIdSnapshot())
@@ -312,4 +331,99 @@ class PerpsProLinkTest {
                 ?.let(::walletDestinationFromJson),
         )
     }
+
+    @Test
+    fun quickPerpsProLinksOpenOnePageAndRecoverWhenItIsNeverCreated() = runBlocking {
+        insertClassicWallet()
+
+        assertEquals(listOf(true, true), List(2) { async { perpsProLink.openLocalMixinTradeAction(hostActivity) } }.awaitAll())
+        assertEquals(NshActivity::class.java.name, shadowOf(hostActivity).nextStartedActivity.component?.className)
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+
+        Web3Signer.setWallet("other", WalletCategory.CLASSIC.value) { emptyList() }
+        assertTrue(perpsProLink.openLocalMixinTradeAction(hostActivity))
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+        assertEquals("other", Web3Signer.currentWalletIdSnapshot())
+
+        expireLaunch()
+        assertTrue(perpsProLink.openLocalMixinTradeAction(hostActivity))
+        assertEquals(NshActivity::class.java.name, shadowOf(hostActivity).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun quickPerpsProLinksOpenOneCreateWalletPage() = runBlocking {
+        assertEquals(listOf(true, true), List(2) { async { perpsProLink.openLocalMixinTradeAction(hostActivity) } }.awaitAll())
+        assertEquals(WalletSecurityActivity::class.java.name, shadowOf(hostActivity).nextStartedActivity.component?.className)
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+    }
+
+    @Test
+    fun perpsProLinkOpensAfterCancelledOrFailedCall() = runBlocking {
+        insertClassicWallet()
+
+        val cancelled = launch(start = CoroutineStart.UNDISPATCHED) { perpsProLink.openLocalMixinTradeAction(hostActivity) }
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { perpsProLink.openLocalMixinTradeAction(hostActivity) }
+        cancelled.cancel()
+        assertTrue(waiting.await())
+        assertEquals(NshActivity::class.java.name, shadowOf(hostActivity).nextStartedActivity.component?.className)
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+
+        expireLaunch()
+        val failingContext = object : ContextWrapper(hostActivity) {
+            override fun startActivity(intent: Intent?) = throw ActivityNotFoundException()
+        }
+        assertFailsWith<ActivityNotFoundException> { perpsProLink.openLocalMixinTradeAction(failingContext) }
+        assertTrue(perpsProLink.openLocalMixinTradeAction(hostActivity))
+        assertEquals(NshActivity::class.java.name, shadowOf(hostActivity).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun perpsProLinkStaysGuardedUntilLastPageIsDestroyed() = runBlocking {
+        insertClassicWallet()
+        val bottom = createNshActivity()
+        val top = createNshActivity()
+        setOpened(bottom, top)
+
+        ReflectionHelpers.callInstanceMethod<Any?>(top, "onDestroy")
+        assertTrue(perpsProLink.openLocalMixinTradeAction(hostActivity))
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+
+        ReflectionHelpers.callInstanceMethod<Any?>(bottom, "onDestroy")
+        assertTrue(perpsProLink.openLocalMixinTradeAction(hostActivity))
+        assertEquals(NshActivity::class.java.name, shadowOf(hostActivity).nextStartedActivity.component?.className)
+    }
+
+    private fun createNshActivity() = Robolectric.buildActivity(NshActivity::class.java).get().also {
+        ReflectionHelpers.getField<SavedStateRegistryController>(it, "savedStateRegistryController").performRestore(null)
+        ReflectionHelpers.getField<FragmentController>(it, "mFragments").attachHost(null)
+        ReflectionHelpers.getField<LifecycleRegistry>(it, "mFragmentLifecycleRegistry").currentState = Lifecycle.State.CREATED
+        ReflectionHelpers.setField(it, "page", mock(NshView::class.java))
+        ReflectionHelpers.setField(it, "network", mock(NetworkHost::class.java))
+    }
+
+    private fun setOpened(vararg activities: NshActivity) {
+        ReflectionHelpers.getStaticField<MutableSet<NshActivity>>(NshActivity::class.java, "opened").apply {
+            clear()
+            addAll(activities)
+        }
+    }
+
+    private fun expireLaunch() = ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+
+    private suspend fun insertClassicWallet() {
+        val createdAt = "2026-01-02T00:00:00Z"
+        walletDb.web3WalletDao().insertSuspend(Web3Wallet("classic", WalletCategory.CLASSIC.value, "Classic", createdAt, createdAt))
+        walletDb.web3AddressDao().insertSuspend(
+            Web3Address(
+                addressId = "addr-classic",
+                walletId = "classic",
+                chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+                destination = "0x2222222222222222222222222222222222222222",
+                path = "m/44'/60'/0'/0/0",
+                createdAt = createdAt,
+            ),
+        )
+    }
+
+    private val perpsProLink = "https://mixin.one/trade?type=perps-pro"
 }
