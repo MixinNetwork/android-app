@@ -3,6 +3,7 @@ package one.mixin.android.ui.wallet
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import one.mixin.android.crypto.TronBlockReference
 import one.mixin.android.crypto.TronKeyGenerator
@@ -12,6 +13,7 @@ import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.sol4k.exception.RpcException
 import java.math.BigDecimal
 import java.net.SocketTimeoutException
 import kotlin.test.assertEquals
@@ -182,5 +184,54 @@ class TronTradeBroadcastTest {
         val txId = JSONObject(original).getString("txID")
         assertEquals(listOf(txId, txId), queried)
         assertEquals(listOf(original), broadcasts)
+    }
+
+    @Test
+    fun retryRejectionChecksStatusAndResolvesSuccessOrUnconfirmed() = runBlocking {
+        loseReply()
+        val txId = JSONObject(original).getString("txID")
+        val queried = mutableListOf<String>()
+        val rejection = RpcException(10_631, "duplicate or insufficient balance", "")
+
+        send(
+            fetchState = {
+                queried.add(it)
+                TransactionStatus.SUCCESS.value
+            },
+            onBroadcast = { throw rejection },
+        )
+
+        val inconclusive: List<suspend (String) -> String?> = listOf(
+            { null },
+            { TransactionStatus.PENDING.value },
+            { TransactionStatus.NOT_FOUND.value },
+            { throw SocketTimeoutException() },
+        )
+        for (fetchState in inconclusive) {
+            val thrown = assertFailsWith<TronBroadcastUnconfirmedException> {
+                send(fetchState = fetchState, onBroadcast = { throw rejection })
+            }
+            assertEquals(rejection, thrown.cause)
+        }
+
+        assertFailsWith<CancellationException> {
+            send(
+                fetchState = { throw AssertionError("Must not query on cancellation") },
+                onBroadcast = { throw CancellationException() },
+            )
+        }
+        assertEquals(listOf(txId), queried)
+    }
+
+    @Test
+    fun firstBroadcastExplicitRejectionKeepsOriginalError() = runBlocking {
+        val rejection = RpcException(10_611, "rejected", "")
+        val thrown = assertFailsWith<RpcException> {
+            send(
+                fetchState = { throw AssertionError("Must not query on first broadcast") },
+                onBroadcast = { throw rejection },
+            )
+        }
+        assertEquals(rejection, thrown)
     }
 }

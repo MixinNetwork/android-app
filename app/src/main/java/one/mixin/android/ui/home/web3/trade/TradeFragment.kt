@@ -1231,19 +1231,23 @@ class TradeFragment : BaseFragment() {
     private suspend fun handleReview(quote: QuoteResult, from: SwapToken, to: SwapToken, amount: String, navController: NavHostController) {
         val inputMint = from.assetId
         val outputMint = to.assetId
-        if (!inMixin()) {
+        val withdrawalDestination = if (inMixin()) {
+            null
+        } else {
             val address = swapViewModel.getAddressesByChainId(Web3Signer.currentWalletId, to.chain.chainId)
-            if (address == null){
+            val destination = address?.destination?.takeIf { it.isNotBlank() }
+            if (destination == null) {
                 reviewing = false
                 toast(R.string.Alert_Not_Support)
                 return
             }
             val fromAddress = swapViewModel.getAddressesByChainId(Web3Signer.currentWalletId, from.chain.chainId)
-            if (fromAddress == null){
+            if (fromAddress == null || fromAddress.destination.isBlank()) {
                 reviewing = false
                 toast(R.string.Alert_Not_Support)
                 return
             }
+            destination
         }
         val resp = requestRouteAPI(
             invokeNetwork = {
@@ -1255,9 +1259,7 @@ class TradeFragment : BaseFragment() {
                         outputMint,
                         quote.payload,
                         getSource(),
-                        if (inMixin()) null else {
-                            Web3Signer.addressByChainId(to.chain.chainId)
-                        },
+                        withdrawalDestination,
                         getReferral(),
                         walletId,
                     )

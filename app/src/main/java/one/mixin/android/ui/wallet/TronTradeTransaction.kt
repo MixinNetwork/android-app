@@ -181,6 +181,21 @@ internal class TronBroadcastStore(private val preferences: SharedPreferences) {
     }
 }
 
+private suspend fun verifyRecordedTronTransaction(
+    txId: String,
+    fetchState: suspend (String) -> String?,
+    cause: Throwable? = null,
+) {
+    val state = try {
+        fetchState(txId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw TronBroadcastUnconfirmedException(cause ?: e)
+    }
+    if (state != TransactionStatus.SUCCESS.value) throw TronBroadcastUnconfirmedException(cause)
+}
+
 /**
  * Pays [orderKey] with a single transaction. Once one is recorded it is the only one ever broadcast,
  * and after it expires or is pruned only its status is checked. [sign] receives the recorded transaction, if any.
@@ -196,21 +211,22 @@ internal suspend fun sendTronTrade(
 ) {
     val record = store.get(orderKey)
     if (record != null && (record.signedTransaction == null || TronKeyGenerator.isTransactionExpired(record.signedTransaction, nowMs))) {
-        val state = try {
-            fetchState(record.txId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw TronBroadcastUnconfirmedException(e)
-        }
-        if (state != TransactionStatus.SUCCESS.value) throw TronBroadcastUnconfirmedException()
+        verifyRecordedTronTransaction(record.txId, fetchState)
         return
     }
     val signedTransaction = sign(record?.toSignMessage())
     if (record == null) {
         check(store.save(orderKey, signedTransaction, fee(), nowMs)) { "Failed to save the Tron transaction" }
+        broadcastTronTrade { broadcast(signedTransaction) }
+    } else {
+        try {
+            broadcast(record.signedTransaction!!)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            verifyRecordedTronTransaction(record.txId, fetchState, cause = e)
+        }
     }
-    broadcastTronTrade { broadcast(record?.signedTransaction ?: signedTransaction) }
 }
 
 internal suspend fun submitTronTrade(
