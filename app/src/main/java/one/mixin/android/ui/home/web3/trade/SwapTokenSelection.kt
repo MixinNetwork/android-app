@@ -1,12 +1,49 @@
 package one.mixin.android.ui.home.web3.trade
 
+import com.google.gson.JsonParseException
+import com.google.gson.reflect.TypeToken
 import one.mixin.android.Constants
+import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
+import one.mixin.android.util.GsonHelper
+import timber.log.Timber
 
 internal data class SwapTokenPair(
     val from: SwapToken?,
     val to: SwapToken?,
 )
+
+internal fun parseSavedSwapTokens(json: String?): List<SwapToken?> {
+    if (json == null) return emptyList()
+    val tokens: List<SwapToken?>? = try {
+        GsonHelper.customGson.fromJson(json, object : TypeToken<List<SwapToken?>>() {}.type)
+    } catch (e: JsonParseException) {
+        Timber.e(e)
+        null
+    }
+    return tokens.orEmpty().map { token -> token?.takeUnless { (it.assetId as String?).isNullOrBlank() } }
+}
+
+internal fun resolveSavedSwapToken(
+    saved: SwapToken,
+    local: SwapToken?,
+    walletId: String?,
+    inMixin: Boolean,
+): SwapToken? {
+    // Gson can leave non-null Kotlin fields null when the saved JSON is old or incomplete.
+    val chain: SwapChain? = saved.chain
+    val isComplete = listOf<Any?>(
+        saved.address, saved.name, saved.symbol, saved.icon,
+        chain?.chainId, chain?.name, chain?.symbol, chain?.icon,
+    ).all { it != null }
+    val token = local ?: saved.takeIf { isComplete }?.copy(
+        walletId = walletId.takeUnless { inMixin },
+        balance = null,
+        isWeb3 = !inMixin,
+    )
+    return token?.takeIf { inMixin || isWeb3SwapSupported(it.chain.chainId) }
+}
 
 internal fun resolveDefaultWeb3SwapTokenPair(
     tokens: List<SwapToken>,

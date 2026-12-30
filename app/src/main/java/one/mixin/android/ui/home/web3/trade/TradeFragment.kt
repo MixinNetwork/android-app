@@ -24,7 +24,6 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.google.gson.reflect.TypeToken
 import com.uber.autodispose.autoDispose
 import dagger.hilt.android.AndroidEntryPoint
 import io.reactivex.android.schedulers.AndroidSchedulers
@@ -1332,20 +1331,18 @@ class TradeFragment : BaseFragment() {
     private suspend fun initTokenPair(tokens: List<SwapToken>, isLimit: Boolean) {
         val input = requireArguments().getString(ARGS_INPUT)
         val output = requireArguments().getString(ARGS_OUTPUT)
-        val lastSelectedPairJson = defaultSharedPreferences.getString(getPreferenceKey(isLimit), null)
-        val lastSelectedPair: List<SwapToken>? = lastSelectedPairJson?.let {
-            val type = object : TypeToken<List<SwapToken>>() {}.type
-            GsonHelper.customGson.fromJson(it, type)
-        }
-        val lastFrom = lastSelectedPair?.getOrNull(0)
-        val lastTo = lastSelectedPair?.getOrNull(1)
+        val lastSelectedPair = parseSavedSwapTokens(defaultSharedPreferences.getString(getPreferenceKey(isLimit), null))
+        val lastFrom = lastSelectedPair.getOrNull(0)
+        val lastTo = lastSelectedPair.getOrNull(1)
 
         var tempFromToken = if (input != null) {
             if (inMixin()) swapViewModel.findToken(input)?.toSwapToken() else swapViewModel.web3TokenItemById(walletId!!, input)?.toSwapToken()
-        } else if (lastFrom != null) {
-            if (inMixin()) swapViewModel.findToken(lastFrom.assetId)?.toSwapToken() else swapViewModel.web3TokenItemById(walletId!!, lastFrom.assetId)?.toSwapToken()
         } else {
-            tokens.firstOrNull { t -> t.getUnique() in Constants.usdIds }
+            lastFrom?.let { saved ->
+                val local = if (inMixin()) swapViewModel.findToken(saved.assetId)?.toSwapToken() else swapViewModel.web3TokenItemById(walletId!!, saved.assetId)?.toSwapToken()
+                resolveSavedSwapToken(saved, local, walletId, inMixin())
+            } ?: tokens.firstOrNull { t -> t.getUnique() in Constants.usdIds }
+                ?: tokens.firstOrNull()
         }
         var tempToToken = if (output != null) {
             if (inMixin()) swapViewModel.findToken(output)?.toSwapToken() else swapViewModel.web3TokenItemById(walletId!!, output)?.toSwapToken()
@@ -1356,10 +1353,12 @@ class TradeFragment : BaseFragment() {
                 USDT_ASSET_ETH_ID
             }
             if (inMixin()) swapViewModel.findToken(o)?.toSwapToken() else swapViewModel.web3TokenItemById(walletId!!, o)?.toSwapToken()
-        } else if (lastTo != null) {
-            if (inMixin()) swapViewModel.findToken(lastTo.assetId)?.toSwapToken() else swapViewModel.web3TokenItemById(walletId!!, lastTo.assetId)?.toSwapToken()
         } else {
-            tokens.firstOrNull { t -> t.getUnique() != tempFromToken?.getUnique() && t.getUnique() in Constants.usdIds }
+            lastTo?.let { saved ->
+                val local = if (inMixin()) swapViewModel.findToken(saved.assetId)?.toSwapToken() else swapViewModel.web3TokenItemById(walletId!!, saved.assetId)?.toSwapToken()
+                resolveSavedSwapToken(saved, local, walletId, inMixin())
+            } ?: tokens.firstOrNull { t -> t.getUnique() != tempFromToken?.getUnique() && t.getUnique() in Constants.usdIds }
+                ?: tokens.firstOrNull { t -> t.getUnique() != tempFromToken?.getUnique() }
         }
         if (!inMixin()) {
             tempFromToken = tempFromToken?.takeIf { isWeb3SwapSupported(it.chain.chainId) }
