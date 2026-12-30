@@ -178,7 +178,7 @@ class MobileFragment: BaseFragment(R.layout.fragment_mobile) {
                         FROM_LANDING_CREATE -> AnalyticsTracker.CustomerServiceSource.SIGN_UP_PHONE_NUMBER
                         FROM_CHANGE_PHONE_ACCOUNT -> AnalyticsTracker.CustomerServiceSource.PHONE_NUMBER_CHANGE
                         FROM_VERIFY_MOBILE_REMINDER -> AnalyticsTracker.CustomerServiceSource.PHONE_NUMBER_CHANGE_SMS_VERIFY
-                        else -> AnalyticsTracker.CustomerServiceSource.LOGIN_PHONE_NUMER
+                        else -> AnalyticsTracker.CustomerServiceSource.LOGIN_PHONE_NUMBER
                     }
                 }
                 openCustomerService(source = source)

@@ -1,7 +1,9 @@
 package one.mixin.android.util.analytics
 
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import org.junit.Test
 
 class AnalyticsRulesTest {
@@ -113,10 +115,10 @@ class AnalyticsRulesTest {
     @Test
     fun receiveAndPerpsEventsSyncToAppsFlyer() {
         assertEquals("asset_receive_success", AnalyticsRules.appsFlyerEventName("asset_receive_success"))
-        assertEquals("trade_perps_open_start", AnalyticsRules.appsFlyerEventName("trade_perps_open_start"))
-        assertEquals("trade_perps_open_end", AnalyticsRules.appsFlyerEventName("trade_perps_open_end"))
-        assertEquals("trade_perps_close_start", AnalyticsRules.appsFlyerEventName("trade_perps_close_start"))
-        assertEquals("trade_perps_close_end", AnalyticsRules.appsFlyerEventName("trade_perps_close_end"))
+        assertEquals("perps_open_start", AnalyticsRules.appsFlyerEventName("perps_open_start"))
+        assertEquals("perps_open_end", AnalyticsRules.appsFlyerEventName("perps_open_end"))
+        assertEquals("perps_close_start", AnalyticsRules.appsFlyerEventName("perps_close_start"))
+        assertEquals("perps_close_end", AnalyticsRules.appsFlyerEventName("perps_close_end"))
     }
 
     @Test
@@ -198,5 +200,17 @@ class AnalyticsRulesTest {
         assertNull(AnalyticsRules.appsFlyerEventName("referral_input"))
         assertNull(AnalyticsRules.appsFlyerEventName("referral_preview"))
         assertNull(AnalyticsRules.appsFlyerEventName("referral_end"))
+    }
+
+    // GA4 drops events and parameters whose names are longer than 40 characters.
+    @Test
+    fun eventAndParameterNamesFitGa4Limit() {
+        val source = listOf("AnalyticsTracker.kt", "AnalyticsRules.kt").joinToString("\n") {
+            File("src/main/java/one/mixin/android/util/analytics/$it").readText()
+        }
+        val names = Regex("\"([a-z][a-z0-9_]*)\"").findAll(source).map { it.groupValues[1] }.toSet()
+
+        assertTrue("perps_reduce_margin_preview_confirm" in names)
+        assertEquals(emptyList(), names.filter { it.length > 40 })
     }
 }
