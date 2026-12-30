@@ -130,6 +130,11 @@ class NshActivity : AppCompatActivity() {
             }
             context.startActivity(
                 Intent(context, NshActivity::class.java)
+                    .apply {
+                        if (context !is Activity) {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    }
                     .putExtra(MODULE, module.name)
                     .putExtra(WALLET_ID, walletId)
                     .putExtra(MARKET_ID, marketId),

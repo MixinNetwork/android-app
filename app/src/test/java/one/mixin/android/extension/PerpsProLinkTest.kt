@@ -333,6 +333,18 @@ class PerpsProLinkTest {
     }
 
     @Test
+    fun perpsProLinkFromNonActivityContextAddsNewTaskFlag() = runBlocking {
+        insertClassicWallet()
+
+        val nonActivityContext = ContextWrapper(appContext)
+        assertTrue(perpsProLink.openLocalMixinTradeAction(nonActivityContext))
+        val intent = shadowOf(appContext).nextStartedActivity
+        assertEquals(NshActivity::class.java.name, intent.component?.className)
+        assertEquals("classic", intent.getStringExtra("wallet_id"))
+        assertTrue((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+    }
+
+    @Test
     fun quickPerpsProLinksOpenOnePageAndRecoverWhenItIsNeverCreated() = runBlocking {
         insertClassicWallet()
 
