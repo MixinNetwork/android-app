@@ -58,6 +58,7 @@ import one.mixin.android.extension.isPerpsProTradeUrl
 import one.mixin.android.extension.isUUID
 import one.mixin.android.extension.isValidStartParam
 import one.mixin.android.extension.putInt
+import one.mixin.android.extension.toPerpsProMarketId
 import one.mixin.android.extension.shouldOpenAppHome
 import one.mixin.android.extension.stripAmountZero
 import one.mixin.android.extension.toPerpsTradeAction
@@ -1133,7 +1134,8 @@ class LinkBottomSheetDialogFragment : SchemeBottomSheet() {
         val type = uri.getQueryParameter("type")
 
         if (type.equals("perps-pro", true)) {
-            if (!uri.toString().isPerpsProTradeUrl() || !NshActivity.openPerpsPro(requireContext())) {
+            val rawUrl = uri.toString()
+            if (!rawUrl.isPerpsProTradeUrl() || !NshActivity.openPerpsPro(requireActivity(), rawUrl.toPerpsProMarketId())) {
                 showError(R.string.Data_error)
                 return
             }

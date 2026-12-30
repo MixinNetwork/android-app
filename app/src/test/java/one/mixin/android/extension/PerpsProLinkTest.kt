@@ -11,6 +11,7 @@ import one.mixin.android.db.web3.vo.Web3Address
 import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.session.Session
 import one.mixin.android.ui.nsh.NshActivity
+import one.mixin.android.ui.wallet.WalletSecurityActivity
 import one.mixin.android.ui.wallet.components.WalletDestination
 import one.mixin.android.ui.wallet.components.walletDestinationFromJson
 import one.mixin.android.ui.wallet.components.walletDestinationToJson
@@ -130,12 +131,14 @@ class PerpsProLinkTest {
         )
         walletDb.web3AddressDao().insertListSuspend(listOf(importedAddress, firstClassicAddress, secondClassicAddress))
 
+        val marketId = "e015f42e-b0ff-38e7-87b1-7e8d46fea119"
         val links = listOf(
-            "https://mixin.one/trade?type=perps-pro",
-            "mixin://mixin.one/trade?type=perps-pro",
-            "https://mixin.one/trade?type=perps-pro&market=e015f42e-b0ff-38e7-87b1-7e8d46fea119",
+            "https://mixin.one/trade?type=perps-pro" to null,
+            "mixin://mixin.one/trade?type=perps-pro" to null,
+            "https://mixin.one/trade?type=perps-pro&market=$marketId" to marketId,
+            "https://mixin.one/trade?type=perps-pro&market=invalid" to null,
         )
-        for (link in links) {
+        for ((link, expectedMarketId) in links) {
             Web3Signer.setWallet(importedWallet.id, importedWallet.category) { listOf(importedAddress) }
             appContext.defaultSharedPreferences.putString(
                 Constants.Account.PREF_USED_WALLET,
@@ -147,6 +150,7 @@ class PerpsProLinkTest {
             val intent = shadowOf(hostActivity).nextStartedActivity
             assertEquals(NshActivity::class.java.name, intent.component?.className)
             assertEquals(firstClassicWallet.id, intent.getStringExtra("wallet_id"))
+            assertEquals(expectedMarketId, intent.getStringExtra("market_id"))
             assertEquals(firstClassicWallet.id, Web3Signer.currentWalletIdSnapshot())
             assertEquals(firstClassicAddress.destination, Web3Signer.addressByChainId(Constants.ChainId.ETHEREUM_CHAIN_ID))
             assertEquals(
@@ -184,10 +188,18 @@ class PerpsProLinkTest {
             walletDestinationToJson(previousDest),
         )
 
-        assertFalse("https://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+        assertTrue("https://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+        val httpsCreateIntent = shadowOf(hostActivity).nextStartedActivity
+        assertEquals(WalletSecurityActivity::class.java.name, httpsCreateIntent.component?.className)
+        assertEquals(WalletSecurityActivity.Mode.CREATE_WALLET.ordinal, httpsCreateIntent.getIntExtra(WalletSecurityActivity.EXTRA_MODE, -1))
         assertNull(shadowOf(hostActivity).nextStartedActivity)
-        assertFalse("mixin://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+
+        assertTrue("mixin://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+        val mixinCreateIntent = shadowOf(hostActivity).nextStartedActivity
+        assertEquals(WalletSecurityActivity::class.java.name, mixinCreateIntent.component?.className)
+        assertEquals(WalletSecurityActivity.Mode.CREATE_WALLET.ordinal, mixinCreateIntent.getIntExtra(WalletSecurityActivity.EXTRA_MODE, -1))
         assertNull(shadowOf(hostActivity).nextStartedActivity)
+
         assertEquals(importedWallet.id, Web3Signer.currentWalletIdSnapshot())
         assertEquals(
             previousDest,

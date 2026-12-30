@@ -1,5 +1,6 @@
 package one.mixin.android.ui.nsh
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -32,6 +33,7 @@ import one.mixin.android.extension.toast
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
 import one.mixin.android.ui.home.web3.Web3ViewModel
+import one.mixin.android.ui.wallet.WalletSecurityActivity
 import one.mixin.android.ui.wallet.components.WalletDestination
 import one.mixin.android.ui.wallet.components.walletDestinationToJson
 import one.mixin.android.web3.js.Web3Signer
@@ -54,6 +56,7 @@ class NshActivity : AppCompatActivity() {
     companion object {
         private const val MODULE = "module"
         private const val WALLET_ID = "wallet_id"
+        private const val MARKET_ID = "market_id"
         private var opened: NshActivity? = null
 
         private fun hasBundle(context: Context, module: NshModule): Boolean {
@@ -62,12 +65,19 @@ class NshActivity : AppCompatActivity() {
             return assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))
         }
 
-        internal suspend fun openPerpsPro(context: Context): Boolean {
+        internal suspend fun openPerpsPro(context: Context, marketId: String? = null): Boolean {
             if (opened?.isFinishing == false) return true
             val identityNumber = Session.getAccount()?.identityNumber?.takeIf { it.isNotBlank() } ?: return false
+            val walletId = withContext(Dispatchers.IO) {
+                WalletDatabase.getDatabase(context, identityNumber).web3WalletDao().getClassicWalletId()
+            }
+            if (walletId == null) {
+                val activity = context as? Activity ?: return false
+                WalletSecurityActivity.show(activity, WalletSecurityActivity.Mode.CREATE_WALLET)
+                return true
+            }
             val selection = withContext(Dispatchers.IO) {
                 val db = WalletDatabase.getDatabase(context, identityNumber)
-                val walletId = db.web3WalletDao().getClassicWalletId() ?: return@withContext null
                 val wallet = db.web3WalletDao().getWalletById(walletId) ?: return@withContext null
                 val addresses = db.web3AddressDao().getAddressesByWalletId(walletId)
                 wallet.signableEvmAddress { _, chain ->
@@ -91,11 +101,11 @@ class NshActivity : AppCompatActivity() {
                     walletDestinationToJson(WalletDestination.Classic(wallet.id)),
                 )
             }
-            show(context, NshModule.Perps, wallet.id)
+            show(context, NshModule.Perps, wallet.id, marketId)
             return true
         }
 
-        internal fun show(context: Context, module: NshModule, walletId: String) {
+        internal fun show(context: Context, module: NshModule, walletId: String, marketId: String? = null) {
             if (!hasBundle(context, module)) {
                 toast(R.string.Alert_Not_Support)
                 return
@@ -103,7 +113,8 @@ class NshActivity : AppCompatActivity() {
             context.startActivity(
                 Intent(context, NshActivity::class.java)
                     .putExtra(MODULE, module.name)
-                    .putExtra(WALLET_ID, walletId),
+                    .putExtra(WALLET_ID, walletId)
+                    .putExtra(MARKET_ID, marketId),
             )
         }
     }
@@ -137,12 +148,13 @@ class NshActivity : AppCompatActivity() {
         page.registerComponent("MixinImage", ::NshImage)
         page.registerFont(resources.openRawResource(R.font.mixin_font).use { it.readBytes() })
         page.setParams(
-            mapOf(
-                "locale" to resources.configuration.locales[0].toLanguageTag(),
-                "theme" to themeName(),
-                "nativeImage" to true,
-                "hostNetwork" to true,
-            ),
+            buildMap {
+                put("locale", resources.configuration.locales[0].toLanguageTag())
+                put("theme", themeName())
+                put("nativeImage", true)
+                put("hostNetwork", true)
+                intent.getStringExtra(MARKET_ID)?.let { put("marketId", it) }
+            },
         )
         onBackPressedDispatcher.addCallback(this) {
             if (!page.handleBack()) finish()

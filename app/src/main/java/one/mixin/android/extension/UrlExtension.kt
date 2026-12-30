@@ -428,6 +428,12 @@ internal fun String.isPerpsProTradeUrl(): Boolean {
     return query.queryParameter("type").equals("perps-pro", true)
 }
 
+internal fun String.toPerpsProMarketId(): String? {
+    if (!isPerpsProTradeUrl()) return null
+    val query = runCatching { URI(this).rawQuery }.getOrNull() ?: return null
+    return query.queryParameter("market")?.takeIf { it.isUUID() }
+}
+
 internal fun String.toPerpsTradeAction(): PerpsTradeAction? {
     if (!startsWith(Constants.Scheme.HTTPS_TRADE, true) && !startsWith(Constants.Scheme.MIXIN_TRADE, true)) {
         return null
@@ -515,7 +521,7 @@ internal fun String.toSpotTradeAction(): SpotTradeAction? {
 
 internal suspend fun String.openLocalMixinTradeAction(context: Context): Boolean {
     if (isPerpsProTradeUrl()) {
-        if (!NshActivity.openPerpsPro(context)) return false
+        if (!NshActivity.openPerpsPro(context, toPerpsProMarketId())) return false
         closeSourceWebActivityIfNeeded(context)
         return true
     }
