@@ -2,6 +2,7 @@ package one.mixin.android.ui.nsh
 
 import com.longbridge.nsh.NshView
 import java.io.IOException
+import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
@@ -15,13 +16,16 @@ import okhttp3.Callback
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.dnsoverhttps.DnsOverHttps
 import one.mixin.android.net.CustomDns
 import one.mixin.android.net.SequentialDns
 
@@ -48,6 +52,9 @@ internal class NetworkHost(
     private val sockets = HostSockets(client) { event -> page.send("mixin.socket", event) }
 
     init {
+        // DNS over HTTPS reads OkHttp's public suffix list from its assets, which needs the context its startup
+        // initializer would give it; the app removes androidx.startup's defaults.
+        OkHttp.initialize(page.context.applicationContext)
         // Off the main thread: an answer can be hundreds of kilobytes of JSON.
         val background = scope + Dispatchers.Default
         page.handleRequest<PostRequest>("mixin.network.post", background) { request ->
@@ -75,8 +82,33 @@ internal class NetworkHost(
     fun close() = sockets.closeAll()
 
     companion object {
-        /** The app's order (Google, Cloudflare, system), but a blocked server must not use up a request's 15 seconds. */
-        private val dns = SequentialDns(CustomDns("8.8.8.8", 2), CustomDns("1.1.1.1", 2), Dns.SYSTEM)
+        /**
+         * DNS over HTTPS (Cloudflare, then Google), then plain DNS to the same servers, then the system's. Some
+         * networks answer nothing for Hyperliquid's hosts and intercept plain DNS on port 53, the public servers'
+         * included; a lookup over HTTPS gets past both. Others block those servers' HTTPS but not their port 53.
+         */
+        private val dns by lazy {
+            // Its own client, with a short timeout: a blocked server must not use up a request's 15 seconds.
+            val bootstrap = OkHttpClient.Builder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .callTimeout(3, TimeUnit.SECONDS)
+                .build()
+            SequentialDns(
+                dnsOverHttps(bootstrap, "https://cloudflare-dns.com/dns-query", "1.1.1.1", "1.0.0.1"),
+                dnsOverHttps(bootstrap, "https://dns.google/dns-query", "8.8.8.8", "8.8.4.4"),
+                CustomDns("8.8.8.8", 2),
+                CustomDns("1.1.1.1", 2),
+                Dns.SYSTEM,
+            )
+        }
+
+        /** [url]'s server, reached at [ips] so that finding it needs no lookup of its own. */
+        private fun dnsOverHttps(client: OkHttpClient, url: String, vararg ips: String): Dns =
+            DnsOverHttps.Builder()
+                .client(client)
+                .url(url.toHttpUrl())
+                .bootstrapDnsHosts(ips.map { InetAddress.getByName(it) })
+                .build()
 
         private val client by lazy {
             OkHttpClient.Builder()
