@@ -337,4 +337,19 @@ class PerpsTradeActionTest {
 
         assertEquals(WalletHomeBannerActionTarget.Web(url), url.toClassicWalletHomeBannerActionTarget())
     }
+
+    @Test
+    fun perpsProTradeUrlsAreExcludedFromSpotAndFallBackToWebBannerTarget() {
+        val links = listOf(
+            "https://mixin.one/trade?type=perps-pro",
+            "mixin://mixin.one/trade?type=perps-pro",
+            "https://mixin.one/trade?type=perps-pro&market=e015f42e-b0ff-38e7-87b1-7e8d46fea119",
+            "mixin://mixin.one/trade?type=PERPS-PRO&market=invalid",
+        )
+        for (link in links) {
+            assertNull(link.toSpotTradeAction())
+            assertNull(link.toPerpsTradeAction())
+            assertEquals(WalletHomeBannerActionTarget.Web(link), link.toClassicWalletHomeBannerActionTarget())
+        }
+    }
 }

@@ -1,0 +1,303 @@
+package one.mixin.android.extension
+
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import kotlinx.coroutines.runBlocking
+import one.mixin.android.Constants
+import one.mixin.android.MixinApplication
+import one.mixin.android.db.WalletDatabase
+import one.mixin.android.db.web3.vo.Web3Address
+import one.mixin.android.db.web3.vo.Web3Wallet
+import one.mixin.android.session.Session
+import one.mixin.android.ui.nsh.NshActivity
+import one.mixin.android.ui.wallet.components.WalletDestination
+import one.mixin.android.ui.wallet.components.walletDestinationFromJson
+import one.mixin.android.ui.wallet.components.walletDestinationToJson
+import one.mixin.android.vo.Account
+import one.mixin.android.vo.WalletCategory
+import one.mixin.android.web3.js.Web3Signer
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import androidx.test.core.app.ApplicationProvider
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class PerpsProLinkTest {
+    private var previousAccount: Account? = null
+    private var previousContext: Context? = null
+    private lateinit var appContext: Application
+    private lateinit var hostActivity: Activity
+    private lateinit var walletDb: WalletDatabase
+
+    @Before
+    fun setUp() = runBlocking {
+        previousAccount = ReflectionHelpers.getField(Session, "self")
+        previousContext = ReflectionHelpers.getStaticField(MixinApplication::class.java, "appContext")
+        appContext = ApplicationProvider.getApplicationContext()
+        MixinApplication.appContext = appContext
+        appContext.defaultSharedPreferences.edit().clear().commit()
+        hostActivity = Robolectric.buildActivity(Activity::class.java).setup().get()
+
+        val account = mock(Account::class.java).apply {
+            `when`(identityNumber).thenReturn("100001")
+        }
+        ReflectionHelpers.setField(Session, "self", account)
+        walletDb = WalletDatabase.getDatabase(appContext, "100001")
+        clearWallets()
+        Web3Signer.setWallet("", WalletCategory.CLASSIC.value) { emptyList() }
+    }
+
+    @After
+    fun tearDown() = runBlocking {
+        ReflectionHelpers.setStaticField(NshActivity::class.java, "opened", null)
+        clearWallets()
+        Web3Signer.setWallet("", WalletCategory.CLASSIC.value) { emptyList() }
+        appContext.defaultSharedPreferences.edit().clear().commit()
+        ReflectionHelpers.setField(Session, "self", previousAccount)
+        ReflectionHelpers.setStaticField(MixinApplication::class.java, "appContext", previousContext)
+    }
+
+    private suspend fun clearWallets() {
+        val wallets = walletDb.web3WalletDao().getAllWallets()
+        wallets.forEach { wallet ->
+            walletDb.web3AddressDao().deleteByWalletId(wallet.id)
+            walletDb.web3WalletDao().deleteWallet(wallet.id)
+        }
+    }
+
+    @Test
+    fun perpsProLinksOpenNshWithEarliestClassicWalletAndSyncWeb3Signer() = runBlocking {
+        val importedWallet = Web3Wallet(
+            id = "imported-earliest",
+            category = WalletCategory.IMPORTED_MNEMONIC.value,
+            name = "Imported",
+            createdAt = "2026-01-01T00:00:00Z",
+            updatedAt = "2026-01-01T00:00:00Z",
+        )
+        val firstClassicWallet = Web3Wallet(
+            id = "classic-first",
+            category = WalletCategory.CLASSIC.value,
+            name = "Classic 1",
+            createdAt = "2026-01-02T00:00:00Z",
+            updatedAt = "2026-01-02T00:00:00Z",
+        )
+        val secondClassicWallet = Web3Wallet(
+            id = "classic-second",
+            category = WalletCategory.CLASSIC.value,
+            name = "Classic 2",
+            createdAt = "2026-01-03T00:00:00Z",
+            updatedAt = "2026-01-03T00:00:00Z",
+        )
+        walletDb.web3WalletDao().insertListSuspend(listOf(importedWallet, firstClassicWallet, secondClassicWallet))
+
+        val importedAddress = Web3Address(
+            addressId = "addr-imported",
+            walletId = importedWallet.id,
+            chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+            destination = "0x1111111111111111111111111111111111111111",
+            path = "m/44'/60'/0'/0/0",
+            createdAt = "2026-01-01T00:00:00Z",
+        )
+        val firstClassicAddress = Web3Address(
+            addressId = "addr-classic-1",
+            walletId = firstClassicWallet.id,
+            chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+            destination = "0x2222222222222222222222222222222222222222",
+            path = "m/44'/60'/0'/0/0",
+            createdAt = "2026-01-02T00:00:00Z",
+        )
+        val secondClassicAddress = Web3Address(
+            addressId = "addr-classic-2",
+            walletId = secondClassicWallet.id,
+            chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+            destination = "0x3333333333333333333333333333333333333333",
+            path = "m/44'/60'/0'/0/0",
+            createdAt = "2026-01-03T00:00:00Z",
+        )
+        walletDb.web3AddressDao().insertListSuspend(listOf(importedAddress, firstClassicAddress, secondClassicAddress))
+
+        val links = listOf(
+            "https://mixin.one/trade?type=perps-pro",
+            "mixin://mixin.one/trade?type=perps-pro",
+            "https://mixin.one/trade?type=perps-pro&market=e015f42e-b0ff-38e7-87b1-7e8d46fea119",
+        )
+        for (link in links) {
+            Web3Signer.setWallet(importedWallet.id, importedWallet.category) { listOf(importedAddress) }
+            appContext.defaultSharedPreferences.putString(
+                Constants.Account.PREF_USED_WALLET,
+                walletDestinationToJson(WalletDestination.Import(importedWallet.id, importedWallet.category)),
+            )
+
+            assertTrue(link.openLocalMixinTradeAction(hostActivity))
+
+            val intent = shadowOf(hostActivity).nextStartedActivity
+            assertEquals(NshActivity::class.java.name, intent.component?.className)
+            assertEquals(firstClassicWallet.id, intent.getStringExtra("wallet_id"))
+            assertEquals(firstClassicWallet.id, Web3Signer.currentWalletIdSnapshot())
+            assertEquals(firstClassicAddress.destination, Web3Signer.addressByChainId(Constants.ChainId.ETHEREUM_CHAIN_ID))
+            assertEquals(
+                WalletDestination.Classic(firstClassicWallet.id),
+                appContext.defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null)
+                    ?.let(::walletDestinationFromJson),
+            )
+        }
+    }
+
+    @Test
+    fun perpsProLinkDoesNotStartNshWithoutClassicWallet() = runBlocking {
+        val importedWallet = Web3Wallet(
+            id = "imported-only",
+            category = WalletCategory.IMPORTED_MNEMONIC.value,
+            name = "Imported",
+            createdAt = "2026-01-01T00:00:00Z",
+            updatedAt = "2026-01-01T00:00:00Z",
+        )
+        walletDb.web3WalletDao().insertSuspend(importedWallet)
+        val importedAddress = Web3Address(
+            addressId = "addr-imported",
+            walletId = importedWallet.id,
+            chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+            destination = "0x1111111111111111111111111111111111111111",
+            path = "m/44'/60'/0'/0/0",
+            createdAt = "2026-01-01T00:00:00Z",
+        )
+        walletDb.web3AddressDao().insertSuspend(importedAddress)
+
+        val previousDest = WalletDestination.Import(importedWallet.id, importedWallet.category)
+        Web3Signer.setWallet(importedWallet.id, importedWallet.category) { listOf(importedAddress) }
+        appContext.defaultSharedPreferences.putString(
+            Constants.Account.PREF_USED_WALLET,
+            walletDestinationToJson(previousDest),
+        )
+
+        assertFalse("https://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+        assertFalse("mixin://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+        assertEquals(importedWallet.id, Web3Signer.currentWalletIdSnapshot())
+        assertEquals(
+            previousDest,
+            appContext.defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null)
+                ?.let(::walletDestinationFromJson),
+        )
+    }
+
+    @Test
+    fun perpsProLinkDoesNotStartNshWhenClassicWalletHasNoSignableEvmAddress() = runBlocking {
+        val classicWallet = Web3Wallet(
+            id = "classic-no-evm",
+            category = WalletCategory.CLASSIC.value,
+            name = "Classic",
+            createdAt = "2026-01-02T00:00:00Z",
+            updatedAt = "2026-01-02T00:00:00Z",
+        )
+        walletDb.web3WalletDao().insertSuspend(classicWallet)
+        val solanaAddress = Web3Address(
+            addressId = "addr-solana",
+            walletId = classicWallet.id,
+            chainId = Constants.ChainId.SOLANA_CHAIN_ID,
+            destination = "So11111111111111111111111111111111111111112",
+            path = "m/44'/501'/0'/0'",
+            createdAt = "2026-01-02T00:00:00Z",
+        )
+        walletDb.web3AddressDao().insertSuspend(solanaAddress)
+
+        val previousDest = WalletDestination.Privacy
+        Web3Signer.setWallet(classicWallet.id, classicWallet.category) { listOf(solanaAddress) }
+        appContext.defaultSharedPreferences.putString(
+            Constants.Account.PREF_USED_WALLET,
+            walletDestinationToJson(previousDest),
+        )
+
+        assertFalse("https://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+        assertEquals(classicWallet.id, Web3Signer.currentWalletIdSnapshot())
+        assertEquals(
+            previousDest,
+            appContext.defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null)
+                ?.let(::walletDestinationFromJson),
+        )
+    }
+
+    @Test
+    fun perpsProLinkFromNshActivityDoesNothingAndKeepsCurrentWallet() = runBlocking {
+        val importedWallet = Web3Wallet(
+            id = "imported-active",
+            category = WalletCategory.IMPORTED_MNEMONIC.value,
+            name = "Imported",
+            createdAt = "2026-01-01T00:00:00Z",
+            updatedAt = "2026-01-01T00:00:00Z",
+        )
+        val classicWallet = Web3Wallet(
+            id = "classic-first",
+            category = WalletCategory.CLASSIC.value,
+            name = "Classic 1",
+            createdAt = "2026-01-02T00:00:00Z",
+            updatedAt = "2026-01-02T00:00:00Z",
+        )
+        walletDb.web3WalletDao().insertListSuspend(listOf(importedWallet, classicWallet))
+
+        val importedAddress = Web3Address(
+            addressId = "addr-imported",
+            walletId = importedWallet.id,
+            chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+            destination = "0x1111111111111111111111111111111111111111",
+            path = "m/44'/60'/0'/0/0",
+            createdAt = "2026-01-01T00:00:00Z",
+        )
+        val classicAddress = Web3Address(
+            addressId = "addr-classic",
+            walletId = classicWallet.id,
+            chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+            destination = "0x2222222222222222222222222222222222222222",
+            path = "m/44'/60'/0'/0/0",
+            createdAt = "2026-01-02T00:00:00Z",
+        )
+        walletDb.web3AddressDao().insertListSuspend(listOf(importedAddress, classicAddress))
+
+        val previousDest = WalletDestination.Import(importedWallet.id, importedWallet.category)
+        Web3Signer.setWallet(importedWallet.id, importedWallet.category) { listOf(importedAddress) }
+        appContext.defaultSharedPreferences.putString(
+            Constants.Account.PREF_USED_WALLET,
+            walletDestinationToJson(previousDest),
+        )
+
+        val nshActivity = Robolectric.buildActivity(NshActivity::class.java).get()
+        ReflectionHelpers.setStaticField(NshActivity::class.java, "opened", nshActivity)
+        assertTrue("https://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+        assertNull(shadowOf(hostActivity).nextStartedActivity)
+        assertEquals(importedWallet.id, Web3Signer.currentWalletIdSnapshot())
+        assertEquals(
+            previousDest,
+            appContext.defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null)
+                ?.let(::walletDestinationFromJson),
+        )
+
+        nshActivity.finish()
+        assertTrue("https://mixin.one/trade?type=perps-pro".openLocalMixinTradeAction(hostActivity))
+        val intent = shadowOf(hostActivity).nextStartedActivity
+        assertEquals(NshActivity::class.java.name, intent.component?.className)
+        assertEquals(classicWallet.id, intent.getStringExtra("wallet_id"))
+        assertEquals(classicWallet.id, Web3Signer.currentWalletIdSnapshot())
+        assertEquals(classicAddress.destination, Web3Signer.addressByChainId(Constants.ChainId.ETHEREUM_CHAIN_ID))
+        assertEquals(
+            WalletDestination.Classic(classicWallet.id),
+            appContext.defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null)
+                ?.let(::walletDestinationFromJson),
+        )
+    }
+}

@@ -54,6 +54,7 @@ import one.mixin.android.extension.isExternalScheme
 import one.mixin.android.extension.isExternalTransferUrl
 import one.mixin.android.extension.isLightningUrl
 import one.mixin.android.extension.isNightMode
+import one.mixin.android.extension.isPerpsProTradeUrl
 import one.mixin.android.extension.isUUID
 import one.mixin.android.extension.isValidStartParam
 import one.mixin.android.extension.putInt
@@ -99,6 +100,7 @@ import one.mixin.android.ui.home.web3.trade.perps.PerpetualViewModel
 import one.mixin.android.ui.home.web3.trade.perps.PerpsActivity
 import one.mixin.android.ui.home.web3.trade.perps.PerpsConfirmBottomSheetDialogFragment
 import one.mixin.android.ui.home.web3.trade.perps.PerpsLinkPreview
+import one.mixin.android.ui.nsh.NshActivity
 import one.mixin.android.ui.oldwallet.BottomSheetViewModel
 import one.mixin.android.ui.oldwallet.MultisigsBottomSheetDialogFragment
 import one.mixin.android.ui.oldwallet.NftBottomSheetDialogFragment
@@ -177,6 +179,7 @@ class LinkBottomSheetDialogFragment : SchemeBottomSheet() {
     lateinit var jobManager: MixinJobManager
 
     private var authOrPay = false
+    private var finishHost = false
 
     override fun getTheme() = R.style.AppTheme_Dialog
 
@@ -1048,7 +1051,7 @@ class LinkBottomSheetDialogFragment : SchemeBottomSheet() {
                 realFragmentCount++
             }
             if (realFragmentCount <= 0) {
-                if (isAdded) {
+                if (isAdded || finishHost) {
                     activity?.finish()
                 }
             }
@@ -1126,8 +1129,19 @@ class LinkBottomSheetDialogFragment : SchemeBottomSheet() {
     }
 
     private suspend fun handleTradeScheme(uri: Uri) {
+        finishHost = true
         val type = uri.getQueryParameter("type")
-        
+
+        if (type.equals("perps-pro", true)) {
+            if (!uri.toString().isPerpsProTradeUrl() || !NshActivity.openPerpsPro(requireContext())) {
+                showError(R.string.Data_error)
+                return
+            }
+            closeSourceWebActivityIfNeeded()
+            dismiss()
+            return
+        }
+
         if (type.equals("perps", true) || type.equals("perpetual", true)) {
             val action = uri.toString().toPerpsTradeAction()
             if (action == null) {

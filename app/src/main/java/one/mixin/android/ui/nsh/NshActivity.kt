@@ -14,16 +14,27 @@ import com.longbridge.nsh.NshView
 import dagger.hilt.android.AndroidEntryPoint
 import java.net.URI
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import one.mixin.android.BuildConfig
+import one.mixin.android.Constants
 import one.mixin.android.R
+import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.web3.vo.WalletItem
+import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.isMixinUrl
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.openAsUrlOrWeb
+import one.mixin.android.extension.putString
 import one.mixin.android.extension.toast
 import one.mixin.android.repository.Web3Repository
+import one.mixin.android.session.Session
 import one.mixin.android.ui.home.web3.Web3ViewModel
+import one.mixin.android.ui.wallet.components.WalletDestination
+import one.mixin.android.ui.wallet.components.walletDestinationToJson
+import one.mixin.android.web3.js.Web3Signer
 import timber.log.Timber
 
 @Serializable
@@ -43,14 +54,51 @@ class NshActivity : AppCompatActivity() {
     companion object {
         private const val MODULE = "module"
         private const val WALLET_ID = "wallet_id"
+        private var opened: NshActivity? = null
+
+        private fun hasBundle(context: Context, module: NshModule): Boolean {
+            if (BuildConfig.DEBUG) return true
+            val assets = context.assets.list(module.bundle).orEmpty().toList()
+            return assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))
+        }
+
+        internal suspend fun openPerpsPro(context: Context): Boolean {
+            if (opened?.isFinishing == false) return true
+            val identityNumber = Session.getAccount()?.identityNumber?.takeIf { it.isNotBlank() } ?: return false
+            val selection = withContext(Dispatchers.IO) {
+                val db = WalletDatabase.getDatabase(context, identityNumber)
+                val walletId = db.web3WalletDao().getClassicWalletId() ?: return@withContext null
+                val wallet = db.web3WalletDao().getWalletById(walletId) ?: return@withContext null
+                val addresses = db.web3AddressDao().getAddressesByWalletId(walletId)
+                wallet.signableEvmAddress { _, chain ->
+                    addresses.firstOrNull { it.chainId == chain }?.destination
+                } ?: return@withContext null
+                wallet to addresses
+            } ?: return false
+
+            if (!hasBundle(context, NshModule.Perps)) {
+                toast(R.string.Alert_Not_Support)
+                return true
+            }
+
+            val (wallet, addresses) = selection
+            withContext(Dispatchers.IO + NonCancellable) {
+                Web3Signer.setWallet(wallet.id, wallet.category) { queryWalletId ->
+                    if (queryWalletId == wallet.id) addresses else emptyList()
+                }
+                context.defaultSharedPreferences.putString(
+                    Constants.Account.PREF_USED_WALLET,
+                    walletDestinationToJson(WalletDestination.Classic(wallet.id)),
+                )
+            }
+            show(context, NshModule.Perps, wallet.id)
+            return true
+        }
 
         internal fun show(context: Context, module: NshModule, walletId: String) {
-            if (!BuildConfig.DEBUG) {
-                val assets = context.assets.list(module.bundle).orEmpty().toList()
-                if (!assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
-                    toast(R.string.Alert_Not_Support)
-                    return
-                }
+            if (!hasBundle(context, module)) {
+                toast(R.string.Alert_Not_Support)
+                return
             }
             context.startActivity(
                 Intent(context, NshActivity::class.java)
@@ -67,6 +115,7 @@ class NshActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        opened = this
         val module = NshModule.valueOf(requireNotNull(intent.getStringExtra(MODULE)))
         configureSystemBars()
         page = NshView(this)
@@ -162,6 +211,7 @@ class NshActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (opened === this) opened = null
         network.close()
         page.destroy()
         super.onDestroy()
