@@ -1,10 +1,12 @@
 package one.mixin.android.ui.nsh
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
@@ -14,16 +16,23 @@ import com.longbridge.nsh.NshView
 import dagger.hilt.android.AndroidEntryPoint
 import java.net.URI
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import one.mixin.android.BuildConfig
 import one.mixin.android.R
+import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.web3.vo.WalletItem
 import one.mixin.android.extension.isMixinUrl
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.openAsUrlOrWeb
 import one.mixin.android.extension.toast
 import one.mixin.android.repository.Web3Repository
+import one.mixin.android.session.Session
 import one.mixin.android.ui.home.web3.Web3ViewModel
+import one.mixin.android.ui.wallet.WalletSecurityActivity
 import timber.log.Timber
 
 @Serializable
@@ -43,20 +52,77 @@ class NshActivity : AppCompatActivity() {
     companion object {
         private const val MODULE = "module"
         private const val WALLET_ID = "wallet_id"
+        private const val MARKET_ID = "market_id"
+        private const val LAUNCH_TIMEOUT_MS = 5_000L
+        private val opened = mutableSetOf<NshActivity>()
+        private val openMutex = Mutex()
+        private var launchedAt: Long? = null
 
-        internal fun show(context: Context, module: NshModule, walletId: String) {
-            if (!BuildConfig.DEBUG) {
-                val assets = context.assets.list(module.bundle).orEmpty().toList()
-                if (!assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))) {
-                    toast(R.string.Alert_Not_Support)
-                    return
-                }
+        // A started page may never be created, so a pending launch only counts for a short time.
+        private fun isOpen(): Boolean =
+            opened.any { !it.isFinishing } || launchedAt?.let { SystemClock.elapsedRealtime() - it < LAUNCH_TIMEOUT_MS } == true
+
+        internal fun onPageCreated() {
+            launchedAt = null
+        }
+
+        private fun hasBundle(context: Context, module: NshModule): Boolean {
+            if (BuildConfig.DEBUG) return true
+            val assets = context.assets.list(module.bundle).orEmpty().toList()
+            return assets.containsAll(listOf("bundle.nshc", "app.json", "capabilities.json"))
+        }
+
+        // Later calls wait for the first one, because a caller may finish its page as soon as this returns.
+        internal suspend fun openPerpsPro(context: Context, marketId: String? = null): Boolean =
+            openMutex.withLock { isOpen() || startPerpsPro(context, marketId) }
+
+        private suspend fun startPerpsPro(context: Context, marketId: String?): Boolean {
+            val identityNumber = Session.getAccount()?.identityNumber?.takeIf { it.isNotBlank() } ?: return false
+            val walletId = withContext(Dispatchers.IO) {
+                WalletDatabase.getDatabase(context, identityNumber).web3WalletDao().getClassicWalletId()
+            }
+            if (walletId == null) {
+                val activity = context as? Activity ?: return false
+                WalletSecurityActivity.show(activity, WalletSecurityActivity.Mode.CREATE_WALLET)
+                launchedAt = SystemClock.elapsedRealtime()
+                return true
+            }
+            val signable = withContext(Dispatchers.IO) {
+                val db = WalletDatabase.getDatabase(context, identityNumber)
+                val wallet = db.web3WalletDao().getWalletById(walletId) ?: return@withContext false
+                val addresses = db.web3AddressDao().getAddressesByWalletId(walletId)
+                wallet.signableEvmAddress { _, chain ->
+                    addresses.firstOrNull { it.chainId == chain }?.destination
+                } != null
+            }
+            if (!signable) return false
+
+            if (!hasBundle(context, NshModule.Perps)) {
+                toast(R.string.Alert_Not_Support)
+                return true
+            }
+
+            show(context, NshModule.Perps, walletId, marketId)
+            return true
+        }
+
+        internal fun show(context: Context, module: NshModule, walletId: String, marketId: String? = null) {
+            if (!hasBundle(context, module)) {
+                toast(R.string.Alert_Not_Support)
+                return
             }
             context.startActivity(
                 Intent(context, NshActivity::class.java)
+                    .apply {
+                        if (context !is Activity) {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    }
                     .putExtra(MODULE, module.name)
-                    .putExtra(WALLET_ID, walletId),
+                    .putExtra(WALLET_ID, walletId)
+                    .putExtra(MARKET_ID, marketId),
             )
+            launchedAt = SystemClock.elapsedRealtime()
         }
     }
 
@@ -67,6 +133,8 @@ class NshActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        opened.add(this)
+        onPageCreated()
         val module = NshModule.valueOf(requireNotNull(intent.getStringExtra(MODULE)))
         configureSystemBars()
         page = NshView(this)
@@ -88,12 +156,13 @@ class NshActivity : AppCompatActivity() {
         page.registerComponent("MixinImage", ::NshImage)
         page.registerFont(resources.openRawResource(R.font.mixin_font).use { it.readBytes() })
         page.setParams(
-            mapOf(
-                "locale" to resources.configuration.locales[0].toLanguageTag(),
-                "theme" to themeName(),
-                "nativeImage" to true,
-                "hostNetwork" to true,
-            ),
+            buildMap {
+                put("locale", resources.configuration.locales[0].toLanguageTag())
+                put("theme", themeName())
+                put("nativeImage", true)
+                put("hostNetwork", true)
+                intent.getStringExtra(MARKET_ID)?.let { put("marketId", it) }
+            },
         )
         onBackPressedDispatcher.addCallback(this) {
             if (!page.handleBack()) finish()
@@ -162,6 +231,7 @@ class NshActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        opened.remove(this)
         network.close()
         page.destroy()
         super.onDestroy()

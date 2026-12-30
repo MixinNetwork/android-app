@@ -74,10 +74,11 @@ internal class WalletSignature(private val address: String, json: String) {
 internal fun WalletHost.installSigning(activity: NshActivity) {
     val model by activity.viewModels<BottomSheetViewModel>()
     suspend fun sign(session: WalletHost.WalletSession, actions: List<WalletSignature>, pin: String): List<Map<String, Any>> {
-        session.checkSelected()
-        val secret = model.getWeb3Priv(activity, pin, Constants.ChainId.ETHEREUM_CHAIN_ID)
+        session.checkOwner()
+        val owner = session.owner
+        val secret = model.getWalletPriv(activity, pin, Constants.ChainId.ETHEREUM_CHAIN_ID, owner.wallet, owner.category, owner.path)
         try {
-            session.checkSelected()
+            session.checkOwner()
             return withContext(Dispatchers.Default) {
                 actions.map { action ->
                     val sig = action.sign(secret)
@@ -91,13 +92,13 @@ internal fun WalletHost.installSigning(activity: NshActivity) {
 
     handle<SignRequest>("wallet.signTypedData") { request, session ->
         val action = withContext(Dispatchers.Default) { request.typedData.prepare(session.owner.address) }
-        session.checkSelected()
+        session.checkOwner()
         activity.confirm(action.summary)
         sign(session, listOf(action), activity.requestPin()).single()
     }
     handle<ApprovalRequest>("wallet.signTypedDataBatch") { request, session ->
         val actions = withContext(Dispatchers.Default) { request.prepare(session.owner.address) }
-        session.checkSelected()
+        session.checkOwner()
         sign(session, actions, activity.requestPin())
     }
 }

@@ -50,6 +50,7 @@ class UrlInterpreterActivity : BaseActivity() {
         private const val SCHEME = "scheme"
         private const val MIXIN = "mixin.one"
         private const val SWAP = "swap"
+        private const val TRADE = "trade"
 
         private const val REFERRALS = "referrals"
 
@@ -190,7 +191,7 @@ class UrlInterpreterActivity : BaseActivity() {
                 } else if (path.equals(BUY, true)) {
                     MainActivity.showWallet(this, buy = true)
                     finish()
-                } else if (path.equals(PAY, true) || path.equals(SCHEME, true) || path.equals(MULTISIGS, true) || path.equals(SWAP, true)) {
+                } else if (path.equals(PAY, true) || path.equals(SCHEME, true) || path.equals(MULTISIGS, true) || path.equals(SWAP, true) || path.equals(TRADE, true)) {
                     val bottomSheet = LinkBottomSheetDialogFragment.newInstance(uri.toString(), LinkBottomSheetDialogFragment.FROM_EXTERNAL)
                     bottomSheet.showNow(supportFragmentManager, LinkBottomSheetDialogFragment.TAG)
                 } else {
