@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
+import androidx.savedstate.SavedStateRegistryController
 import androidx.test.core.app.ApplicationProvider
 import com.longbridge.nsh.NshView
 import kotlinx.coroutines.runBlocking
@@ -49,9 +50,11 @@ class WalletHostTest {
         previousContext = ReflectionHelpers.getStaticField(MixinApplication::class.java, "appContext")
         MixinApplication.appContext = ApplicationProvider.getApplicationContext()
         `when`(account.userId).thenReturn("user")
+        `when`(account.identityNumber).thenReturn("100001")
         ReflectionHelpers.setField(Session, "self", account)
 
         val activity = Robolectric.buildActivity(NshActivity::class.java).get()
+        ReflectionHelpers.getField<SavedStateRegistryController>(activity, "savedStateRegistryController").performRestore(null)
         (activity.lifecycle as LifecycleRegistry).currentState = Lifecycle.State.STARTED
         session = WalletHost(activity, mock(NshView::class.java), repository, owner.wallet).WalletSession(owner)
     }
