@@ -184,12 +184,7 @@ class SyncPrivacyBalanceHistoryJob : BaseJob(
         val currentHour = floorToHour(now)
         privacyBalanceHistoryDao.ensureHistoryVersion()
         if (!shouldCommit()) return@runBlocking
-        var existing = privacyBalanceHistoryDao.getSyncState(userId)
-        // Reset earlier 1-year windowed dev state so full UTXO history is backfilled.
-        if (existing != null && existing.anchorHour > 0L) {
-            privacyBalanceHistoryDao.clearAll()
-            existing = null
-        }
+        val existing = privacyBalanceHistoryDao.getSyncState(userId)
         val wasAlreadyCompleted = existing?.completed == true
         var state = existing ?: PrivacyBalanceSyncState(
             userId = userId,
