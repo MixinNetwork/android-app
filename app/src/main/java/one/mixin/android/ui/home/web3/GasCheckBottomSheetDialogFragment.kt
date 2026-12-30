@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,6 +39,8 @@ import one.mixin.android.tip.wc.internal.TipGas
 import one.mixin.android.tip.wc.internal.WCEthereumTransaction
 import one.mixin.android.tip.wc.internal.buildTipGas
 import one.mixin.android.ui.wallet.SwapTransferBottomSheetDialogFragment
+import one.mixin.android.ui.wallet.hasEnoughTrx
+import one.mixin.android.ui.wallet.tronSpendAmount
 import one.mixin.android.ui.wallet.transfer.TransferWeb3BalanceErrorBottomSheetDialogFragment
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.SystemUIManager
@@ -58,6 +61,17 @@ import org.web3j.utils.Numeric
 import timber.log.Timber
 import java.math.BigDecimal
 import javax.inject.Inject
+
+internal fun resolveGasCheckSwapSenderAddress(
+    chainId: String,
+    solanaAddress: String,
+    evmAddress: String,
+    tronAddress: String,
+): String = when (chainId) {
+    Constants.ChainId.SOLANA_CHAIN_ID -> solanaAddress
+    Constants.ChainId.TRON_CHAIN_ID -> tronAddress
+    else -> evmAddress
+}
 
 @AndroidEntryPoint
 class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
@@ -197,15 +211,20 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 val web3TokenItem = viewModel.web3TokenItemById(Web3Signer.currentWalletId, fromToken.assetId)
                 val chainTokenItem = viewModel.web3TokenItemById(Web3Signer.currentWalletId, fromToken.chain.chainId)
                 if (web3TokenItem != null) {
-                    if (!isWeb3SwapSupported(web3TokenItem.chainId)) {
+                    if (!web3TokenItem.isWeb3SwapSupported()) {
                         showError(getString(R.string.Not_support))
                         return@launch
                     }
-                    val fromAddress = if (web3TokenItem.chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
-                        Web3Signer.solanaAddress
-                    } else {
-                        Web3Signer.evmAddress
+                    if (web3TokenItem.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+                        checkTronBalance(web3TokenItem, chainTokenItem)
+                        return@launch
                     }
+                    val fromAddress = resolveGasCheckSwapSenderAddress(
+                        chainId = web3TokenItem.chainId,
+                        solanaAddress = Web3Signer.solanaAddress,
+                        evmAddress = Web3Signer.evmAddress,
+                        tronAddress = Web3Signer.tronAddress,
+                    )
                     val jsSignMessage = web3TokenItem.buildTransaction(
                         rpc, fromAddress,
                         swapResult!!.depositDestination!!,
@@ -271,6 +290,7 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
     }
 
     private val viewModel by viewModels<BrowserWalletBottomSheetViewModel>()
+    private val web3ViewModel by viewModels<Web3ViewModel>()
 
     private fun showBrowserWalletBottomSheet(tipGas: TipGas? = null) {
         if (!isAdded) return
@@ -325,6 +345,10 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
             } else {
                 checkSolanaBalanceOrShowError()
             }
+            return
+        }
+        if (chain == Chain.Tron && token != null) {
+            checkTronBalance(token, chainToken)
             return
         }
         val chainId = chain.getWeb3ChainId()
@@ -399,6 +423,47 @@ class GasCheckBottomSheetDialogFragment : BottomSheetDialogFragment() {
                 Timber.e("Sufficient gas for chain: ${chain.chainId}, gas: ${tipGas.maxFeePerGas} ${tipGas.gasLimit}")
                 showBrowserWalletBottomSheet(tipGas)
             }
+        } catch (e: Exception) {
+            showError(ErrorHandler.getErrorMessage(e))
+        }
+    }
+
+    private suspend fun checkTronBalance(
+        token: Web3TokenItem,
+        chainToken: Web3TokenItem?,
+    ) {
+        val receiver = toAddress ?: swapResult?.depositDestination
+        val rawAmount = amount ?: swapResult?.quote?.inAmount
+        val transferAmount = rawAmount?.toBigDecimalOrNull()
+        if (receiver.isNullOrBlank() || transferAmount == null) {
+            showError(getString(R.string.Data_error))
+            return
+        }
+        try {
+            val sender = resolveGasCheckSwapSenderAddress(
+                chainId = token.chainId,
+                solanaAddress = Web3Signer.solanaAddress,
+                evmAddress = Web3Signer.evmAddress,
+                tronAddress = Web3Signer.tronAddress,
+            )
+            val fee = web3ViewModel.calcTronFee(token, sender, receiver, rawAmount).fee
+            if (fee == null) {
+                showError(getString(R.string.Network_error))
+                return
+            }
+            val trxToken = chainToken ?: viewModel.web3TokenItemById(token.walletId, Constants.ChainId.TRON_CHAIN_ID)
+            if (trxToken == null) {
+                showError(getString(R.string.insufficient_gas, "TRX"))
+            } else if (hasEnoughTrx(token, trxToken, transferAmount, fee)) {
+                showBrowserWalletBottomSheet()
+            } else {
+                TransferWeb3BalanceErrorBottomSheetDialogFragment.newInstance(
+                    Web3TokenFeeItem(trxToken, tronSpendAmount(token, transferAmount), fee)
+                ).showNow(parentFragmentManager, TransferWeb3BalanceErrorBottomSheetDialogFragment.TAG)
+                dismiss()
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             showError(ErrorHandler.getErrorMessage(e))
         }

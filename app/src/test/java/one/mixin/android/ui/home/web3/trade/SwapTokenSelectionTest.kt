@@ -1,5 +1,6 @@
 package one.mixin.android.ui.home.web3.trade
 
+import one.mixin.android.Constants
 import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
 import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
@@ -97,15 +98,63 @@ class SwapTokenSelectionTest {
         assertEquals(second.assetId, result.to?.assetId)
     }
 
-    private fun token(assetId: String) =
+    @Test
+    fun rememberedTronPairRequiresTronWalletAddressAndExcludesTrc10() {
+        val trx = token(
+            assetId = Constants.ChainId.TRON_CHAIN_ID,
+            chainId = Constants.ChainId.TRON_CHAIN_ID,
+            address = "trx",
+        )
+        val trc20Usdt = token(
+            assetId = "usdt-trc20",
+            chainId = Constants.ChainId.TRON_CHAIN_ID,
+            address = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+        )
+        val trc10Btt = token(
+            assetId = "btt-trc10",
+            chainId = Constants.ChainId.TRON_CHAIN_ID,
+            address = "1002000",
+        )
+        val eth = token(
+            assetId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+            chainId = Constants.ChainId.ETHEREUM_CHAIN_ID,
+            address = "0x0000000000000000000000000000000000000000",
+        )
+
+        val withTronAddress = filterWeb3SwapTokenPair(
+            fromToken = trx,
+            toToken = trc20Usdt,
+            addressChainIds = setOf(Constants.ChainId.TRON_CHAIN_ID),
+        )
+        assertEquals(trx.assetId, withTronAddress.from?.assetId)
+        assertEquals(trc20Usdt.assetId, withTronAddress.to?.assetId)
+
+        val withTrc10 = filterWeb3SwapTokenPair(
+            fromToken = trc10Btt,
+            toToken = trc20Usdt,
+            addressChainIds = setOf(Constants.ChainId.TRON_CHAIN_ID),
+        )
+        assertNull(withTrc10.from)
+        assertEquals(trc20Usdt.assetId, withTrc10.to?.assetId)
+
+        val withoutTronAddress = filterWeb3SwapTokenPair(
+            fromToken = trx,
+            toToken = eth,
+            addressChainIds = setOf(Constants.ChainId.ETHEREUM_CHAIN_ID),
+        )
+        assertNull(withoutTronAddress.from)
+        assertEquals(eth.assetId, withoutTronAddress.to?.assetId)
+    }
+
+    private fun token(assetId: String, chainId: String = "", address: String = "") =
         SwapToken(
             walletId = null,
-            address = "",
+            address = address,
             assetId = assetId,
             decimals = 8,
             name = assetId,
             symbol = assetId,
             icon = "",
-            chain = SwapChain("", "", "", ""),
+            chain = SwapChain(chainId, chainId, chainId, ""),
         )
 }

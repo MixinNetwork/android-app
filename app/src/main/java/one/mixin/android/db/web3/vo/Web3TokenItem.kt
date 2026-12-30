@@ -231,8 +231,7 @@ fun isWeb3TransferSupported(chainId: String): Boolean =
         chainId == Constants.ChainId.TRON_CHAIN_ID ||
         chainId in Constants.Web3UtxoChainIds
 
-fun isWeb3SwapSupported(chainId: String): Boolean =
-    chainId != Constants.ChainId.TRON_CHAIN_ID && isWeb3TransferSupported(chainId)
+fun Web3TokenItem.isWeb3SwapSupported(): Boolean = isTransferSupported()
 
 fun Web3TokenItem.getChainSymbolFromName(): String {
     return when {

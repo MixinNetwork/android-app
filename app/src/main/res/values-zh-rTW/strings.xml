@@ -1711,6 +1711,7 @@
     <string name="Accounts">賬號</string>
     <string name="to_mixin_wallet">到我的隱私錢包</string>
     <string name="insufficient_gas">您的帳戶中沒有足夠的 %1$s 來支付網路費用</string>
+    <string name="tron_transaction_unconfirmed">交易可能已提交，但結果尚未確認。再次支付前，請先查看交易或訂單狀態。</string>
     <string name="From_mixin_wallet">來自隱私錢包</string>
     <string name="From_address">寄件者地址</string>
     <string name="From_address_desc">來自其他錢包或交易所</string>

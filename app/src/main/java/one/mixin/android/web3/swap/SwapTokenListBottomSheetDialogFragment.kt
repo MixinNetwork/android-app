@@ -42,7 +42,6 @@ import one.mixin.android.api.handleMixinResponse
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
 import one.mixin.android.databinding.FragmentAssetListBottomSheetBinding
-import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.extension.appCompatActionBarHeight
 import one.mixin.android.extension.containsIgnoreCase
 import one.mixin.android.extension.getSafeAreaInsetsTop
@@ -156,7 +155,7 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
 
     private fun initRadio() {
         binding.apply {
-            radioTron.isVisible = inMixin()
+            radioTron.isVisible = inMixin() || Web3Signer.tronAddress.isNotBlank()
             radioToncoin.isVisible = inMixin()
             radioBtc.isVisible = !inMixin()
             radioArc.isVisible = true
@@ -333,8 +332,8 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
                     val composeView = ComposeView(requireContext()).apply {
                         id = View.generateViewId()
                         setContent {
-                            RecentSwapTokens(key) {
-                                if (inMixin() || isWeb3SwapSupported(it.chain.chainId)) {
+                            RecentSwapTokens(key, isAvailable = ::isSwapAvailable) {
+                                if (isSwapAvailable(it)) {
                                     AnalyticsTracker.trackTradeTokenSelect(AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK)
                                     AnalyticsTracker.trackSpotTokenSelect(
                                         method = AnalyticsTracker.TradeTokenSelectMethod.RECENT_CLICK,
@@ -457,7 +456,7 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
         if (s.isBlank()) return localTokens
         binding.pb.isVisible = true
         val filterLocal = localTokens.filter { token ->
-            (inMixin() || isWeb3SwapSupported(token.chain.chainId)) &&
+            isSwapAvailable(token) &&
                 (token.name.containsIgnoreCase(s) ||
                     token.symbol.containsIgnoreCase(s))
         }.sortByKeywordAndBalance()
@@ -524,7 +523,12 @@ class SwapTokenListBottomSheetDialogFragment : MixinBottomSheetDialogFragment() 
     private var onDepositListener: (() -> Unit)? = null
 
     private fun supportedTokens(tokens: List<SwapToken>): List<SwapToken> =
-        if (inMixin()) tokens else tokens.filter { isWeb3SwapSupported(it.chain.chainId) }
+        tokens.filter(::isSwapAvailable)
+
+    private fun isSwapAvailable(token: SwapToken): Boolean =
+        inMixin() || token.isWeb3SwapAvailable(
+            if (Web3Signer.tronAddress.isBlank()) null else setOf(TRON_CHAIN_ID)
+        )
 
     private fun defaultTokens(tokens: List<SwapToken>): List<SwapToken> {
         val visibleTokens = supportedTokens(tokens)

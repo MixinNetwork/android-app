@@ -1620,6 +1620,7 @@
     <string name="Accounts">Comptes</string>
     <string name="to_mixin_wallet">Vers mon portefeuille privé</string>
     <string name="insufficient_gas">Vous n’avez pas assez de %1$s sur votre compte pour payer les frais de réseau</string>
+    <string name="tron_transaction_unconfirmed">La transaction a peut-être été envoyée, mais son résultat n\'est pas confirmé. Vérifiez l\'état de la transaction ou de l\'ordre avant de payer à nouveau.</string>
     <string name="From_mixin_wallet">Depuis le portefeuille privé</string>
     <string name="From_address">Depuis une adresse</string>
     <string name="From_address_desc">Depuis un autre portefeuille ou une plateforme d’échange</string>
