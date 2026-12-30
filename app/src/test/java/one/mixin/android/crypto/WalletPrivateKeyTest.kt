@@ -31,7 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
+@Config(application = Application::class, shadows = [ShadowBlockchain::class], instrumentedPackages = ["blockchain"])
 class WalletPrivateKeyTest {
     private val chainId = Constants.ChainId.ETHEREUM_CHAIN_ID
     private val spendKey = ByteArray(32) { 7 }
