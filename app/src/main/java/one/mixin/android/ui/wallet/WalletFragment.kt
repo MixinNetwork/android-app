@@ -65,7 +65,6 @@ import one.mixin.android.ui.wallet.components.WalletDestination
 import one.mixin.android.ui.wallet.components.WalletDestinationTypeAdapter
 import one.mixin.android.ui.wallet.components.resolveWalletDestination
 import one.mixin.android.ui.wallet.components.signerTarget
-import one.mixin.android.ui.wallet.components.walletDestinationFromJson
 import one.mixin.android.ui.wallet.components.walletDestinationToJson
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.ui.web.reloadWebViewInClips
@@ -587,11 +586,6 @@ class WalletFragment : BaseFragment(R.layout.fragment_wallet) {
 
     override fun onResume() {
         super.onResume()
-        val persisted = defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null)
-            ?.let(::walletDestinationFromJson)
-        if (persisted != null && persisted != selectedWalletDestination) {
-            applyWalletDestination(persisted, refresh = false)
-        }
         jobManager.addJobInBackground(RefreshSafeAccountsJob())
         if (privacyWalletFragment.isVisible) privacyWalletFragment.update()
         if (classicWalletFragment.isVisible) classicWalletFragment.update()

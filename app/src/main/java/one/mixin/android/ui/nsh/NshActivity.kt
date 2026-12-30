@@ -17,29 +17,22 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.net.URI
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import one.mixin.android.BuildConfig
-import one.mixin.android.Constants
 import one.mixin.android.R
 import one.mixin.android.db.WalletDatabase
 import one.mixin.android.db.web3.vo.WalletItem
-import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.extension.isMixinUrl
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.extension.openAsUrlOrWeb
-import one.mixin.android.extension.putString
 import one.mixin.android.extension.toast
 import one.mixin.android.repository.Web3Repository
 import one.mixin.android.session.Session
 import one.mixin.android.ui.home.web3.Web3ViewModel
 import one.mixin.android.ui.wallet.WalletSecurityActivity
-import one.mixin.android.ui.wallet.components.WalletDestination
-import one.mixin.android.ui.wallet.components.walletDestinationToJson
-import one.mixin.android.web3.js.Web3Signer
 import timber.log.Timber
 
 @Serializable
@@ -94,32 +87,22 @@ class NshActivity : AppCompatActivity() {
                 launchedAt = SystemClock.elapsedRealtime()
                 return true
             }
-            val selection = withContext(Dispatchers.IO) {
+            val signable = withContext(Dispatchers.IO) {
                 val db = WalletDatabase.getDatabase(context, identityNumber)
-                val wallet = db.web3WalletDao().getWalletById(walletId) ?: return@withContext null
+                val wallet = db.web3WalletDao().getWalletById(walletId) ?: return@withContext false
                 val addresses = db.web3AddressDao().getAddressesByWalletId(walletId)
                 wallet.signableEvmAddress { _, chain ->
                     addresses.firstOrNull { it.chainId == chain }?.destination
-                } ?: return@withContext null
-                wallet to addresses
-            } ?: return false
+                } != null
+            }
+            if (!signable) return false
 
             if (!hasBundle(context, NshModule.Perps)) {
                 toast(R.string.Alert_Not_Support)
                 return true
             }
 
-            val (wallet, addresses) = selection
-            withContext(Dispatchers.IO + NonCancellable) {
-                Web3Signer.setWallet(wallet.id, wallet.category) { queryWalletId ->
-                    if (queryWalletId == wallet.id) addresses else emptyList()
-                }
-                context.defaultSharedPreferences.putString(
-                    Constants.Account.PREF_USED_WALLET,
-                    walletDestinationToJson(WalletDestination.Classic(wallet.id)),
-                )
-            }
-            show(context, NshModule.Perps, wallet.id, marketId)
+            show(context, NshModule.Perps, walletId, marketId)
             return true
         }
 

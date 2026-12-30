@@ -1844,9 +1844,25 @@ class BottomSheetViewModel
             pin: String,
             chainId: String,
         ): ByteArray {
-            val result = tip.getOrRecoverTipPriv(context, pin)
-            val spendKey = tip.getSpendPrivFromEncryptedSalt(tip.getMnemonicFromEncryptedPreferences(context), tip.getEncryptedSalt(context), pin, result.getOrThrow())
+            val spendKey = getSpendKey(context, pin)
             return requireNotNull(CryptoWalletHelper.getWeb3PrivateKey(context, spendKey, chainId))
+        }
+
+        suspend fun getWalletPriv(
+            context: Context,
+            pin: String,
+            chainId: String,
+            walletId: String,
+            category: String,
+            path: String,
+        ): ByteArray {
+            val spendKey = getSpendKey(context, pin)
+            return requireNotNull(CryptoWalletHelper.getWalletPrivateKey(context, spendKey, chainId, walletId, category, path))
+        }
+
+        private suspend fun getSpendKey(context: Context, pin: String): ByteArray {
+            val result = tip.getOrRecoverTipPriv(context, pin)
+            return tip.getSpendPrivFromEncryptedSalt(tip.getMnemonicFromEncryptedPreferences(context), tip.getEncryptedSalt(context), pin, result.getOrThrow())
         }
 
         suspend fun postRawTx(rawTx: String, web3ChainId: String, account: String, to: String, assetId: String? = null, rate: BigDecimal? = null) {

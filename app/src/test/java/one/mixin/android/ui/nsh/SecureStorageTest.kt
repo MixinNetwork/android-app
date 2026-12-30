@@ -6,7 +6,7 @@ import org.junit.Test
 class SecureStorageTest {
     @Test
     fun aliasesIsolateAccountsModulesWalletsAndKeys() {
-        val owner = Owner("user", "wallet", "0xAB", "Alice")
+        val owner = Owner("user", "wallet", "0xAB", "Alice", "classic", "m/44'/60'/0'/0/0")
         val alias = storageAlias("perps", owner, "agent.testnet")
         val aliases = setOf(
             alias,

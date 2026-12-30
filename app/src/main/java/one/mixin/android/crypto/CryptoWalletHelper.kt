@@ -470,16 +470,23 @@ object CryptoWalletHelper {
         }
     }
 
-    fun getWeb3PrivateKey(context: Context, spendKey: ByteArray, chainId: String): ByteArray? {
-        return try {
-            val currentWalletId = Web3Signer.currentWalletId
-            val currentCategory = Web3Signer.currentWalletCategory
+    fun getWeb3PrivateKey(context: Context, spendKey: ByteArray, chainId: String): ByteArray? =
+        getWalletPrivateKey(context, spendKey, chainId, Web3Signer.currentWalletId, Web3Signer.currentWalletCategory, Web3Signer.path)
 
+    fun getWalletPrivateKey(
+        context: Context,
+        spendKey: ByteArray,
+        chainId: String,
+        walletId: String,
+        category: String,
+        path: String,
+    ): ByteArray? {
+        return try {
             when {
-                currentCategory == WalletCategory.CLASSIC.value || currentWalletId.isEmpty() -> {
-                    val derivationIndex = extractIndexFromPath(Web3Signer.path) ?: 0
-                    Timber.d("currentWalletId: ${Web3Signer.currentWalletId}, currentWalletCategory: ${Web3Signer.currentWalletCategory}, evmAddress: ${Web3Signer.evmAddress}, solanaAddress: ${Web3Signer.solanaAddress} derivationIndex: $derivationIndex")
-                    val mnemonic = currentWalletId.takeIf { it.isNotEmpty() }?.let {
+                category == WalletCategory.CLASSIC.value || walletId.isEmpty() -> {
+                    val derivationIndex = extractIndexFromPath(path) ?: 0
+                    Timber.d("walletId: $walletId, category: $category, derivationIndex: $derivationIndex")
+                    val mnemonic = walletId.takeIf { it.isNotEmpty() }?.let {
                         getWeb3Mnemonic(context, spendKey, it)
                     }
                     if (mnemonic != null) {
@@ -489,14 +496,14 @@ object CryptoWalletHelper {
                     }
                 }
 
-                currentCategory == WalletCategory.IMPORTED_PRIVATE_KEY.value -> {
-                    getWeb3PrivateKey(context, spendKey, currentWalletId, chainId)
+                category == WalletCategory.IMPORTED_PRIVATE_KEY.value -> {
+                    getWeb3PrivateKey(context, spendKey, walletId, chainId)
                 }
 
                 else -> { // Mnemonic-derived wallet
-                    val mnemonic = getWeb3Mnemonic(context, spendKey, currentWalletId)
+                    val mnemonic = getWeb3Mnemonic(context, spendKey, walletId)
                         ?: return null
-                    val derivationIndex = requireNotNull(extractIndexFromPath(Web3Signer.path))
+                    val derivationIndex = requireNotNull(extractIndexFromPath(path))
                     getMnemonicPrivateKey(mnemonic, chainId, derivationIndex)
                 }
             }

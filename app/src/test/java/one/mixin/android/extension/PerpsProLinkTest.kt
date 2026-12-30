@@ -98,7 +98,7 @@ class PerpsProLinkTest {
     }
 
     @Test
-    fun perpsProLinksOpenNshWithEarliestClassicWalletAndSyncWeb3Signer() = runBlocking {
+    fun perpsProLinksOpenNshWithEarliestClassicWalletAndKeepSelectedWallet() = runBlocking {
         val importedWallet = Web3Wallet(
             id = "imported-earliest",
             category = WalletCategory.IMPORTED_MNEMONIC.value,
@@ -169,10 +169,11 @@ class PerpsProLinkTest {
             assertEquals(NshActivity::class.java.name, intent.component?.className)
             assertEquals(firstClassicWallet.id, intent.getStringExtra("wallet_id"))
             assertEquals(expectedMarketId, intent.getStringExtra("market_id"))
-            assertEquals(firstClassicWallet.id, Web3Signer.currentWalletIdSnapshot())
-            assertEquals(firstClassicAddress.destination, Web3Signer.addressByChainId(Constants.ChainId.ETHEREUM_CHAIN_ID))
+            // The page signs with its own wallet, so opening it must not change what the app and dapps see.
+            assertEquals(importedWallet.id, Web3Signer.currentWalletIdSnapshot())
+            assertEquals(importedAddress.destination, Web3Signer.evmAddress)
             assertEquals(
-                WalletDestination.Classic(firstClassicWallet.id),
+                WalletDestination.Import(importedWallet.id, importedWallet.category),
                 appContext.defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null)
                     ?.let(::walletDestinationFromJson),
             )
@@ -323,10 +324,10 @@ class PerpsProLinkTest {
         val intent = shadowOf(hostActivity).nextStartedActivity
         assertEquals(NshActivity::class.java.name, intent.component?.className)
         assertEquals(classicWallet.id, intent.getStringExtra("wallet_id"))
-        assertEquals(classicWallet.id, Web3Signer.currentWalletIdSnapshot())
-        assertEquals(classicAddress.destination, Web3Signer.addressByChainId(Constants.ChainId.ETHEREUM_CHAIN_ID))
+        assertEquals(importedWallet.id, Web3Signer.currentWalletIdSnapshot())
+        assertEquals(importedAddress.destination, Web3Signer.evmAddress)
         assertEquals(
-            WalletDestination.Classic(classicWallet.id),
+            previousDest,
             appContext.defaultSharedPreferences.getString(Constants.Account.PREF_USED_WALLET, null)
                 ?.let(::walletDestinationFromJson),
         )
