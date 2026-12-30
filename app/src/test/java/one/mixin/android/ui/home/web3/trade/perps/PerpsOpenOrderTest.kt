@@ -1,6 +1,7 @@
 package one.mixin.android.ui.home.web3.trade.perps
 
 import android.content.Context
+import android.os.Looper
 import androidx.lifecycle.viewModelScope
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
@@ -15,8 +16,11 @@ import one.mixin.android.api.DataErrorException
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.MixinResponseException
 import one.mixin.android.api.ResponseError
+import one.mixin.android.api.request.perps.CloseOrderRequest
+import one.mixin.android.api.request.perps.CloseOrderResponse
 import one.mixin.android.api.request.perps.OpenOrderRequest
 import one.mixin.android.api.request.perps.OpenOrderResponse
+import one.mixin.android.api.response.perps.PerpsPosition
 import one.mixin.android.api.service.RouteService
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.PerpsDatabase
@@ -29,6 +33,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
 import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.HttpException
 import retrofit2.Response
@@ -40,6 +46,7 @@ import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlin.coroutines.startCoroutine
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -74,6 +81,27 @@ class PerpsOpenOrderTest {
         depositDestination = null,
         appId = "bot",
     )
+    private val position = PerpsPosition(
+        positionId = "position",
+        marketId = request.marketId,
+        side = "long",
+        quantity = "1.5",
+        entryPrice = "100",
+        margin = "30",
+        leverage = 5,
+        state = PerpsPosition.STATE_OPEN,
+        markPrice = "100",
+        unrealizedPnl = "0",
+        roe = "0",
+        settleAssetId = "asset",
+        openPayAmount = "30",
+        openPayAssetId = "asset",
+        botId = "bot",
+        walletId = request.walletId,
+        createdAt = "2026-01-01T00:00:00Z",
+        updatedAt = "2026-01-01T00:00:00Z",
+    )
+    private val closedQuantities = mutableListOf<String>()
     private var response: suspend () -> MixinResponse<OpenOrderResponse> = {
         successfulResponse()
     }
@@ -91,6 +119,11 @@ class PerpsOpenOrderTest {
         jobs = MixinJobManager(Configuration.Builder(context).inTestMode()
             .minConsumerCount(0).maxConsumerCount(1).networkUtil { 0 }.build())
         routeService = Proxy.newProxyInstance(RouteService::class.java.classLoader, arrayOf(RouteService::class.java)) { _, method, args ->
+            if (method.name == "getPerpsPosition") return@newProxyInstance MixinResponse<PerpsPosition>().apply { data = position }
+            if (method.name == "closePerpsOrder") {
+                closedQuantities += (args!![0] as CloseOrderRequest).quantity
+                return@newProxyInstance MixinResponse<CloseOrderResponse>().apply { data = CloseOrderResponse("order") }
+            }
             check(method.name == "openPerpsOrder") { "Unexpected network call: ${method.name}" }
             requests += args!![0] as OpenOrderRequest
             @Suppress("UNCHECKED_CAST")
@@ -306,6 +339,44 @@ class PerpsOpenOrderTest {
 
         assertEquals(listOf(explicitRequest), requests)
         assertEquals(explicitRequest.orderId, result.orderId)
+    }
+
+    @Test
+    fun closeResultComparesTheSubmittedQuantityWithTheCurrentPosition() {
+        val viewModel = viewModel()
+        val results = mutableListOf<Boolean>()
+
+        for ((index, quantity) in listOf("1.50", "1").withIndex()) {
+            viewModel.closePerpsOrder(position.positionId, onSuccess = { results += it }, onError = { error(it) }, quantity = quantity)
+            val deadline = System.currentTimeMillis() + 5_000
+            while (results.size <= index && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+        }
+
+        assertEquals(listOf("1.50", "1"), closedQuantities)
+        assertEquals(listOf(true, false), results)
+    }
+
+    @Test
+    fun previewClassificationFollowsTheLatestQuantity() {
+        fun classify(reduceQuantity: String, latestQuantity: String): Boolean {
+            val preview = PerpsCloseBottomSheetDialogFragment.newInstance(position, reduceQuantity = reduceQuantity)
+            ReflectionHelpers.callInstanceMethod<Boolean>(preview, "isFullClose")
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                preview,
+                "setLatestQuantity",
+                ReflectionHelpers.ClassParameter.from(String::class.java, latestQuantity),
+            )
+            return ReflectionHelpers.callInstanceMethod(preview, "isFullClose")
+        }
+
+        assertTrue(classify("1.5", ""))
+        assertFalse(classify("1", ""))
+        assertFalse(classify("1.5", "2"))
+        assertTrue(classify("1", "1"))
+        assertTrue(classify("1.5", "1"))
     }
 
     private fun successfulResponse() = MixinResponse<OpenOrderResponse>().apply {

@@ -263,11 +263,11 @@ class PerpsBatchCloseBottomSheetDialogFragment : MixinComposeBottomSheetDialogFr
                             cancelTitle = stringResource(R.string.Cancel),
                             confirmTitle = stringResource(R.string.Retry),
                             cancelAction = {
-                                AnalyticsTracker.trackPerpsClosePreviewCancel()
+                                AnalyticsTracker.trackPerpsClosePreviewCancel(isFullClose = true)
                                 dismiss()
                             },
                             confirmAction = {
-                                AnalyticsTracker.trackPerpsClosePreviewConfirm()
+                                AnalyticsTracker.trackPerpsClosePreviewConfirm(isFullClose = true)
                                 showVerifyPinThenClose()
                             },
                         )
@@ -279,11 +279,11 @@ class PerpsBatchCloseBottomSheetDialogFragment : MixinComposeBottomSheetDialogFr
                             cancelTitle = stringResource(R.string.Cancel),
                             confirmTitle = stringResource(R.string.Confirm),
                             cancelAction = {
-                                AnalyticsTracker.trackPerpsClosePreviewCancel()
+                                AnalyticsTracker.trackPerpsClosePreviewCancel(isFullClose = true)
                                 dismiss()
                             },
                             confirmAction = {
-                                AnalyticsTracker.trackPerpsClosePreviewConfirm()
+                                AnalyticsTracker.trackPerpsClosePreviewConfirm(isFullClose = true)
                                 showVerifyPinThenClose()
                             },
                         )
@@ -330,7 +330,7 @@ class PerpsBatchCloseBottomSheetDialogFragment : MixinComposeBottomSheetDialogFr
         viewModel.closePerpsOrders(attemptedPositions) { result ->
             val successfulCount = attemptedPositions.size - result.failedPositions.size
             if (successfulCount > 0) {
-                AnalyticsTracker.trackPerpsCloseEnd()
+                AnalyticsTracker.trackPerpsCloseEnd(isFullClose = true)
             }
             if (result.failedPositions.isEmpty()) {
                 step = Step.Done

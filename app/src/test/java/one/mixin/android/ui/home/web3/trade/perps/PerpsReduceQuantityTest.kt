@@ -54,6 +54,24 @@ class PerpsReduceQuantityTest {
     }
 
     @Test
+    fun onlyTheWholePositionCountsAsAFullClose() {
+        for (current in listOf("1.25", "-1.25")) {
+            for ((input, isPercentage, expected) in listOf(
+                Triple("100", true, true),
+                Triple("100", false, true),
+                Triple("99", true, false),
+                Triple("99.99", false, false),
+            )) {
+                val quantity = requireNotNull(perpsReductionQuantity(current, "80", input, isPercentage, 3))
+                assertEquals(expected, isFullPerpsClose(quantity.stripTrailingZeros().toPlainString(), current))
+            }
+            assertTrue(isFullPerpsClose(null, current))
+            assertTrue(isFullPerpsClose("1.2500", current))
+            assertTrue(isFullPerpsClose("1.26", current))
+        }
+    }
+
+    @Test
     fun quantityIsRevalidatedAgainstChangedPosition() {
         assertDecimal("0.5", perpsReduceQuantity("0.5", "1"))
         assertNull(perpsReduceQuantity("0.5", "0.4"))

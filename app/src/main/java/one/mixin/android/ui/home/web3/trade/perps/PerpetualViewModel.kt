@@ -1021,13 +1021,13 @@ class PerpetualViewModel @Inject constructor(
 
     fun closePerpsOrder(
         positionId: String,
-        onSuccess: () -> Unit,
+        onSuccess: (isFullClose: Boolean) -> Unit,
         onError: (String) -> Unit,
         quantity: String,
     ) {
         viewModelScope.launch {
             closePerpsOrder(positionId, quantity)
-                .onSuccess { onSuccess() }
+                .onSuccess(onSuccess)
                 .onFailure { onError(closeOrderErrorMessage(it)) }
         }
     }
@@ -1064,9 +1064,9 @@ class PerpetualViewModel @Inject constructor(
     private suspend fun closePerpsOrder(
         positionId: String,
         quantity: String? = null,
-    ): Result<Unit> {
+    ): Result<Boolean> {
         return runCatching {
-            val response = withContext(Dispatchers.IO) {
+            val (response, isFullClose) = withContext(Dispatchers.IO) {
                 val positionResponse = routeService.getPerpsPosition(positionId)
                 if (!positionResponse.isSuccess) throw MixinResponseException(positionResponse.errorCode, positionResponse.errorDescription)
                 val position = positionResponse.data
@@ -1074,7 +1074,8 @@ class PerpetualViewModel @Inject constructor(
                 require(position?.state == PerpsPosition.STATE_OPEN && closeQuantity != null) {
                     MixinApplication.appContext.getString(R.string.perps_reduce_quantity_changed)
                 }
-                routeService.closePerpsOrder(CloseOrderRequest(positionId = positionId, quantity = closeQuantity.toPlainString()))
+                routeService.closePerpsOrder(CloseOrderRequest(positionId = positionId, quantity = closeQuantity.toPlainString())) to
+                    isFullPerpsClose(quantity, position.quantity)
             }
 
             if (!response.isSuccess) {
@@ -1083,6 +1084,7 @@ class PerpetualViewModel @Inject constructor(
 
             refreshSinglePosition(positionId)
             Timber.d("Perps close order submitted: $positionId")
+            isFullClose
         }.onFailure { error ->
             if (error is CancellationException) throw error
             Timber.e(error, "Error closing perps order: $positionId")

@@ -887,16 +887,24 @@ object AnalyticsTracker {
         }
     }
 
-    fun trackPerpsClosePreviewConfirm() {
-        logEvent("perps_close_preview_confirm")
+    fun trackPerpsReducePositionPreview() {
+        logEvent("perps_reduce_position_preview")
     }
 
-    fun trackPerpsClosePreviewCancel() {
-        logEvent("perps_close_preview_cancel")
+    fun trackPerpsReducePositionCancel() {
+        logEvent("perps_reduce_position_cancel")
     }
 
-    fun trackPerpsCloseEnd() {
-        logEvent("perps_close_end")
+    fun trackPerpsClosePreviewConfirm(isFullClose: Boolean) {
+        logEvent(if (isFullClose) "perps_close_preview_confirm" else "perps_reduce_position_preview_confirm")
+    }
+
+    fun trackPerpsClosePreviewCancel(isFullClose: Boolean) {
+        logEvent(if (isFullClose) "perps_close_preview_cancel" else "perps_reduce_position_preview_cancel")
+    }
+
+    fun trackPerpsCloseEnd(isFullClose: Boolean) {
+        logEvent(if (isFullClose) "perps_close_end" else "perps_reduce_position_end")
     }
 
     object PerpsCloseType {

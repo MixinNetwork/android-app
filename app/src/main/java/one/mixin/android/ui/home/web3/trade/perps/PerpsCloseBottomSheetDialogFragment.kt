@@ -164,6 +164,7 @@ class PerpsCloseBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragmen
     private val isReduceMargin get() = reduceMarginAmount != null
     private val reduceQuantity by lazy { arguments?.getString(ARGS_REDUCE_QUANTITY) }
     private val isReducePosition get() = reduceQuantity != null
+    private val isFullClose get() = isFullPerpsClose(reduceQuantity, latestQuantity.ifEmpty { arguments?.getString(ARGS_QUANTITY).orEmpty() })
 
     private val isLong by lazy {
         requireNotNull(requireArguments().getString(ARGS_SIDE)) { "side is null" }
@@ -490,11 +491,11 @@ class PerpsCloseBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragmen
                                 cancelTitle = stringResource(R.string.Cancel),
                                 confirmTitle = stringResource(id = R.string.Retry),
                                 cancelAction = {
-                                    if (isReduceMargin) AnalyticsTracker.trackPerpsReduceMarginPreviewCancel() else AnalyticsTracker.trackPerpsClosePreviewCancel()
+                                    if (isReduceMargin) AnalyticsTracker.trackPerpsReduceMarginPreviewCancel() else AnalyticsTracker.trackPerpsClosePreviewCancel(isFullClose)
                                     dismiss()
                                 },
                                 confirmAction = {
-                                    if (isReduceMargin) AnalyticsTracker.trackPerpsReduceMarginPreviewConfirm() else AnalyticsTracker.trackPerpsClosePreviewConfirm()
+                                    if (isReduceMargin) AnalyticsTracker.trackPerpsReduceMarginPreviewConfirm() else AnalyticsTracker.trackPerpsClosePreviewConfirm(isFullClose)
                                     showVerifyPinThenClose()
                                 },
                             )
@@ -506,11 +507,11 @@ class PerpsCloseBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragmen
                                 cancelTitle = stringResource(R.string.Cancel),
                                 confirmTitle = stringResource(id = R.string.Confirm),
                                 cancelAction = {
-                                    if (isReduceMargin) AnalyticsTracker.trackPerpsReduceMarginPreviewCancel() else AnalyticsTracker.trackPerpsClosePreviewCancel()
+                                    if (isReduceMargin) AnalyticsTracker.trackPerpsReduceMarginPreviewCancel() else AnalyticsTracker.trackPerpsClosePreviewCancel(isFullClose)
                                     dismiss()
                                 },
                                 confirmAction = {
-                                    if (isReduceMargin) AnalyticsTracker.trackPerpsReduceMarginPreviewConfirm() else AnalyticsTracker.trackPerpsClosePreviewConfirm()
+                                    if (isReduceMargin) AnalyticsTracker.trackPerpsReduceMarginPreviewConfirm() else AnalyticsTracker.trackPerpsClosePreviewConfirm(isFullClose)
                                     showVerifyPinThenClose()
                                 },
                             )
@@ -584,9 +585,9 @@ class PerpsCloseBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragmen
         viewModel.closePerpsOrder(
             positionId = positionId,
             quantity = reduceQuantity ?: latestQuantity.toBigDecimalOrNull()?.abs()?.toPlainString().orEmpty(),
-            onSuccess = {
+            onSuccess = { isFullClose ->
                 step = Step.Done
-                AnalyticsTracker.trackPerpsCloseEnd()
+                AnalyticsTracker.trackPerpsCloseEnd(isFullClose)
                 RxBus.publish(PerpsTradeCompletedEvent)
             },
             onError = { error ->
