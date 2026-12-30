@@ -1860,11 +1860,6 @@ class BottomSheetViewModel
             return requireNotNull(CryptoWalletHelper.getWalletPrivateKey(context, spendKey, chainId, walletId, category, path))
         }
 
-        private suspend fun getSpendKey(context: Context, pin: String): ByteArray {
-            val result = tip.getOrRecoverTipPriv(context, pin)
-            return tip.getSpendPrivFromEncryptedSalt(tip.getMnemonicFromEncryptedPreferences(context), tip.getEncryptedSalt(context), pin, result.getOrThrow())
-        }
-
         suspend fun postRawTx(rawTx: String, web3ChainId: String, account: String, to: String, assetId: String? = null, rate: BigDecimal? = null) {
             val resp = tokenRepository.postRawTx(Web3RawTransactionRequest(web3ChainId, rawTx, account, to), assetId, rate)
             if (!resp.isSuccess) {
