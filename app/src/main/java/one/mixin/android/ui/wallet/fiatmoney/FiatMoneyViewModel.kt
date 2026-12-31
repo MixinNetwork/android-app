@@ -43,6 +43,7 @@ class FiatMoneyViewModel
 
         var asset: TokenItem? = null
         var currency: Currency? = null
+        var routeProfile: RouteProfile? = null
 
         @Parcelize
         class CalculateState(

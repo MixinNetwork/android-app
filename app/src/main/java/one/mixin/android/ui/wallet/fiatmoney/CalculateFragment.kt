@@ -257,6 +257,8 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
     ) {
         super.onViewCreated(view, savedInstanceState)
         val viewLifecycleScope = viewLifecycleOwner.lifecycleScope
+        val walletActivity = requireActivity() as WalletActivity
+        walletActivity.routeProfile = walletActivity.routeProfile ?: fiatMoneyViewModel.routeProfile
         AnalyticsTracker.trackBuyStart(
             wallet = if (isWeb3) AnalyticsTracker.TradeWallet.WEB3 else AnalyticsTracker.TradeWallet.MAIN,
             source = buySource
@@ -660,6 +662,7 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
             if (supportCurrencies.isEmpty() || profile.assetIds.isEmpty()) throw DataErrorException()
             fiatMoneyViewModel.syncNoExistAsset(profile.assetIds)
             val routeProfile = RouteProfile(supportCurrencies, profile.assetIds)
+            fiatMoneyViewModel.routeProfile = routeProfile
             (requireActivity() as WalletActivity).routeProfile = routeProfile
             setLoading(false)
             return routeProfile

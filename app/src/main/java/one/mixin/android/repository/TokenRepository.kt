@@ -399,15 +399,16 @@ class TokenRepository
 
         suspend fun syncMissingTokens(assetIds: List<String>) {
             val missingIds = assetIds.distinct().filter { tokenDao.checkExists(it) == null }
-            if (missingIds.isEmpty()) return
-            val tokens =
+            if (missingIds.isNotEmpty()) {
                 handleMixinResponse(
                     invokeNetwork = { tokenService.fetchTokenSuspend(missingIds) },
                     successBlock = { resp -> resp.data?.also { tokenDao.insertListSuspend(it) } },
                     defaultErrorHandle = { Timber.e("Failed to sync missing tokens: ${it.errorDescription}") },
                     defaultExceptionHandle = { Timber.e(it) },
                 ) ?: return
-            if (tokens.all { chainDao.checkExistsById(it.chainId) != null }) return
+            }
+            val chainIds = assetIds.mapNotNull { tokenDao.findChainIdByAssetId(it) }.distinct()
+            if (chainIds.all { chainDao.checkExistsById(it) != null }) return
             handleMixinResponse(
                 invokeNetwork = { tokenService.getChains() },
                 successBlock = { resp -> resp.data?.let { chainDao.insertListSuspend(it) } },

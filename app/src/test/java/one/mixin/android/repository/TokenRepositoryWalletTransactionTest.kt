@@ -150,6 +150,26 @@ class TokenRepositoryWalletTransactionTest {
     }
 
     @Test
+    fun syncMissingTokensRetriesMissingChainOfStoredToken() = runBlocking<Unit> {
+        RoomDatabaseCompat.execute(main, "INSERT INTO tokens(asset_id, kernel_asset_id, symbol, name, icon_url, price_btc, price_usd, chain_id, change_usd, change_btc, confirmations, asset_key, dust, precision) VALUES ('a', 'kernel', 'A', 'A', '', '0', '1', 'chain', '0', '0', 1, '', '0', 8)")
+        val calls = mutableListOf<String>()
+        val service = Proxy.newProxyInstance(TokenService::class.java.classLoader, arrayOf(TokenService::class.java)) { _, method, _ ->
+            calls += method.name
+            if (calls.size == 1) throw IOException("offline")
+            MixinResponse<List<Chain>>().apply { data = listOf(Chain("chain", "Chain", "CH", "icon", 1, "possible")) }
+        } as TokenService
+        val repository = repository(tokenService = service)
+
+        repository.syncMissingTokens(listOf("a"))
+        assertNull(main.tokenDao().findAssetItemById("a")?.chainName)
+        repeat(2) { repository.syncMissingTokens(listOf("a")) }
+
+        assertEquals(listOf("getChains", "getChains"), calls)
+        assertEquals("Chain", main.tokenDao().findAssetItemById("a")?.chainName)
+        assertEquals("icon", main.tokenDao().findAssetItemById("a")?.chainIconUrl)
+    }
+
+    @Test
     fun syncMissingTokensIgnoresFailedRequest() = runBlocking<Unit> {
         val service = Proxy.newProxyInstance(TokenService::class.java.classLoader, arrayOf(TokenService::class.java)) { _, _, _ ->
             throw IOException("offline")
