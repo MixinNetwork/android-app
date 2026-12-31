@@ -150,7 +150,7 @@ val profileinstallerVersion = rootProject.extra["profileinstallerVersion"] as St
 
 val includeDebugX86_64 = project.findProperty("includeDebugX86_64")?.toString()?.toBoolean() ?: false
 
-val nshVersion = "0.11.1"
+val nshVersion = "0.12.0"
 val nshArchive = layout.buildDirectory.file("downloads/nsh-embed-android-$nshVersion.zip")
 val downloadNsh = tasks.register<Download>("downloadNsh") {
     src("https://github.com/longbridge/nsh/releases/download/v$nshVersion/nsh-embed-android.zip")
@@ -162,7 +162,7 @@ val verifyNsh = tasks.register<Verify>("verifyNsh") {
     dependsOn(downloadNsh)
     src(nshArchive.get().asFile)
     algorithm("SHA-256")
-    checksum("9102f125ad1effbe613f8ba07bb566d066819c179c7f1775907211337ca4e2c8")
+    checksum("ee26cd193524c8117a3e01326942d1c3b61872ddf0dd88f1b31b57998711cf1c")
 }
 val unpackNsh = tasks.register<Sync>("unpackNsh") {
     dependsOn(verifyNsh)
@@ -180,7 +180,7 @@ android {
     ndkVersion = androidNdkVersion
     namespace = "one.mixin.android"
     defaultConfig {
-        // Debug builds hot reload NSH modules from this server: -PnshDevServer=ws://127.0.0.1:8790/ws
+        // Debug builds hot reload NSH modules: -PnshDevServer=<address printed by `nsh dev --server-only`, token included>
         buildConfigField("String", "NSH_DEV_SERVER", "\"${project.findProperty("nshDevServer") ?: ""}\"")
         applicationId = "one.mixin.messenger"
         minSdk = 26
