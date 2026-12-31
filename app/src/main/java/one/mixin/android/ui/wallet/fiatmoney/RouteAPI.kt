@@ -1,12 +1,19 @@
 package one.mixin.android.ui.wallet.fiatmoney
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import one.mixin.android.api.ClientErrorException
+import one.mixin.android.api.DataErrorException
 import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.MixinResponseException
 import one.mixin.android.api.ResponseError
 import one.mixin.android.api.BotPublicKey
 import one.mixin.android.api.response.UserSession
 import one.mixin.android.util.ErrorHandler
+import retrofit2.HttpException
+import java.io.IOException
 
 suspend fun <T, R> requestRouteAPI(
     invokeNetwork: suspend () -> MixinResponse<T>,
@@ -66,3 +73,41 @@ suspend fun <T, R> requestRouteAPI(
         }
     }
 }
+
+private const val ROUTE_RETRY_INTERVAL_MS = 3_000L
+
+internal suspend fun <T> retryTransientRouteError(
+    intervalMillis: Long = ROUTE_RETRY_INTERVAL_MS,
+    awaitVisible: suspend () -> Unit,
+    onFirstFailure: (Throwable) -> Unit,
+    request: suspend () -> T,
+): T {
+    var notified = false
+    while (true) {
+        try {
+            return request()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientRouteError(e)) throw e
+            currentCoroutineContext().ensureActive()
+            if (!notified) {
+                notified = true
+                onFirstFailure(e)
+            }
+        }
+        delay(intervalMillis)
+        awaitVisible()
+    }
+}
+
+internal fun isTransientRouteError(e: Throwable): Boolean =
+    when (e) {
+        is MixinResponseException -> isTransientRouteCode(e.errorCode)
+        is HttpException -> isTransientRouteCode(e.code())
+        is ClientErrorException -> isTransientRouteCode(e.code)
+        is DataErrorException -> false
+        else -> e is IOException
+    }
+
+private fun isTransientRouteCode(code: Int) = code == ErrorHandler.TOO_MANY_REQUEST || code in 500..599

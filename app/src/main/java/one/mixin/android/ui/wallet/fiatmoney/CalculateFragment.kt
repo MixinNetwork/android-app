@@ -9,18 +9,18 @@ import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import one.mixin.android.Constants
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.api.ClientErrorException
+import one.mixin.android.api.DataErrorException
+import one.mixin.android.api.MixinResponse
 import one.mixin.android.api.MixinResponseException
 import one.mixin.android.api.request.RouteTickerRequest
 import one.mixin.android.databinding.FragmentCalculateBinding
@@ -99,16 +99,15 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
             }
         }
 
-        val routeProfile = (requireActivity() as WalletActivity).routeProfile
+        var routeProfile = (requireActivity() as WalletActivity).routeProfile
         if (routeProfile == null || routeProfile.supportCurrencies.isEmpty()) {
-            if (assetId == null && fiatMoneyViewModel.calculateState == null) {
+            if (assetId == null) {
                 showLoadingDialog()
             }
-            checkData()
-            return
+            routeProfile = loadRouteProfile() ?: return
         }
         if (fiatMoneyViewModel.asset != null && fiatMoneyViewModel.currency != null) {
-            dismissLoadingDialog()
+            loadTicker()
             return
         }
         val supportCurrencies = routeProfile.supportCurrencies
@@ -145,35 +144,28 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     FiatMoneyViewModel.CalculateState::class.java,
                 )
         }
-        if (fiatMoneyViewModel.calculateState == null) {
-            if (fiatMoneyViewModel.currency != null && fiatMoneyViewModel.asset != null) {
-                if (assetId == null) {
-                    showLoadingDialog()
-                }
-                refresh()
-            } else {
-                dismissLoadingDialog()
-            }
-        } else {
-            dismissLoadingDialog()
+        if (fiatMoneyViewModel.currency == null || fiatMoneyViewModel.asset == null) {
+            showError(DataErrorException())
+        } else if (fiatMoneyViewModel.calculateState == null) {
+            loadTicker()
         }
     }
 
     private var isLoading = false
     private var loadingDialogRequested = false
 
-    private fun setLoading(loading: Boolean) {
-        isLoading = loading
+    private fun setLoading(loading: Boolean, selectable: Boolean = !loading) {
+        isLoading = !selectable
         if (!loading) {
             dismissLoadingDialog()
         }
         val binding = bindingOrNull() ?: return
-        binding.fiatLoading.isVisible = isLoading
-        binding.assetLoading.isVisible = isLoading
+        binding.fiatLoading.isVisible = loading
+        binding.assetLoading.isVisible = loading
         binding.fiatExpandIv.isVisible = !loading
         binding.assetDesc.isVisible = !loading
-        binding.fiatRl.isEnabled = !loading
-        binding.assetRl.isEnabled = !loading
+        binding.fiatRl.isEnabled = selectable
+        binding.assetRl.isEnabled = selectable
         if (!loading) {
             updateUI()
         }
@@ -207,37 +199,55 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
         }
     }
 
-    private suspend fun refresh(errorHandler: (() -> Unit)? = null) {
+    private suspend fun <T : Any> requestWithRetry(request: suspend () -> MixinResponse<T>): T =
+        retryTransientRouteError(
+            awaitVisible = { viewLifecycleOwner.lifecycle.withStarted {} },
+            onFirstFailure = {
+                dismissLoadingDialog()
+                showError(it)
+            },
+        ) {
+            requestRouteAPI(
+                invokeNetwork = request,
+                defaultErrorHandle = { throw MixinResponseException(it.errorCode, it.errorDescription) },
+                defaultExceptionHandle = { throw it },
+                successBlock = { it.data },
+                requestSession = { fiatMoneyViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
+            ) ?: throw DataErrorException()
+        }
+
+    private fun showError(e: Throwable) {
+        if (activity?.isFinishing != false || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        toast(
+            when (e) {
+                is MixinResponseException -> requireContext().getMixinErrorStringByCode(e.errorCode, e.errorDescription)
+                is ClientErrorException -> requireContext().getMixinErrorStringByCode(e.code, "")
+                else -> ErrorHandler.getErrorMessage(e)
+            },
+        )
+    }
+
+    private var tickerJob: Job? = null
+
+    private fun loadTicker() {
         val currency = fiatMoneyViewModel.currency ?: return
         val asset = fiatMoneyViewModel.asset ?: return
-        setLoading(true)
-        requestRouteAPI(
-            invokeNetwork = {
-                fiatMoneyViewModel.ticker(RouteTickerRequest(currency.name, asset.assetId))
-            },
-            defaultExceptionHandle = {
-                ErrorHandler.handleError(it)
-                errorHandler?.invoke()
-            },
-            defaultErrorHandle = {
-                ErrorHandler.handleMixinError(it.errorCode, it.errorDescription)
-                errorHandler?.invoke()
-            },
-            endBlock = {
-                setLoading(false)
-            },
-            successBlock = {
-                if (it.isSuccess) {
-                    fiatMoneyViewModel.calculateState =
-                        FiatMoneyViewModel.CalculateState(
-                            minimum = it.data?.minimum?.toIntOrNull() ?: 0,
-                            assetPrice = it.data?.assetPrice?.toFloatOrNull() ?: 0f,
-                            feePercent = it.data?.feePercent?.toFloatOrNull() ?: 0f,
-                        )
+        tickerJob?.cancel()
+        fiatMoneyViewModel.calculateState = null
+        setLoading(true, selectable = true)
+        updateUI()
+        tickerJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val ticker = requestWithRetry { fiatMoneyViewModel.ticker(RouteTickerRequest(currency.name, asset.assetId)) }
+                    if (!fiatMoneyViewModel.applyTicker(currency.name, asset.assetId, ticker)) return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    showError(e)
                 }
-            },
-            requestSession = { fiatMoneyViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
-        )
+                setLoading(false)
+            }
     }
 
     @SuppressLint("SetTextI18n")
@@ -289,21 +299,12 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     ).setOnAssetClick { asset ->
                         viewLifecycleScope.launch {
                             AnalyticsTracker.trackBuyTokenSelect()
-                            val oldAsset = fiatMoneyViewModel.asset
                             fiatMoneyViewModel.asset = asset
                             requireContext().defaultSharedPreferences.putString(
                                 CURRENT_ASSET_ID,
                                 asset.assetId
                             )
-                            refresh {
-                                fiatMoneyViewModel.asset = oldAsset
-                                requireContext().defaultSharedPreferences.putString(
-                                    CURRENT_ASSET_ID,
-                                    oldAsset!!.assetId
-                                )
-                                updateUI()
-                            }
-                            updateUI()
+                            loadTicker()
                         }
                     }.showNow(parentFragmentManager, AssetListFixedBottomSheetDialogFragment.TAG)
                 }
@@ -321,23 +322,13 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                                 override fun onCurrencyClick(currency: Currency) {
                                     viewLifecycleScope.launch {
                                         AnalyticsTracker.trackBuyFiatSelect()
-                                        val oldCurrency = fiatMoneyViewModel.currency
                                         fiatMoneyViewModel.currency = currency
                                         v = "0"
                                         requireContext().defaultSharedPreferences.putString(
                                             CURRENT_CURRENCY,
                                             currency.name
                                         )
-                                        refresh {
-                                            fiatMoneyViewModel.currency = oldCurrency!!
-                                            v = "0"
-                                            requireContext().defaultSharedPreferences.putString(
-                                                CURRENT_CURRENCY,
-                                                oldCurrency.name
-                                            )
-                                            updateUI()
-                                        }
-                                        updateUI()
+                                        loadTicker()
                                     }
                                 }
                             }
@@ -562,9 +553,11 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
         val asset = asset ?: fiatMoneyViewModel.asset ?: return
         val state = fiatMoneyViewModel.calculateState
         if (state == null) {
-            // Default state
-            binding.primaryTv.text = "0"
-            binding.minorTv.text = "0 ${asset.symbol}"
+            val minorSymbol = if (fiatMoneyViewModel.isReverse) currency.name else asset.symbol
+            binding.primaryTv.text = if (v == "0") v else AmountUtil.formatInput(v)
+            binding.minorTv.text = if (v == "0") "0 $minorSymbol" else ""
+            binding.info.text = ""
+            updatePrimarySize()
             updateContinueEnabled(false)
             return
         }
@@ -659,89 +652,24 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
         return visibleFragments.lastOrNull() == this
     }
 
-    private fun checkData() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            if (viewDestroyed()) return@launch
-            setLoading(true)
-            flow {
-                emit(ROUTE_BOT_USER_ID)
-            }.map { _ ->
-                val profileResponse =
-                    requestRouteAPI(
-                        invokeNetwork = { fiatMoneyViewModel.profile() },
-                        defaultErrorHandle = { throw MixinResponseException(it.errorCode, it.errorDescription) },
-                        defaultExceptionHandle = { throw it },
-                        successBlock = { response ->
-                            response
-                        },
-                        requestSession = { fiatMoneyViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
-                    )
-                if (profileResponse != null && profileResponse.isSuccess) {
-                    val supportCurrencies =
-                        getCurrencyData(requireContext().resources).filter {
-                            profileResponse.data!!.currencies.contains(it.name)
-                        }
-                    val supportAssetIds = profileResponse.data!!.assetIds
-                    val routeProfile = RouteProfile(supportCurrencies, supportAssetIds)
-                    (requireActivity() as WalletActivity).routeProfile = routeProfile
-                    routeProfile
-                } else {
-                    throw IllegalStateException()
-                }
-            }.map { routeProfile ->
-                fiatMoneyViewModel.syncNoExistAsset(routeProfile.supportAssetIds)
-                routeProfile
-            }.map { routeProfile ->
-                val assetId =
-                    requireContext().defaultSharedPreferences.getString(
-                        CURRENT_ASSET_ID,
-                        null
-                    ) ?: routeProfile.supportAssetIds.first()
-                val currency = getDefaultCurrency(requireContext(), routeProfile.supportCurrencies)
-                val tickerResponse =
-                    fiatMoneyViewModel.ticker(
-                        RouteTickerRequest(
-                            currency,
-                            assetId,
-                        ),
-                    )
-                if (tickerResponse.isSuccess) {
-                    val state =
-                        FiatMoneyViewModel.CalculateState(
-                            minimum =
-                                tickerResponse.data!!.minimum.toIntOrNull()
-                                    ?: 0,
-                            assetPrice =
-                                tickerResponse.data!!.assetPrice.toFloatOrNull()
-                                    ?: 0f,
-                            feePercent =
-                                tickerResponse.data!!.feePercent.toFloatOrNull()
-                                    ?: 0f,
-                        )
-                    state
-                } else {
-                    throw MixinResponseException(
-                        tickerResponse.errorCode,
-                        tickerResponse.errorDescription,
-                    )
-                }
-            }.catch { e ->
-                setLoading(false)
-                if (e !is CancellationException && activity?.isFinishing == false && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                    toast(
-                        when (e) {
-                            is MixinResponseException -> requireContext().getMixinErrorStringByCode(e.errorCode, e.errorDescription)
-                            is ClientErrorException -> requireContext().getMixinErrorStringByCode(e.code, "")
-                            else -> ErrorHandler.getErrorMessage(e)
-                        },
-                    )
-                }
-                activity?.finish()
-            }.collectLatest { state ->
-                fiatMoneyViewModel.calculateState = state
-                initData()
-                setLoading(false)
-            }
+    private suspend fun loadRouteProfile(): RouteProfile? {
+        setLoading(true)
+        try {
+            val profile = requestWithRetry { fiatMoneyViewModel.profile() }
+            val supportCurrencies = getCurrencyData(requireContext().resources).filter { profile.currencies.contains(it.name) }
+            if (supportCurrencies.isEmpty() || profile.assetIds.isEmpty()) throw DataErrorException()
+            fiatMoneyViewModel.syncNoExistAsset(profile.assetIds)
+            val routeProfile = RouteProfile(supportCurrencies, profile.assetIds)
+            (requireActivity() as WalletActivity).routeProfile = routeProfile
+            setLoading(false)
+            return routeProfile
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            setLoading(false)
+            showError(e)
+            activity?.finish()
+            return null
         }
     }
 }

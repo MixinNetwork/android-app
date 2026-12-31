@@ -53,6 +53,21 @@ class FiatMoneyViewModel
 
         var isReverse: Boolean = false
 
+        fun applyTicker(
+            currencyName: String,
+            assetId: String,
+            ticker: RouteTickerResponse,
+        ): Boolean {
+            if (currency?.name != currencyName || asset?.assetId != assetId) return false
+            calculateState =
+                CalculateState(
+                    minimum = ticker.minimum.toIntOrNull() ?: 0,
+                    assetPrice = ticker.assetPrice.toFloatOrNull() ?: 0f,
+                    feePercent = ticker.feePercent.toFloatOrNull() ?: 0f,
+                )
+            return true
+        }
+
         suspend fun profile(): MixinResponse<ProfileResponse> = tokenRepository.profile()
 
         suspend fun syncNoExistAsset(assetIds: List<String>) =
