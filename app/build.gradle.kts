@@ -229,7 +229,7 @@ android {
     ndkVersion = androidNdkVersion
     namespace = "one.mixin.android"
     defaultConfig {
-        // Debug builds hot reload NSH modules from this server: -PnshDevServer=ws://127.0.0.1:8790/ws
+        // Debug builds hot reload NSH modules: -PnshDevServer=<address printed by `nsh dev --server-only`, token included>
         buildConfigField("String", "NSH_DEV_SERVER", "\"${project.findProperty("nshDevServer") ?: ""}\"")
         applicationId = "one.mixin.messenger"
         minSdk = 26
