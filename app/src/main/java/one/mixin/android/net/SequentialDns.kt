@@ -2,6 +2,7 @@ package one.mixin.android.net
 
 import okhttp3.Dns
 import timber.log.Timber
+import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
 
@@ -20,7 +21,7 @@ class SequentialDns(vararg dns: Dns) : Dns {
                 }
             } catch (e: RuntimeException) {
                 Timber.e(e, "Failed to resolve runtime %s using %s. Continuing.", hostname, dns.javaClass.simpleName)
-            } catch (e: UnknownHostException) {
+            } catch (e: IOException) {
                 Timber.w(e, "Failed to resolve unknown host %s using %s. Continuing.", hostname, dns.toString())
             } catch (e: IllegalStateException) {
                 Timber.w(e, "Failed to resolve illegal state %s using %s. Continuing.", hostname, dns.javaClass.simpleName)
