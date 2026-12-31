@@ -25,6 +25,7 @@ import one.mixin.android.db.web3.vo.Web3Transaction
 import one.mixin.android.db.withRoomTransaction
 import one.mixin.android.extension.hexStringToByteArray
 import one.mixin.android.job.MixinJobManager
+import one.mixin.android.vo.Chain
 import one.mixin.android.vo.safe.Token
 import org.bitcoinj.core.Transaction
 import org.junit.After
@@ -32,6 +33,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import kotlin.test.assertEquals
@@ -116,6 +118,46 @@ class TokenRepositoryWalletTransactionTest {
         assertEquals(true, result.hidden)
         assertEquals("Chain", result.chainName)
         assertEquals("2", main.tokenDao().findAssetItemById("asset")?.balance)
+    }
+
+    @Test
+    fun syncMissingTokensFetchesOnlyMissingIdsOnce() = runBlocking<Unit> {
+        RoomDatabaseCompat.execute(main, "INSERT INTO tokens(asset_id, kernel_asset_id, symbol, name, icon_url, price_btc, price_usd, chain_id, change_usd, change_btc, confirmations, asset_key, dust, precision, primitive_asset_id) VALUES ('primitive', 'kernel', 'P', 'P', '', '0', '1', 'chain', '0', '0', 1, '', '0', 8, 'other')")
+        val calls = mutableListOf<String>()
+        val requestedIds = mutableListOf<Any?>()
+        val service = Proxy.newProxyInstance(TokenService::class.java.classLoader, arrayOf(TokenService::class.java)) { _, method, args ->
+            calls += method.name
+            when (method.name) {
+                "fetchTokenSuspend" -> {
+                    requestedIds += args[0]
+                    MixinResponse<List<Token>>().apply {
+                        data = listOf("a", "b").map { Token(it, "kernel-$it", it, it, "", "0", "5", "chain", "0", "0", 1, "", "0", null, 8) }
+                    }
+                }
+                "getChains" -> MixinResponse<List<Chain>>().apply { data = listOf(Chain("chain", "Chain", "CH", "icon", 1, "possible")) }
+                else -> error("Unexpected network call: ${method.name}")
+            }
+        } as TokenService
+        val repository = repository(tokenService = service)
+
+        repeat(2) { repository.syncMissingTokens(listOf("primitive", "a", "b", "a")) }
+
+        assertEquals(listOf("fetchTokenSuspend", "getChains"), calls)
+        assertEquals(listOf<Any?>(listOf("a", "b")), requestedIds)
+        val synced = assertNotNull(main.tokenDao().findAssetItemById("b"))
+        assertEquals("Chain", synced.chainName)
+        assertEquals("icon", synced.chainIconUrl)
+    }
+
+    @Test
+    fun syncMissingTokensIgnoresFailedRequest() = runBlocking<Unit> {
+        val service = Proxy.newProxyInstance(TokenService::class.java.classLoader, arrayOf(TokenService::class.java)) { _, _, _ ->
+            throw IOException("offline")
+        } as TokenService
+
+        repository(tokenService = service).syncMissingTokens(listOf("a"))
+
+        assertNull(main.tokenDao().findAssetItemById("a"))
     }
 
     @Test

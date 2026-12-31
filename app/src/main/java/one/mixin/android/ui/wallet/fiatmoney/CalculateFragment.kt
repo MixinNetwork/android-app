@@ -7,8 +7,10 @@ import android.util.TypedValue
 import android.view.View
 import androidx.core.view.isVisible
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flow
@@ -18,6 +20,7 @@ import one.mixin.android.Constants
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
+import one.mixin.android.api.ClientErrorException
 import one.mixin.android.api.MixinResponseException
 import one.mixin.android.api.request.RouteTickerRequest
 import one.mixin.android.databinding.FragmentCalculateBinding
@@ -49,6 +52,7 @@ import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.wallet.WalletBuyOptionsBottomSheetDialogFragment
 import one.mixin.android.ui.web.WebActivity
 import one.mixin.android.util.ErrorHandler
+import one.mixin.android.util.getMixinErrorStringByCode
 import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.util.viewBinding
 import one.mixin.android.vo.safe.TokenItem
@@ -665,8 +669,8 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                 val profileResponse =
                     requestRouteAPI(
                         invokeNetwork = { fiatMoneyViewModel.profile() },
-                        defaultErrorHandle = {},
-                        defaultExceptionHandle = {},
+                        defaultErrorHandle = { throw MixinResponseException(it.errorCode, it.errorDescription) },
+                        defaultExceptionHandle = { throw it },
                         successBlock = { response ->
                             response
                         },
@@ -681,11 +685,6 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                     val routeProfile = RouteProfile(supportCurrencies, supportAssetIds)
                     (requireActivity() as WalletActivity).routeProfile = routeProfile
                     routeProfile
-                } else if (profileResponse != null) {
-                    throw MixinResponseException(
-                        profileResponse.errorCode,
-                        profileResponse.errorDescription,
-                    )
                 } else {
                     throw IllegalStateException()
                 }
@@ -728,6 +727,15 @@ class CalculateFragment : BaseFragment(R.layout.fragment_calculate) {
                 }
             }.catch { e ->
                 setLoading(false)
+                if (e !is CancellationException && activity?.isFinishing == false && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    toast(
+                        when (e) {
+                            is MixinResponseException -> requireContext().getMixinErrorStringByCode(e.errorCode, e.errorDescription)
+                            is ClientErrorException -> requireContext().getMixinErrorStringByCode(e.code, "")
+                            else -> ErrorHandler.getErrorMessage(e)
+                        },
+                    )
+                }
                 activity?.finish()
             }.collectLatest { state ->
                 fiatMoneyViewModel.calculateState = state

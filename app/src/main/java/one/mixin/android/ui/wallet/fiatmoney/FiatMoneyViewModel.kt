@@ -57,11 +57,7 @@ class FiatMoneyViewModel
 
         suspend fun syncNoExistAsset(assetIds: List<String>) =
             withContext(Dispatchers.IO) {
-                assetIds.forEach { id ->
-                    if (tokenRepository.findAssetItemById(id) == null) {
-                        tokenRepository.findOrSyncAsset(id)
-                    }
-                }
+                tokenRepository.syncMissingTokens(assetIds)
             }
 
         suspend fun rampWebUrl(

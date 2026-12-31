@@ -397,6 +397,25 @@ class TokenRepository
             )
         }
 
+        suspend fun syncMissingTokens(assetIds: List<String>) {
+            val missingIds = assetIds.distinct().filter { tokenDao.checkExists(it) == null }
+            if (missingIds.isEmpty()) return
+            val tokens =
+                handleMixinResponse(
+                    invokeNetwork = { tokenService.fetchTokenSuspend(missingIds) },
+                    successBlock = { resp -> resp.data?.also { tokenDao.insertListSuspend(it) } },
+                    defaultErrorHandle = { Timber.e("Failed to sync missing tokens: ${it.errorDescription}") },
+                    defaultExceptionHandle = { Timber.e(it) },
+                ) ?: return
+            if (tokens.all { chainDao.checkExistsById(it.chainId) != null }) return
+            handleMixinResponse(
+                invokeNetwork = { tokenService.getChains() },
+                successBlock = { resp -> resp.data?.let { chainDao.insertListSuspend(it) } },
+                defaultErrorHandle = { Timber.e("Failed to sync chains: ${it.errorDescription}") },
+                defaultExceptionHandle = { Timber.e(it) },
+            )
+        }
+
         suspend fun syncAssetByKernel(kernelAssetId: String): TokenItem? {
             val asset: Token =
                 handleMixinResponse(
