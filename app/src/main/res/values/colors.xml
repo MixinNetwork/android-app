@@ -267,4 +267,7 @@
     <color name="home_navigation_shadow_spot">#0A000000</color>
     <color name="home_navigation_glass_shadow_ambient">#FF000000</color>
     <color name="home_navigation_glass_shadow_spot">#60000000</color>
+    <color name="widget_market_text_primary">#000000</color>
+    <color name="widget_market_text_assist">#888888</color>
+    <color name="widget_market_divider">#E9E9E9</color>
 </resources>

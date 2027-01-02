@@ -36,6 +36,7 @@ import one.mixin.android.repository.PerpsMarketRepository
 import one.mixin.android.repository.ReferralRepository
 import one.mixin.android.repository.TokenRepository
 import one.mixin.android.session.Session
+import one.mixin.android.ui.home.web3.widget.MarketWidgetUpdater
 import one.mixin.android.ui.wallet.findWalletHomeDynamicBannerClosedIds
 import one.mixin.android.ui.wallet.home.getWalletHomeBannerCache
 import one.mixin.android.ui.wallet.home.putWalletHomeBannerCache
@@ -184,6 +185,7 @@ class MarketPageViewModel
             rebuildEntries()
             if (oldSettings.quoteColorReversed != settings.quoteColorReversed) {
                 RxBus.publish(QuoteColorEvent())
+                MarketWidgetUpdater.refreshAllBoundWidgets(MixinApplication.appContext)
             }
             if (oldSettings.priceChangePeriod != settings.priceChangePeriod) {
                 refreshNow()
