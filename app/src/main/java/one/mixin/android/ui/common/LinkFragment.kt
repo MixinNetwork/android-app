@@ -6,9 +6,15 @@ import android.view.View.VISIBLE
 import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MediatorLiveData
-import androidx.lifecycle.Observer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.launch
 import one.mixin.android.R
 import one.mixin.android.db.FloodMessageDao
 import one.mixin.android.db.pending.PendingMessageDao
@@ -16,12 +22,20 @@ import one.mixin.android.extension.animateHeight
 import one.mixin.android.extension.dpToPx
 import one.mixin.android.extension.isCompactWindow
 import one.mixin.android.extension.networkConnected
+import one.mixin.android.messenger.PendingMessageCounter
+import one.mixin.android.session.CurrentUserScopeManager
+import one.mixin.android.session.MissingAccountScopeException
 import one.mixin.android.ui.setting.diagnosis.DiagnosisActivity
 import one.mixin.android.vo.LinkState
 import javax.inject.Inject
 import javax.inject.Provider
 
-abstract class LinkFragment : BaseFragment(), Observer<Int> {
+abstract class LinkFragment : BaseFragment() {
+    companion object {
+        private const val SYNC_COUNT_SAMPLE_MS = 500L
+        private const val SYNC_BANNER_THRESHOLD = 500
+    }
+
     @Inject
     lateinit var linkState: LinkState
 
@@ -31,7 +45,13 @@ abstract class LinkFragment : BaseFragment(), Observer<Int> {
     @Inject
     lateinit var pendingMessageDaoProvider: Provider<PendingMessageDao>
 
-    private lateinit var processedCount: LiveData<Int>
+    @Inject
+    lateinit var pendingMessageCounter: PendingMessageCounter
+
+    @Inject
+    lateinit var currentUserScopeManager: CurrentUserScopeManager
+
+    private var countCollectJob: Job? = null
     private var barRequested = false
     private var barShown = false
     protected open val showConnectionStatus: Boolean get() = true
@@ -46,44 +66,61 @@ abstract class LinkFragment : BaseFragment(), Observer<Int> {
         view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             presentBar()
         }
-        processedCount =
-            floodMessageDaoProvider.get().getFloodMessageCount()
-                .combineWith(pendingMessageDaoProvider.get().getPendingMessageCount()) { a, b ->
-                    (a ?: 0) + (b ?: 0)
-                }
+        initializePendingCounterIfNeeded()
         linkState.observe(viewLifecycleOwner) { state ->
             check(state)
         }
     }
 
-    private fun <T, K, R> LiveData<T>.combineWith(
-        liveData: LiveData<K>,
-        block: (T?, K?) -> R,
-    ): LiveData<R> {
-        val result = MediatorLiveData<R>()
-        result.addSource(this) {
-            result.value = block(this.value, liveData.value)
-        }
-        result.addSource(liveData) {
-            result.value = block(this.value, liveData.value)
-        }
-        return result
+    override fun onDestroyView() {
+        countCollectJob?.cancel()
+        countCollectJob = null
+        super.onDestroyView()
     }
 
+    private fun initializePendingCounterIfNeeded() {
+        val scopeVersion = currentUserScopeManager.getScopeVersion()
+        if (pendingMessageCounter.isInitializedForScope(scopeVersion)) return
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                if (pendingMessageCounter.isInitializedForScope(scopeVersion)) return@launch
+                val count =
+                    floodMessageDaoProvider.get().countFloodMessagesSync() +
+                        pendingMessageDaoProvider.get().countPendingMessagesSync()
+                pendingMessageCounter.initialize(scopeVersion, count)
+            } catch (_: MissingAccountScopeException) {
+            }
+        }
+    }
+
+    @OptIn(FlowPreview::class)
     @Synchronized
     private fun check(state: Int?) {
         if (LinkState.isOnline(state)) {
-            processedCount.observe(viewLifecycleOwner, this)
-            hiddenBar()
+            onPendingCountChanged(pendingMessageCounter.countFlow.value)
+            if (countCollectJob?.isActive != true) {
+                countCollectJob =
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            pendingMessageCounter.countFlow
+                                .sample(SYNC_COUNT_SAMPLE_MS)
+                                .distinctUntilChanged()
+                                .collect { value ->
+                                    onPendingCountChanged(value)
+                                }
+                        }
+                    }
+            }
         } else {
-            processedCount.removeObserver(this)
+            countCollectJob?.cancel()
+            countCollectJob = null
             setConnecting()
             showBar()
         }
     }
 
-    override fun onChanged(value: Int) {
-        if (value > 500) {
+    private fun onPendingCountChanged(value: Int) {
+        if (value > SYNC_BANNER_THRESHOLD) {
             setSyncing()
             showBar()
         } else {

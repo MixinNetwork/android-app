@@ -13,6 +13,7 @@ import one.mixin.android.api.service.CircleService
 import one.mixin.android.api.service.ConversationService
 import one.mixin.android.api.service.UserService
 import one.mixin.android.crypto.EncryptedProtocol
+import one.mixin.android.crypto.RatchetSenderKeyCache
 import one.mixin.android.crypto.SignalProtocol
 import one.mixin.android.crypto.db.RatchetSenderKeyDao
 import one.mixin.android.db.AppDao
@@ -42,13 +43,12 @@ import one.mixin.android.db.UserDao
 import one.mixin.android.db.pending.PendingMessageDao
 import one.mixin.android.di.ApplicationScope
 import one.mixin.android.fts.FtsDatabase
+import one.mixin.android.fts.FtsIndexer
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.session.CurrentUserScopeManager
 import one.mixin.android.session.Session
 import one.mixin.android.util.ErrorHandler
-import one.mixin.android.vo.ConversationCategory
 import one.mixin.android.vo.ConversationStatus
-import one.mixin.android.vo.Participant
-import one.mixin.android.vo.ParticipantSession
 import one.mixin.android.vo.SYSTEM_USER
 import one.mixin.android.vo.User
 import one.mixin.android.vo.createConversation
@@ -64,6 +64,12 @@ open class Injector {
 
     @Inject
     lateinit var ftsDatabase: FtsDatabase
+
+    @Inject
+    lateinit var ftsIndexer: FtsIndexer
+
+    @Inject
+    lateinit var receiveMetadataCache: ReceiveMetadataCache
 
     @Inject
     lateinit var messageDao: MessageDao
@@ -135,6 +141,9 @@ open class Injector {
     lateinit var ratchetSenderKeyDao: RatchetSenderKeyDao
 
     @Inject
+    lateinit var ratchetSenderKeyCache: RatchetSenderKeyCache
+
+    @Inject
     lateinit var resendMessageDao: ResendSessionMessageDao
 
     @Inject
@@ -171,6 +180,24 @@ open class Injector {
 
     @Volatile
     private var injectedScopeVersion: Long = Long.MIN_VALUE
+
+    private val fallbackMetadataCache by lazy { ReceiveMetadataCache() }
+    private val fallbackRatchetSenderKeyCache by lazy { RatchetSenderKeyCache() }
+
+    protected fun metadataCache(): ReceiveMetadataCache =
+        if (::receiveMetadataCache.isInitialized) receiveMetadataCache else fallbackMetadataCache
+
+    protected fun ratchetCache(): RatchetSenderKeyCache =
+        if (::ratchetSenderKeyCache.isInitialized) ratchetSenderKeyCache else fallbackRatchetSenderKeyCache
+
+    protected fun ftsIndexerOrNull(): FtsIndexer? =
+        if (::ftsIndexer.isInitialized) ftsIndexer else null
+
+    protected fun jobManagerOrNull(): MixinJobManager? =
+        if (::jobManager.isInitialized) jobManager else null
+
+    protected fun currentScopeVersion(): Long =
+        if (::currentUserScopeManager.isInitialized) currentUserScopeManager.getScopeVersion() else 0L
 
     @InstallIn(SingletonComponent::class)
     @EntryPoint
@@ -226,27 +253,67 @@ open class Injector {
         return bm.data
     }
 
+    protected fun ensureUserExists(
+        userId: String,
+        conversationId: String? = null,
+        scope: CoroutineScope? = null,
+    ) {
+        val scopeVersion = currentScopeVersion()
+        val cache = metadataCache()
+        if (cache.isUserKnown(scopeVersion, userId)) {
+            return
+        }
+        val user = userDao.findUser(userId)
+        if (user != null) {
+            cache.markUserKnown(scopeVersion, userId)
+            return
+        }
+        if (::jobManager.isInitialized) {
+            cache.enqueueUserRefresh(
+                scopeVersion = scopeVersion,
+                userId = userId,
+                conversationId = conversationId,
+                jobManager = jobManager,
+                scope = scope ?: if (::applicationScope.isInitialized) applicationScope else null,
+            )
+        }
+    }
+
     protected fun syncUser(
         userId: String,
         conversationId: String? = null,
-        forceSync: Boolean = true,
+        forceSync: Boolean = false,
+        scope: CoroutineScope? = null,
     ): User? {
+        val scopeVersion = currentScopeVersion()
+        val cache = metadataCache()
         var user = userDao.findUser(userId)
-        if (user == null && forceSync) {
+        if (user != null) {
+            cache.markUserKnown(scopeVersion, userId)
+            return user
+        }
+        if (forceSync) {
             try {
                 val call = userApi.getUserById(userId).execute()
                 val response = call.body()
                 if (response != null && response.isSuccess && response.data != null) {
                     response.data?.let { u ->
                         userDao.insertUpdate(u, appDao)
+                        cache.markUserKnown(scopeVersion, userId)
                         user = u
                     }
                 }
-            } catch (e: IOException) {
+            } catch (_: IOException) {
             }
         }
-        if (user == null) {
-            jobManager.addJobInBackground(RefreshUserJob(arrayListOf(userId), conversationId = conversationId))
+        if (user == null && ::jobManager.isInitialized) {
+            cache.enqueueUserRefresh(
+                scopeVersion = scopeVersion,
+                userId = userId,
+                conversationId = conversationId,
+                jobManager = jobManager,
+                scope = scope ?: if (::applicationScope.isInitialized) applicationScope else null,
+            )
         }
         return user
     }
@@ -255,90 +322,27 @@ open class Injector {
         if (data.conversationId == SYSTEM_USER || data.conversationId == Session.getAccountId()) {
             return
         }
+        val scopeVersion = currentScopeVersion()
+        val cache = metadataCache()
+        val cachedStatus = cache.getConversationStatus(scopeVersion, data.conversationId)
+        if (cachedStatus != null) {
+            if (cachedStatus == ConversationStatus.START.ordinal && ::jobManager.isInitialized) {
+                cache.enqueueConversationRefreshIfNeeded(scopeVersion, data.conversationId, jobManager)
+            }
+            return
+        }
         var conversation = conversationDao.findConversationById(data.conversationId)
-        var status = conversation?.status ?: ConversationStatus.START.ordinal
+        val status = conversation?.status ?: ConversationStatus.START.ordinal
         if (conversation == null) {
             conversation = createConversation(data.conversationId, null, data.userId, ConversationStatus.START.ordinal)
-            conversationDao.upsert(conversation)
-            status = refreshConversation(data.conversationId)
+            conversationDao.insertIgnore(conversation)
         }
-        if (status == ConversationStatus.START.ordinal) {
-            jobManager.addJobInBackground(RefreshConversationJob(data.conversationId))
+        cache.putConversationStatus(scopeVersion, data.conversationId, status)
+        if (status == ConversationStatus.START.ordinal && ::jobManager.isInitialized) {
+            cache.enqueueConversationRefreshIfNeeded(scopeVersion, data.conversationId, jobManager)
         }
     }
 
     protected open fun isExistMessage(messageId: String): Boolean =
         messageDao.findMessageIdById(messageId) != null || messageHistoryDao.findMessageHistoryById(messageId) != null
-
-    private fun refreshConversation(conversationId: String): Int {
-        try {
-            val call = conversationService.getConversation(conversationId).execute()
-            val response = call.body()
-            if (response != null && response.isSuccess) {
-                response.data?.let { conversationData ->
-                    val status =
-                        if (conversationData.participants.find { Session.getAccountId() == it.userId } != null) {
-                            ConversationStatus.SUCCESS.ordinal
-                        } else {
-                            ConversationStatus.QUIT.ordinal
-                        }
-                    var ownerId: String = conversationData.creatorId
-                    if (conversationData.category == ConversationCategory.CONTACT.name) {
-                        ownerId = conversationData.participants.find { it.userId != Session.getAccountId() }!!.userId
-                    } else if (conversationData.category == ConversationCategory.GROUP.name) {
-                        syncUser(conversationData.creatorId)
-                    }
-                    conversationDao.updateConversation(
-                        conversationData.conversationId,
-                        ownerId,
-                        conversationData.category,
-                        conversationData.name,
-                        conversationData.iconUrl,
-                        conversationData.announcement,
-                        conversationData.muteUntil,
-                        conversationData.createdAt,
-                        conversationData.expireIn,
-                        status,
-                    )
-                    val remote = mutableListOf<Participant>()
-                    val conversationUserIds = mutableListOf<String>()
-                    for (p in conversationData.participants) {
-                        remote.add(Participant(conversationId, p.userId, p.role, p.createdAt!!))
-                        conversationUserIds.add(p.userId)
-                    }
-                    participantDao.replaceAll(conversationId, remote)
-
-                    if (conversationUserIds.isNotEmpty()) {
-                        jobManager.addJobInBackground(RefreshUserJob(conversationUserIds, conversationId))
-                    }
-
-                    val sessionParticipants =
-                        conversationData.participantSessions?.map {
-                            ParticipantSession(conversationId, it.userId, it.sessionId, publicKey = it.publicKey)
-                        }
-                    sessionParticipants?.let {
-                        participantSessionDao.replaceAll(conversationId, it)
-                    }
-
-                    conversationData.circles?.let { circles ->
-                        circles.forEach {
-                            val circle = circleDao.findCircleById(it.circleId)
-                            if (circle == null) {
-                                val circleResponse = circleService.getCircle(it.circleId).execute().body()
-                                if (circleResponse?.isSuccess == true) {
-                                    circleResponse.data?.let { item ->
-                                        circleDao.insert(item)
-                                    }
-                                }
-                            }
-                            circleConversationDao.insertUpdate(it)
-                        }
-                    }
-                    return status
-                }
-            }
-        } catch (_: IOException) {
-        }
-        return ConversationStatus.START.ordinal
-    }
 }

@@ -26,7 +26,10 @@ import io.reactivex.schedulers.Schedulers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -35,9 +38,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import one.mixin.android.Constants.ACK_LIMIT
 import one.mixin.android.Constants.DB_EXPIRED_LIMIT
 import one.mixin.android.Constants.MARK_REMOTE_LIMIT
 import one.mixin.android.Constants.TEAM_MIXIN_USER_ID
+import java.util.concurrent.atomic.AtomicBoolean
 import one.mixin.android.MixinApplication
 import one.mixin.android.R
 import one.mixin.android.RxBus
@@ -57,10 +62,13 @@ import one.mixin.android.extension.networkConnected
 import one.mixin.android.extension.notificationManager
 import one.mixin.android.extension.supportsOreo
 import one.mixin.android.fts.FtsDatabase
+import one.mixin.android.fts.FtsIndexer
 import one.mixin.android.fts.deleteByMessageIds
 import one.mixin.android.job.BaseJob.Companion.PRIORITY_ACK_MESSAGE
 import one.mixin.android.messenger.Hedwig
 import one.mixin.android.messenger.HedwigImp
+import one.mixin.android.messenger.PendingMessageCounter
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.receiver.ExitBroadcastReceiver
 import one.mixin.android.session.CurrentUserScopeManager
 import one.mixin.android.session.MissingAccountScopeException
@@ -200,6 +208,15 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     @Inject
     lateinit var currentUserScopeManager: CurrentUserScopeManager
 
+    @Inject
+    lateinit var ftsIndexer: FtsIndexer
+
+    @Inject
+    lateinit var receiveMetadataCache: ReceiveMetadataCache
+
+    @Inject
+    lateinit var pendingMessageCounter: PendingMessageCounter
+
     private fun mixinDatabase(): MixinDatabase = currentUserScopeManager.getMixinDatabase()
 
     private fun pendingDatabase(): PendingDatabase = currentUserScopeManager.getPendingDatabase()
@@ -231,7 +248,15 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
     private val destroyScope = scope(Lifecycle.Event.ON_DESTROY)
 
     private val hedwig: Hedwig by lazy {
-        HedwigImp(currentUserScopeManager, conversationService, circleService, jobManager, callState, lifecycleScope)
+        HedwigImp(
+            currentUserScopeManager,
+            jobManager,
+            callState,
+            ftsIndexer,
+            receiveMetadataCache,
+            pendingMessageCounter,
+            lifecycleScope,
+        )
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -251,6 +276,9 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         }
         currentUserScopeManager.ensureScopeFromSession()
         webSocket.setWebSocketObserver(this)
+        webSocket.setFloodSignalListener { count ->
+            hedwig.onFloodMessagesInserted(count)
+        }
         webSocket.connect()
         lifecycleScope.launch(Dispatchers.IO) {
             hedwig.takeOff()
@@ -332,7 +360,9 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
         expiredJob?.cancel()
         expiredJob = null
         webSocket.disconnect()
+        webSocket.setFloodSignalListener(null)
         webSocket.setWebSocketObserver(null)
+        NotificationGenerator.clearBurstState()
         networkUtil.unregisterListener()
         disposable?.dispose()
         disposable = null
@@ -452,33 +482,64 @@ class BlazeMessageService : LifecycleService(), NetworkEventProvider.Listener, C
 
     private var lastAckPendingCount = 0
 
-    private tailrec suspend fun processAck(): Boolean {
-        val ackMessages = jobDao().findAckJobs()
-        if (ackMessages.isEmpty()) {
-            return false
-        } else if (ackMessages.size == 100) {
-            jobDao().getJobsCount().apply {
-                if (this >= 10000 && this - lastAckPendingCount >= 10000) {
-                    lastAckPendingCount = this
-                    reportException("ack job count: $this", Exception())
+    private suspend fun processAck(): Boolean {
+        var consecutiveFailures = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (!networkConnected() || !Session.checkToken()) {
+                return false
+            }
+            val fetchLimit = ACK_LIMIT * 3
+            val ackMessages = jobDao().findAckJobs(fetchLimit)
+            if (ackMessages.isEmpty()) {
+                return false
+            } else if (ackMessages.size >= ACK_LIMIT) {
+                jobDao().getJobsCount().apply {
+                    if (this >= 10000 && this - lastAckPendingCount >= 10000) {
+                        lastAckPendingCount = this
+                        reportException("ack job count: $this", Exception())
+                    }
                 }
             }
+
+            val chunks = ackMessages.chunked(ACK_LIMIT)
+            val anyFailed = AtomicBoolean(false)
+            val succeededJobs =
+                coroutineScope {
+                    chunks.map { chunk ->
+                        async(Dispatchers.IO) {
+                            try {
+                                messageService.acknowledgements(
+                                    chunk.map {
+                                        gson.fromJson(
+                                            it.blazeMessage,
+                                            BlazeAckMessage::class.java,
+                                        )
+                                    },
+                                )
+                                chunk
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.e(e, "Send ack exception")
+                                anyFailed.set(true)
+                                null
+                            }
+                        }
+                    }.awaitAll().filterNotNull().flatten()
+                }
+
+            if (succeededJobs.isNotEmpty()) {
+                jobDao().deleteList(succeededJobs)
+                consecutiveFailures = 0
+            }
+
+            if (anyFailed.get()) {
+                consecutiveFailures++
+                val backoffMs = (1000L shl minOf(consecutiveFailures - 1, 5)).coerceAtMost(30_000L)
+                delay(backoffMs)
+            }
         }
-        try {
-            messageService.acknowledgements(
-                ackMessages.map {
-                    gson.fromJson(
-                        it.blazeMessage,
-                        BlazeAckMessage::class.java,
-                    )
-                },
-            )
-            jobDao().deleteList(ackMessages)
-        } catch (e: Exception) {
-            Timber.e(e, "Send ack exception")
-        }
-        ackJob?.ensureActive()
-        return processAck()
     }
 
     private suspend fun syncMessageStatusToExtension(sessionId: String) {

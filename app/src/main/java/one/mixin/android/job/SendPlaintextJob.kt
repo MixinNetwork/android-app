@@ -37,6 +37,7 @@ class SendPlaintextJob(
                 val ratchet = ratchetSenderKeyDao.getRatchetSenderKey(conversationId, senderId)
                 if (ratchet?.messageId == messageId) {
                     ratchetSenderKeyDao.delete(conversationId, senderId)
+                    evictRatchetSenderKeyCache(conversationId, senderId)
                 }
             }
             return

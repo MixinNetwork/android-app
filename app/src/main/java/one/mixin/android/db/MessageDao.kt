@@ -398,6 +398,21 @@ interface MessageDao : BaseDao<Message> {
         limit: Int,
     ): List<Message>
 
+    @Query(
+        """
+        SELECT m.* FROM messages m
+        WHERE m.rowid > :rowId AND m.category IN ('SIGNAL_TEXT', 'PLAIN_TEXT', 'ENCRYPTED_TEXT', 'SIGNAL_TRANSCRIPT', 'PLAIN_TRANSCRIPT', 'ENCRYPTED_TRANSCRIPT',
+        'SIGNAL_POST', 'PLAIN_POST', 'ENCRYPTED_POST', 'SIGNAL_DATA', 'PLAIN_DATA', 'ENCRYPTED_DATA', 'SIGNAL_CONTACT', 'PLAIN_CONTACT', 'ENCRYPTED_CONTACT', 'APP_CARD')
+        AND m.status != 'FAILED' AND m.status != 'UNKNOWN'
+        ORDER BY m.rowid ASC
+        LIMIT :limit
+    """,
+    )
+    fun findFtsMessagesAfterRowId(
+        rowId: Long,
+        limit: Int,
+    ): List<Message>
+
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
     @Query(
         """
@@ -464,6 +479,9 @@ interface MessageDao : BaseDao<Message> {
     // id not null means message exists
     @Query("SELECT id FROM messages WHERE id = :messageId")
     fun findMessageIdById(messageId: String): String?
+
+    @Query("SELECT id FROM messages WHERE id IN (:messageIds)")
+    fun findExistingMessageIds(messageIds: List<String>): List<String>
 
     @Query("SELECT DISTINCT conversation_id FROM messages WHERE id IN (:messages)")
     fun findConversationsByMessages(messages: List<String>): List<String>

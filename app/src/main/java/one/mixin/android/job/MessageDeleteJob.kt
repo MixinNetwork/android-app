@@ -10,7 +10,6 @@ import one.mixin.android.vo.isTranscript
 import one.mixin.android.db.deleteMessageByIds
 import one.mixin.android.db.withRoomTransaction
 import one.mixin.android.db.flow.MessageFlow
-import one.mixin.android.fts.deleteByMessageIds
 
 class MessageDeleteJob(
     private val conversationId: String,
@@ -46,17 +45,22 @@ class MessageDeleteJob(
                 if (transcripts.isNotEmpty()) {
                     jobManager.addJobInBackground(TranscriptDeleteJob(transcripts))
                 }
-                ftsDatabase.deleteByMessageIds(ids)
+                ftsIndexer.deleteByMessageIds(ids)
                 appDatabase.deleteMessageByIds(ids)
                 MessageFlow.delete(conversationId, ids)
                 yield()
             }
             if (deleteConversation) {
+                var deletedConversation = false
                 appDatabase.withRoomTransaction {
                     if (messageDao.findLastMessageId(conversationId) == null) {
                         conversationDao.deleteConversationById(conversationId)
                         conversationExtDao.deleteConversationById(conversationId)
+                        deletedConversation = true
                     }
+                }
+                if (deletedConversation) {
+                    receiveMetadataCache.evictConversation(conversationId)
                 }
             }
         }

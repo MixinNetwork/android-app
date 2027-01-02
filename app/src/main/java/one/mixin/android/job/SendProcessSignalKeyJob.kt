@@ -31,6 +31,7 @@ class SendProcessSignalKeyJob(
         } else if (action == ProcessSignalKeyAction.REMOVE_PARTICIPANT) {
             Session.getAccountId()?.let {
                 appDatabase.clearParticipant(data.conversationId, participantId!!)
+                receiveMetadataCache.evictParticipantSessionsByUser(data.conversationId, participantId)
                 signalProtocol.clearSenderKey(data.conversationId, it)
                 RxBus.publish(SenderKeyChange(data.conversationId))
             }

@@ -1,30 +1,63 @@
 package one.mixin.android.crypto.storage
 
 import android.content.Context
+import one.mixin.android.crypto.vo.Session
 import org.whispersystems.libsignal.IdentityKey
 import org.whispersystems.libsignal.IdentityKeyPair
 import org.whispersystems.libsignal.InvalidKeyIdException
 import org.whispersystems.libsignal.SignalProtocolAddress
 import org.whispersystems.libsignal.state.IdentityKeyStore
 import org.whispersystems.libsignal.state.PreKeyRecord
-import org.whispersystems.libsignal.state.PreKeyStore
 import org.whispersystems.libsignal.state.SessionRecord
-import org.whispersystems.libsignal.state.SessionStore
 import org.whispersystems.libsignal.state.SignalProtocolStore
 import org.whispersystems.libsignal.state.SignedPreKeyRecord
 import org.whispersystems.libsignal.state.SignedPreKeyStore
 
-class SignalProtocolStoreImpl(context: Context) : SignalProtocolStore {
-    private val preKeyStore: PreKeyStore
+class SignalProtocolStoreImpl(
+    context: Context,
+    batchGate: SignalBatchGate = SignalBatchGate(),
+) : SignalProtocolStore {
+    private val preKeyStore: MixinPreKeyStore
     private val signedPreKeyStore: SignedPreKeyStore
     private val identityKeyStore: MixinIdentityKeyStore
-    private val sessionStore: SessionStore
+    private val sessionStore: MixinSessionStore
 
     init {
-        this.preKeyStore = MixinPreKeyStore(context)
-        this.signedPreKeyStore = MixinPreKeyStore(context)
-        this.identityKeyStore = MixinIdentityKeyStore(context)
-        this.sessionStore = MixinSessionStore(context)
+        this.preKeyStore = MixinPreKeyStore(context, batchGate)
+        this.signedPreKeyStore = this.preKeyStore
+        this.sessionStore = MixinSessionStore(context, batchGate)
+        this.identityKeyStore = MixinIdentityKeyStore(context, this.sessionStore)
+    }
+
+    internal fun clearBuffersLocked() {
+        sessionStore.clearBuffersLocked()
+        preKeyStore.clearBuffersLocked()
+    }
+
+    fun hasPendingWrites(): Boolean = sessionStore.hasPendingWrites() || preKeyStore.hasPendingWrites()
+
+    internal fun snapshotPendingSessionsLocked() = sessionStore.snapshotPendingWritesLocked()
+
+    internal fun snapshotPendingPreKeyRemovalsLocked() = preKeyStore.snapshotPendingRemovalsLocked()
+
+    internal fun writePendingInTransactionLocked(
+        sessions: Collection<Session>,
+        preKeyRemovals: List<Int>,
+    ) {
+        sessionStore.writePendingWritesLocked(sessions)
+        preKeyStore.deletePendingRemovalsLocked(preKeyRemovals)
+    }
+
+    internal fun clearFlushedWritesLocked(
+        sessions: Map<MixinSessionStore.SessionKeySnapshot, Session>,
+        preKeyRemovals: List<Int>,
+    ) {
+        sessionStore.clearFlushedWritesLocked(sessions)
+        preKeyStore.clearFlushedRemovalsLocked(preKeyRemovals)
+    }
+
+    fun evictSessionAddress(address: String) {
+        sessionStore.evictAddress(address)
     }
 
     override fun getIdentity(address: SignalProtocolAddress): IdentityKey? {

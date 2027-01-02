@@ -5,6 +5,7 @@ import androidx.core.database.getStringOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import one.mixin.android.db.datasource.query
+import one.mixin.android.db.runInTransaction
 import one.mixin.android.extension.createAtToLong
 import one.mixin.android.extension.joinWhiteSpace
 import one.mixin.android.util.FTS_THREAD
@@ -18,23 +19,111 @@ import one.mixin.android.vo.isContact
 import one.mixin.android.vo.isData
 import one.mixin.android.vo.isFtsMessage
 
+data class FtsIndexEntry(
+    val content: String,
+    val conversationId: String,
+    val messageId: String,
+    val category: String,
+    val userId: String,
+    val createdAt: Long,
+)
+
+fun Message.toFtsIndexEntry(): FtsIndexEntry? {
+    if (!isFtsMessage() || status == MessageStatus.FAILED.name || status == MessageStatus.UNKNOWN.name) return null
+    val rawContent =
+        if (isContact() || isData()) {
+            name
+        } else if (isAppCard()) {
+            try {
+                val actionCard =
+                    GsonHelper.customGson.fromJson(content, AppCardData::class.java)
+                "${actionCard.title} ${actionCard.description}"
+            } catch (e: Exception) {
+                null
+            }
+        } else {
+            content
+        }
+    val ftsContent = rawContent?.joinWhiteSpace() ?: return null
+    return FtsIndexEntry(
+        content = ftsContent,
+        conversationId = conversationId,
+        messageId = messageId,
+        category = category,
+        userId = userId,
+        createdAt = createdAt.createAtToLong(),
+    )
+}
+
 fun FtsDatabase.deleteByMessageId(messageId: String) =
     runBlocking(FTS_THREAD) {
+        deleteByMessageIdDirect(messageId)
+    }
+
+fun FtsDatabase.deleteByMessageIdDirect(messageId: String) {
+    runInTransaction {
         messageFtsDao().deleteMessageFtsByMessageId(messageId)
         messageMetaDao().deleteMessageMetasByMessageId(messageId)
     }
+}
 
 fun FtsDatabase.deleteByMessageIds(messageIds: List<String>) =
     runBlocking(FTS_THREAD) {
-        messageFtsDao().deleteMessageMetasByMessageIds(messageIds)
-        messageMetaDao().deleteMessageMetasByMessageIds(messageIds)
+        deleteByMessageIdsDirect(messageIds)
     }
+
+fun FtsDatabase.deleteByMessageIdsDirect(messageIds: List<String>) {
+    if (messageIds.isEmpty()) return
+    runInTransaction {
+        messageIds.chunked(500).forEach { chunk ->
+            messageFtsDao().deleteMessageMetasByMessageIds(chunk)
+            messageMetaDao().deleteMessageMetasByMessageIds(chunk)
+        }
+    }
+}
 
 fun FtsDatabase.deleteByConversationId(conversationId: String) =
     runBlocking(FTS_THREAD) {
+        deleteByConversationIdDirect(conversationId)
+    }
+
+fun FtsDatabase.deleteByConversationIdDirect(conversationId: String) {
+    runInTransaction {
         messageFtsDao().deleteMessageMetasByConversationId(conversationId)
         messageMetaDao().deleteMessageMetasByConversationId(conversationId)
     }
+}
+
+fun FtsDatabase.insertFts4Batch(entries: List<FtsIndexEntry>) {
+    if (entries.isEmpty()) return
+    val uniqueEntries = entries.distinctBy { it.messageId }
+    runInTransaction {
+        val existingIds =
+            if (uniqueEntries.size <= 500) {
+                messageMetaDao().findExistingMessageIds(uniqueEntries.map { it.messageId }).toHashSet()
+            } else {
+                uniqueEntries.chunked(500).flatMapTo(HashSet()) { chunk ->
+                    messageMetaDao().findExistingMessageIds(chunk.map { it.messageId })
+                }
+            }
+        val ftsDao = messageFtsDao()
+        val metaDao = messageMetaDao()
+        for (entry in uniqueEntries) {
+            if (existingIds.contains(entry.messageId)) continue
+            val docId = ftsDao.insertReturn(MessageFts(entry.content))
+            metaDao.insert(
+                MessagesMeta(
+                    docId,
+                    entry.messageId,
+                    entry.conversationId,
+                    entry.category,
+                    entry.userId,
+                    entry.createdAt,
+                ),
+            )
+        }
+    }
+}
 
 private suspend fun FtsDatabase.insertMessageFts4(
     content: String,
@@ -44,39 +133,30 @@ private suspend fun FtsDatabase.insertMessageFts4(
     userId: String,
     createdAt: Long,
 ) = withContext(FTS_THREAD) {
-    if (messageMetaDao().checkMessageMetaExists(messageId)) return@withContext
-    val docId = messageFtsDao().insertReturn(MessageFts(content))
-    messageMetaDao().insert(
-        MessagesMeta(docId, messageId, conversationId, category, userId, createdAt),
+    insertFts4Batch(
+        listOf(
+            FtsIndexEntry(
+                content = content,
+                conversationId = conversationId,
+                messageId = messageId,
+                category = category,
+                userId = userId,
+                createdAt = createdAt,
+            ),
+        ),
     )
 }
 
 fun FtsDatabase.insertOrReplaceMessageFts4(message: Message) {
-    // If the message is not a full-text search message, or its status is "FAILED" or "UNKNOWN", do not perform subsequent operations
-    if (!message.isFtsMessage() || message.status == MessageStatus.FAILED.name || message.status == MessageStatus.UNKNOWN.name) return
-    val content =
-        if (message.isContact() || message.isData()) {
-            message.name
-        } else if (message.isAppCard()) {
-            try {
-                val actionCard =
-                    GsonHelper.customGson.fromJson(message.content, AppCardData::class.java)
-                "${actionCard.title} ${actionCard.description}"
-            } catch (e: Exception) {
-                null
-            }
-        } else {
-            message.content
-        }
-    val ftsContent = content?.joinWhiteSpace() ?: return
+    val entry = message.toFtsIndexEntry() ?: return
     runBlocking {
         insertMessageFts4(
-            content = ftsContent,
-            conversationId = message.conversationId,
-            messageId = message.messageId,
-            category = message.category,
-            userId = message.userId,
-            createdAt = message.createdAt.createAtToLong(),
+            content = entry.content,
+            conversationId = entry.conversationId,
+            messageId = entry.messageId,
+            category = entry.category,
+            userId = entry.userId,
+            createdAt = entry.createdAt,
         )
     }
 }

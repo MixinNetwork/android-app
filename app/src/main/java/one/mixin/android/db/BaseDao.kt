@@ -31,6 +31,9 @@ interface BaseDao<T> {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insertIgnoreList(obj: List<T>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertIgnoreListReturn(obj: List<T>): List<Long>
+
     @Update(onConflict = OnConflictStrategy.REPLACE)
     fun update(vararg obj: T)
 

@@ -668,14 +668,23 @@ class ConversationListFragment : LinkFragment() {
     }
 
     private fun enqueueMissingAvatars(items: List<ConversationItem>) {
-        items
-            .filter { item ->
+        val candidates =
+            items.mapNotNull { item ->
                 val iconUrl = item.iconUrl()
-                item.isGroupConversation() && iconUrl?.isWebUrl() != true &&
-                    (iconUrl.isNullOrEmpty() || !File(iconUrl).exists())
-            }.forEach {
-                jobManager.addJobInBackground(GenerateAvatarJob(it.conversationId))
+                if (item.isGroupConversation() && iconUrl?.isWebUrl() != true) {
+                    item.conversationId to iconUrl
+                } else {
+                    null
+                }
             }
+        if (candidates.isEmpty()) return
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            candidates.forEach { (conversationId, iconUrl) ->
+                if (iconUrl.isNullOrEmpty() || !File(iconUrl).exists()) {
+                    jobManager.addJobInBackground(GenerateAvatarJob(conversationId))
+                }
+            }
+        }
     }
 
     private var conversationLiveData: LiveData<PagingData<ConversationItem>>? = null

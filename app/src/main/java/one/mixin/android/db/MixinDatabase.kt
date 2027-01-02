@@ -432,7 +432,6 @@ abstract class MixinDatabase : RoomDatabase() {
                                 MIGRATION_72_73,
                                 MIGRATION_73_74,
                             )
-                            .enableMultiInstanceInvalidation()
                             .setQueryCoroutineContext(
                                 Executors.newFixedThreadPool(
                                     max(
@@ -483,6 +482,9 @@ abstract class MixinDatabase : RoomDatabase() {
                 override suspend fun onOpen(connection: SQLiteConnection) {
                     super.onOpen(connection)
                     connection.execSQL("PRAGMA synchronous = NORMAL")
+                    connection.execSQL("PRAGMA busy_timeout = 5000")
+                    connection.execSQL("PRAGMA temp_store = MEMORY")
+                    connection.execSQL("PRAGMA cache_size = -16000")
                     connection.execSQL("DROP TRIGGER IF EXISTS conversation_unseen_count_insert")
                     connection.execSQL("DROP TRIGGER IF EXISTS conversation_unseen_message_count_insert")
                     connection.execSQL("DROP TRIGGER IF EXISTS conversation_last_message_update")

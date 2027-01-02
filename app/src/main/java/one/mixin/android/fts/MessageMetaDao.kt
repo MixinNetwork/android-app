@@ -17,4 +17,7 @@ interface MessageMetaDao : BaseDao<MessagesMeta> {
 
     @Query("SELECT EXISTS (SELECT 1 AS _c1 FROM messages_metas WHERE message_id = :messageId)")
     fun checkMessageMetaExists(messageId: String): Boolean
+
+    @Query("SELECT message_id FROM messages_metas WHERE message_id IN (:messageIds)")
+    fun findExistingMessageIds(messageIds: List<String>): List<String>
 }

@@ -98,6 +98,7 @@ import one.mixin.android.job.JobLogger
 import one.mixin.android.job.JobNetworkUtil
 import one.mixin.android.job.MixinJob
 import one.mixin.android.job.MixinJobManager
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.job.MyJobService
 import one.mixin.android.job.TipCounterSyncedLiveData
 import one.mixin.android.session.CurrentUserScopeManager
@@ -846,6 +847,7 @@ object AppModule {
         chatWebSocket: ChatWebSocket,
         linkState: LinkState,
         messageHistoryDao: MessageHistoryDao,
+        receiveMetadataCache: ReceiveMetadataCache,
     ) = JobSenderKey(
         participantSessionDao,
         signalProtocol,
@@ -854,6 +856,7 @@ object AppModule {
         chatWebSocket,
         linkState,
         messageHistoryDao,
+        receiveMetadataCache,
     )
 
     @Singleton

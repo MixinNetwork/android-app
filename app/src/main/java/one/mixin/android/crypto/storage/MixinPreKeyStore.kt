@@ -15,60 +15,132 @@ import timber.log.Timber
 import java.io.IOException
 import java.util.LinkedList
 
-class MixinPreKeyStore(context: Context) : PreKeyStore, SignedPreKeyStore {
-    private val prekeyDao: PreKeyDao
-    private val signedPreKeyDao: SignedPreKeyDao
+class MixinPreKeyStore(
+    private val prekeyDao: PreKeyDao,
+    private val signedPreKeyDao: SignedPreKeyDao,
+    private val batchGate: SignalBatchGate = SignalBatchGate(),
+) : PreKeyStore, SignedPreKeyStore {
+    constructor(context: Context, batchGate: SignalBatchGate = SignalBatchGate()) : this(
+        SignalDatabase.getDatabase(context).preKeyDao(),
+        SignalDatabase.getDatabase(context).signedPreKeyDao(),
+        batchGate,
+    )
 
-    init {
-        val database = SignalDatabase.getDatabase(context)
-        prekeyDao = database.preKeyDao()
-        signedPreKeyDao = database.signedPreKeyDao()
+    private val pendingRemovedPreKeyIds = LinkedHashSet<Int>()
+
+    fun beginBatch() {
+        batchGate.beginBatch {
+            clearBuffersLocked()
+        }
+    }
+
+    internal fun clearBuffersLocked() {
+        pendingRemovedPreKeyIds.clear()
+    }
+
+    fun hasPendingWrites(): Boolean =
+        batchGate.withBatchOwnerLock {
+            pendingRemovedPreKeyIds.isNotEmpty()
+        }
+
+    internal fun snapshotPendingRemovalsLocked(): List<Int> {
+        return if (pendingRemovedPreKeyIds.isEmpty()) emptyList() else ArrayList(pendingRemovedPreKeyIds)
+    }
+
+    internal fun deletePendingRemovalsLocked(toDelete: List<Int>) {
+        if (toDelete.isEmpty()) return
+        toDelete.chunked(500).forEach { chunk ->
+            prekeyDao.deleteByIds(chunk)
+        }
+    }
+
+    internal fun clearFlushedRemovalsLocked(flushed: List<Int>) {
+        if (flushed.isEmpty()) return
+        pendingRemovedPreKeyIds.removeAll(flushed.toSet())
+    }
+
+    fun flushPendingRemovalsLocked(): Int =
+        batchGate.withBatchOwnerLock {
+            val toDelete = snapshotPendingRemovalsLocked()
+            if (toDelete.isEmpty()) return@withBatchOwnerLock 0
+            deletePendingRemovalsLocked(toDelete)
+            clearFlushedRemovalsLocked(toDelete)
+            toDelete.size
+        }
+
+    fun discardBatch() {
+        batchGate.endBatch {
+            clearBuffersLocked()
+        }
+    }
+
+    fun endBatch() {
+        batchGate.endBatch {
+            clearBuffersLocked()
+        }
     }
 
     @Throws(InvalidKeyIdException::class)
-    override fun loadPreKey(preKeyId: Int): PreKeyRecord {
-        synchronized(FILE_LOCK) {
+    override fun loadPreKey(preKeyId: Int): PreKeyRecord =
+        batchGate.withStoreAccess { isBatchOwner ->
+            if (isBatchOwner && pendingRemovedPreKeyIds.contains(preKeyId)) {
+                throw InvalidKeyIdException("No Pre Key: $preKeyId")
+            }
             try {
                 val preKey = prekeyDao.getPreKey(preKeyId) ?: throw InvalidKeyIdException("No Pre Key: $preKeyId")
-                return PreKeyRecord(preKey.record)
+                PreKeyRecord(preKey.record)
             } catch (e: IOException) {
                 Timber.tag(TAG).w(e)
                 throw InvalidKeyIdException(e)
             }
         }
-    }
 
     override fun storePreKey(
         preKeyId: Int,
         record: PreKeyRecord,
     ) {
-        synchronized(FILE_LOCK) {
+        batchGate.withStoreAccess { isBatchOwner ->
+            if (isBatchOwner) {
+                pendingRemovedPreKeyIds.remove(preKeyId)
+            }
             prekeyDao.insert(PreKey(preKeyId, record.serialize()))
         }
     }
 
     fun storePreKeyList(preKeyList: List<PreKey>) {
-        synchronized(FILE_LOCK) {
+        batchGate.withStoreAccess { isBatchOwner ->
+            if (isBatchOwner) {
+                preKeyList.forEach { pendingRemovedPreKeyIds.remove(it.preKeyId) }
+            }
             prekeyDao.insertList(preKeyList)
         }
     }
 
-    override fun containsPreKey(preKeyId: Int): Boolean {
-        val preKey = prekeyDao.getPreKey(preKeyId)
-        return preKey != null
-    }
+    override fun containsPreKey(preKeyId: Int): Boolean =
+        batchGate.withStoreAccess { isBatchOwner ->
+            if (isBatchOwner && pendingRemovedPreKeyIds.contains(preKeyId)) {
+                return@withStoreAccess false
+            }
+            prekeyDao.getPreKey(preKeyId) != null
+        }
 
     override fun removePreKey(preKeyId: Int) {
-        prekeyDao.delete(preKeyId)
+        batchGate.withStoreAccess { isBatchOwner ->
+            if (isBatchOwner) {
+                pendingRemovedPreKeyIds.add(preKeyId)
+                return@withStoreAccess
+            }
+            prekeyDao.delete(preKeyId)
+        }
     }
 
     @Throws(InvalidKeyIdException::class)
-    override fun loadSignedPreKey(signedPreKeyId: Int): SignedPreKeyRecord {
-        synchronized(FILE_LOCK) {
+    override fun loadSignedPreKey(signedPreKeyId: Int): SignedPreKeyRecord =
+        batchGate.withStoreAccess {
             try {
                 val signedPreKey = signedPreKeyDao.getSignedPreKey(signedPreKeyId)
                 if (signedPreKey != null) {
-                    return SignedPreKeyRecord(signedPreKey.record)
+                    return@withStoreAccess SignedPreKeyRecord(signedPreKey.record)
                 }
                 throw InvalidKeyIdException("No such signed prekey: $signedPreKeyId")
             } catch (e: IOException) {
@@ -76,10 +148,9 @@ class MixinPreKeyStore(context: Context) : PreKeyStore, SignedPreKeyStore {
                 throw InvalidKeyIdException(e)
             }
         }
-    }
 
-    override fun loadSignedPreKeys(): List<SignedPreKeyRecord> {
-        synchronized(FILE_LOCK) {
+    override fun loadSignedPreKeys(): List<SignedPreKeyRecord> =
+        batchGate.withStoreAccess {
             val signedPreKeyList = signedPreKeyDao.getSignedPreKeyList()
             val results = LinkedList<SignedPreKeyRecord>()
 
@@ -91,30 +162,30 @@ class MixinPreKeyStore(context: Context) : PreKeyStore, SignedPreKeyStore {
                 e.printStackTrace()
             }
 
-            return results
+            results
         }
-    }
 
     override fun storeSignedPreKey(
         signedPreKeyId: Int,
         record: SignedPreKeyRecord,
     ) {
-        synchronized(FILE_LOCK) {
+        batchGate.withStoreAccess {
             signedPreKeyDao.insert(SignedPreKey(signedPreKeyId, record.serialize(), System.currentTimeMillis()))
         }
     }
 
-    override fun containsSignedPreKey(signedPreKeyId: Int): Boolean {
-        val signedPreKey = signedPreKeyDao.getSignedPreKey(signedPreKeyId)
-        return signedPreKey != null
-    }
+    override fun containsSignedPreKey(signedPreKeyId: Int): Boolean =
+        batchGate.withStoreAccess {
+            signedPreKeyDao.getSignedPreKey(signedPreKeyId) != null
+        }
 
     override fun removeSignedPreKey(signedPreKeyId: Int) {
-        signedPreKeyDao.delete(signedPreKeyId)
+        batchGate.withStoreAccess {
+            signedPreKeyDao.delete(signedPreKeyId)
+        }
     }
 
     companion object {
-        private val FILE_LOCK = Any()
         private val TAG = MixinPreKeyStore::class.java.simpleName
     }
 }

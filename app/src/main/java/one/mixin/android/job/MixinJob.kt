@@ -177,6 +177,7 @@ abstract class MixinJob(
                 }
             sessionParticipants?.let {
                 participantSessionDao.replaceAll(conversation.conversationId, it)
+                receiveMetadataCache.evictParticipantSessionsByConversation(conversation.conversationId)
             }
             return response.data?.expireIn
         } else {

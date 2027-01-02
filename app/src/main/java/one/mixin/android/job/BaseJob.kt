@@ -30,6 +30,7 @@ import one.mixin.android.api.service.UserService
 import one.mixin.android.api.service.UtxoService
 import one.mixin.android.crypto.EncryptedProtocol
 import one.mixin.android.crypto.JobSenderKey
+import one.mixin.android.crypto.RatchetSenderKeyCache
 import one.mixin.android.crypto.SignalProtocol
 import one.mixin.android.crypto.db.RatchetSenderKeyDao
 import one.mixin.android.db.AddressDao
@@ -90,6 +91,8 @@ import one.mixin.android.db.web3.vo.isClassic
 import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.di.ApplicationScope
 import one.mixin.android.fts.FtsDatabase
+import one.mixin.android.fts.FtsIndexer
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.repository.ConversationRepository
 import one.mixin.android.repository.PerpsMarketRepository
 import one.mixin.android.repository.TokenRepository
@@ -119,6 +122,14 @@ abstract class BaseJob(params: Params) : Job(params) {
     @Inject
     @Transient
     lateinit var ftsDatabase: FtsDatabase
+
+    @Inject
+    @Transient
+    lateinit var ftsIndexer: FtsIndexer
+
+    @Inject
+    @Transient
+    lateinit var receiveMetadataCache: ReceiveMetadataCache
 
     @Inject
     @Transient
@@ -440,6 +451,19 @@ abstract class BaseJob(params: Params) : Job(params) {
     @Inject
     @Transient
     lateinit var ratchetSenderKeyDao: RatchetSenderKeyDao
+
+    @Inject
+    @Transient
+    lateinit var ratchetSenderKeyCache: RatchetSenderKeyCache
+
+    protected fun evictRatchetSenderKeyCache(
+        groupId: String,
+        senderId: String,
+    ) {
+        if (::ratchetSenderKeyCache.isInitialized) {
+            ratchetSenderKeyCache.evict(groupId, senderId)
+        }
+    }
 
     open fun shouldRetry(throwable: Throwable): Boolean {
         if (throwable is MissingAccountScopeException) {

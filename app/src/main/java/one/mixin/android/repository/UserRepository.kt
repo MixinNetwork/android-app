@@ -22,6 +22,7 @@ import one.mixin.android.db.ConversationDao
 import one.mixin.android.db.MixinDatabase
 import one.mixin.android.db.ParticipantSessionDao
 import one.mixin.android.db.UserDao
+import one.mixin.android.messenger.ReceiveMetadataCache
 import one.mixin.android.db.provider.DataProvider
 import one.mixin.android.extension.oneWeekAgo
 import one.mixin.android.session.Session
@@ -53,6 +54,7 @@ class UserRepository
         private val userService: UserService,
         private val accountService: AccountService,
         private val routeService: RouteService,
+        private val receiveMetadataCache: ReceiveMetadataCache,
     ) {
         fun findFriends(): LiveData<List<User>> = userDao.findFriends()
 
@@ -338,6 +340,7 @@ class UserRepository
             userId: String,
         ) {
             participantSessionDao.deleteByUserId(conversationId, userId)
+            receiveMetadataCache.evictParticipantSessionsByUser(conversationId, userId)
         }
 
         suspend fun findOrSyncApp(id: String): App? {

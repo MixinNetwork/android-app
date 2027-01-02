@@ -11,11 +11,17 @@ import one.mixin.android.vo.MessageMedia
 
 @Dao
 interface PendingMessageDao : BaseDao<PendingMessage> {
-    @Query("SELECT * FROM pending_messages ORDER BY created_at ASC limit 100")
-    suspend fun getMessages(): List<Message>
+    @Query("SELECT * FROM pending_messages ORDER BY created_at ASC limit :limit")
+    suspend fun getMessages(limit: Int = 100): List<Message>
+
+    @Query("SELECT id FROM pending_messages WHERE id IN (:messageIds)")
+    fun findExistingMessageIds(messageIds: List<String>): List<String>
 
     @Query("select count(1) from pending_messages")
     fun getPendingMessageCount(): LiveData<Int>
+
+    @Query("select count(1) from pending_messages")
+    fun countPendingMessagesSync(): Int
 
     @Query("SELECT * FROM pending_messages WHERE id = :messageId")
     fun findMessageById(messageId: String): Message?

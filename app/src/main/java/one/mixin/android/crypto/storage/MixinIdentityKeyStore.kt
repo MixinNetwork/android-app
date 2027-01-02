@@ -12,7 +12,10 @@ import org.whispersystems.libsignal.SignalProtocolAddress
 import org.whispersystems.libsignal.state.IdentityKeyStore
 import timber.log.Timber
 
-class MixinIdentityKeyStore(private val context: Context) : IdentityKeyStore {
+class MixinIdentityKeyStore(
+    private val context: Context,
+    private val sessionStore: MixinSessionStore? = null,
+) : IdentityKeyStore {
     private val dao: IdentityDao = SignalDatabase.getDatabase(context).identityDao()
 
     override fun getIdentity(address: SignalProtocolAddress): IdentityKey? {
@@ -74,7 +77,11 @@ class MixinIdentityKeyStore(private val context: Context) : IdentityKeyStore {
             if (identity.getIdentityKey() != identityKey) {
                 dao.insert(Identity(signalAddress, null, identityKey.serialize(), null, null, System.currentTimeMillis()))
                 Timber.tag(TAG).w("Replacing existing identity...%s", address)
-                SessionUtil.archiveSiblingSessions(context, address)
+                if (sessionStore != null) {
+                    sessionStore.archiveSiblingSessions(address)
+                } else {
+                    SessionUtil.archiveSiblingSessions(context, address)
+                }
                 return true
             }
             return false

@@ -68,6 +68,13 @@ abstract class SignalDatabase : RoomDatabase() {
 
         private val CALLBACK =
             object : RoomDatabase.Callback() {
+                override suspend fun onOpen(connection: SQLiteConnection) {
+                    super.onOpen(connection)
+                    connection.execSQL("PRAGMA synchronous = NORMAL")
+                    connection.execSQL("PRAGMA busy_timeout = 5000")
+                    connection.execSQL("PRAGMA temp_store = MEMORY")
+                    connection.execSQL("PRAGMA cache_size = -8000")
+                }
             }
     }
 }

@@ -14,7 +14,7 @@ interface PendingDatabase {
 
     fun insertJob(job: Job)
 
-    suspend fun findFloodMessages(): List<FloodMessage>
+    suspend fun findFloodMessages(limit: Int = 300): List<FloodMessage>
 
     suspend fun findMessageIdsLimit10(): List<String>
 
@@ -26,6 +26,8 @@ interface PendingDatabase {
 
     fun insertFloodMessage(floodMessage: FloodMessage)
 
+    fun insertFloodMessages(floodMessages: List<FloodMessage>)
+
     fun observeInvalidation(
         scope: CoroutineScope,
         tableName: String,
@@ -34,7 +36,14 @@ interface PendingDatabase {
 
     fun deleteFloodMessage(floodMessage: FloodMessage)
 
-    suspend fun getPendingMessages(): List<Message>
+    fun deleteFloodMessagesAndInsertJobs(
+        floodMessageIds: List<String>,
+        jobs: List<Job>,
+    )
+
+    fun runInPendingTransaction(block: () -> Unit)
+
+    suspend fun getPendingMessages(limit: Int = 100): List<Message>
 
     fun deletePendingMessageByIds(ids: List<String>)
 

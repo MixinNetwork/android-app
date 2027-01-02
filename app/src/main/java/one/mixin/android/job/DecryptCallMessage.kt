@@ -272,7 +272,7 @@ class DecryptCallMessage(
     private fun processCall(data: BlazeMessageData) {
         val ctx = MixinApplication.appContext
         if (data.category == MessageCategory.WEBRTC_AUDIO_OFFER.name) {
-            syncUser(data.userId)?.let { user ->
+            syncUser(data.userId, forceSync = true)?.let { user ->
                 val pendingCandidateList = listPendingCandidateMap[data.messageId]
                 if (pendingCandidateList == null || pendingCandidateList.isEmpty()) {
                     incomingCall(ctx, user, data)

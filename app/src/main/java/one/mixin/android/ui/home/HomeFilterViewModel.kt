@@ -12,6 +12,8 @@ import one.mixin.android.Constants.CIRCLE.CIRCLE_ID
 import one.mixin.android.Constants.CIRCLE.CIRCLE_NAME
 import one.mixin.android.Constants.CIRCLE.CONVERSATION_FILTER
 import one.mixin.android.MixinApplication
+import one.mixin.android.db.CircleUnseenCount
+import one.mixin.android.db.HomeUnseenCounts
 import one.mixin.android.extension.defaultSharedPreferences
 import one.mixin.android.repository.ConversationRepository
 import one.mixin.android.repository.UserRepository
@@ -86,4 +88,8 @@ class HomeFilterViewModel
 
         // Number of conversations under the filter that have unseen messages.
         fun observeUnseenCount(filter: ConversationFilter): LiveData<Int> = conversationRepository.observeUnseenCount(filter)
+
+        fun observeHomeUnseenCounts(): LiveData<HomeUnseenCounts> = conversationRepository.observeHomeUnseenCounts()
+
+        fun observeCircleUnseenCounts(): LiveData<List<CircleUnseenCount>> = conversationRepository.observeCircleUnseenCounts()
     }

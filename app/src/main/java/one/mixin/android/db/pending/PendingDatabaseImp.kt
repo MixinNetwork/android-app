@@ -16,8 +16,10 @@ import one.mixin.android.Constants.DataBase.PENDING_DB_NAME
 import one.mixin.android.db.FloodMessageDao
 import one.mixin.android.db.JobDao
 import one.mixin.android.db.datasource.RoomDatabaseCompat
+import one.mixin.android.db.datasource.execSQL
 import one.mixin.android.db.datasource.insert
 import one.mixin.android.db.insertNoReplace
+import one.mixin.android.db.runInTransaction
 import one.mixin.android.util.GsonHelper
 import one.mixin.android.util.database.dbDir
 import one.mixin.android.util.debug.getContent
@@ -71,10 +73,14 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
                             PendingDatabaseImp::class.java,
                             dbPath,
                         ).setDriver(AndroidSQLiteDriver())
-                            .enableMultiInstanceInvalidation().addCallback(
+                            .addCallback(
                             object : Callback() {
                                 override suspend fun onOpen(connection: SQLiteConnection) {
                                     super.onOpen(connection)
+                                    connection.execSQL("PRAGMA synchronous = NORMAL")
+                                    connection.execSQL("PRAGMA busy_timeout = 5000")
+                                    connection.execSQL("PRAGMA temp_store = MEMORY")
+                                    connection.execSQL("PRAGMA cache_size = -8000")
                                 }
 
                                 override suspend fun onCreate(connection: SQLiteConnection) {
@@ -149,7 +155,7 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
         }
     }
 
-    override suspend fun getPendingMessages() = pendingMessageDao().getMessages()
+    override suspend fun getPendingMessages(limit: Int) = pendingMessageDao().getMessages(limit)
 
     override fun deletePendingMessageByIds(ids: List<String>) {
         pendingMessageDao().deleteByIds(ids)
@@ -159,7 +165,7 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
 
     override fun insertJob(job: Job) = jobDao().insertNoReplace(job)
 
-    override suspend fun findFloodMessages() = floodMessageDao().findFloodMessages()
+    override suspend fun findFloodMessages(limit: Int) = floodMessageDao().findFloodMessages(limit)
 
     override suspend fun findMessageIdsLimit10() = floodMessageDao().findMessageIdsLimit10()
 
@@ -171,7 +177,33 @@ abstract class PendingDatabaseImp : RoomDatabase(), PendingDatabase {
 
     override fun insertFloodMessage(floodMessage: FloodMessage) = floodMessageDao().insert(floodMessage)
 
+    override fun insertFloodMessages(floodMessages: List<FloodMessage>) {
+        if (floodMessages.isEmpty()) return
+        floodMessageDao().insertList(floodMessages)
+    }
+
     override fun deleteFloodMessage(floodMessage: FloodMessage) = floodMessageDao().delete(floodMessage)
+
+    override fun deleteFloodMessagesAndInsertJobs(
+        floodMessageIds: List<String>,
+        jobs: List<Job>,
+    ) {
+        if (floodMessageIds.isEmpty() && jobs.isEmpty()) return
+        runInTransaction {
+            if (floodMessageIds.isNotEmpty()) {
+                floodMessageIds.chunked(500).forEach { chunk ->
+                    floodMessageDao().deleteByIds(chunk)
+                }
+            }
+            if (jobs.isNotEmpty()) {
+                jobDao().insertIgnoreList(jobs.distinctBy { it.jobId })
+            }
+        }
+    }
+
+    override fun runInPendingTransaction(block: () -> Unit) {
+        runInTransaction(block)
+    }
 
     override fun observeInvalidation(
         scope: CoroutineScope,
