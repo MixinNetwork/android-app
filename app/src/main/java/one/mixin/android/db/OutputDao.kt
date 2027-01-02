@@ -6,6 +6,7 @@ import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.RoomWarnings
 import androidx.room3.Transaction
+import one.mixin.android.vo.OutputAmount
 import one.mixin.android.ui.home.web3.components.InscriptionState
 import one.mixin.android.vo.UtxoItem
 import one.mixin.android.vo.safe.Output
@@ -35,6 +36,12 @@ interface OutputDao : BaseDao<Output> {
         offset: Int,
     ): List<Output>
 
+    @Query("SELECT asset, amount, inscription_hash FROM outputs WHERE (state = 'unspent' OR state = 'pending') AND (inscription_hash IS NULL OR inscription_hash = '')")
+    suspend fun findUnspentOutputAmounts(): List<OutputAmount>
+
+    @Query("SELECT asset, amount, inscription_hash FROM outputs WHERE (state = 'unspent' OR state = 'pending') AND sequence > 0 AND sequence <= :maxSequence AND (inscription_hash IS NULL OR inscription_hash = '')")
+    suspend fun findUnspentOutputAmountsUpTo(maxSequence: Long): List<OutputAmount>
+
     @Query("SELECT * FROM outputs WHERE (state = 'unspent' OR state = 'pending') AND asset = :asset AND inscription_hash = :inscriptionHash ORDER BY CASE WHEN state = 'pending' THEN 1 ELSE 0 END, sequence ASC LIMIT :limit")
     suspend fun findUnspentInscriptionByAssetHash(
         limit: Int,
@@ -51,8 +58,8 @@ interface OutputDao : BaseDao<Output> {
     @Query("SELECT sequence FROM outputs WHERE asset = :asset ORDER BY sequence DESC LIMIT 1")
     suspend fun findLatestOutputSequenceByAsset(asset: String): Long?
 
-    @Query("UPDATE outputs SET state = 'signed' WHERE output_id IN (:outputIds)")
-    fun updateUtxoToSigned(outputIds: List<String>): Int
+    @Query("UPDATE outputs SET state = 'signed', signed_at = :signedAt, updated_at = :signedAt WHERE output_id IN (:outputIds)")
+    fun updateUtxoToSigned(outputIds: List<String>, signedAt: String): Int
 
     @Query("SELECT output_id FROM outputs WHERE (state = 'unspent' OR state = 'pending') AND output_id IN (:outputIds)")
     fun getUnsignedOutputs(outputIds: List<String>): List<String>

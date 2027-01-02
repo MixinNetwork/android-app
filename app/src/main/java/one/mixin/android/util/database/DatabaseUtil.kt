@@ -32,6 +32,8 @@ suspend fun clearJobsAndRawTransaction(
                 RoomDatabaseCompat.execute(db, "DELETE FROM `jobs`")
                 RoomDatabaseCompat.execute(db, "DELETE FROM `raw_transactions`")
                 RoomDatabaseCompat.execute(db, "DELETE FROM `outputs`")
+                RoomDatabaseCompat.execute(db, "DELETE FROM `privacy_balance_hourly_deltas`")
+                RoomDatabaseCompat.execute(db, "DELETE FROM `properties` WHERE `key` GLOB 'privacy_balance_sync_state:*'")
             }
             Timber.e("Clear jobs and raw transaction")
         } catch (e: Exception) {

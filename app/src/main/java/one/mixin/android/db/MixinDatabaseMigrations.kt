@@ -642,6 +642,14 @@ class MixinDatabaseMigrations private constructor() {
                 }
             }
 
+        val MIGRATION_74_75: Migration =
+            object : Migration(74, 75) {
+                override suspend fun migrate(connection: SQLiteConnection) {
+                    connection.execSQL("CREATE TABLE IF NOT EXISTS `asset_price_histories` (`asset_id` TEXT NOT NULL, `granularity` INTEGER NOT NULL, `bucket_at` INTEGER NOT NULL, `price_usd` TEXT NOT NULL, PRIMARY KEY(`asset_id`, `granularity`, `bucket_at`))")
+                    connection.execSQL("CREATE TABLE IF NOT EXISTS `privacy_balance_hourly_deltas` (`kernel_asset_id` TEXT NOT NULL, `bucket_hour` INTEGER NOT NULL, `delta_amount` TEXT NOT NULL, PRIMARY KEY(`kernel_asset_id`, `bucket_hour`))")
+                }
+            }
+
         // If you add a new table, be sure to add a clear method to the DatabaseUtil
     }
 }

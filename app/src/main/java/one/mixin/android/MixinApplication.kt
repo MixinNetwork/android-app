@@ -74,6 +74,7 @@ import one.mixin.android.extension.putInt
 import one.mixin.android.extension.remove
 import one.mixin.android.job.BlazeMessageService
 import one.mixin.android.job.MixinJobManager
+import one.mixin.android.repository.WalletBalanceHistoryRepository
 import one.mixin.android.session.resolveCurrentUserScopeManager
 import one.mixin.android.session.Session
 import androidx.fragment.app.FragmentActivity
@@ -735,7 +736,14 @@ open class MixinApplication :
         jobManager.clear()
         clearPrivacyPreferences(this)
         identityNumber?.let { scopedIdentity ->
-            MixinDatabase.getDatabase(this, scopedIdentity).participantSessionDao().clearKey(sessionId)
+            val mixinDb = MixinDatabase.getDatabase(this, scopedIdentity)
+            mixinDb.participantSessionDao().clearKey(sessionId)
+            runBlocking {
+                mixinDb.privacyBalanceHistoryDao().clearAll()
+            }
+            defaultSharedPreferences.remove(Constants.Account.PREF_WALLET_BALANCE_CHART_RANGE)
+            defaultSharedPreferences.remove(Constants.Account.PREF_WALLET_BALANCE_CHART_EXPANDED)
+            WalletBalanceHistoryRepository.clearSessionState()
         }
         runBlocking {
             SignalDatabase.getDatabase(this@MixinApplication).clearAllTables()
