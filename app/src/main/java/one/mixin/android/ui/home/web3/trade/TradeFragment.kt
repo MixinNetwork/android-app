@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -35,6 +36,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import one.mixin.android.Constants
 import one.mixin.android.Constants.Account
 import one.mixin.android.Constants.Account.PREF_LIMIT_SWAP_LAST_PAIR
@@ -46,6 +48,7 @@ import one.mixin.android.Constants.AssetId.XIN_ASSET_ID
 import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.R
 import one.mixin.android.RxBus
+import one.mixin.android.api.ClientErrorException
 import one.mixin.android.api.request.web3.EstimateFeeRequest
 import one.mixin.android.api.request.web3.GaslessTxRequest
 import one.mixin.android.api.request.web3.SwapRequest
@@ -119,7 +122,9 @@ import one.mixin.android.web3.solanaRecipientAccountState
 import one.mixin.android.web3.solanaTransferAmountRange
 import one.mixin.android.web3.swap.SwapTokenListBottomSheetDialogFragment
 import one.mixin.android.web3.swap.filterSwapTokensByWalletChains
+import retrofit2.HttpException
 import timber.log.Timber
+import java.io.IOException
 import java.math.BigDecimal
 import javax.inject.Inject
 
@@ -155,6 +160,8 @@ class TradeFragment : BaseFragment() {
         const val DefaultSlippage = 100
 
         const val maxLeftAmount = 0.01
+
+        private const val TOKEN_LIST_RETRY_INTERVAL_MS = 3_000L
 
         const val PREF_TRADE_SELECTED_TAB_PREFIX: String = "pref_trade_selected_tab_"
         const val PREF_TRADE_SPOT_GUIDE_SHOWN: String = "pref_trade_spot_guide_shown"
@@ -246,20 +253,25 @@ class TradeFragment : BaseFragment() {
         savedInstanceState: Bundle?,
     ): View {
         initAmount()
-        lifecycleScope.launch(coroutineErrorHandler) {
+        viewLifecycleOwner.lifecycleScope.launch(coroutineErrorHandler) {
             val chainIds = walletId?.let { it ->
                 swapViewModel.getAddresses(it).map {
                     it.chainId
                 }
             }
             initFromTo()
-            coroutineScope {
+            supervisorScope {
                 launch {
                     refreshRecommendedMarkets()
                 }
                 launch {
-                    refreshTokens(chainIds)
-                    refreshStocks(chainIds)
+                    var shouldRetry = refreshTokens(chainIds)
+                    launch { refreshStocks(chainIds) }
+                    while (shouldRetry) {
+                        delay(TOKEN_LIST_RETRY_INTERVAL_MS)
+                        viewLifecycleOwner.lifecycle.withStarted { }
+                        shouldRetry = refreshTokens(chainIds, isRetry = true)
+                    }
                 }
             }
         }
@@ -1448,10 +1460,7 @@ class TradeFragment : BaseFragment() {
             },
             requestSession = { swapViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
             failureBlock = { r ->
-                if (r.errorCode == 401) {
-                    swapViewModel.getBotPublicKey(ROUTE_BOT_USER_ID, true)
-                    refreshStocks(chainIds)
-                } else if (r.errorCode == ErrorHandler.OLD_VERSION) {
+                if (r.errorCode == ErrorHandler.OLD_VERSION) {
                     showUpdateMixinDialog()
                 }
                 return@requestRouteAPI true
@@ -1471,22 +1480,35 @@ class TradeFragment : BaseFragment() {
             }
         }
     }
-    private suspend fun refreshTokens(chainIds: List<String>?) {
+    private suspend fun refreshTokens(chainIds: List<String>?, isRetry: Boolean = false): Boolean {
+        var shouldRetry = true
         val chainIdSet: Set<String>? = chainIds?.toSet()?.takeIf { it.isNotEmpty() }
         requestRouteAPI(
             invokeNetwork = { swapViewModel.web3Tokens(getSource()) },
             successBlock = { resp ->
+                shouldRetry = false
                 resp.data
             },
             requestSession = { swapViewModel.fetchSessionsSuspend(listOf(ROUTE_BOT_USER_ID)) },
             failureBlock = { r ->
-                if (r.errorCode == 401) {
-                    swapViewModel.getBotPublicKey(ROUTE_BOT_USER_ID, true)
-                    refreshTokens(chainIds)
-                } else if (r.errorCode == ErrorHandler.OLD_VERSION) {
+                shouldRetry = isTransientErrorCode(r.errorCode)
+                if (r.errorCode == ErrorHandler.OLD_VERSION) {
                     showUpdateMixinDialog()
                 }
                 return@requestRouteAPI true
+            },
+            exceptionBlock = { t ->
+                shouldRetry = when (t) {
+                    is HttpException -> isTransientErrorCode(t.code())
+                    is ClientErrorException -> false
+                    else -> t is IOException
+                }
+                if (t is ClientErrorException && t.code == ErrorHandler.OLD_VERSION) {
+                    showUpdateMixinDialog()
+                    true
+                } else {
+                    isRetry && shouldRetry
+                }
             },
         )?.let { remote: List<SwapToken> ->
             val filteredRemote: List<SwapToken> =
@@ -1549,7 +1571,11 @@ class TradeFragment : BaseFragment() {
                 refreshTokensPrice(listOfNotNull(fromToken, toToken, limitFromToken, limitToToken).distinct())
             }
         }
+        return shouldRetry
     }
+
+    private fun isTransientErrorCode(code: Int): Boolean =
+        code == ErrorHandler.TOO_MANY_REQUEST || code in 500..599
 
     private suspend fun refreshTokensPrice(tokens: List<SwapToken>): List<SwapToken> {
         if (inMixin()) {

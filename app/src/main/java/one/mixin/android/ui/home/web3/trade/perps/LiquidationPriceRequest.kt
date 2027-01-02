@@ -7,10 +7,15 @@ import androidx.compose.runtime.setValue
 import com.google.gson.JsonElement
 import kotlinx.coroutines.delay
 import one.mixin.android.R
+import one.mixin.android.api.ClientErrorException
+import one.mixin.android.api.DataErrorException
 import one.mixin.android.ui.home.web3.trade.TRADE_INPUT_MAX_DECIMAL_PLACES
 import one.mixin.android.util.ErrorHandler
+import retrofit2.HttpException
+import java.io.IOException
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.concurrent.ExecutionException
 
 internal class LiquidationPriceState {
     var price by mutableStateOf<String?>(null)
@@ -51,8 +56,25 @@ internal sealed interface LiquidationPriceResult {
 
     data object Retry : LiquidationPriceResult
 
-    data class Failure(val message: String?) : LiquidationPriceResult
+    data class Failure(val message: String?, val retryable: Boolean = false) : LiquidationPriceResult
 }
+
+internal sealed interface MaximumMarginReductionResult {
+    data class Available(val maximum: BigDecimal) : MaximumMarginReductionResult
+
+    data class Failure(val message: String?, val retryable: Boolean) : MaximumMarginReductionResult
+}
+
+internal fun isRetryableLiquidationError(throwable: Throwable): Boolean =
+    when (throwable) {
+        is ClientErrorException,
+        is DataErrorException,
+        -> false
+        is HttpException -> throwable.code() in 500..599
+        is IOException -> true
+        is ExecutionException -> throwable.cause?.let(::isRetryableLiquidationError) ?: true
+        else -> false
+    }
 
 internal fun liquidationPriceResult(
     price: String?,
@@ -60,6 +82,7 @@ internal fun liquidationPriceResult(
     limit: LiquidationPriceLimit = LiquidationPriceLimit(null, null),
     availableMargin: BigDecimal? = null,
     errorMessage: String? = null,
+    retryable: Boolean = false,
 ): LiquidationPriceResult {
     val validPrice = price?.takeIf { it.isNotBlank() }
     return when {
@@ -69,7 +92,8 @@ internal fun liquidationPriceResult(
             LiquidationPriceResult.LimitExceeded(limit)
         }
         errorCode == 500 -> LiquidationPriceResult.Retry
-        else -> LiquidationPriceResult.Failure(errorMessage)
+        errorCode != null && errorCode in 501..599 -> LiquidationPriceResult.Failure(errorMessage, retryable = true)
+        else -> LiquidationPriceResult.Failure(errorMessage, retryable = retryable)
     }
 }
 
@@ -101,27 +125,47 @@ internal fun shouldRequestLiquidationPrice(
 
 internal suspend fun requestMaximumMarginReduction(
     margin: BigDecimal,
-    onFailure: (String?) -> Unit,
+    retryDelayMillis: Long = 1000L,
+    maxRetryAttempts: Int = 3,
     request: suspend () -> LiquidationPriceResult,
-): BigDecimal? {
-    if (margin <= BigDecimal.ZERO) return BigDecimal.ZERO
-    var availableMargin: BigDecimal? = null
-    val price = requestLiquidationPrice(
-        onMarginExceeded = {
-            availableMargin = it?.min(margin)?.setScale(TRADE_INPUT_MAX_DECIMAL_PLACES, RoundingMode.DOWN)?.stripTrailingZeros()
-            if (it == null) onFailure(null)
-        },
-        onLimitExceeded = { onFailure(null) },
-        onFailure = onFailure,
-        request = request,
-    )
-    return if (price != null) margin.setScale(TRADE_INPUT_MAX_DECIMAL_PLACES, RoundingMode.DOWN).stripTrailingZeros() else availableMargin
+): MaximumMarginReductionResult {
+    if (margin <= BigDecimal.ZERO) return MaximumMarginReductionResult.Available(BigDecimal.ZERO)
+    var attempts = 0
+    while (true) {
+        when (val result = request()) {
+            is LiquidationPriceResult.Success -> {
+                val capped = margin.setScale(TRADE_INPUT_MAX_DECIMAL_PLACES, RoundingMode.DOWN).stripTrailingZeros()
+                return MaximumMarginReductionResult.Available(if (capped.signum() <= 0) BigDecimal.ZERO else capped)
+            }
+            is LiquidationPriceResult.MarginExceeded -> {
+                val available = result.availableMargin
+                    ?: return MaximumMarginReductionResult.Failure(result.message, retryable = false)
+                val capped = available.max(BigDecimal.ZERO).min(margin)
+                    .setScale(TRADE_INPUT_MAX_DECIMAL_PLACES, RoundingMode.DOWN)
+                    .stripTrailingZeros()
+                return MaximumMarginReductionResult.Available(if (capped.signum() <= 0) BigDecimal.ZERO else capped)
+            }
+            is LiquidationPriceResult.LimitExceeded -> {
+                return MaximumMarginReductionResult.Failure(null, retryable = false)
+            }
+            is LiquidationPriceResult.Failure -> {
+                return MaximumMarginReductionResult.Failure(result.message, retryable = result.retryable)
+            }
+            LiquidationPriceResult.Retry -> {
+                attempts += 1
+                if (attempts >= maxRetryAttempts) {
+                    return MaximumMarginReductionResult.Failure(null, retryable = true)
+                }
+                delay(retryDelayMillis)
+            }
+        }
+    }
 }
 
 internal suspend fun requestLiquidationPrice(
     retryDelayMillis: Long = 1000L,
     onLimitExceeded: (LiquidationPriceLimit) -> Unit = {},
-    onMarginExceeded: ((BigDecimal?) -> Unit)? = null,
+    onMarginExceeded: ((BigDecimal?, String?) -> Unit)? = null,
     onFailure: (String?) -> Unit = {},
     request: suspend () -> LiquidationPriceResult,
 ): String? {
@@ -136,7 +180,7 @@ internal suspend fun requestLiquidationPrice(
                 return null
             }
             is LiquidationPriceResult.MarginExceeded -> {
-                if (onMarginExceeded != null) onMarginExceeded(result.availableMargin) else onFailure(result.message)
+                if (onMarginExceeded != null) onMarginExceeded(result.availableMargin, result.message) else onFailure(result.message)
                 return null
             }
             LiquidationPriceResult.Retry -> delay(retryDelayMillis)

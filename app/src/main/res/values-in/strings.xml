@@ -774,6 +774,7 @@
     <string name="up_to_apy">Hingga %1$s APY</string>
     <string name="perps_add_position_title">Tambah Posisi ke %1$s %2$s</string>
     <string name="max_removable">Maksimal yang dapat dikurangi %1$s</string>
+    <string name="perps_no_reducible_margin">Tidak ada margin yang dapat dikurangi</string>
     <string name="perps_added_position">Posisi Ditambahkan</string>
     <string name="perps_added_margin">Margin Ditambahkan</string>
     <string name="perps_reduced_margin">Margin Dikurangi</string>

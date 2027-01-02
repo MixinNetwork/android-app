@@ -11,6 +11,10 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import one.mixin.android.api.ClientErrorException
+import one.mixin.android.api.DataErrorException
+import one.mixin.android.api.NetworkException
+import one.mixin.android.api.ServerErrorException
 import one.mixin.android.api.service.RouteService
 import one.mixin.android.util.ErrorHandler
 import org.junit.Assert.assertEquals
@@ -19,27 +23,107 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import java.io.IOException
 import java.math.BigDecimal
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ExecutionException
 
 class LiquidationPriceRequestTest {
     @Test
-    fun maximumMarginReductionUsesServerLimitAndDoesNotGuessOnFailure() = runBlocking {
+    fun maximumMarginReductionUsesServerLimitAndDistinguishesZeroBusinessAndNetworkErrors() = runBlocking {
         val margin = BigDecimal("19.44")
-        var error: String? = null
         suspend fun maximum(result: LiquidationPriceResult) =
-            requestMaximumMarginReduction(margin, onFailure = { error = it ?: "missing limit" }) { result }
+            requestMaximumMarginReduction(margin, retryDelayMillis = 0L) { result }
 
-        assertEquals(BigDecimal("0.13"), maximum(LiquidationPriceResult.MarginExceeded(BigDecimal("0.13"))))
-        assertEquals(BigDecimal("0.12999999"), maximum(LiquidationPriceResult.MarginExceeded(BigDecimal("0.129999999"))))
-        assertEquals(BigDecimal.ZERO, maximum(LiquidationPriceResult.MarginExceeded(BigDecimal.ZERO)))
-        assertEquals(margin, maximum(LiquidationPriceResult.MarginExceeded(BigDecimal("20"))))
-        assertEquals(margin, maximum(LiquidationPriceResult.Success("100")))
-        assertNull(maximum(LiquidationPriceResult.MarginExceeded(null)))
-        assertEquals("missing limit", error)
-        assertNull(maximum(LiquidationPriceResult.Failure("network error")))
-        assertEquals("network error", error)
+        assertEquals(
+            MaximumMarginReductionResult.Available(BigDecimal("0.13")),
+            maximum(LiquidationPriceResult.MarginExceeded(BigDecimal("0.13"))),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Available(BigDecimal("0.12999999")),
+            maximum(LiquidationPriceResult.MarginExceeded(BigDecimal("0.129999999"))),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Available(BigDecimal.ZERO),
+            maximum(LiquidationPriceResult.MarginExceeded(BigDecimal.ZERO)),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Available(BigDecimal.ZERO),
+            maximum(LiquidationPriceResult.MarginExceeded(BigDecimal("0.000000001"))),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Available(BigDecimal.ZERO),
+            maximum(LiquidationPriceResult.MarginExceeded(BigDecimal("-1"))),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Available(BigDecimal.ZERO),
+            requestMaximumMarginReduction(BigDecimal.ZERO, retryDelayMillis = 0L) {
+                error("should not request when position margin is zero")
+            },
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Available(margin),
+            maximum(LiquidationPriceResult.MarginExceeded(BigDecimal("20"))),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Available(margin),
+            maximum(LiquidationPriceResult.Success("100")),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Failure("error 10653", retryable = false),
+            maximum(LiquidationPriceResult.MarginExceeded(null, "error 10653")),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Failure(null, retryable = false),
+            maximum(LiquidationPriceResult.LimitExceeded(LiquidationPriceLimit("10", 5))),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Failure("Position is closed", retryable = false),
+            maximum(LiquidationPriceResult.Failure("Position is closed", retryable = false)),
+        )
+        assertEquals(
+            MaximumMarginReductionResult.Failure("network error", retryable = true),
+            maximum(LiquidationPriceResult.Failure("network error", retryable = true)),
+        )
+
+        var retryAttempts = 0
+        assertEquals(
+            MaximumMarginReductionResult.Failure(null, retryable = true),
+            requestMaximumMarginReduction(margin, retryDelayMillis = 0L, maxRetryAttempts = 3) {
+                retryAttempts += 1
+                LiquidationPriceResult.Retry
+            },
+        )
+        assertEquals(3, retryAttempts)
+    }
+
+    @Test
+    fun retryableErrorClassificationAllowsOnlyTransientNetworkAndServerErrors() {
+        assertTrue(isRetryableLiquidationError(IOException("reset")))
+        assertTrue(isRetryableLiquidationError(UnknownHostException("offline")))
+        assertTrue(isRetryableLiquidationError(SocketTimeoutException("timeout")))
+        assertTrue(isRetryableLiquidationError(NetworkException()))
+        assertTrue(isRetryableLiquidationError(ServerErrorException(503)))
+        assertTrue(isRetryableLiquidationError(ExecutionException(IOException("cronet"))))
+        assertTrue(
+            isRetryableLiquidationError(
+                HttpException(retrofit2.Response.error<Unit>(502, "bad gateway".toResponseBody())),
+            ),
+        )
+
+        assertFalse(isRetryableLiquidationError(ClientErrorException(400)))
+        assertFalse(isRetryableLiquidationError(DataErrorException()))
+        assertFalse(isRetryableLiquidationError(IllegalStateException("unexpected")))
+        assertFalse(isRetryableLiquidationError(ExecutionException(DataErrorException())))
+        assertFalse(
+            isRetryableLiquidationError(
+                HttpException(retrofit2.Response.error<Unit>(400, "bad request".toResponseBody())),
+            ),
+        )
     }
 
     @Test
@@ -149,14 +233,20 @@ class LiquidationPriceRequestTest {
         listOf(BigDecimal("2.50"), BigDecimal.ZERO, null).forEach { available ->
             var requestCount = 0
             var callbackCount = 0
-            val result = liquidationPriceResult(price = null, errorCode = 10653, availableMargin = available)
-            assertEquals(LiquidationPriceResult.MarginExceeded(available), result)
+            val result = liquidationPriceResult(
+                price = null,
+                errorCode = 10653,
+                availableMargin = available,
+                errorMessage = "margin exceeded",
+            )
+            assertEquals(LiquidationPriceResult.MarginExceeded(available, "margin exceeded"), result)
 
             val price = requestLiquidationPrice(
                 retryDelayMillis = 0L,
-                onMarginExceeded = {
+                onMarginExceeded = { value, message ->
                     callbackCount += 1
-                    assertEquals(available, it)
+                    assertEquals(available, value)
+                    assertEquals("margin exceeded", message)
                 },
             ) {
                 requestCount += 1
@@ -208,11 +298,15 @@ class LiquidationPriceRequestTest {
             liquidationPriceResult(price = null, errorCode = 500),
         )
         assertEquals(
-            LiquidationPriceResult.Failure(null),
+            LiquidationPriceResult.Failure("503", retryable = true),
+            liquidationPriceResult(price = null, errorCode = 503, errorMessage = "503"),
+        )
+        assertEquals(
+            LiquidationPriceResult.Failure(null, retryable = false),
             liquidationPriceResult(price = null, errorCode = 400),
         )
         assertEquals(
-            LiquidationPriceResult.Failure(null),
+            LiquidationPriceResult.Failure(null, retryable = false),
             liquidationPriceResult(price = null, errorCode = null),
         )
         assertEquals(

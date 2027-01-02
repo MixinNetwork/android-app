@@ -29,6 +29,7 @@ import one.mixin.android.extension.dp
 import one.mixin.android.extension.windowWidth
 import one.mixin.android.extension.tickVibrate
 import one.mixin.android.extension.updatePinCheck
+import one.mixin.android.tip.exception.PinIncorrectException
 import one.mixin.android.tip.exception.TipNetworkException
 import one.mixin.android.tip.getTipExceptionMsg
 import one.mixin.android.tip.isTipNodeException
@@ -132,59 +133,69 @@ class PinCheckDialogFragment : DialogFragment() {
                         dismiss()
                     },
                     exceptionBlock = {
-                        if (it is TipNetworkException) {
-                            handleFailure(it.error)
-                        } else if (it.isTipNodeException()) {
-                            pinVa.displayedChild = POS_PIN
-                            pin.error(it.getTipExceptionMsg(requireContext(), null))
-                        } else {
-                            pin.clear()
-                            pinVa.displayedChild = POS_PIN
+                        when {
+                            it is TipNetworkException -> {
+                                handleFailure(it.error)
+                                return@handleMixinResponse true
+                            }
+                            it is PinIncorrectException -> {
+                                pinVa.displayedChild = POS_PIN
+                                pin.error(getString(R.string.PIN_incorrect))
+                                return@handleMixinResponse true
+                            }
+                            it.isTipNodeException() -> {
+                                pinVa.displayedChild = POS_PIN
+                                pin.error(it.getTipExceptionMsg(requireContext(), null))
+                                return@handleMixinResponse true
+                            }
+                            else -> {
+                                pin.clear()
+                                pinVa.displayedChild = POS_PIN
+                                return@handleMixinResponse false
+                            }
                         }
-                        return@handleMixinResponse false
                     },
                     failureBlock = { response ->
                         handleFailure(requireNotNull(response.error))
-                        return@handleMixinResponse false
+                        return@handleMixinResponse true
                     },
                 )
             }
         }
 
-    private fun handleFailure(error: ResponseError) =
-        lifecycleScope.launch {
-            binding.apply {
-                pin.clear()
-                when (error.code) {
-                    ErrorHandler.PIN_INCORRECT -> {
-                        val errorCount = pinCheckViewModel.errorCount()
-                        pinVa.displayedChild = POS_PIN
-                        pin.error(
-                            requireContext().resources.getQuantityString(
-                                R.plurals.error_pin_incorrect_with_times,
-                                errorCount,
-                                errorCount,
-                            ),
-                        )
+    private suspend fun handleFailure(error: ResponseError) {
+        binding.apply {
+            pin.clear()
+            when (error.code) {
+                ErrorHandler.PIN_INCORRECT -> {
+                    val errorCount = pinCheckViewModel.errorCount()
+                    pinVa.displayedChild = POS_PIN
+                    pin.error(
+                        requireContext().resources.getQuantityString(
+                            R.plurals.error_pin_incorrect_with_times,
+                            errorCount,
+                            errorCount,
+                        ),
+                    )
+                }
+                ErrorHandler.TOO_MANY_REQUEST -> {
+                    pinVa.displayedChild = POS_TIP
+                    tipVa.showNext()
+                    if (requireContext().isExpandedSheetScreen()) {
+                        keyboard.isVisible = false
+                        return
                     }
-                    ErrorHandler.TOO_MANY_REQUEST -> {
-                        pinVa.displayedChild = POS_TIP
-                        tipVa.showNext()
-                        if (requireContext().isExpandedSheetScreen()) {
-                            keyboard.isVisible = false
-                            return@launch
-                        }
-                        val transY = root.height / 2 - topLl.translationY * 2
-                        topLl.animate()?.translationY(transY)?.start()
-                        keyboard.animate()?.translationY(keyboard.height.toFloat())?.start()
-                    }
-                    else -> {
-                        pinVa.displayedChild = POS_PIN
-                        pin.error(requireContext().getMixinErrorStringByCode(error.code, error.description))
-                    }
+                    val transY = root.height / 2 - topLl.translationY * 2
+                    topLl.animate()?.translationY(transY)?.start()
+                    keyboard.animate()?.translationY(keyboard.height.toFloat())?.start()
+                }
+                else -> {
+                    pinVa.displayedChild = POS_PIN
+                    pin.error(requireContext().getMixinErrorStringByCode(error.code, error.description))
                 }
             }
         }
+    }
 
     override fun onStart() {
         super.onStart()

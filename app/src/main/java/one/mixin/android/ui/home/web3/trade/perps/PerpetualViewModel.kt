@@ -472,10 +472,18 @@ class PerpetualViewModel @Inject constructor(
             throw e
         } catch (e: HttpException) {
             Timber.e(e, "HTTP error estimating liquidation price")
-            liquidationPriceResult(price = null, errorCode = e.code(), errorMessage = ErrorHandler.getErrorMessage(e))
+            liquidationPriceResult(
+                price = null,
+                errorCode = e.code(),
+                errorMessage = ErrorHandler.getErrorMessage(e),
+                retryable = isRetryableLiquidationError(e),
+            )
         } catch (e: Exception) {
             Timber.e(e, "Error estimating liquidation price")
-            LiquidationPriceResult.Failure(ErrorHandler.getErrorMessage(e))
+            LiquidationPriceResult.Failure(
+                message = ErrorHandler.getErrorMessage(e),
+                retryable = isRetryableLiquidationError(e),
+            )
         }
     }
 

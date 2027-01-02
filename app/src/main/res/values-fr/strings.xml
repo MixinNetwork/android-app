@@ -2713,6 +2713,7 @@
     <string name="up_to_apy">Jusqu’à %1$s APY</string>
     <string name="perps_add_position_title">Renforcer la position %1$s %2$s</string>
     <string name="max_removable">Retrait max. %1$s</string>
+    <string name="perps_no_reducible_margin">Aucune marge à réduire</string>
     <string name="perps_added_position">Position renforcée</string>
     <string name="perps_added_margin">Marge ajoutée</string>
     <string name="perps_reduced_margin">Marge réduite</string>

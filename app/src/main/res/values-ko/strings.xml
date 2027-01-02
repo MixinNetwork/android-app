@@ -2677,6 +2677,7 @@
     <string name="up_to_apy">최대 %1$s APY</string>
     <string name="perps_add_position_title">%1$s %2$s에 포지션 추가</string>
     <string name="max_removable">최대 축소 가능 %1$s</string>
+    <string name="perps_no_reducible_margin">감소 가능한 증거금이 없습니다</string>
     <string name="perps_added_position">포지션 추가</string>
     <string name="perps_added_margin">증거금 추가</string>
     <string name="perps_reduced_margin">증거금 감소</string>

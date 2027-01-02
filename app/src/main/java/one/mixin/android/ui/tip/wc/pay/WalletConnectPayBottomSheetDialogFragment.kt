@@ -61,7 +61,6 @@ import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.isNightMode
 import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.extension.withArgs
-import one.mixin.android.tip.exception.TipNetworkException
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
 import one.mixin.android.ui.tip.wc.WalletConnectActivity
 import one.mixin.android.ui.common.PinInputBottomSheetDialogFragment
@@ -427,10 +426,7 @@ class WalletConnectPayBottomSheetDialogFragment : MixinComposeBottomSheetDialogF
     }
 
     private fun handleException(e: Throwable) {
-        errorInfo = when (e) {
-            is TipNetworkException -> "code: ${e.error.code}, message: ${e.error.description}"
-            else -> ErrorHandler.getErrorMessage(e)
-        }
+        errorInfo = ErrorHandler.getErrorMessage(e)
         Timber.e(e)
         step = Step.Error
     }
