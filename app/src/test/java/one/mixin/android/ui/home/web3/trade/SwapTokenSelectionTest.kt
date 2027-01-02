@@ -1,8 +1,10 @@
 package one.mixin.android.ui.home.web3.trade
 
 import one.mixin.android.Constants.AssetId.USDT_ASSET_ETH_ID
+import one.mixin.android.Constants.ChainId
 import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
+import one.mixin.android.util.GsonHelper
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -97,7 +99,83 @@ class SwapTokenSelectionTest {
         assertEquals(second.assetId, result.to?.assetId)
     }
 
-    private fun token(assetId: String) =
+    @Test
+    fun savedTokenStoredLocallyUsesLocalToken() {
+        val saved = token("saved").copy(balance = "9")
+        val local = token("saved").copy(balance = "1")
+
+        val result = resolveSavedSwapToken(saved, local, walletId = null, inMixin = true)
+
+        assertEquals("1", result?.balance)
+    }
+
+    @Test
+    fun savedTokenNotStoredLocallyIsKeptWithoutBalance() {
+        val saved = token("saved").copy(walletId = "old", balance = "9", price = "2")
+
+        val result = resolveSavedSwapToken(saved, local = null, walletId = null, inMixin = true)
+
+        assertEquals("saved", result?.assetId)
+        assertEquals("2", result?.price)
+        assertNull(result?.balance)
+        assertNull(result?.walletId)
+    }
+
+    @Test
+    fun savedWeb3TokenNotStoredLocallyUsesCurrentWallet() {
+        val saved = token("saved", ChainId.ETHEREUM_CHAIN_ID).copy(walletId = "old", balance = "9")
+
+        val result = resolveSavedSwapToken(saved, local = null, walletId = "wallet", inMixin = false)
+
+        assertEquals("saved", result?.assetId)
+        assertEquals("wallet", result?.walletId)
+        assertEquals(true, result?.isWeb3)
+        assertNull(result?.balance)
+    }
+
+    @Test
+    fun savedWeb3TokenOnUnsupportedChainIsDropped() {
+        val saved = token("saved", ChainId.TRON_CHAIN_ID)
+
+        assertNull(resolveSavedSwapToken(saved, local = null, walletId = "wallet", inMixin = false))
+        assertNull(resolveSavedSwapToken(saved, local = saved, walletId = "wallet", inMixin = false))
+    }
+
+    @Test
+    fun savedDuplicatePairNotStoredLocallyMovesToToken() {
+        val base = token(USDT_ASSET_ETH_ID)
+        val saved = resolveSavedSwapToken(token("saved"), local = null, walletId = null, inMixin = true)
+
+        val result = resolveDuplicateSwapTokenPair(listOf(base), saved, saved, keepToToken = false)
+
+        assertEquals("saved", result.from?.assetId)
+        assertEquals(base.assetId, result.to?.assetId)
+    }
+
+    @Test
+    fun savedPairSurvivesJsonRoundTrip() {
+        val pair = listOf(token("from"), token("to"))
+
+        assertEquals(pair, parseSavedSwapTokens(GsonHelper.customGson.toJson(pair)))
+    }
+
+    @Test
+    fun malformedSavedPairIsIgnored() {
+        assertEquals(emptyList(), parseSavedSwapTokens(null))
+        assertEquals(emptyList(), parseSavedSwapTokens("{broken"))
+        assertEquals(listOf(null, null), parseSavedSwapTokens("""[null, {"symbol": "OLD"}]"""))
+    }
+
+    @Test
+    fun incompleteSavedTokenIsOnlyUsedForLocalLookup() {
+        val saved = parseSavedSwapTokens("""[{"assetId": "saved", "symbol": "OLD"}]""").single()!!
+        val local = token("saved")
+
+        assertEquals(local, resolveSavedSwapToken(saved, local, walletId = null, inMixin = true))
+        assertNull(resolveSavedSwapToken(saved, local = null, walletId = null, inMixin = true))
+    }
+
+    private fun token(assetId: String, chainId: String = "") =
         SwapToken(
             walletId = null,
             address = "",
@@ -106,6 +184,6 @@ class SwapTokenSelectionTest {
             name = assetId,
             symbol = assetId,
             icon = "",
-            chain = SwapChain("", "", "", ""),
+            chain = SwapChain(chainId, "", "", ""),
         )
 }

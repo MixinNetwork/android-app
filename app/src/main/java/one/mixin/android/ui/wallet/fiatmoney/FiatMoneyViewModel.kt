@@ -43,6 +43,7 @@ class FiatMoneyViewModel
 
         var asset: TokenItem? = null
         var currency: Currency? = null
+        var routeProfile: RouteProfile? = null
 
         @Parcelize
         class CalculateState(
@@ -53,15 +54,26 @@ class FiatMoneyViewModel
 
         var isReverse: Boolean = false
 
+        fun applyTicker(
+            currencyName: String,
+            assetId: String,
+            ticker: RouteTickerResponse,
+        ): Boolean {
+            if (currency?.name != currencyName || asset?.assetId != assetId) return false
+            calculateState =
+                CalculateState(
+                    minimum = ticker.minimum.toIntOrNull() ?: 0,
+                    assetPrice = ticker.assetPrice.toFloatOrNull() ?: 0f,
+                    feePercent = ticker.feePercent.toFloatOrNull() ?: 0f,
+                )
+            return true
+        }
+
         suspend fun profile(): MixinResponse<ProfileResponse> = tokenRepository.profile()
 
         suspend fun syncNoExistAsset(assetIds: List<String>) =
             withContext(Dispatchers.IO) {
-                assetIds.forEach { id ->
-                    if (tokenRepository.findAssetItemById(id) == null) {
-                        tokenRepository.findOrSyncAsset(id)
-                    }
-                }
+                tokenRepository.syncMissingTokens(assetIds)
             }
 
         suspend fun rampWebUrl(

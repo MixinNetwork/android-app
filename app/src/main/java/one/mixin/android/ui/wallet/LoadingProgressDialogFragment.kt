@@ -1,6 +1,7 @@
 package one.mixin.android.ui.wallet
 
 import android.app.Dialog
+import android.content.DialogInterface
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatDialogFragment
 import one.mixin.android.R
@@ -22,7 +23,12 @@ class LoadingProgressDialogFragment : AppCompatDialogFragment() {
             window.attributes = layoutParams
             window.setBackgroundDrawableResource(R.drawable.bg_round_window_12dp)
         }
-        isCancelable = false
+        dialog.setCanceledOnTouchOutside(false)
         return dialog
+    }
+
+    override fun onCancel(dialog: DialogInterface) {
+        super.onCancel(dialog)
+        activity?.finish()
     }
 }
