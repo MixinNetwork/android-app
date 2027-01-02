@@ -11,6 +11,9 @@ internal fun perpsReduceQuantity(input: String?, currentQuantity: String): BigDe
     return quantity.takeIf { it > BigDecimal.ZERO && it <= current }
 }
 
+internal fun isFullPerpsClose(input: String?, currentQuantity: String): Boolean =
+    perpsReduceQuantity(input, currentQuantity)?.let { it < BigDecimal(currentQuantity).abs() } != true
+
 internal fun perpsReductionQuantity(currentQuantity: String, markPrice: String?, input: String, isPercentage: Boolean, quantityScale: Int): BigDecimal? {
     if (quantityScale < 0) return null
     val current = currentQuantity.toBigDecimalOrNull()?.abs()?.takeIf { it > BigDecimal.ZERO } ?: return null

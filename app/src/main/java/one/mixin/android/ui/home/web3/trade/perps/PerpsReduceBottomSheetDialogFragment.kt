@@ -57,6 +57,7 @@ import one.mixin.android.extension.getParcelableCompat
 import one.mixin.android.extension.getSafeAreaInsetsTop
 import one.mixin.android.extension.withArgs
 import one.mixin.android.ui.common.MixinComposeBottomSheetDialogFragment
+import one.mixin.android.util.analytics.AnalyticsTracker
 import one.mixin.android.widget.bottomSheetHeight
 import one.mixin.android.widget.components.MixinButton
 import java.math.BigDecimal
@@ -156,6 +157,11 @@ class PerpsReduceBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
             else -> null
         }
         val canSubmit = quantityScaleReady && quantity != null && error == null
+        val isPartialReduction = canSubmit && !isFullPerpsClose(quantity.toPlainString(), position.quantity)
+        val onCancel = {
+            if (isPartialReduction) AnalyticsTracker.trackPerpsReducePositionCancel()
+            dismiss()
+        }
         val subtitleScale = market?.priceScale ?: position.priceScale
         val subtitlePrice = market?.last?.takeIf { it.isNotBlank() } ?: position.markPrice ?: position.entryPrice
         val previewQuantity = quantity?.takeIf { canSubmit }?.toPlainString().orEmpty()
@@ -189,7 +195,7 @@ class PerpsReduceBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                                 fontSize = 12.sp,
                             )
                         }
-                        IconButton(onClick = { dismiss() }) {
+                        IconButton(onClick = onCancel) {
                             Icon(painterResource(R.drawable.ic_circle_close), stringResource(R.string.close), tint = Color.Unspecified, modifier = Modifier.size(26.dp))
                         }
                     }
@@ -260,7 +266,7 @@ class PerpsReduceBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     MixinButton(
-                        onClick = { dismiss() },
+                        onClick = onCancel,
                         modifier = Modifier.weight(1f).height(48.dp),
                         backgroundColor = MixinAppTheme.colors.backgroundGrayLight,
                         shape = RoundedCornerShape(32.dp),
@@ -272,6 +278,7 @@ class PerpsReduceBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragme
                         onClick = {
                             if (quantity != null && canSubmit && parentFragmentManager.findFragmentByTag(PerpsCloseBottomSheetDialogFragment.TAG) == null) {
                                 keyboard?.hide()
+                                if (isPartialReduction) AnalyticsTracker.trackPerpsReducePositionPreview()
                                 PerpsCloseBottomSheetDialogFragment.newInstance(position.toPosition(), reduceQuantity = quantity.stripTrailingZeros().toPlainString())
                                     .apply { onDoneAction?.let { setOnDone(it) } }
                                     .show(parentFragmentManager, PerpsCloseBottomSheetDialogFragment.TAG)

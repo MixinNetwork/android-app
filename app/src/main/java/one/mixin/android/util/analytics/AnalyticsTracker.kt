@@ -499,7 +499,7 @@ object AnalyticsTracker {
         const val SIGN_UP_PIN_SET_QUIZ = "sign_up_pin_set_quiz"
         const val SIGN_UP_PIN_SETTING = "sign_up_pin_setting"
         const val LOGIN_BY = "login_by"
-        const val LOGIN_PHONE_NUMER = "login_phone_numer"
+        const val LOGIN_PHONE_NUMBER = "login_phone_number"
         const val LOGIN_MNEMONIC_PHRASE = "login_mnemonic_phrase"
         const val LOGIN_MNEMONIC_PHRASE_12 = "login_mnemonic_phrase_12"
         const val LOGIN_MNEMONIC_PHRASE_13 = "login_mnemonic_phrase_13"
@@ -741,162 +741,170 @@ object AnalyticsTracker {
     }
 
     fun trackPerpsOpenStart(direction: String, source: String) {
-        logEvent("trade_perps_open_start") {
+        logEvent("perps_open_start") {
             putString("direction", direction)
             putString("source", source)
         }
     }
 
     fun trackPerpsOpenTokenSelect(chain: String?, assetSymbol: String?) {
-        logEvent("trade_perps_open_token_select") {
+        logEvent("perps_open_token_select") {
             putString("chain", chain)
             putString("asset_symbol", assetSymbol)
         }
     }
 
     fun trackPerpsOpenAmountPercent(percent: String) {
-        logEvent("trade_perps_open_amount_percent") {
+        logEvent("perps_open_amount_percent") {
             putString("percent", percent)
         }
     }
 
     fun trackPerpsOpenAmountBalance() {
-        logEvent("trade_perps_open_amount_balance")
+        logEvent("perps_open_amount_balance")
     }
 
     fun trackPerpsOpenLeverageSelect(leverage: String) {
-        logEvent("trade_perps_open_leverage_select") {
+        logEvent("perps_open_leverage_select") {
             putString("leverage", leverage)
         }
     }
 
     fun trackPerpsOpenPreview() {
-        logEvent("trade_perps_open_preview")
+        logEvent("perps_open_preview")
     }
 
     fun trackPerpsOpenPreviewConfirm() {
-        logEvent("trade_perps_open_preview_confirm")
+        logEvent("perps_open_preview_confirm")
     }
 
     fun trackPerpsOpenPreviewCancel() {
-        logEvent("trade_perps_open_preview_cancel")
+        logEvent("perps_open_preview_cancel")
     }
 
     fun trackPerpsOpenEnd(leverage: Int, amountValue: BigDecimal, price: String?) {
-        logEvent("trade_perps_open_end") {
+        logEvent("perps_open_end") {
             putString("leverage", leverage.toString())
             putString("asset_level", getAssetLevel(amountValue, price))
         }
     }
 
     fun trackPerpsAddPositionStart(source: String) {
-        logEvent("trade_perps_add_position_start") {
+        logEvent("perps_add_position_start") {
             putString("source", AnalyticsRules.perpsAdjustmentSource(source, PerpsSource.PERPS_MARKET_DETAIL_ADJUST))
         }
     }
 
     fun trackPerpsAddPositionTokenSelect(chain: String?, assetSymbol: String?) {
-        logEvent("trade_perps_add_position_token_select") {
+        logEvent("perps_add_position_token_select") {
             putString("chain", chain)
             putString("asset_symbol", assetSymbol)
         }
     }
 
     fun trackPerpsAddPositionPreview() {
-        logEvent("trade_perps_add_position_preview")
+        logEvent("perps_add_position_preview")
     }
 
     fun trackPerpsAddPositionPreviewConfirm() {
-        logEvent("trade_perps_add_position_preview_confirm")
+        logEvent("perps_add_position_preview_confirm")
     }
 
     fun trackPerpsAddPositionPreviewCancel() {
-        logEvent("trade_perps_add_position_preview_cancel")
+        logEvent("perps_add_position_preview_cancel")
     }
 
     fun trackPerpsAddPositionEnd() {
-        logEvent("trade_perps_add_position_end")
+        logEvent("perps_add_position_end")
     }
 
     fun trackPerpsAddPositionCancel() {
-        logEvent("trade_perps_add_position_cancel")
+        logEvent("perps_add_position_cancel")
     }
 
     fun trackPerpsAddMarginStart(source: String) {
-        logEvent("trade_perps_add_margin_start") {
+        logEvent("perps_add_margin_start") {
             putString("source", AnalyticsRules.perpsAdjustmentSource(source, PerpsSource.PERPS_MARKET_DETAIL_ADJUST))
         }
     }
 
     fun trackPerpsAddMarginTokenSelect(chain: String?, assetSymbol: String?) {
-        logEvent("trade_perps_add_margin_token_select") {
+        logEvent("perps_add_margin_token_select") {
             putString("chain", chain)
             putString("asset_symbol", assetSymbol)
         }
     }
 
     fun trackPerpsAddMarginPreview() {
-        logEvent("trade_perps_add_margin_preview")
+        logEvent("perps_add_margin_preview")
     }
 
     fun trackPerpsAddMarginPreviewConfirm() {
-        logEvent("trade_perps_add_margin_preview_confirm")
+        logEvent("perps_add_margin_preview_confirm")
     }
 
     fun trackPerpsAddMarginPreviewCancel() {
-        logEvent("trade_perps_add_margin_preview_cancel")
+        logEvent("perps_add_margin_preview_cancel")
     }
 
     fun trackPerpsAddMarginEnd() {
-        logEvent("trade_perps_add_margin_end")
+        logEvent("perps_add_margin_end")
     }
 
     fun trackPerpsAddMarginCancel() {
-        logEvent("trade_perps_add_margin_cancel")
+        logEvent("perps_add_margin_cancel")
     }
 
     fun trackPerpsReduceMarginStart(source: String) {
-        logEvent("trade_perps_reduce_margin_start") {
+        logEvent("perps_reduce_margin_start") {
             putString("source", AnalyticsRules.perpsAdjustmentSource(source, PerpsSource.PERPS_MARKET_DETAIL_ADJUST))
         }
     }
 
     fun trackPerpsReduceMarginPreview() {
-        logEvent("trade_perps_reduce_margin_preview")
+        logEvent("perps_reduce_margin_preview")
     }
 
     fun trackPerpsReduceMarginPreviewConfirm() {
-        logEvent("trade_perps_reduce_margin_preview_confirm")
+        logEvent("perps_reduce_margin_preview_confirm")
     }
 
     fun trackPerpsReduceMarginPreviewCancel() {
-        logEvent("trade_perps_reduce_margin_preview_cancel")
+        logEvent("perps_reduce_margin_preview_cancel")
     }
 
     fun trackPerpsReduceMarginCancel() {
-        logEvent("trade_perps_reduce_margin_cancel")
+        logEvent("perps_reduce_margin_cancel")
     }
 
     fun trackPerpsReduceMarginEnd() {
-        logEvent("trade_perps_reduce_margin_end")
+        logEvent("perps_reduce_margin_end")
     }
 
     fun trackPerpsCloseStart(type: String) {
-        logEvent("trade_perps_close_start") {
+        logEvent("perps_close_start") {
             putString("type", type)
         }
     }
 
-    fun trackPerpsClosePreviewConfirm() {
-        logEvent("trade_perps_close_preview_confirm")
+    fun trackPerpsReducePositionPreview() {
+        logEvent("perps_reduce_position_preview")
     }
 
-    fun trackPerpsClosePreviewCancel() {
-        logEvent("trade_perps_close_preview_cancel")
+    fun trackPerpsReducePositionCancel() {
+        logEvent("perps_reduce_position_cancel")
     }
 
-    fun trackPerpsCloseEnd() {
-        logEvent("trade_perps_close_end")
+    fun trackPerpsClosePreviewConfirm(isFullClose: Boolean) {
+        logEvent(if (isFullClose) "perps_close_preview_confirm" else "perps_reduce_position_preview_confirm")
+    }
+
+    fun trackPerpsClosePreviewCancel(isFullClose: Boolean) {
+        logEvent(if (isFullClose) "perps_close_preview_cancel" else "perps_reduce_position_preview_cancel")
+    }
+
+    fun trackPerpsCloseEnd(isFullClose: Boolean) {
+        logEvent(if (isFullClose) "perps_close_end" else "perps_reduce_position_end")
     }
 
     object PerpsCloseType {
@@ -906,25 +914,25 @@ object AnalyticsTracker {
     }
 
     fun trackPerpsAllPositions(source: String) {
-        logEvent("trade_perps_all_positions") {
+        logEvent("perps_all_positions") {
             putString("source", source)
         }
     }
 
     fun trackPerpsActivities(source: String) {
-        logEvent("trade_perps_activities") {
+        logEvent("perps_activities") {
             putString("source", source)
         }
     }
 
     fun trackPerpsActivityDetail(source: String) {
-        logEvent("trade_perps_activity_detail") {
+        logEvent("perps_activity_detail") {
             putString("source", source)
         }
     }
 
     fun trackPerpsGuide(source: String) {
-        logEvent("trade_perps_guide") {
+        logEvent("perps_guide") {
             putString("source", source)
         }
     }
