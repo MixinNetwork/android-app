@@ -2,6 +2,7 @@ import de.undercouch.gradle.tasks.download.Download
 import de.undercouch.gradle.tasks.download.Verify
 import java.io.BufferedOutputStream
 import java.io.FileOutputStream
+import java.util.Properties
 import java.util.TreeMap
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -170,6 +171,54 @@ val unpackNsh = tasks.register<Sync>("unpackNsh") {
     into(layout.buildDirectory.dir("nsh"))
 }
 fun nshAar(name: String) = files(layout.buildDirectory.file("nsh/nsh-embed-android/$name.aar")).builtBy(unpackNsh)
+
+val perps = Properties().apply {
+    rootProject.file("perps.properties").inputStream().use { load(it) }
+}
+check(perps.getProperty("nsh") == nshVersion) { "Perps requires NSH ${perps.getProperty("nsh")}" }
+val perpsVersion = perps.getProperty("version")
+val perpsArchive = layout.buildDirectory.file("downloads/perps-$perpsVersion.zip")
+val downloadPerps = tasks.register<Download>("downloadPerps") {
+    src("https://github.com/MixinNetwork/nsh-module-dist/releases/download/perps-v$perpsVersion/perps.zip")
+    dest(perpsArchive.get().asFile)
+    overwrite(false)
+    tempAndMove(true)
+}
+val verifyPerps = tasks.register<Verify>("verifyPerps") {
+    dependsOn(downloadPerps)
+    src(perpsArchive.get().asFile)
+    algorithm("SHA-256")
+    checksum(perps.getProperty("sha256"))
+}
+
+abstract class PerpsAssets : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val archive: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @get:Inject
+    abstract val fileSystem: FileSystemOperations
+
+    @get:Inject
+    abstract val archives: ArchiveOperations
+
+    @TaskAction
+    fun unpack() {
+        fileSystem.sync {
+            from(archives.zipTree(archive))
+            into(output.dir("nsh-perps"))
+        }
+    }
+}
+
+val unpackPerps = tasks.register<PerpsAssets>("unpackPerps") {
+    dependsOn(verifyPerps)
+    archive.set(perpsArchive)
+    output.set(layout.buildDirectory.dir("generated/perpsAssets"))
+}
 
 android {
     compileSdk {
@@ -375,6 +424,7 @@ android {
 
 androidComponents {
     onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(unpackPerps, PerpsAssets::output)
         variant.hostTests.values.forEach { test ->
             test.manifestPlaceholders.putAll(
                 mapOf("GOOGLE_MAP_KEY" to "unit-test", "BUGSNAG_KEY" to "unit-test"),
