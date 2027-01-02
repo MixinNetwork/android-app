@@ -9,6 +9,7 @@ import android.view.View
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -151,36 +152,42 @@ class LoginVerifyBottomSheetDialogFragment : BiometricBottomSheetDialogFragment(
     }
 
     private suspend fun checkTipCounter(account: Account) {
+        if (!isAdded || dialog == null) return
         binding.biometricLayout.showPb()
         try {
-            tip.checkCounter(
-                account.tipCounter,
-                onNodeCounterNotEqualServer = { nodeMaxCounter, failedSigners ->
-                    RxBus.publish(TipEvent(nodeMaxCounter, failedSigners))
-                    withContext(Dispatchers.Main) {
-                        dismiss()
-                    }
-                },
-                onNodeCounterInconsistency = { nodeMaxCounter, failedSigners ->
-                    RxBus.publish(TipEvent(nodeMaxCounter, failedSigners))
-                    withContext(Dispatchers.Main) {
-                        dismiss()
-                    }
-                },
-            ).onSuccess {
-                tipCounterSynced.synced = true
+            var hasTipEvent = false
+            withContext(Dispatchers.IO) {
+                tip.checkCounter(
+                    account.tipCounter,
+                    onNodeCounterNotEqualServer = { nodeMaxCounter, failedSigners ->
+                        hasTipEvent = true
+                        RxBus.publish(TipEvent(nodeMaxCounter, failedSigners))
+                        withContext(Dispatchers.Main) {
+                            if (isAdded) dismiss()
+                        }
+                    },
+                    onNodeCounterInconsistency = { nodeMaxCounter, failedSigners ->
+                        hasTipEvent = true
+                        RxBus.publish(TipEvent(nodeMaxCounter, failedSigners))
+                        withContext(Dispatchers.Main) {
+                            if (isAdded) dismiss()
+                        }
+                    },
+                )
+            }.getOrThrow()
+            if (hasTipEvent) return
 
-                if (!isAdded) return
-                withContext(Dispatchers.Main) {
-                    binding.biometricLayout.pin.isEnabled = true
-                    binding.biometricLayout.showPin(true)
-                }
-            }
+            tipCounterSynced.synced = true
+            if (!isAdded || dialog == null) return
+            binding.biometricLayout.pin.isEnabled = true
+            binding.biometricLayout.showPin(true)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val msg = "TIP $TAG checkCounter ${e.stackTraceToString()}"
             Timber.e(msg)
             reportException(msg, e)
-            showErrorWhenCheckCounterFailed(e.message ?: "checkCounter failed", account)
+            showErrorWhenCheckCounterFailed(e.message?.takeIf { it.isNotBlank() } ?: "checkCounter failed", account)
         }
     }
 
@@ -188,12 +195,11 @@ class LoginVerifyBottomSheetDialogFragment : BiometricBottomSheetDialogFragment(
         errorString: String,
         account: Account,
     ) {
-        if (!isAdded) return
+        if (!isAdded || dialog == null) return
         binding.biometricLayout.apply {
             showErrorInfo(errorString, true, errorAction = BiometricLayout.ErrorAction.RetryPin)
             errorBtn.setOnClickListener {
                 lifecycleScope.launch {
-                    showPin(true)
                     checkTipCounter(account)
                 }
             }

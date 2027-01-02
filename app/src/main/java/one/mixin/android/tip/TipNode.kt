@@ -235,7 +235,23 @@ class TipNode
                     requireNotNull(response.body()) {
                         "watch tip node response success but body is null"
                     }
-                return Pair(tipWatchResponse.counter, -1)
+                val resError = tipWatchResponse.error
+                if (resError != null) {
+                    val errorCode =
+                        when {
+                            resError.code > 0 -> resError.code
+                            resError.status > 0 -> resError.status
+                            else -> -1
+                        }
+                    Timber.e("watch tip node error ${resError.code} ${resError.description} to ${tipSigner.info()}")
+                    return Pair(-1, errorCode)
+                }
+                val counter = tipWatchResponse.counter
+                if (counter == null) {
+                    Timber.e("watch tip node response missing counter to ${tipSigner.info()}")
+                    return Pair(-1, -1)
+                }
+                return Pair(counter, -1)
             } catch (e: Exception) {
                 Timber.d(e)
                 if (e is HttpException) {
