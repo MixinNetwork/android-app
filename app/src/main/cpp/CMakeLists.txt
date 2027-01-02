@@ -34,13 +34,9 @@ target_link_libraries(mixin
                       log)
 
 
-add_library(lib_lz4 STATIC IMPORTED)
-set_target_properties(lib_lz4 PROPERTIES IMPORTED_LOCATION
-        ${CMAKE_SOURCE_DIR}/lz4/lib/${ANDROID_ABI}/liblz4.a)
-
-add_library(lib_rlottie_internal STATIC IMPORTED)
-set_target_properties(lib_rlottie_internal PROPERTIES IMPORTED_LOCATION
-        ${CMAKE_SOURCE_DIR}/rlottie/lib/${ANDROID_ABI}/librlottie_internal.a)
+add_library(lib_tlottie STATIC IMPORTED)
+set_target_properties(lib_tlottie PROPERTIES IMPORTED_LOCATION
+        ${CMAKE_SOURCE_DIR}/tlottie/lib/${ANDROID_ABI}/libtlottie.a)
 
 add_library(rlottie
         SHARED
@@ -49,15 +45,15 @@ add_library(rlottie
 target_link_options(rlottie PRIVATE
         -Wl,-z,max-page-size=16384
         -Wl,-z,common-page-size=16384
+        -Wl,--gc-sections
+        -Wl,--exclude-libs,ALL
 )
 
 target_include_directories(rlottie PRIVATE
-        ${CMAKE_SOURCE_DIR}/rlottie/inc
-        ${CMAKE_SOURCE_DIR}/lz4/inc)
+        ${CMAKE_SOURCE_DIR}/tlottie/inc)
 
 target_link_libraries(
         rlottie
-        lib_lz4
-        lib_rlottie_internal
+        lib_tlottie
         jnigraphics
-        ${log-lib})
+        log)

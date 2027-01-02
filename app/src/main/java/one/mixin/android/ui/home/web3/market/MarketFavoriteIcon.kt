@@ -1,10 +1,12 @@
 package one.mixin.android.ui.home.web3.market
 
+import android.os.Handler
+import android.os.Looper
 import android.widget.ImageView
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,15 +14,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import com.airbnb.lottie.LottieCompositionFactory
-import com.airbnb.lottie.LottieDrawable
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.rememberLottieAnimatable
-import com.airbnb.lottie.compose.rememberLottieComposition
 import one.mixin.android.R
+import one.mixin.android.widget.lottie.RLottieDrawable
+import one.mixin.android.widget.lottie.TlottieAnimation
+import one.mixin.android.widget.lottie.Utilities
 import one.mixin.android.extension.dp as viewDp
 
 @Composable
@@ -103,41 +100,22 @@ private fun AnimatedMarketFavoriteLottie(
     modifier: Modifier,
     onFinished: (Int?) -> Unit,
 ) {
-    val compositionResult = rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.market_watchlist))
-    val composition by compositionResult
-    val animatable = rememberLottieAnimatable()
-    LaunchedEffect(composition, compositionResult.isFailure, decision.intentId) {
-        val currentComposition =
-            composition ?: run {
-                if (compositionResult.isFailure) {
-                    onFinished(decision.intentId)
-                }
-                return@LaunchedEffect
-            }
-        animatable.animate(
-            composition = currentComposition,
-            initialProgress = 0f,
-        )
-        onFinished(decision.intentId)
-    }
-    val iconModifier =
-        modifier.semantics {
-            this.contentDescription = contentDescription
-        }
-    if (composition != null) {
-        LottieAnimation(
-            composition = composition,
-            progress = { animatable.progress },
-            modifier = iconModifier,
-        )
-    } else {
-        Icon(
-            painter = painterResource(R.drawable.ic_title_favorites_checked),
-            contentDescription = contentDescription,
-            tint = Color.Unspecified,
-            modifier = iconModifier,
-        )
-    }
+    TlottieAnimation(
+        rawRes = R.raw.market_watchlist,
+        iterations = 1,
+        playKey = decision.intentId,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        onFinished = { onFinished(decision.intentId) },
+        placeholder = {
+            Icon(
+                painter = painterResource(R.drawable.ic_title_favorites_checked),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.fillMaxSize(),
+            )
+        },
+    )
 }
 
 data class MarketFavoriteAnimationIntent(
@@ -222,11 +200,14 @@ internal class MarketFavoriteAnimationState(
         )
 }
 
+private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
 fun ImageView.setMarketFavoriteIcon(
     isFavored: Boolean,
     animate: Boolean = false,
     @DrawableRes unselectedIconRes: Int = R.drawable.ic_title_favorites,
 ) {
+    val previousDrawable = drawable as? RLottieDrawable
     imageTintList = null
     layoutParams =
         layoutParams.apply {
@@ -237,24 +218,37 @@ fun ImageView.setMarketFavoriteIcon(
     if (!isFavored) {
         setTag(R.id.market_favorite_icon_request, null)
         setImageResource(unselectedIconRes)
+        previousDrawable?.recycle(true)
         return
     }
     val request = Any()
     setTag(R.id.market_favorite_icon_request, request)
     setImageResource(R.drawable.ic_title_favorites_checked)
-    LottieCompositionFactory
-        .fromRawRes(context, R.raw.market_watchlist)
-        .addListener { composition ->
-            if (getTag(R.id.market_favorite_icon_request) !== request) return@addListener
-            val drawable =
-                LottieDrawable().apply {
-                    setComposition(composition)
-                    repeatCount = 0
-                    progress = if (animate) 0f else 1f
-                }
-            setImageDrawable(drawable)
-            if (animate) {
-                drawable.playAnimation()
-            }
+    previousDrawable?.recycle(true)
+    val size = 40.viewDp.coerceAtLeast(1)
+    Utilities.globalQueue.postRunnable {
+        val lottieDrawable = RLottieDrawable(R.raw.market_watchlist, "market_watchlist", size, size, false, null)
+        if (lottieDrawable.framesCount <= 0) {
+            lottieDrawable.recycle(false)
+            return@postRunnable
         }
+        mainHandler.post {
+            if (getTag(R.id.market_favorite_icon_request) !== request) {
+                lottieDrawable.recycle(true)
+                return@post
+            }
+            val currentDrawable = drawable as? RLottieDrawable
+            lottieDrawable.setAutoRepeat(0)
+            if (animate) {
+                setImageDrawable(lottieDrawable)
+                lottieDrawable.setAllowDecodeSingleFrame(true)
+                lottieDrawable.start()
+            } else {
+                lottieDrawable.setCurrentFrame((lottieDrawable.framesCount - 1).coerceAtLeast(0), true)
+                setImageDrawable(lottieDrawable)
+                lottieDrawable.setAllowDecodeSingleFrame(true)
+            }
+            currentDrawable?.recycle(true)
+        }
+    }
 }
