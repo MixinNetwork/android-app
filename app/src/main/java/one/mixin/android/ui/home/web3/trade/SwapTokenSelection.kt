@@ -2,11 +2,22 @@ package one.mixin.android.ui.home.web3.trade
 
 import one.mixin.android.Constants
 import one.mixin.android.api.response.web3.SwapToken
+import one.mixin.android.web3.swap.isWeb3SwapAvailable
 
 internal data class SwapTokenPair(
     val from: SwapToken?,
     val to: SwapToken?,
 )
+
+internal fun filterWeb3SwapTokenPair(
+    fromToken: SwapToken?,
+    toToken: SwapToken?,
+    addressChainIds: Set<String>?,
+): SwapTokenPair =
+    SwapTokenPair(
+        from = fromToken?.takeIf { it.isWeb3SwapAvailable(addressChainIds) },
+        to = toToken?.takeIf { it.isWeb3SwapAvailable(addressChainIds) },
+    )
 
 internal fun resolveDefaultWeb3SwapTokenPair(
     tokens: List<SwapToken>,

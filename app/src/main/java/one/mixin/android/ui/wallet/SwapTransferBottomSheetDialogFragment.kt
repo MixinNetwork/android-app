@@ -152,6 +152,30 @@ import java.util.UUID
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.seconds
 
+internal suspend fun resolveSwapSenderAddress(
+    chainId: String,
+    solanaAddress: String,
+    evmAddress: String,
+    tronAddress: String,
+    resolveAddressByChainId: suspend (String) -> String?,
+): String = when {
+    chainId == Constants.ChainId.Solana -> solanaAddress
+    chainId == Constants.ChainId.TRON_CHAIN_ID -> tronAddress
+    chainId in Constants.Web3UtxoChainIds -> {
+        requireNotNull(resolveAddressByChainId(chainId)) { "UTXO address not found" }
+    }
+    chainId in Constants.Web3EvmChainIds -> evmAddress
+    else -> throw IllegalArgumentException("Not support: $chainId")
+}
+
+internal suspend fun probeSwapSheetGaslessIfSupported(
+    chainId: String,
+    probeGasless: suspend () -> GaslessTxResponse?,
+): GaslessTxResponse? {
+    if (chainId in Constants.Web3UtxoChainIds || chainId == Constants.ChainId.TRON_CHAIN_ID) return null
+    return probeGasless()
+}
+
 @AndroidEntryPoint
 class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragment() {
     override val centerOnExpandedScreen = true
@@ -168,6 +192,7 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
         private const val ARGS_SOURCE = "args_source"
         private const val ARGS_DISPLAY_USER_ID = "args_display_user_id"
         private const val ARGS_PREVIEW_DATA = "args_preview_data"
+        private const val ARGS_TRON_ORDER_KEY = "args_tron_order_key"
 
         fun newInstance(
             swapResult: SwapResponse,
@@ -186,6 +211,8 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
                     putString(ARGS_SOURCE, swapResult.source)
                     putString(ARGS_DISPLAY_USER_ID, swapResult.displayUserId)
                     putParcelable(ARGS_PREVIEW_DATA, previewData)
+                    // A swap response has no order id, so each reviewed response gets its own.
+                    putString(ARGS_TRON_ORDER_KEY, "${Web3Signer.currentWalletId}:${UUID.randomUUID()}")
                 }
         }
     }
@@ -281,6 +308,9 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
     private var tipGas: TipGas? by mutableStateOf(null)
     private var solanaFee: BigDecimal? by mutableStateOf(null)
     private var btcFee: BigDecimal? by mutableStateOf(null)
+    private var tronFee: BigDecimal? by mutableStateOf(null)
+    private val tronBroadcastStore by lazy { TronBroadcastStore(requireContext()) }
+    private val tronOrderKey by lazy { requireNotNull(requireArguments().getString(ARGS_TRON_ORDER_KEY)) }
 
     private var senderAddress: String? by mutableStateOf(null)
 
@@ -290,6 +320,13 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
     private var token: Web3TokenItem? by mutableStateOf(null)
     private var insufficientGas by mutableStateOf(false)
     private var walletName by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (inAsset.chain.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+            tronBroadcastStore.get(tronOrderKey)?.let { web3Transaction = it.toSignMessage() }
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val view =  super.onCreateView(inflater, container, savedInstanceState)
@@ -463,19 +500,22 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
                                 isGaslessLoading ||
                                     (chainId == Constants.ChainId.SOLANA_CHAIN_ID && solanaFee == null) ||
                                     (chainId in Constants.Web3UtxoChainIds && btcFee == null) ||
+                                    (chainId == Constants.ChainId.TRON_CHAIN_ID && tronFee == null) ||
                                     (chainId != Constants.ChainId.SOLANA_CHAIN_ID &&
                                         chainId !in Constants.Web3UtxoChainIds &&
+                                        chainId != Constants.ChainId.TRON_CHAIN_ID &&
                                         tipGas == null)
                             )
-                        if (tipGas != null || solanaFee != null || btcFee != null || (isGaslessPrepared && previewFeeAmount != null)) {
+                        if (tipGas != null || solanaFee != null || btcFee != null || tronFee != null || (isGaslessPrepared && previewFeeAmount != null)) {
                             val transaction = web3Transaction?.wcEthereumTransaction
                             val fee = btcFee?.stripTrailingZeros()
+                                ?: tronFee?.stripTrailingZeros()
                                 ?: solanaFee?.stripTrailingZeros()
                                 ?: tipGas?.displayValue(transaction?.maxFeePerGas)
                                 ?: previewFeeAmount
                                 ?: BigDecimal.ZERO
                             val feeSymbol = previewData?.feeSymbol ?: asset?.symbol.orEmpty()
-                            val feeUsd = if (previewFeeUsd > BigDecimal.ZERO && tipGas == null && solanaFee == null && btcFee == null) {
+                            val feeUsd = if (previewFeeUsd > BigDecimal.ZERO && tipGas == null && solanaFee == null && btcFee == null && tronFee == null) {
                                 previewFeeUsd
                             } else {
                                 fee.multiply(asset?.priceUsd?.toBigDecimal() ?: BigDecimal.ZERO)
@@ -685,6 +725,28 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
                                 trackSwapSuccess()
                             }
 
+                            JsSignMessage.TYPE_TRON_TRANSACTION -> {
+                                submitTronTrade(
+                                    store = tronBroadcastStore,
+                                    orderKey = tronOrderKey,
+                                    signMessage = signMessage,
+                                    token = requireNotNull(token) { "required web3 token can not be null" },
+                                    fromAddress = Web3Signer.tronAddress,
+                                    toAddress = requireNotNull(depositDestination) { "deposit destination can not be null" },
+                                    inAmount = inAmount,
+                                    tronFee = tronFee,
+                                    privateKey = bottomViewModel.getWeb3Priv(requireContext(), pin, Constants.ChainId.TRON_CHAIN_ID),
+                                    rpc = rpc,
+                                    bottomViewModel = bottomViewModel,
+                                    web3ViewModel = web3ViewModel,
+                                    onTransactionRebuilt = { web3Transaction = it },
+                                )
+                                defaultSharedPreferences.putLong(Constants.BIOMETRIC_PIN_CHECK, System.currentTimeMillis())
+                                context?.updatePinCheck()
+                                step = Step.Done
+                                trackSwapSuccess()
+                            }
+
                             JsSignMessage.TYPE_UTXO_TRANSACTION -> {
                                 val rawHex: String = signMessage.data ?: throw IllegalArgumentException("empty UTXO transaction hex")
                                 val chainId = signMessage.utxoChainId ?: requireNotNull(token).chainId
@@ -788,6 +850,8 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
             t.getTipExceptionMsg(requireContext(), null)
         } else if (t.isUtxoException()) {
             t.getUtxoExceptionMsg(requireContext())
+        } else if (t is TronBroadcastUnconfirmedException) {
+            getString(R.string.tron_transaction_unconfirmed)
         } else {
             ErrorHandler.getErrorMessage(t)
         }
@@ -840,7 +904,7 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
                     val token = bottomViewModel.web3TokenItemById(Web3Signer.currentWalletId, inAsset.assetId)
                     if (token != null) {
                         try {
-                            if (!isWeb3SwapSupported(token.chainId)) {
+                            if (!token.isWeb3SwapSupported()) {
                                 throw IllegalArgumentException(getString(R.string.Not_support))
                             }
                             val fromAddress = resolveSenderAddress(token)
@@ -848,8 +912,27 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
                             this@SwapTransferBottomSheetDialogFragment.token = token
                             chainToken = bottomViewModel.web3TokenItemById(Web3Signer.currentWalletId, token.chainId)
                             asset = chainToken?.toTokenItem()
-                            if (previewData != null) {
+                            if (token.chainId == Constants.ChainId.TRON_CHAIN_ID && tronBroadcastStore.get(tronOrderKey) != null) {
+                                tronFee = web3Transaction?.fee
+                                if (step == Step.Pending) {
+                                    errorInfo = getString(R.string.tron_transaction_unconfirmed)
+                                    step = Step.Error
+                                }
+                            } else if (previewData != null) {
                                 applyPreviewData(previewData!!, token)
+                            } else if (token.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+                                val transaction = prepareTronTradeTransaction(
+                                    context = requireContext(),
+                                    rpc = rpc,
+                                    web3ViewModel = web3ViewModel,
+                                    token = token,
+                                    trxToken = chainToken,
+                                    fromAddress = fromAddress,
+                                    toAddress = depositDestination,
+                                    amount = inAmount,
+                                )
+                                tronFee = transaction.fee
+                                web3Transaction = transaction
                             } else {
                                 val localUtxos: List<WalletOutput>? = if (token.chainId in Constants.Web3UtxoChainIds) {
                                     web3ViewModel.outputsByAddress(fromAddress, token.chainId)
@@ -857,9 +940,9 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
                                     null
                                 }
                                 val inputAmount: String = requireArguments().getString(ARGS_IN_AMOUNT)!!
-                                if (token.chainId !in Constants.Web3UtxoChainIds) {
+                                val gaslessPayload = probeSwapSheetGaslessIfSupported(token.chainId) {
                                     isGaslessLoading = true
-                                    val gaslessPayload = try {
+                                    try {
                                         probeGaslessAvailability(
                                             token = token,
                                             fromAddress = fromAddress,
@@ -869,14 +952,14 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
                                     } finally {
                                         isGaslessLoading = false
                                     }
-                                    if (gaslessPayload != null) {
-                                        gaslessPrepareResponse = gaslessPayload
-                                        web3Transaction = JsSignMessage(
-                                            callbackId = 0L,
-                                            type = JsSignMessage.TYPE_GASLESS_TRANSFER,
-                                        )
-                                        return@let
-                                    }
+                                }
+                                if (gaslessPayload != null) {
+                                    gaslessPrepareResponse = gaslessPayload
+                                    web3Transaction = JsSignMessage(
+                                        callbackId = 0L,
+                                        type = JsSignMessage.TYPE_GASLESS_TRANSFER,
+                                    )
+                                    return@let
                                 }
                                 val transaction: JsSignMessage = if (token.chainId in Constants.Web3UtxoChainIds) {
                                     val zeroFeeTx: JsSignMessage = token.buildTransaction(
@@ -1016,17 +1099,16 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
             }.launchIn(lifecycleScope)
     }
 
-    private suspend fun resolveSenderAddress(token: Web3TokenItem): String {
-        return when {
-            token.chainId == Constants.ChainId.Solana -> Web3Signer.solanaAddress
-            token.chainId in Constants.Web3UtxoChainIds -> {
-                val address = web3ViewModel.getAddressesByChainId(Web3Signer.currentWalletId, token.chainId)
-                requireNotNull(address?.destination) { "UTXO address not found" }
-            }
-            token.chainId in Constants.Web3EvmChainIds -> Web3Signer.evmAddress
-            else -> throw IllegalArgumentException("Not support: ${token.chainId}")
-        }
-    }
+    private suspend fun resolveSenderAddress(token: Web3TokenItem): String =
+        resolveSwapSenderAddress(
+            chainId = token.chainId,
+            solanaAddress = Web3Signer.solanaAddress,
+            evmAddress = Web3Signer.evmAddress,
+            tronAddress = Web3Signer.tronAddress,
+            resolveAddressByChainId = { chainId ->
+                web3ViewModel.getAddressesByChainId(Web3Signer.currentWalletId, chainId)?.destination
+            },
+        )
 
     private fun applyPreviewData(
         previewData: SwapTransferPreviewData,
@@ -1043,6 +1125,7 @@ class SwapTransferBottomSheetDialogFragment : MixinComposeBottomSheetDialogFragm
         val previewFee = previewData.feeAmount.toBigDecimalOrNull()
         when (token.chainId) {
             in Constants.Web3UtxoChainIds -> btcFee = previewFee
+            Constants.ChainId.TRON_CHAIN_ID -> tronFee = previewFee
             Constants.ChainId.SOLANA_CHAIN_ID -> {
                 solanaFee = previewFee
                 previewData.web3Transaction.data?.let {

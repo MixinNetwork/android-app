@@ -47,6 +47,7 @@ import one.mixin.android.Constants.RouteConfig.ROUTE_BOT_USER_ID
 import one.mixin.android.R
 import one.mixin.android.RxBus
 import one.mixin.android.api.request.web3.EstimateFeeRequest
+import one.mixin.android.api.request.web3.EstimateFeeResponse
 import one.mixin.android.api.request.web3.GaslessTxRequest
 import one.mixin.android.api.request.web3.SwapRequest
 import one.mixin.android.api.response.CreateLimitOrderResponse
@@ -55,6 +56,7 @@ import one.mixin.android.api.response.web3.QuoteResult
 import one.mixin.android.api.response.web3.SwapResponse
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.Swappable
+import one.mixin.android.api.response.web3.WalletOutput
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
 import one.mixin.android.compose.theme.MixinAppTheme
 import one.mixin.android.db.web3.vo.Web3TokenFeeItem
@@ -99,6 +101,8 @@ import one.mixin.android.ui.wallet.SwapTransferPreviewData
 import one.mixin.android.ui.wallet.WalletActivity
 import one.mixin.android.ui.wallet.WalletActivity.Destination
 import one.mixin.android.ui.wallet.fiatmoney.requestRouteAPI
+import one.mixin.android.ui.wallet.hasEnoughTrx
+import one.mixin.android.ui.wallet.tronSpendAmount
 import one.mixin.android.ui.wallet.transfer.TransferWeb3BalanceErrorBottomSheetDialogFragment
 import one.mixin.android.util.ErrorHandler
 import one.mixin.android.util.GsonHelper
@@ -119,19 +123,391 @@ import one.mixin.android.web3.solanaRecipientAccountState
 import one.mixin.android.web3.solanaTransferAmountRange
 import one.mixin.android.web3.swap.SwapTokenListBottomSheetDialogFragment
 import one.mixin.android.web3.swap.filterSwapTokensByWalletChains
+import one.mixin.android.web3.swap.isWeb3SwapAvailable
 import timber.log.Timber
 import java.math.BigDecimal
+import java.math.BigInteger
 import javax.inject.Inject
+
+internal data class Web3SwapFeeCheckOutcome(
+    val isSufficient: Boolean,
+    val swapPreviewData: SwapTransferPreviewData? = null,
+    val insufficientBalanceItem: Web3TokenFeeItem? = null,
+)
+
+internal data class OnChainPreviewEstimate(
+    val fee: BigDecimal?,
+    val swapPreviewData: SwapTransferPreviewData? = null,
+)
+
+internal suspend fun resolveTradeFeePreviewSenderAddress(
+    chainId: String,
+    solanaAddress: String,
+    evmAddress: String,
+    tronAddress: String,
+    resolveAddressByChainId: suspend (String) -> String?,
+): String? = when (chainId) {
+    Constants.ChainId.SOLANA_CHAIN_ID -> solanaAddress
+    Constants.ChainId.TRON_CHAIN_ID -> tronAddress
+    in Constants.Web3UtxoChainIds -> resolveAddressByChainId(chainId)
+    else -> evmAddress
+}
+
+internal suspend fun evaluateWeb3SwapFeeSufficiency(
+    token: Web3TokenItem,
+    chainToken: Web3TokenItem?,
+    fromAddress: String,
+    toAddress: String,
+    amount: String,
+    allowGasless: Boolean,
+    includeSwapPreviewData: Boolean,
+    resolveSolanaRecipientState: suspend () -> SolanaRecipientAccountState = { SolanaRecipientAccountState.EXISTS },
+    prepareGasless: suspend (GaslessTxRequest) -> GaslessTxResponse?,
+    estimateOnChainPreview: suspend (Web3TokenItem) -> OnChainPreviewEstimate,
+): Web3SwapFeeCheckOutcome {
+    if (token.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+        // TRON has no gasless flow, and an unknown fee must block the review.
+        val trxToken = chainToken ?: return Web3SwapFeeCheckOutcome(false)
+        val estimate = estimateOnChainPreview(trxToken)
+        val fee = estimate.fee ?: return Web3SwapFeeCheckOutcome(false)
+        val sendAmount = amount.toBigDecimalOrNull() ?: return Web3SwapFeeCheckOutcome(false)
+        return if (hasEnoughTrx(token, trxToken, sendAmount, fee)) {
+            Web3SwapFeeCheckOutcome(true, estimate.swapPreviewData)
+        } else {
+            Web3SwapFeeCheckOutcome(
+                isSufficient = false,
+                insufficientBalanceItem = Web3TokenFeeItem(trxToken, tronSpendAmount(token, sendAmount), fee),
+            )
+        }
+    }
+    if (chainToken == null) return Web3SwapFeeCheckOutcome(true)
+    val chainBalance = chainToken.balance.toBigDecimalOrNull()
+        ?: return Web3SwapFeeCheckOutcome(true)
+    val transferAmount = amount.toBigDecimalOrNull() ?: BigDecimal.ZERO
+    val sameAssetFee = token.assetId == chainToken.assetId && token.chainId == chainToken.chainId
+    val usesSolRentRule = chainToken.isNativeSolAsset()
+    val solanaRecipientAccountState = if (token.chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
+        runCatching { resolveSolanaRecipientState() }
+            .getOrDefault(SolanaRecipientAccountState.EXISTS)
+    } else {
+        SolanaRecipientAccountState.EXISTS
+    }
+    val extraSolReserve = if (solanaRecipientAccountState == SolanaRecipientAccountState.NEEDS_TOKEN_ACCOUNT) {
+        SOLANA_TOKEN_ACCOUNT_RENT_EXEMPTION
+    } else {
+        BigDecimal.ZERO
+    }
+
+    if (allowGasless && token.chainId !in Constants.Web3UtxoChainIds) {
+        val gaslessPrepared = runCatching {
+            prepareGasless(
+                GaslessTxRequest(
+                    from = fromAddress,
+                    to = toAddress,
+                    assetId = token.assetId,
+                    amount = amount,
+                    feeAssetId = token.assetId,
+                    feeAmount = null,
+                    chainId = token.chainId,
+                )
+            )
+        }.getOrNull()
+        if (gaslessPrepared != null) {
+            val previewData = if (includeSwapPreviewData) {
+                buildTradeGaslessSwapPreviewData(
+                    senderAddress = fromAddress,
+                    token = token,
+                    feeAmount = BigDecimal.ZERO.toPlainString(),
+                    gaslessPrepared = gaslessPrepared,
+                )
+            } else {
+                null
+            }
+            return Web3SwapFeeCheckOutcome(true, previewData)
+        }
+    }
+
+    val estimate = estimateOnChainPreview(chainToken)
+    val fee = estimate.fee
+    if (fee == null) {
+        val insufficientByFullBalanceFallback = if (usesSolRentRule) {
+            !solanaTransferAmountRange(
+                token = token,
+                feeToken = chainToken,
+                feeAmount = BigDecimal.ZERO,
+                recipientAccountState = solanaRecipientAccountState,
+                allowZeroBalance = token.isNativeSolAsset(),
+                includeAtaCreationReserve = !token.isNativeSolAsset(),
+            ).canTransfer(transferAmount)
+        } else if (sameAssetFee) {
+            transferAmount >= chainBalance
+        } else {
+            false
+        }
+        if (!insufficientByFullBalanceFallback) {
+            return Web3SwapFeeCheckOutcome(true)
+        }
+        val effectiveFee = if (usesSolRentRule) SOLANA_RENT_EXEMPTION + extraSolReserve else BigDecimal.ZERO
+        return Web3SwapFeeCheckOutcome(
+            isSufficient = false,
+            insufficientBalanceItem = Web3TokenFeeItem(
+                token = chainToken,
+                amount = if (token.isNativeSolAsset()) transferAmount else BigDecimal.ZERO,
+                fee = effectiveFee,
+            ),
+        )
+    }
+    val effectiveFee = if (usesSolRentRule) fee + SOLANA_RENT_EXEMPTION + extraSolReserve else fee
+    val isBalanceSufficient = if (usesSolRentRule) {
+        solanaTransferAmountRange(
+            token = token,
+            feeToken = chainToken,
+            feeAmount = fee,
+            recipientAccountState = solanaRecipientAccountState,
+            allowZeroBalance = token.isNativeSolAsset(),
+            includeAtaCreationReserve = !token.isNativeSolAsset(),
+        ).canTransfer(transferAmount)
+    } else {
+        val requiredBalance = if (sameAssetFee) {
+            transferAmount + fee
+        } else {
+            fee
+        }
+        requiredBalance <= chainBalance
+    }
+
+    if (isBalanceSufficient) {
+        return Web3SwapFeeCheckOutcome(true, estimate.swapPreviewData)
+    }
+
+    return Web3SwapFeeCheckOutcome(
+        isSufficient = false,
+        insufficientBalanceItem = Web3TokenFeeItem(
+            token = chainToken,
+            amount = if (token.isNativeSolAsset()) transferAmount else BigDecimal.ZERO,
+            fee = effectiveFee,
+        ),
+    )
+}
+
+internal suspend fun estimateTradeOnChainPreview(
+    token: Web3TokenItem,
+    chainToken: Web3TokenItem,
+    fromAddress: String,
+    toAddress: String,
+    amount: String,
+    includeSwapPreviewData: Boolean,
+    outputsByAddress: suspend (String, String) -> List<WalletOutput> = { _, _ -> emptyList() },
+    buildTransaction: suspend (
+        token: Web3TokenItem,
+        fromAddress: String,
+        toAddress: String,
+        amount: String,
+        localUtxos: List<WalletOutput>?,
+        rate: BigDecimal?,
+        minFee: String?,
+        tronFeeLimit: BigInteger?,
+        tronFee: BigDecimal?,
+    ) -> JsSignMessage,
+    calcFee: suspend (Web3TokenItem, JsSignMessage, String) -> Web3ViewModel.FeeEstimateResult,
+    calcTronFee: suspend (Web3TokenItem, String, String, String) -> Web3ViewModel.FeeEstimateResult,
+    estimateEvmFee: suspend (EstimateFeeRequest) -> EstimateFeeResponse?,
+    estimateWeb3FeeFallback: suspend () -> BigDecimal? = { null },
+): OnChainPreviewEstimate {
+    if (token.chainId == Constants.ChainId.TRON_CHAIN_ID) {
+        val estimatedFee = calcTronFee(token, fromAddress, toAddress, amount)
+        val fee = estimatedFee.fee
+        if (fee == null || !includeSwapPreviewData) return OnChainPreviewEstimate(fee)
+        val transaction = buildTransaction(
+            token,
+            fromAddress,
+            toAddress,
+            amount,
+            null,
+            null,
+            null,
+            estimatedFee.feeLimitSun,
+            fee,
+        )
+        return OnChainPreviewEstimate(
+            fee = fee,
+            swapPreviewData = buildTradeSwapPreviewData(
+                senderAddress = fromAddress,
+                web3Transaction = transaction,
+                fee = fee,
+                feeToken = chainToken,
+            ),
+        )
+    }
+    if (!includeSwapPreviewData) {
+        return OnChainPreviewEstimate(
+            fee = estimateWeb3FeeFallback(),
+        )
+    }
+
+    return when (token.chainId) {
+        in Constants.Web3UtxoChainIds -> {
+            val localUtxos = outputsByAddress(fromAddress, token.chainId)
+            val zeroFeeTx = buildTransaction(
+                token,
+                fromAddress,
+                toAddress,
+                amount,
+                localUtxos,
+                BigDecimal.ONE,
+                null,
+                null,
+                null,
+            )
+            val estimatedFee = calcFee(token, zeroFeeTx, fromAddress)
+            val fee = estimatedFee.fee
+            val transaction = if (fee == null) {
+                null
+            } else {
+                buildTransaction(
+                    token,
+                    fromAddress,
+                    toAddress,
+                    amount,
+                    localUtxos,
+                    estimatedFee.rate,
+                    estimatedFee.minFee,
+                    null,
+                    null,
+                )
+            }
+            OnChainPreviewEstimate(
+                fee = fee,
+                swapPreviewData = transaction?.let {
+                    buildTradeSwapPreviewData(
+                        senderAddress = fromAddress,
+                        web3Transaction = it,
+                        fee = fee,
+                        feeToken = chainToken,
+                    )
+                },
+            )
+        }
+        Constants.ChainId.SOLANA_CHAIN_ID -> {
+            val transaction = buildTransaction(
+                token,
+                fromAddress,
+                toAddress,
+                amount,
+                null,
+                BigDecimal.ONE,
+                null,
+                null,
+                null,
+            )
+            val fee = calcFee(token, transaction, fromAddress).fee
+            OnChainPreviewEstimate(
+                fee = fee,
+                swapPreviewData = buildTradeSwapPreviewData(
+                    senderAddress = fromAddress,
+                    web3Transaction = transaction,
+                    fee = fee,
+                    feeToken = chainToken,
+                ),
+            )
+        }
+        else -> {
+            val transaction = buildTransaction(
+                token,
+                fromAddress,
+                toAddress,
+                amount,
+                null,
+                BigDecimal.ONE,
+                null,
+                null,
+                null,
+            )
+            val estimateData = runCatching {
+                estimateEvmFee(
+                    EstimateFeeRequest(
+                        chainId = token.chainId,
+                        rawTransaction = null,
+                        data = transaction.data ?: transaction.wcEthereumTransaction?.data,
+                        from = fromAddress,
+                        to = transaction.wcEthereumTransaction?.to,
+                        value = transaction.wcEthereumTransaction?.value,
+                    )
+                )
+            }.getOrNull()
+            val tipGas = if (estimateData != null) {
+                buildTipGas(token.chainId, estimateData)
+            } else {
+                null
+            }
+            val fee = tipGas?.displayValue(transaction.wcEthereumTransaction?.maxFeePerGas)
+            OnChainPreviewEstimate(
+                fee = fee,
+                swapPreviewData = buildTradeSwapPreviewData(
+                    senderAddress = fromAddress,
+                    web3Transaction = transaction,
+                    fee = fee,
+                    feeToken = chainToken,
+                    tipGas = tipGas,
+                ),
+            )
+        }
+    }
+}
+
+private fun buildTradeGaslessSwapPreviewData(
+    senderAddress: String,
+    token: Web3TokenItem,
+    feeAmount: String?,
+    gaslessPrepared: GaslessTxResponse,
+): SwapTransferPreviewData {
+    val fee = feeAmount?.toBigDecimalOrNull() ?: BigDecimal.ZERO
+    return SwapTransferPreviewData(
+        senderAddress = senderAddress,
+        web3Transaction = JsSignMessage(
+            callbackId = 0L,
+            type = JsSignMessage.TYPE_GASLESS_TRANSFER,
+        ),
+        gaslessPrepareResponseJson = GsonHelper.customGson.toJson(gaslessPrepared),
+        feeAmount = fee.stripTrailingZeros().toPlainString(),
+        feeSymbol = token.symbol,
+        feeUsd = formatTradeFeeUsd(fee, token),
+    )
+}
+
+private fun buildTradeSwapPreviewData(
+    senderAddress: String,
+    web3Transaction: JsSignMessage,
+    fee: BigDecimal?,
+    feeToken: Web3TokenItem,
+    tipGas: TipGas? = null,
+): SwapTransferPreviewData {
+    val feeValue = fee ?: BigDecimal.ZERO
+    return SwapTransferPreviewData(
+        senderAddress = senderAddress,
+        web3Transaction = web3Transaction,
+        feeAmount = feeValue.stripTrailingZeros().toPlainString(),
+        feeSymbol = feeToken.symbol,
+        feeUsd = formatTradeFeeUsd(feeValue, feeToken),
+        gasPrice = tipGas?.displayGas(web3Transaction.wcEthereumTransaction?.maxFeePerGas)?.toPlainString(),
+        tipGasLimit = tipGas?.gasLimit?.toString(),
+        tipGasMaxFeePerGas = tipGas?.maxFeePerGas?.toString(),
+        tipGasMaxPriorityFeePerGas = tipGas?.maxPriorityFeePerGas?.toString(),
+    )
+}
+
+private fun formatTradeFeeUsd(
+    fee: BigDecimal,
+    feeToken: Web3TokenItem,
+): String {
+    val price = feeToken.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO
+    return fee.multiply(price).stripTrailingZeros().toPlainString()
+}
 
 @AndroidEntryPoint
 class TradeFragment : BaseFragment() {
     private data class FeeCheckResult(
         val isSufficient: Boolean,
-        val swapPreviewData: SwapTransferPreviewData? = null,
-    )
-
-    private data class OnChainPreviewEstimate(
-        val fee: BigDecimal?,
         val swapPreviewData: SwapTransferPreviewData? = null,
     )
 
@@ -252,7 +628,7 @@ class TradeFragment : BaseFragment() {
                     it.chainId
                 }
             }
-            initFromTo()
+            initFromTo(chainIds?.toSet()?.takeIf { it.isNotEmpty() })
             coroutineScope {
                 launch {
                     refreshRecommendedMarkets()
@@ -855,19 +1231,23 @@ class TradeFragment : BaseFragment() {
     private suspend fun handleReview(quote: QuoteResult, from: SwapToken, to: SwapToken, amount: String, navController: NavHostController) {
         val inputMint = from.assetId
         val outputMint = to.assetId
-        if (!inMixin()) {
+        val withdrawalDestination = if (inMixin()) {
+            null
+        } else {
             val address = swapViewModel.getAddressesByChainId(Web3Signer.currentWalletId, to.chain.chainId)
-            if (address == null){
+            val destination = address?.destination?.takeIf { it.isNotBlank() }
+            if (destination == null) {
                 reviewing = false
                 toast(R.string.Alert_Not_Support)
                 return
             }
             val fromAddress = swapViewModel.getAddressesByChainId(Web3Signer.currentWalletId, from.chain.chainId)
-            if (fromAddress == null){
+            if (fromAddress == null || fromAddress.destination.isBlank()) {
                 reviewing = false
                 toast(R.string.Alert_Not_Support)
                 return
             }
+            destination
         }
         val resp = requestRouteAPI(
             invokeNetwork = {
@@ -879,9 +1259,7 @@ class TradeFragment : BaseFragment() {
                         outputMint,
                         quote.payload,
                         getSource(),
-                        if (inMixin()) null else {
-                            Web3Signer.addressByChainId(to.chain.chainId)
-                        },
+                        withdrawalDestination,
                         getReferral(),
                         walletId,
                     )
@@ -980,133 +1358,57 @@ class TradeFragment : BaseFragment() {
     ): FeeCheckResult {
         if (inMixin()) return FeeCheckResult(true)
         val walletId = Web3Signer.currentWalletId
-        val token = swapViewModel.getTokenByWalletAndAssetId(walletId, from.assetId) ?: return FeeCheckResult(true)
+        val isTron = from.chain.chainId == Constants.ChainId.TRON_CHAIN_ID
+        val token = swapViewModel.getTokenByWalletAndAssetId(walletId, from.assetId)
+        if (isTron && (token?.isWeb3SwapSupported() != true || destination.isNullOrBlank())) {
+            toast(R.string.Data_error)
+            return FeeCheckResult(false)
+        }
+        if (token == null) return FeeCheckResult(true)
         val toAddress = destination ?: return FeeCheckResult(true)
-        val fromAddress = when (token.chainId) {
-            Constants.ChainId.SOLANA_CHAIN_ID -> Web3Signer.solanaAddress
-            in Constants.Web3UtxoChainIds -> {
-                val address = swapViewModel.getAddressesByChainId(walletId, token.chainId)?.destination ?: return FeeCheckResult(true)
-                address
-            }
-            else -> Web3Signer.evmAddress
-        }
+        val fromAddress = resolveTradeFeePreviewSenderAddress(
+            chainId = token.chainId,
+            solanaAddress = Web3Signer.solanaAddress,
+            evmAddress = Web3Signer.evmAddress,
+            tronAddress = Web3Signer.tronAddress,
+            resolveAddressByChainId = { chainId ->
+                swapViewModel.getAddressesByChainId(walletId, chainId)?.destination
+            },
+        ) ?: return FeeCheckResult(true)
         val chainToken = swapViewModel.web3TokenItemById(walletId, token.chainId)
-            ?: return FeeCheckResult(true)
-        val chainBalance = chainToken.balance.toBigDecimalOrNull()
-            ?: return FeeCheckResult(true)
-        val transferAmount = amount.toBigDecimalOrNull() ?: BigDecimal.ZERO
-        val sameAssetFee = token.assetId == chainToken.assetId && token.chainId == chainToken.chainId
-        val usesSolRentRule = chainToken.isNativeSolAsset()
-        val solanaRecipientAccountState = if (token.chainId == Constants.ChainId.SOLANA_CHAIN_ID) {
-            runCatching {
-                token.solanaRecipientAccountState(rpc, toAddress)
-            }.getOrDefault(SolanaRecipientAccountState.EXISTS)
-        } else {
-            SolanaRecipientAccountState.EXISTS
-        }
-        val extraSolReserve = if (solanaRecipientAccountState == SolanaRecipientAccountState.NEEDS_TOKEN_ACCOUNT) {
-            SOLANA_TOKEN_ACCOUNT_RENT_EXEMPTION
-        } else {
-            BigDecimal.ZERO
-        }
-
-        if (allowGasless && token.chainId !in Constants.Web3UtxoChainIds) {
-            val gaslessPrepared = runCatching {
-                web3ViewModel.gaslessPrepare(
-                    GaslessTxRequest(
-                        from = fromAddress,
-                        to = toAddress,
-                        assetId = token.assetId,
-                        amount = amount,
-                        feeAssetId = token.assetId,
-                        feeAmount = null,
-                        chainId = token.chainId,
-                    )
-                )
-            }.getOrNull()?.data
-            if (gaslessPrepared != null) {
-                val previewData = if (includeSwapPreviewData) {
-                    buildGaslessSwapPreviewData(
-                        senderAddress = fromAddress,
-                        token = token,
-                        feeAmount = BigDecimal.ZERO.toPlainString(),
-                        gaslessPrepared = gaslessPrepared,
-                    )
-                } else {
-                    null
-                }
-                return FeeCheckResult(true, previewData)
-            }
-        }
-
-        val estimate = estimateOnChainPreview(
+        val outcome = evaluateWeb3SwapFeeSufficiency(
             token = token,
             chainToken = chainToken,
             fromAddress = fromAddress,
             toAddress = toAddress,
             amount = amount,
+            allowGasless = allowGasless,
             includeSwapPreviewData = includeSwapPreviewData,
-        )
-        val fee = estimate.fee
-        if (fee == null) {
-            val insufficientByFullBalanceFallback = if (usesSolRentRule) {
-                !solanaTransferAmountRange(
+            resolveSolanaRecipientState = {
+                token.solanaRecipientAccountState(rpc, toAddress)
+            },
+            prepareGasless = { request ->
+                web3ViewModel.gaslessPrepare(request).data
+            },
+            estimateOnChainPreview = { resolvedChainToken ->
+                estimateOnChainPreview(
                     token = token,
-                    feeToken = chainToken,
-                    feeAmount = BigDecimal.ZERO,
-                    recipientAccountState = solanaRecipientAccountState,
-                    allowZeroBalance = token.isNativeSolAsset(),
-                    includeAtaCreationReserve = !token.isNativeSolAsset(),
-                ).canTransfer(transferAmount)
-            } else if (sameAssetFee) {
-                transferAmount >= chainBalance
-            } else {
-                false
-            }
-            if (!insufficientByFullBalanceFallback) {
-                return FeeCheckResult(true)
-            }
-            val effectiveFee = if (usesSolRentRule) SOLANA_RENT_EXEMPTION + extraSolReserve else BigDecimal.ZERO
-            TransferWeb3BalanceErrorBottomSheetDialogFragment.newInstance(
-                Web3TokenFeeItem(
-                    token = chainToken,
-                    amount = if (token.isNativeSolAsset()) transferAmount else BigDecimal.ZERO,
-                    fee = effectiveFee,
+                    chainToken = resolvedChainToken,
+                    fromAddress = fromAddress,
+                    toAddress = toAddress,
+                    amount = amount,
+                    includeSwapPreviewData = includeSwapPreviewData,
                 )
-            ).showNow(parentFragmentManager, TransferWeb3BalanceErrorBottomSheetDialogFragment.TAG)
-            return FeeCheckResult(false)
+            },
+        )
+        outcome.insufficientBalanceItem?.let { balanceItem ->
+            TransferWeb3BalanceErrorBottomSheetDialogFragment.newInstance(balanceItem)
+                .showNow(parentFragmentManager, TransferWeb3BalanceErrorBottomSheetDialogFragment.TAG)
         }
-        val effectiveFee = if (usesSolRentRule) fee + SOLANA_RENT_EXEMPTION + extraSolReserve else fee
-        val isBalanceSufficient = if (usesSolRentRule) {
-            solanaTransferAmountRange(
-                token = token,
-                feeToken = chainToken,
-                feeAmount = fee,
-                recipientAccountState = solanaRecipientAccountState,
-                allowZeroBalance = token.isNativeSolAsset(),
-                includeAtaCreationReserve = !token.isNativeSolAsset(),
-            ).canTransfer(transferAmount)
-        } else {
-            val requiredBalance = if (sameAssetFee) {
-                transferAmount + fee
-            } else {
-                fee
-            }
-            requiredBalance <= chainBalance
+        if (isTron && !outcome.isSufficient && outcome.insufficientBalanceItem == null) {
+            toast(if (chainToken == null) getString(R.string.insufficient_gas, "TRX") else getString(R.string.Network_error))
         }
-
-        if (isBalanceSufficient) {
-            return FeeCheckResult(true, estimate.swapPreviewData)
-        }
-
-        TransferWeb3BalanceErrorBottomSheetDialogFragment.newInstance(
-            Web3TokenFeeItem(
-                token = chainToken,
-                amount = if (token.isNativeSolAsset()) transferAmount else BigDecimal.ZERO,
-                fee = effectiveFee,
-            )
-        ).showNow(parentFragmentManager, TransferWeb3BalanceErrorBottomSheetDialogFragment.TAG)
-        return FeeCheckResult(false)
+        return FeeCheckResult(outcome.isSufficient, outcome.swapPreviewData)
     }
 
     private suspend fun estimateOnChainPreview(
@@ -1116,156 +1418,44 @@ class TradeFragment : BaseFragment() {
         toAddress: String,
         amount: String,
         includeSwapPreviewData: Boolean,
-    ): OnChainPreviewEstimate {
-        if (!includeSwapPreviewData) {
-            return OnChainPreviewEstimate(
-                fee = estimateWeb3Fee(token, fromAddress, toAddress, amount),
-            )
-        }
-
-        return when (token.chainId) {
-            in Constants.Web3UtxoChainIds -> {
-                val localUtxos = web3ViewModel.outputsByAddress(fromAddress, token.chainId)
-                val zeroFeeTx = token.buildTransaction(
+    ): OnChainPreviewEstimate =
+        estimateTradeOnChainPreview(
+            token = token,
+            chainToken = chainToken,
+            fromAddress = fromAddress,
+            toAddress = toAddress,
+            amount = amount,
+            includeSwapPreviewData = includeSwapPreviewData,
+            outputsByAddress = { address, chainId ->
+                web3ViewModel.outputsByAddress(address, chainId)
+            },
+            buildTransaction = { t, from, to, v, localUtxos, rate, minFee, tronFeeLimit, tronFee ->
+                t.buildTransaction(
                     rpc = rpc,
-                    fromAddress = fromAddress,
-                    toAddress = toAddress,
-                    v = amount,
+                    fromAddress = from,
+                    toAddress = to,
+                    v = v,
                     localUtxos = localUtxos,
-                    rate = BigDecimal.ONE,
+                    rate = rate,
+                    minFee = minFee,
+                    tronFeeLimit = tronFeeLimit,
+                    tronFee = tronFee,
                 )
-                val estimatedFee = web3ViewModel.calcFee(token, zeroFeeTx, fromAddress)
-                val fee = estimatedFee.fee
-                val transaction = if (fee == null) {
-                    null
-                } else {
-                    token.buildTransaction(
-                        rpc = rpc,
-                        fromAddress = fromAddress,
-                        toAddress = toAddress,
-                        v = amount,
-                        localUtxos = localUtxos,
-                        rate = estimatedFee.rate,
-                        minFee = estimatedFee.minFee,
-                    )
-                }
-                OnChainPreviewEstimate(
-                    fee = fee,
-                    swapPreviewData = transaction?.let {
-                        buildSwapPreviewData(
-                            senderAddress = fromAddress,
-                            web3Transaction = it,
-                            fee = fee,
-                            feeToken = chainToken,
-                        )
-                    },
-                )
-            }
-            Constants.ChainId.SOLANA_CHAIN_ID -> {
-                val transaction = token.buildTransaction(
-                    rpc = rpc,
-                    fromAddress = fromAddress,
-                    toAddress = toAddress,
-                    v = amount,
-                )
-                val fee = web3ViewModel.calcFee(token, transaction, fromAddress).fee
-                OnChainPreviewEstimate(
-                    fee = fee,
-                    swapPreviewData = buildSwapPreviewData(
-                        senderAddress = fromAddress,
-                        web3Transaction = transaction,
-                        fee = fee,
-                        feeToken = chainToken,
-                    ),
-                )
-            }
-            else -> {
-                val transaction = token.buildTransaction(
-                    rpc = rpc,
-                    fromAddress = fromAddress,
-                    toAddress = toAddress,
-                    v = amount,
-                )
-                val estimateResponse = runCatching {
-                    web3ViewModel.estimateFee(
-                        EstimateFeeRequest(
-                            chainId = token.chainId,
-                            rawTransaction = null,
-                            data = transaction.data ?: transaction.wcEthereumTransaction?.data,
-                            from = fromAddress,
-                            to = transaction.wcEthereumTransaction?.to,
-                            value = transaction.wcEthereumTransaction?.value,
-                        )
-                    )
-                }.getOrNull()
-                val tipGas = if (estimateResponse?.isSuccess == true && estimateResponse.data != null) {
-                    buildTipGas(token.chainId, estimateResponse.data!!)
-                } else {
-                    null
-                }
-                val fee = tipGas?.displayValue(transaction.wcEthereumTransaction?.maxFeePerGas)
-                OnChainPreviewEstimate(
-                    fee = fee,
-                    swapPreviewData = buildSwapPreviewData(
-                        senderAddress = fromAddress,
-                        web3Transaction = transaction,
-                        fee = fee,
-                        feeToken = chainToken,
-                        tipGas = tipGas,
-                    ),
-                )
-            }
-        }
-    }
-
-    private fun buildGaslessSwapPreviewData(
-        senderAddress: String,
-        token: Web3TokenItem,
-        feeAmount: String?,
-        gaslessPrepared: GaslessTxResponse,
-    ): SwapTransferPreviewData {
-        val fee = feeAmount?.toBigDecimalOrNull() ?: BigDecimal.ZERO
-        return SwapTransferPreviewData(
-            senderAddress = senderAddress,
-            web3Transaction = JsSignMessage(
-                callbackId = 0L,
-                type = JsSignMessage.TYPE_GASLESS_TRANSFER,
-            ),
-            gaslessPrepareResponseJson = GsonHelper.customGson.toJson(gaslessPrepared),
-            feeAmount = fee.stripTrailingZeros().toPlainString(),
-            feeSymbol = token.symbol,
-            feeUsd = formatFeeUsd(fee, token),
+            },
+            calcFee = { t, tx, from ->
+                web3ViewModel.calcFee(t, tx, from)
+            },
+            calcTronFee = { t, from, to, v ->
+                web3ViewModel.calcTronFee(t, from, to, v)
+            },
+            estimateEvmFee = { request ->
+                val estimateResponse = web3ViewModel.estimateFee(request)
+                if (estimateResponse.isSuccess) estimateResponse.data else null
+            },
+            estimateWeb3FeeFallback = {
+                estimateWeb3Fee(token, fromAddress, toAddress, amount)
+            },
         )
-    }
-
-    private fun buildSwapPreviewData(
-        senderAddress: String,
-        web3Transaction: JsSignMessage,
-        fee: BigDecimal?,
-        feeToken: Web3TokenItem,
-        tipGas: TipGas? = null,
-    ): SwapTransferPreviewData {
-        val feeValue = fee ?: BigDecimal.ZERO
-        return SwapTransferPreviewData(
-            senderAddress = senderAddress,
-            web3Transaction = web3Transaction,
-            feeAmount = feeValue.stripTrailingZeros().toPlainString(),
-            feeSymbol = feeToken.symbol,
-            feeUsd = formatFeeUsd(feeValue, feeToken),
-            gasPrice = tipGas?.displayGas(web3Transaction.wcEthereumTransaction?.maxFeePerGas)?.toPlainString(),
-            tipGasLimit = tipGas?.gasLimit?.toString(),
-            tipGasMaxFeePerGas = tipGas?.maxFeePerGas?.toString(),
-            tipGasMaxPriorityFeePerGas = tipGas?.maxPriorityFeePerGas?.toString(),
-        )
-    }
-
-    private fun formatFeeUsd(
-        fee: BigDecimal,
-        feeToken: Web3TokenItem,
-    ): String {
-        val price = feeToken.priceUsd.toBigDecimalOrNull() ?: BigDecimal.ZERO
-        return fee.multiply(price).stripTrailingZeros().toPlainString()
-    }
 
     private suspend fun estimateWeb3Fee(
         token: Web3TokenItem,
@@ -1295,7 +1485,7 @@ class TradeFragment : BaseFragment() {
         }
     }
 
-    private suspend fun initFromTo() {
+    private suspend fun initFromTo(addressChainIds: Set<String>?) {
         if (inMixin()) {
             swapViewModel.checkAndSyncTokens(
                 listOfNotNull(
@@ -1304,7 +1494,7 @@ class TradeFragment : BaseFragment() {
                 ).distinct(),
             )
         } else {
-            web3tokens = web3tokens?.filter { isWeb3SwapSupported(it.chainId) }
+            web3tokens = web3tokens?.filter { it.isWeb3SwapSupported() }
         }
         var swappable = web3tokens ?: tokenItems
         if (!inMixin() && web3tokens.isNullOrEmpty()) {
@@ -1313,7 +1503,7 @@ class TradeFragment : BaseFragment() {
                 return
             }
             swappable = swapViewModel.findWeb3AssetItems(walletId!!)
-                .filter { isWeb3SwapSupported(it.chainId) }
+                .filter { it.isWeb3SwapSupported() }
             web3tokens = swappable
         } else if (swappable.isNullOrEmpty()) {
             swappable = swapViewModel.findAssetItemsWithBalance()
@@ -1322,14 +1512,14 @@ class TradeFragment : BaseFragment() {
             }
             tokenItems = swappable
         }
-        swappable.map { it.toSwapToken() }.toList().let {
+        swappable.map { it.toSwapToken() }.filter { inMixin() || it.isWeb3SwapAvailable(addressChainIds) }.let {
             swapTokens = it.sortByKeywordAndBalance()
         }
-        initTokenPair(swapTokens, false)
-        initTokenPair(swapTokens, true)
+        initTokenPair(swapTokens, false, addressChainIds)
+        initTokenPair(swapTokens, true, addressChainIds)
     }
 
-    private suspend fun initTokenPair(tokens: List<SwapToken>, isLimit: Boolean) {
+    private suspend fun initTokenPair(tokens: List<SwapToken>, isLimit: Boolean, addressChainIds: Set<String>?) {
         val input = requireArguments().getString(ARGS_INPUT)
         val output = requireArguments().getString(ARGS_OUTPUT)
         val lastSelectedPairJson = defaultSharedPreferences.getString(getPreferenceKey(isLimit), null)
@@ -1362,8 +1552,10 @@ class TradeFragment : BaseFragment() {
             tokens.firstOrNull { t -> t.getUnique() != tempFromToken?.getUnique() && t.getUnique() in Constants.usdIds }
         }
         if (!inMixin()) {
-            tempFromToken = tempFromToken?.takeIf { isWeb3SwapSupported(it.chain.chainId) }
-            tempToToken = tempToToken?.takeIf { isWeb3SwapSupported(it.chain.chainId) }
+            filterWeb3SwapTokenPair(tempFromToken, tempToToken, addressChainIds).let { pair ->
+                tempFromToken = pair.from
+                tempToToken = pair.to
+            }
         }
         resolveDuplicateSwapTokenPair(
             tokens = tokens,

@@ -29,6 +29,7 @@ import one.mixin.android.db.web3.vo.Web3TransactionItem
 import one.mixin.android.db.web3.vo.Web3Wallet
 import one.mixin.android.db.web3.vo.isImported
 import one.mixin.android.db.web3.vo.isWatch
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.db.web3.vo.solLamportToAmount
 import one.mixin.android.db.web3.vo.toWeb3Wallet
 import one.mixin.android.extension.buildBalanceAmountSymbol
@@ -316,6 +317,12 @@ class Web3TransactionsFragment : BaseFragment(R.layout.fragment_web3_transaction
                 }
                 sendReceiveView.swap.setOnClickListener {
                     lifecycleScope.launch {
+                        if (token.chainId == Constants.ChainId.TRON_CHAIN_ID &&
+                            (!token.isWeb3SwapSupported() || web3ViewModel.getAddressesByChainId(token.walletId, token.chainId) == null)
+                        ) {
+                            toast(R.string.Not_support)
+                            return@launch
+                        }
                         val wallet = web3ViewModel.findWalletById(token.walletId)
                         if (showImportKeyReminderIfNeeded(wallet?.toWeb3Wallet())) return@launch
                         if (

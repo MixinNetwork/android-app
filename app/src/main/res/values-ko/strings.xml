@@ -1584,6 +1584,7 @@
     <string name="Accounts">계정</string>
     <string name="to_mixin_wallet">내 개인정보 지갑으로</string>
     <string name="insufficient_gas">귀하의 계정에 네트워크 요금을 지불할 %1$s가 충분하지 않습니다.</string>
+    <string name="tron_transaction_unconfirmed">거래가 제출되었을 수 있지만 결과가 아직 확인되지 않았습니다. 다시 결제하기 전에 거래 또는 주문 상태를 확인하세요.</string>
     <string name="From_mixin_wallet">개인정보 지갑에서</string>
     <string name="From_address">발신 주소</string>
     <string name="From_address_desc">다른 지갑이나 거래소에서</string>

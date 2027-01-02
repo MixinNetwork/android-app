@@ -4,6 +4,8 @@ import one.mixin.android.Constants
 import one.mixin.android.api.response.web3.SwapChain
 import one.mixin.android.api.response.web3.SwapToken
 import one.mixin.android.api.response.web3.sortByKeywordAndBalance
+import one.mixin.android.db.web3.vo.Web3TokenItem
+import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -95,10 +97,93 @@ class SwapTokenSearchFilterTest {
     }
 
     @Test
-    fun tronTokensAreExcludedFromWeb3SwapEvenWithTronAddress() {
-        val tokens = listOf(token("trx", Constants.ChainId.TRON_CHAIN_ID))
-        assertEquals(emptyList<SwapToken>(), filterSwapTokensByWalletChains(tokens, setOf(Constants.ChainId.TRON_CHAIN_ID), false))
-        assertEquals(tokens, filterSwapTokensByWalletChains(tokens, null, true))
+    fun tronTrxAndTrc20AreIncludedWhenWalletHasTronAddressAndTrc10IsExcluded() {
+        val trx = token(Constants.ChainId.TRON_CHAIN_ID, Constants.ChainId.TRON_CHAIN_ID, address = "trx")
+        val trc20Usdt = token("usdt-trc20", Constants.ChainId.TRON_CHAIN_ID, address = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t")
+        val trc10Btt = token("btt-trc10", Constants.ChainId.TRON_CHAIN_ID, address = "1002000")
+        val invalidTron = token("unknown-tron", Constants.ChainId.TRON_CHAIN_ID, address = "")
+
+        val result = filterSwapTokensByWalletChains(
+            tokens = listOf(trx, trc20Usdt, trc10Btt, invalidTron),
+            addressChainIds = setOf(Constants.ChainId.TRON_CHAIN_ID),
+            inMixin = false,
+        )
+
+        assertEquals(listOf(trx.assetId, trc20Usdt.assetId), result.map { it.assetId })
+    }
+
+    @Test
+    fun tronTokensAreExcludedWhenWalletHasNoTronAddress() {
+        val trx = token(Constants.ChainId.TRON_CHAIN_ID, Constants.ChainId.TRON_CHAIN_ID, address = "trx")
+        val trc20Usdt = token("usdt-trc20", Constants.ChainId.TRON_CHAIN_ID, address = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t")
+        val eth = token("eth", Constants.ChainId.ETHEREUM_CHAIN_ID, address = "0x0000000000000000000000000000000000000000")
+
+        assertFalse(
+            isSwapSearchChainAvailable(
+                chainId = Constants.ChainId.TRON_CHAIN_ID,
+                addressChainIds = setOf(Constants.ChainId.ETHEREUM_CHAIN_ID, Constants.ChainId.SOLANA_CHAIN_ID),
+            ),
+        )
+        assertTrue(
+            isSwapSearchChainAvailable(
+                chainId = Constants.ChainId.TRON_CHAIN_ID,
+                addressChainIds = setOf(Constants.ChainId.TRON_CHAIN_ID),
+            ),
+        )
+
+        val result = filterSwapTokensByWalletChains(
+            tokens = listOf(trx, trc20Usdt, eth),
+            addressChainIds = setOf(Constants.ChainId.ETHEREUM_CHAIN_ID, Constants.ChainId.SOLANA_CHAIN_ID),
+            inMixin = false,
+        )
+
+        assertEquals(listOf(eth.assetId), result.map { it.assetId })
+    }
+
+    @Test
+    fun tronTokensAreExcludedWhenWalletHasNoAddresses() {
+        val trx = token(Constants.ChainId.TRON_CHAIN_ID, Constants.ChainId.TRON_CHAIN_ID, address = "trx")
+        val eth = token("eth", Constants.ChainId.ETHEREUM_CHAIN_ID)
+
+        assertEquals(listOf(eth), filterSwapTokensByWalletChains(listOf(trx, eth), addressChainIds = null, inMixin = false))
+    }
+
+    @Test
+    fun privacyWalletKeepsAllTronTokensIncludingTrc10() {
+        val trx = token(Constants.ChainId.TRON_CHAIN_ID, Constants.ChainId.TRON_CHAIN_ID, address = "trx")
+        val trc20Usdt = token("usdt-trc20", Constants.ChainId.TRON_CHAIN_ID, address = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t")
+        val trc10Btt = token("btt-trc10", Constants.ChainId.TRON_CHAIN_ID, address = "1002000")
+
+        val result = filterSwapTokensByWalletChains(
+            tokens = listOf(trx, trc20Usdt, trc10Btt),
+            addressChainIds = null,
+            inMixin = true,
+        )
+
+        assertEquals(listOf(trx.assetId, trc20Usdt.assetId, trc10Btt.assetId), result.map { it.assetId })
+    }
+
+    @Test
+    fun tokenLevelWeb3SwapSupportAllowsTrxAndTrc20AndExcludesTrc10() {
+        val trxSwap = token(Constants.ChainId.TRON_CHAIN_ID, Constants.ChainId.TRON_CHAIN_ID, address = "trx")
+        val trc20Swap = token("usdt-trc20", Constants.ChainId.TRON_CHAIN_ID, address = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t")
+        val trc10Swap = token("btt-trc10", Constants.ChainId.TRON_CHAIN_ID, address = "1002000")
+        val invalidSwap = token("unknown-tron", Constants.ChainId.TRON_CHAIN_ID, address = "invalid")
+
+        assertTrue(trxSwap.isWeb3SwapSupported())
+        assertTrue(trc20Swap.isWeb3SwapSupported())
+        assertFalse(trc10Swap.isWeb3SwapSupported())
+        assertFalse(invalidSwap.isWeb3SwapSupported())
+
+        val trxLocal = web3Token(Constants.ChainId.TRON_CHAIN_ID, Constants.ChainId.TRON_CHAIN_ID, assetKey = "trx")
+        val trc20Local = web3Token("usdt-trc20", Constants.ChainId.TRON_CHAIN_ID, assetKey = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t")
+        val trc10Local = web3Token("btt-trc10", Constants.ChainId.TRON_CHAIN_ID, assetKey = "1002000")
+        val invalidLocal = web3Token("unknown-tron", Constants.ChainId.TRON_CHAIN_ID, assetKey = "")
+
+        assertTrue(trxLocal.isWeb3SwapSupported())
+        assertTrue(trc20Local.isWeb3SwapSupported())
+        assertFalse(trc10Local.isWeb3SwapSupported())
+        assertFalse(invalidLocal.isWeb3SwapSupported())
     }
 
     @Test
@@ -136,15 +221,35 @@ class SwapTokenSearchFilterTest {
         )
     }
 
-    private fun token(assetId: String, chainId: String) =
+    private fun token(assetId: String, chainId: String, address: String = "") =
         SwapToken(
             walletId = "wallet",
-            address = "",
+            address = address,
             assetId = assetId,
             decimals = 8,
             name = assetId,
             symbol = assetId,
             icon = "",
             chain = SwapChain(chainId, chainId, chainId, ""),
+        )
+
+    private fun web3Token(assetId: String, chainId: String, assetKey: String) =
+        Web3TokenItem(
+            walletId = "wallet",
+            assetId = assetId,
+            chainId = chainId,
+            name = assetId,
+            assetKey = assetKey,
+            symbol = assetId,
+            iconUrl = "",
+            precision = 6,
+            balance = "10",
+            priceUsd = "1",
+            changeUsd = "0",
+            chainIcon = null,
+            chainName = "TRON",
+            chainSymbol = "TRX",
+            hidden = false,
+            level = 0,
         )
 }

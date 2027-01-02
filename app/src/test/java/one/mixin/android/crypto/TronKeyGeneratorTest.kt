@@ -1,7 +1,6 @@
 package one.mixin.android.crypto
 
 import one.mixin.android.Constants
-import one.mixin.android.db.web3.vo.isWeb3SwapSupported
 import one.mixin.android.db.web3.vo.isWeb3TransferSupported
 import one.mixin.android.tip.bip44.Bip44Path
 import one.mixin.android.ui.wallet.viewmodel.formatExportedPrivateKey
@@ -144,7 +143,6 @@ class TronKeyGeneratorTest {
     @Test
     fun tronEnablesTransfersWithoutClassifyingTronAsEvmOrUtxo() {
         assertTrue(isWeb3TransferSupported(Constants.ChainId.TRON_CHAIN_ID))
-        assertFalse(isWeb3SwapSupported(Constants.ChainId.TRON_CHAIN_ID))
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3ChainIds)
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3EvmChainIds)
         assertFalse(Constants.ChainId.TRON_CHAIN_ID in Constants.Web3UtxoChainIds)
